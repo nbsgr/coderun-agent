@@ -4,7 +4,7 @@
   <img src="./icons/logo.png" width="480" alt="CodeRun Logo"/>
 </p>
 
-[![Version](https://img.shields.io/badge/version-v1.7.8-blue.svg)](https://github.com/nbsgr/coderun-agent)
+[![Version](https://img.shields.io/badge/version-v1.7.9-blue.svg)](https://github.com/nbsgr/coderun-agent)
 [![VS Code Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code&label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![VS Code Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![Documentation](https://img.shields.io/badge/Documentation-GitHub%20Pages-blue?logo=github&logoColor=white)](https://nbsgr.github.io/coderun-agent/)
@@ -122,7 +122,7 @@ The repository enforces strict physical and logical separation between the Backe
 * **Quality Gates:** Every commit must pass:
   1. `node --check <file>`: Strict JavaScript syntax verification.
   2. `npm run lint`: ESLint with custom AST rules enforcing **0 errors**.
-  3. `npm test`: Full adversarial regression suite with **all 89 test groups passing cleanly**.
+  3. `npm test`: Full adversarial regression suite with **all 91 test groups passing cleanly**.
 
 ---
 
@@ -339,7 +339,8 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
     *   `sync` / `parallel` / `async`: Launches subagents in the background non-blocking, immediately returning confirmation while the child agent works in parallel with the main agent. The main agent can concurrently run terminal commands or perform inspections while the subagent runs.
     *   `wait`: Synchronously blocks until the subagent completes its full loop and delivers verified final results back to the parent session.
 *   **Tool Isolation & Anti-Recursion Safety:** Subagents are provisioned with full workspace manipulation tools (`create_folder`, `write_file`, `edit_file`, `read_file`, `run_terminal`, etc.) while subagent delegation tools are filtered out, strictly preventing runaway recursive spawning loops.
-*   **Per-Action Checkpointing & Instant Undo Rollback (`↩ Undo`):** File creation, writing, and editing operations by subagents generate automatic snapshot checkpoints with single dedicated `↩ Undo` buttons under approved diff cards.
+* **Per-Action Checkpointing & Instant Undo Rollback (`↩ Undo`):** File creation, writing, editing, and deletion operations generate automatic snapshot checkpoints with single dedicated `↩ Undo` buttons under approved diff cards.
+* **Binary-Safe Snapshots:** Checkpoints now preserve binary files exactly by storing invalid UTF-8 or NUL-containing files as base64. Undo restores PNG, ZIP, PDF, image, and other binary files byte-for-byte. Oversized binary snapshots and unreadable folder snapshots abort destructive operations instead of risking incomplete backups.
 *   **Bi-Directional Undo Reflection Across All Views:** Undoing a checkpoint (from the main chat diff card or the Subagents tab) immediately transitions the card status to `✓ RESTORED` / `✓ Restored` across open views, subagent execution chat, traces, and backend storage.
 *   **Full Subagent Lifecycle Management:** Complete toolset to control running subagents: `subagent_status` (inspect progress, active steps, read/written files), `subagents_list` (session-wide subagent registry), `stop_subagent` (graceful termination), and `wait_for_subagent` (join async subagents).
 *   **Dedicated Subagent Settings Panel (`🤖`):** Access dedicated Subagent Settings via the robot emoji (`🤖`) on the navigation rail to configure provider, model, and execution limits independently of the main chat agent.
@@ -403,7 +404,7 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **Native VS Code LSP & Diagnostics** | Language Server Protocol integration in `src/extension/tools/tools.js` & `src/extension/execution/reviewEngine.js` | ✅ **Native LSP** (`get_definition`, `find_references`, `document_symbols`) + live compiler diagnostic self-healing |
 | **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/chats/chats.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation across agent loops |
 | **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
-| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **89 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, dual terminals, terminal introspection, browser tools & coexistence |
+| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **91 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools & coexistence |
 
 
 ---
@@ -545,7 +546,7 @@ Install **"CodeRun AI Agent"** via the Extensions view (`Ctrl+Shift+X`) in VS Co
 ```bash
 code --install-extension Bala-Siva-Ganesh.ai-agent
 # Or install from local VSIX:
-code --install-extension coderun-agent-1.7.8.vsix
+code --install-extension coderun-agent-1.7.9.vsix
 ```
 
 ### 2. Development Setup (From Source)
