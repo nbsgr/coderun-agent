@@ -318,8 +318,11 @@ function initializeDashboard() {
         '<option value="gemini">Google Gemini</option>' +
         '<option value="openrouter">OpenRouter</option>' +
         '<option value="xai">xAI (Grok)</option>' +
-        '<option value="groq">Groq</option>' +
-        '<option value="qwen">Qwen Browser API</option>';
+        '<option value="groq">Groq</option>';
+
+      if (currentProvider === 'qwen') {
+        html += '<option value="qwen" hidden>Qwen Browser API</option>';
+      }
       
       // Add custom compatible options
       var hasCurrentAsCustom = false;
@@ -675,7 +678,7 @@ function initializeDashboard() {
             '</section>' +
             '<section id="panel-settings" class="cr-panel">' +
               '<div class="cr-settings">' +
-                '<div class="cr-input-group"><label>Provider</label><select id="cfgProvider"><option value="ollama">Ollama</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="openrouter">OpenRouter</option><option value="xai">xAI (Grok)</option><option value="groq">Groq</option><option value="qwen">Qwen Browser API</option><option value="compatible">OpenAI Compatible</option></select></div>' +
+                '<div class="cr-input-group"><label>Provider</label><select id="cfgProvider"><option value="ollama">Ollama</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="openrouter">OpenRouter</option><option value="xai">xAI (Grok)</option><option value="groq">Groq</option><option value="compatible">OpenAI Compatible</option></select></div>' +
                 '<div id="qwenSettingsCardContainer" style="display:none; margin-bottom: 12px;"></div>' +
                 '<div class="cr-input-group" id="cfgCompatibleNameGroup" style="display:none"><label>Custom Provider Name</label><input type="text" id="cfgCompatibleName" placeholder="e.g. Bynara, LM Studio"></div>' +
                 '<div class="cr-input-group" id="cfgCompatibleApiTypeGroup" style="display:none"><label>API Type</label><select id="cfgCompatibleApiType"><option value="openai">OpenAI Compatible</option><option value="anthropic">Anthropic Compatible</option><option value="gemini">Google Gemini Compatible</option></select></div>' +
