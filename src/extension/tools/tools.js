@@ -549,12 +549,23 @@ async function* delete_folder(args, context) {
     async function performLockedDeleteFolder() {
       try {
         cpId = await checkpointManager.createFolderDeleteCheckpoint(folderPath, workspace, sessionId, 'Deleted: ' + folderPath);
-      } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
+      } catch (catchErr) {
+        console.error('[TOOLS] Folder checkpoint creation failed:', catchErr.message);
+        return { success: false, message: 'Checkpoint creation failed for ' + folderPath + '; folder deletion aborted for safety.' };
+      }
+      if (!cpId) {
+        return { success: false, message: 'Checkpoint creation failed for ' + folderPath + '; folder deletion aborted for safety.' };
+      }
       await _safeRmDir(target);
       return { success: true, checkpointId: cpId };
     }
 
     var dfResult = await fileLockManager.withFileLock(target, performLockedDeleteFolder);
+    if (!dfResult || !dfResult.success) {
+      var dfErrMsg = dfResult && dfResult.message ? dfResult.message : 'Folder delete failed under file lock.';
+      yield { type: 'tool_result', tool: 'delete_folder', success: false, folder_path: folderPath, message: dfErrMsg };
+      return;
+    }
     yield {
       type: 'tool_result',
       tool: 'delete_folder',

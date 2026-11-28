@@ -20,6 +20,43 @@ function normalizePathSlashes(p) {
   return String(p || '').replace(/\\/g, '/');
 }
 
+var BINARY_ENCODING = 'base64';
+var MAX_BINARY_SNAPSHOT_BYTES = 10 * 1024 * 1024;
+
+function isUtf8RoundTripSafe(buf) {
+  if (buf.includes(0)) return false;
+  return Buffer.from(buf.toString('utf-8'), 'utf-8').equals(buf);
+}
+
+function bytesToSnapshotEntry(buf) {
+  if (isUtf8RoundTripSafe(buf)) {
+    return buf.toString('utf-8');
+  }
+  return { encoding: BINARY_ENCODING, data: buf.toString('base64') };
+}
+
+function snapshotEntryToWritable(entry) {
+  if (entry && typeof entry === 'object' && entry.encoding === BINARY_ENCODING && typeof entry.data === 'string') {
+    return Buffer.from(entry.data, 'base64');
+  }
+  if (typeof entry === 'string') return entry;
+  return '';
+}
+
+function checkpointToWritable(cp) {
+  if (cp && cp.extra_data) {
+    try {
+      var meta = JSON.parse(cp.extra_data);
+      if (meta && meta.encoding === BINARY_ENCODING) {
+        return snapshotEntryToWritable(meta);
+      }
+    } catch (parseErr) {
+      console.debug('[CHECKPOINT] extra_data is not binary metadata:', parseErr.message);
+    }
+  }
+  return cp && cp.content ? cp.content : '';
+}
+
 function computeRelPath(fullPath, canonicalWs) {
   var canonicalSandbox = pathSecurity.getCanonicalSandboxRoot();
   var normFull = normalizePathSlashes(fullPath);
@@ -82,13 +119,24 @@ export async function createCheckpoint(arg1, arg2, sessionId, labelOrAgentId, ma
   var canonicalWs = pathSecurity.getCanonicalWorkspace(workspace);
   var relFilePath = computeRelPath(fullPath, canonicalWs);
   var content = '';
+  var extraData = '';
   var existed = false;
 
-  // Read current file content (may not exist for new files)
+  // Read current file bytes (may not exist for new files)
   if (existsSync(fullPath)) {
     existed = true;
     try {
-      content = await fs.readFile(fullPath, 'utf-8');
+      var rawBytes = await fs.readFile(fullPath);
+      var entry = bytesToSnapshotEntry(rawBytes);
+      if (typeof entry === 'string') {
+        content = entry;
+      } else {
+        if (rawBytes.length > MAX_BINARY_SNAPSHOT_BYTES) {
+          console.error('[CHECKPOINT] Binary file too large to snapshot safely:', fullPath, rawBytes.length + ' bytes');
+          return null;
+        }
+        extraData = JSON.stringify(entry);
+      }
     } catch (readErr) {
       console.error('[CHECKPOINT] Failed to read existing file for checkpoint:', fullPath, readErr.message);
       return null;
@@ -101,6 +149,7 @@ export async function createCheckpoint(arg1, arg2, sessionId, labelOrAgentId, ma
     id: id,
     file_path: relFilePath,
     content: content,
+    extra_data: extraData,
     created_at: Date.now(),
     session_id: sessionId || 'session_unknown',
     label: label || 'Edit: ' + relFilePath,
@@ -137,10 +186,12 @@ async function snapshotDirectoryTree(dirPath, rootDir) {
         await walk(entryFull);
       } else if (entry.isFile()) {
         var rel = normalizePathSlashes(path.relative(rootDir, entryFull));
-        try {
-          var fileContent = await fs.readFile(entryFull, 'utf-8');
-          filesMap[rel] = fileContent;
-        } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
+        var fileBytes = await fs.readFile(entryFull);
+        var fileEntry = bytesToSnapshotEntry(fileBytes);
+        if (typeof fileEntry === 'object' && fileBytes.length > MAX_BINARY_SNAPSHOT_BYTES) {
+          throw new Error('Binary file too large to snapshot safely: ' + entryFull + ' (' + fileBytes.length + ' bytes)');
+        }
+        filesMap[rel] = fileEntry;
       }
     }
   }
@@ -202,6 +253,7 @@ export async function createFolderDeleteCheckpoint(folderPath, workspace, sessio
     snapshot = await snapshotDirectoryTree(fullPath, fullPath);
   } catch (err) {
     console.error('[CHECKPOINT] Failed to snapshot directory before deletion:', fullPath, err.message);
+    return null;
   }
 
   var id = 'cp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
@@ -264,7 +316,7 @@ export async function undoFile(filePath, workspace, sessionId) {
             for (var subRel in filesObj) {
               var subFull = path.join(fullPath, subRel);
               await fs.mkdir(path.dirname(subFull), { recursive: true });
-              await fs.writeFile(subFull, filesObj[subRel] || '', 'utf-8');
+              await fs.writeFile(subFull, snapshotEntryToWritable(filesObj[subRel]));
             }
           } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
         }
@@ -273,7 +325,7 @@ export async function undoFile(filePath, workspace, sessionId) {
       if (fileExistedBefore) {
         // Restore original content (even if empty file)
         await fs.mkdir(path.dirname(fullPath), { recursive: true });
-        await fs.writeFile(fullPath, cp.content || '', 'utf-8');
+        await fs.writeFile(fullPath, checkpointToWritable(cp));
       } else {
         // File didn't exist before — delete it
         if (existsSync(fullPath)) {
@@ -339,7 +391,7 @@ export async function undoCheckpointById(checkpointId, workspace, sessionId) {
             for (var subRel in filesObj) {
               var subFull = path.join(fullPath, subRel);
               await fs.mkdir(path.dirname(subFull), { recursive: true });
-              await fs.writeFile(subFull, filesObj[subRel] || '', 'utf-8');
+              await fs.writeFile(subFull, snapshotEntryToWritable(filesObj[subRel]));
             }
           } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
         }
@@ -347,7 +399,7 @@ export async function undoCheckpointById(checkpointId, workspace, sessionId) {
     } else {
       if (fileExistedBefore) {
         await fs.mkdir(path.dirname(fullPath), { recursive: true });
-        await fs.writeFile(fullPath, cp.content || '', 'utf-8');
+        await fs.writeFile(fullPath, checkpointToWritable(cp));
       } else {
         if (existsSync(fullPath)) {
           await fs.unlink(fullPath);
