@@ -3500,7 +3500,8 @@ body.vscode-light .cr-rules-divider {
   border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.25));
   border-radius: 12px;
   width: 100%;
-  max-width: 620px;
+  min-width: 0;
+  max-width: min(620px, 100%);
   max-height: 90vh;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7);
   display: flex;
@@ -3513,6 +3514,8 @@ body.vscode-light .cr-rules-divider {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
   padding: 16px 20px;
   border-bottom: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.15));
   background: var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.08));
@@ -3522,6 +3525,8 @@ body.vscode-light .cr-rules-divider {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  flex: 1;
 }
 
 .cr-mcp-modal-icon-box {
@@ -3559,6 +3564,7 @@ body.vscode-light .cr-rules-divider {
   border-radius: 6px;
   cursor: pointer;
   line-height: 1;
+  flex-shrink: 0;
   transition: all 0.15s ease;
 }
 
@@ -3572,7 +3578,9 @@ body.vscode-light .cr-rules-divider {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  overflow-x: hidden;
   overflow-y: auto;
+  min-width: 0;
   max-height: calc(90vh - 140px);
 }
 
@@ -3582,19 +3590,30 @@ body.vscode-light .cr-rules-divider {
   border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.18));
   border-radius: 10px;
   padding: 14px 16px;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .cr-mcp-sec-header-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
+}
+
+.cr-mcp-sec-title-group {
+  min-width: 0;
+  flex: 1 1 180px;
 }
 
 .cr-mcp-sec-title-left {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .cr-mcp-sec-heading {
@@ -3622,6 +3641,8 @@ body.vscode-light .cr-rules-divider {
   gap: 4px;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 100%;
   transition: all 0.15s ease;
 }
 
@@ -3634,13 +3655,18 @@ body.vscode-light .cr-rules-divider {
 /* Grid of Templates */
 .cr-mcp-templates-grid {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
   margin-top: 12px;
+  width: 100%;
+  min-width: 0;
 }
 
 .cr-mcp-template-card {
-  height: 72px;
+  min-height: 70px;
+  height: auto;
+  min-width: 0;
+  overflow: hidden;
   background: #0d1117;
   border: 1px solid #30363d;
   border-radius: 8px;
@@ -3652,7 +3678,7 @@ body.vscode-light .cr-rules-divider {
   cursor: pointer;
   user-select: none;
   transition: all 0.15s ease;
-  padding: 6px 4px;
+  padding: 8px 4px;
 }
 
 .cr-mcp-template-card:hover {
@@ -3677,6 +3703,9 @@ body.vscode-light .cr-rules-divider {
   font-weight: 500;
   color: #c9d1d9;
   text-align: center;
+  line-height: 1.25;
+  overflow-wrap: break-word;
+  max-width: 100%;
 }
 
 .cr-mcp-template-card.active .cr-mcp-template-name {
@@ -3694,6 +3723,7 @@ body.vscode-light .cr-rules-divider {
 .cr-mcp-form-group {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .cr-mcp-form-label {
@@ -3744,19 +3774,23 @@ body.vscode-light .cr-rules-divider {
 /* Transport Cards */
 .cr-mcp-transport-cards-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 4px;
+  width: 100%;
+  min-width: 0;
 }
 
 .cr-mcp-transport-card {
-  flex: 1;
-  padding: 10px 14px;
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 10px 12px;
   background: #0d1117;
   border: 1px solid #30363d;
   border-radius: 8px;
   display: flex;
-  align-items: center;
-  gap: 12px;
+  align-items: flex-start;
+  gap: 10px;
   cursor: pointer;
   transition: all 0.15s ease;
   user-select: none;
@@ -3776,6 +3810,7 @@ body.vscode-light .cr-rules-divider {
 .cr-mcp-transport-radio-circle {
   width: 16px;
   height: 16px;
+  margin-top: 2px;
   border-radius: 50%;
   border: 1.5px solid #6e7681;
   display: flex;
@@ -3806,30 +3841,40 @@ body.vscode-light .cr-rules-divider {
 .cr-mcp-transport-text-wrap {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  flex: 1;
 }
 
 .cr-mcp-transport-title {
   font-size: 12.5px;
   font-weight: 600;
   color: #f0f6fc;
+  line-height: 1.3;
+  overflow-wrap: break-word;
 }
 
 .cr-mcp-transport-sub {
   font-size: 11px;
   color: #8b949e;
-  margin-top: 1px;
+  margin-top: 2px;
+  line-height: 1.35;
+  overflow-wrap: break-word;
 }
 
 /* MCP Runtime Environment Switcher */
 .cr-mcp-runtime-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 4px;
   margin-bottom: 2px;
+  width: 100%;
+  min-width: 0;
 }
 
 .cr-mcp-runtime-pill {
-  flex: 1;
+  flex: 1 1 150px;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3863,8 +3908,10 @@ body.vscode-light .cr-rules-divider {
 /* Environment Variables Table */
 .cr-mcp-env-header-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 6px;
 }
 
@@ -3876,6 +3923,7 @@ body.vscode-light .cr-rules-divider {
   font-size: 11.5px;
   padding: 3px 9px;
   cursor: pointer;
+  flex-shrink: 0;
   transition: all 0.15s ease;
 }
 
@@ -3934,12 +3982,16 @@ body.vscode-light .cr-rules-divider {
 
 .cr-mcp-env-key {
   flex: 1;
+  min-width: 0;
+  width: 0;
   font-family: monospace;
   font-size: 11.5px;
 }
 
 .cr-mcp-env-val {
   flex: 1.4;
+  min-width: 0;
+  width: 0;
   font-family: monospace;
   font-size: 11.5px;
 }
@@ -3954,6 +4006,7 @@ body.vscode-light .cr-rules-divider {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   transition: all 0.15s ease;
 }
 
@@ -4095,12 +4148,51 @@ body.vscode-light .cr-rules-divider {
 /* Modal Footer Buttons */
 .cr-mcp-modal-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
   padding: 14px 20px;
   border-top: 1px solid #21262d;
   background: #161b22;
+}
+
+@media (max-width: 520px) {
+  .cr-mcp-modal-overlay {
+    padding: 12px 8px;
+  }
+
+  .cr-mcp-modal {
+    max-height: calc(100vh - 24px);
+  }
+
+  .cr-mcp-modal-header {
+    padding: 12px 14px;
+  }
+
+  .cr-mcp-modal-body {
+    padding: 12px;
+    gap: 12px;
+    max-height: calc(100vh - 150px);
+  }
+
+  .cr-mcp-modal-section {
+    padding: 12px;
+  }
+
+  .cr-mcp-templates-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .cr-mcp-modal-footer {
+    padding: 12px 14px;
+  }
+}
+
+@media (max-width: 300px) {
+  .cr-mcp-templates-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .cr-btn-modal-cancel {

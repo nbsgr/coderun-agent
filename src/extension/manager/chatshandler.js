@@ -18,9 +18,14 @@ import { buildCompactCheckpoint } from '../context/compactionManager.js';
 import { handleAskPermission } from '../permission-manager/permission-store.js';
 import { convertMediaPathsToWebviewUris, convertStoredConversationsToWebviewUris } from './mediahandler.js';
 import { sendCurrentSettings } from './settingshandler.js';
+import { refreshAllProviderModels } from './modelshandler.js';
 import { handleLoadKeybindings } from './keybindingshandler.js';
 
 var abortControllers = {};
+
+function onInitialModelRefreshError(err) {
+  console.error('[CHAT] Failed initial model refresh on webviewReady:', err ? err.message : err);
+}
 
 export function getAbortControllers() {
   return abortControllers;
@@ -75,6 +80,7 @@ export async function handleWebviewReady(webview, extensionContext, statusBarIte
       servers: initialMcpServers,
       builtinAgentTools: initialBuiltinTools
     });
+    refreshAllProviderModels(webview, extensionContext, statusBarItem).catch(onInitialModelRefreshError);
   } catch (e) {
     console.error('[CHAT] Failed to send initial data to webview:', e ? e.message : e);
   }

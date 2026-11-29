@@ -1,5 +1,6 @@
 // runAllTests.js — Complete automated adversarial regression suite for CodeRun AI Agent
 import * as assert from 'assert';
+import * as http from 'http';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as net from 'net';
@@ -49,6 +50,7 @@ import * as keybindingsHandler from '../src/extension/manager/keybindingshandler
 import * as shortcutsManager from '../src/UI/shortcuts/shortcuts-manager.js';
 import * as shortcutsHandler from '../src/UI/shortcuts/shortcuts-handler.js';
 import * as shortcutsPanel from '../src/UI/shortcuts/shortcuts-panel.js';
+import { handleWebviewReady } from '../src/extension/manager/chatshandler.js';
 
 function noopResolve() {}
 
@@ -4769,6 +4771,137 @@ assert.strictEqual(pkgJson93.contributes.configuration.properties['coderun.prelo
 
 console.log('✓ Vector 94 Passed: Startup speech model preload, first-install setup, concurrent mic STT & shutdown offload verified.');
 
+// --- TEST 95: Startup Automatic Model Dropdown Preload & Active StatusBar Isolation ---
+console.log('\n--- TEST 95: Startup Automatic Model Dropdown Preload & Active StatusBar Isolation ---');
+
+var mockServer95 = http.createServer(function onMockModelReq95(req, res) {
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({
+    object: 'list',
+    data: [
+      { id: 'mercury-3', object: 'model' },
+      { id: 'mercury-coder', object: 'model' }
+    ]
+  }));
+});
+
+await new Promise(function waitServerListen95(resolve) {
+  mockServer95.listen(0, '127.0.0.1', resolve);
+});
+
+var serverAddr95 = mockServer95.address();
+var liveBaseUrl95 = 'http://127.0.0.1:' + serverAddr95.port + '/v1';
+
+// Pick an unused local port for offline secondary saved provider
+var deadPortProbe95 = net.createServer();
+await new Promise(function waitDeadPort95(resolve) {
+  deadPortProbe95.listen(0, '127.0.0.1', resolve);
+});
+var deadPort95 = deadPortProbe95.address().port;
+await new Promise(function closeDeadProbe95(resolve) {
+  deadPortProbe95.close(resolve);
+});
+
+var postedMessages95 = [];
+var completeResolve95 = null;
+var refreshCompletePromise95 = new Promise(function createRefreshWait95(resolve) {
+  completeResolve95 = resolve;
+});
+
+var mockWebview95 = {
+  asWebviewUri: function asWebviewUri95(uri) { return uri; },
+  postMessage: function postMessage95(msg) {
+    postedMessages95.push(msg);
+    if (msg && msg.type === 'modelsRefreshComplete' && completeResolve95) {
+      completeResolve95();
+    }
+  }
+};
+
+var savedConfigs95 = {};
+savedConfigs95['compatible:localtest'] = {
+  baseUrl: liveBaseUrl95,
+  model: 'mercury-3',
+  apiType: 'openai'
+};
+savedConfigs95.ollama = {
+  baseUrl: 'http://127.0.0.1:' + deadPort95,
+  model: 'llama3'
+};
+
+var globalStore95 = {
+  coderun_selected_provider: 'compatible:localtest',
+  coderun_selected_model: 'mercury-3',
+  coderun_provider_configs: JSON.stringify(savedConfigs95),
+  coderun_conversations: '[]',
+  coderun_pinned_models: {}
+};
+
+var secretsStore95 = {
+  'coderun.apiKey.compatible:localtest': 'test-token-95',
+  'coderun.apiKey.ollama': ''
+};
+
+var mockCtx95 = {
+  globalState: {
+    get: function getGS95(key, defVal) {
+      return Object.prototype.hasOwnProperty.call(globalStore95, key) ? globalStore95[key] : defVal;
+    },
+    update: function updGS95(key, val) {
+      globalStore95[key] = val;
+      return Promise.resolve();
+    }
+  },
+  secrets: {
+    get: function getSec95(key) {
+      return Promise.resolve(secretsStore95[key] || '');
+    },
+    store: function storeSec95(key, val) {
+      secretsStore95[key] = val;
+      return Promise.resolve();
+    }
+  }
+};
+
+var mockStatusBar95 = { text: '', tooltip: '' };
+
+try {
+  await handleWebviewReady(mockWebview95, mockCtx95, mockStatusBar95);
+  await refreshCompletePromise95;
+} finally {
+  await new Promise(function closeServer95(resolve) {
+    mockServer95.close(resolve);
+  });
+}
+
+var healthMsgs95 = postedMessages95.filter(function isHealthMsg95(m) {
+  return m && m.type === 'healthStatus';
+});
+var localTestHealth95 = healthMsgs95.find(function isLocalTest95(m) {
+  return m.provider === 'compatible:localtest';
+});
+var ollamaHealth95 = healthMsgs95.find(function isOllama95(m) {
+  return m.provider === 'ollama';
+});
+var completeMsg95 = postedMessages95.find(function isComplete95(m) {
+  return m && m.type === 'modelsRefreshComplete';
+});
+
+assert.ok(localTestHealth95 && localTestHealth95.online === true, 'webviewReady auto-fetches models for active saved provider');
+var localIds95 = localTestHealth95.models.map(function mapId95(x) {
+  return typeof x === 'object' ? (x.id || x.name) : String(x);
+});
+assert.ok(localIds95.includes('mercury-3') && localIds95.includes('mercury-coder'), 'Fetched models from provider returned cleanly on startup');
+assert.ok(ollamaHealth95 && ollamaHealth95.online === false, 'Secondary offline provider reports offline health without crashing');
+assert.strictEqual(mockStatusBar95.text, '$(comment-discussion) CodeRun (Online)', 'Non-active offline provider does not overwrite active Online statusBarItem');
+assert.ok(Boolean(completeMsg95), 'modelsRefreshComplete posted after initial webviewReady model fetch');
+
+var dashboardSrc95 = fs.readFileSync(path.resolve('src/UI/dashboard/dashboard.js'), 'utf-8');
+assert.ok(dashboardSrc95.includes('state.isLoadingModels = true;') && dashboardSrc95.includes('window.VSCODE_API.postMessage({ type: "webviewReady" });'), 'dashboard.js enters model loading state on VS Code startup');
+assert.ok(dashboardSrc95.includes('if (message.type === "modelsRefreshComplete")'), 'dashboard.js clears loading state when modelsRefreshComplete arrives');
+
+console.log('✓ Vector 95 Passed: Startup automatic model list preload, status bar isolation & UI loading state verified.');
+
 // Teardown
 try {
   terminalManager.dispose();
@@ -4781,7 +4914,7 @@ try {
 } catch (_) {}
 
 console.log('\n================================================================');
-console.log('=== ALL 94 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
+console.log('=== ALL 95 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
 console.log('================================================================\n');
 
 process.exit(0);

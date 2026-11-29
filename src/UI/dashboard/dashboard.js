@@ -41,6 +41,7 @@ function initializeDashboard() {
     workspaceFolder: vscodeState.workspaceFolder || window.WORKSPACE_FOLDER || "",
     models: [],
     modelsByProvider: {},
+    isLoadingModels: false,
     modelContextWindows: {},
     isVsCode: !!window.VSCODE,
     baseUrl: DEFAULT_BASE_URL,
@@ -542,6 +543,9 @@ function initializeDashboard() {
     }
 
     if (state.isVsCode && window.VSCODE_API) {
+      state.isLoadingModels = true;
+      renderModelOptions();
+      updateModelSelectValue();
       window.VSCODE_API.postMessage({ type: "webviewReady" });
     } else {
       loadStandaloneSettings();
@@ -4778,6 +4782,7 @@ function initializeDashboard() {
         }
       }
     }
+    state.isLoadingModels = false;
     state.models = allModels;
     state.modelsByProvider = { ollama: allModels };
     try {
@@ -4789,11 +4794,12 @@ function initializeDashboard() {
   function handleHealthCheckError() {
     var dot = document.getElementById("status-dot");
     var text = document.getElementById("status-text");
+    state.isLoadingModels = false;
     state.isOnline = false;
     if (dot) dot.className = "cr-status-dot offline";
     if (text) text.textContent = "Offline";
-    var select = document.getElementById("modelSelect");
-    if (select) select.innerHTML = '<option value="">Unable to load models</option>';
+    renderModelOptions();
+    updateModelSelectValue();
   }
 
   function checkHealth() {
@@ -4820,8 +4826,12 @@ function initializeDashboard() {
       return;
     }
     lastRefreshTime = now;
+    state.isLoadingModels = true;
+    updateModelSelectValue();
     var list = document.getElementById("modelDropdownList");
-    if (list) list.innerHTML = '<div class="cr-combobox-item loading">Loading models...</div>';
+    if (list && (!state.models || !state.models.length)) {
+      list.innerHTML = '<div class="cr-combobox-item loading">Loading models...</div>';
+    }
     if (state.isVsCode && window.VSCODE_API) {
       window.VSCODE_API.postMessage({ type: "refreshAllModels" });
       return;
@@ -4980,9 +4990,14 @@ function initializeDashboard() {
     var providers = Object.keys(allProviderSet);
 
     if (!providers.length) {
-      list.innerHTML = '<div class="cr-combobox-item empty">No models available</div>';
-      state.selectedModel = "";
+      if (state.isLoadingModels) {
+        list.innerHTML = '<div class="cr-combobox-item loading">Loading models...</div>';
+      } else {
+        list.innerHTML = '<div class="cr-combobox-item empty">No models available</div>';
+        state.selectedModel = "";
+      }
       updateModelBadge();
+      updateModelSelectValue();
       return;
     }
 
@@ -5137,9 +5152,9 @@ function initializeDashboard() {
     if (modelInput) {
       var hasModels = state.models && state.models.length > 0;
       if (!hasModels) {
-        modelInput.value = "";
-        modelInput.placeholder = "Model not available";
-        modelInput.disabled = true;
+        modelInput.value = state.isLoadingModels ? (state.selectedModel || "") : "";
+        modelInput.placeholder = state.isLoadingModels ? "Loading models..." : "Model not available";
+        modelInput.disabled = !state.isLoadingModels;
       } else {
         modelInput.value = state.selectedModel || "";
         modelInput.placeholder = "Select model...";
@@ -6026,8 +6041,17 @@ function initializeDashboard() {
           state.models = state.models.concat(state.modelsByProvider[provKey]);
         }
       }
+      if (state.models.length > 0) {
+        state.isLoadingModels = false;
+      }
       renderModelOptions();
       renderSavedProviders();
+    }
+    if (message.type === "modelsRefreshComplete") {
+      state.isLoadingModels = false;
+      renderModelOptions();
+      updateModelSelectValue();
+      updateModelBadge();
     }
     if (message.type === "permissionState") {
       state.alwaysDecisions = message.decisions || {};

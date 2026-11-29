@@ -7,6 +7,41 @@ import * as providerManager from '../providers/providerManager.js';
 
 var isRefreshingModels = false;
 
+function resolveActiveProviderName(extensionContext) {
+  var selected = '';
+  if (extensionContext && extensionContext.globalState) {
+    selected = extensionContext.globalState.get('coderun_selected_provider', '') || '';
+  }
+  if (selected === 'qwen') {
+    return 'ollama';
+  }
+  if (selected) {
+    return selected;
+  }
+  var baseCfg = config.getConfig();
+  return (baseCfg && baseCfg.provider) ? baseCfg.provider : 'ollama';
+}
+
+function hasProviderEntry(providerList, targetName) {
+  for (var i = 0; i < providerList.length; i++) {
+    if (providerList[i] === targetName) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveRefreshTargetProviders(allConfigs) {
+  var rawKeys = Object.keys(allConfigs || {});
+  var keys = [];
+  for (var i = 0; i < rawKeys.length; i++) {
+    if (rawKeys[i] && rawKeys[i] !== 'qwen') {
+      keys.push(rawKeys[i]);
+    }
+  }
+  return keys;
+}
+
 export async function checkProviderHealth(webview, overrideConfig, extensionContext, statusBarItem) {
   var cfg = overrideConfig;
   if (!cfg) {
@@ -106,7 +141,8 @@ export async function refreshAllProviderModels(webview, extensionContext, status
   isRefreshingModels = true;
   try {
     var allConfigs = config.getAllProviderConfigs(extensionContext);
-    var providerKeys = Object.keys(allConfigs);
+    var providerKeys = resolveRefreshTargetProviders(allConfigs);
+    var activeProvider = resolveActiveProviderName(extensionContext);
 
     if (!providerKeys.length) {
       await checkProviderHealth(webview, null, extensionContext, statusBarItem);
@@ -115,10 +151,17 @@ export async function refreshAllProviderModels(webview, extensionContext, status
 
     var promises = [];
     for (var i = 0; i < providerKeys.length; i++) {
-      promises.push(checkOneSavedProvider(webview, providerKeys[i], extensionContext, statusBarItem));
+      var targetStatusBar = providerKeys[i] === activeProvider ? statusBarItem : null;
+      promises.push(checkOneSavedProvider(webview, providerKeys[i], extensionContext, targetStatusBar));
+    }
+    if (activeProvider && !hasProviderEntry(providerKeys, activeProvider)) {
+      promises.push(checkProviderHealth(webview, null, extensionContext, statusBarItem));
     }
     await Promise.allSettled(promises);
   } finally {
     isRefreshingModels = false;
+    if (webview && typeof webview.postMessage === 'function') {
+      webview.postMessage({ type: 'modelsRefreshComplete' });
+    }
   }
 }
