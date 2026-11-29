@@ -556,6 +556,7 @@ function initializeDashboard() {
 
   function renderDashboard(container) {
     if (!container) return;
+    removeRetiredQwenCookie();
     loadConversations();
     container.innerHTML = buildShell();
     initUI();
@@ -592,6 +593,18 @@ function initializeDashboard() {
     }
   }
   window.renderDashboard = renderDashboard;
+
+  function removeRetiredQwenCookie() {
+    state.qwenCookie = '';
+    if (state.providerHasKeyMap) state.providerHasKeyMap.qwen = false;
+    if (typeof window !== 'undefined') window.activeQwenCookie = '';
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.removeItem('coderun_qwen_cookie');
+    } catch (err) {
+      console.warn('[SETTINGS] Could not remove retired provider cookie from webview storage:', err.message);
+    }
+  }
 
   function loadStandaloneSettings() {
     // Standalone fallback: read from localStorage or window.CODERUN_CONFIG

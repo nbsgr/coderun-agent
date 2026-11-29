@@ -6,8 +6,9 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as config from '../agents/config.js';
-import { hasValidQwenToken, isQwenTokenExpired } from '../browser/providerQwen.js';
+import { hasValidQwenToken, isQwenTokenExpired, setLastCookie } from '../browser/providerQwen.js';
 import { disposeDictationRuntime } from '../manager/dictationManager.js';
+import { purgeRetiredQwenData } from '../manager/qwenCleanup.js';
 
 function mergeSetCookies(currentCookieStr, setCookiesArray) {
   if (!setCookiesArray || !setCookiesArray.length) return currentCookieStr;
@@ -94,6 +95,26 @@ var extensionContext = null;
 export async function activate(context) {
   console.log('[CODERUN] Activating extension...');
   extensionContext = context;
+  setLastCookie('');
+
+  try {
+    var qwenPurge = await purgeRetiredQwenData(context);
+    if (!qwenPurge.skipped) {
+      console.log('[CODERUN] Retired Qwen data cleanup:', JSON.stringify({
+        secretsRemoved: qwenPurge.secretsRemoved,
+        stateKeysCleared: qwenPurge.stateKeysCleared,
+        filesRemoved: qwenPurge.filesRemoved,
+        tempProfilesRemoved: qwenPurge.tempProfilesRemoved,
+        pending: qwenPurge.pending,
+        errors: qwenPurge.errors.length
+      }));
+      if (qwenPurge.errors.length) {
+        console.warn('[CODERUN] Some retired Qwen data could not be removed:', qwenPurge.errors.join('; '));
+      }
+    }
+  } catch (purgeErr) {
+    console.warn('[CODERUN] Retired Qwen data cleanup failed:', purgeErr ? purgeErr.message : purgeErr);
+  }
 
   try {
     var browserSetup = await ensureBrowserSettingsOnInstall(context);
