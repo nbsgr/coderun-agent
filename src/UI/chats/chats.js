@@ -10,6 +10,8 @@ function initializeChatSpace() {
     bot:    '<img class="cr-bot-avatar-img" src="' + (window.CODERUN_BOT_AVATAR || 'bot-avatar.jpg') + '" alt="Bot" onerror="this.outerHTML=\'<svg class=\\\'cr-icon\\\' viewBox=\\\'0 0 24 24\\\' fill=\\\'currentColor\\\'><path d=\\\'M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7H4a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2zM7 14v2a1 1 0 1 0 2 0v-2H7zm8 0v2a1 1 0 1 0 2 0v-2h-2zM5 20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1H5v1z\\\'/></svg>\'"/>',
     send:   '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>',
     mic:    '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>',
+    volumeOn: '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
+    volumeOff: '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>',
     attach: '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
     think:  '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/></svg>',
     tool:   '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
@@ -223,6 +225,7 @@ function initializeChatSpace() {
       'get_current_datetime': 'Get Datetime',
       'sandbox': 'User Sandbox',
       'ask_question': 'Ask Question',
+      'speak': 'Spoken Update',
       'spawn_subagent': 'Spawn Subagent',
       'subagent_response': 'Subagent Response',
       'subagent_status': 'Subagent Status',
@@ -281,6 +284,9 @@ function initializeChatSpace() {
     if (toolName === 'ask_question') {
       return args.question || '';
     }
+    if (toolName === 'speak') {
+      return args.text || '';
+    }
     if (toolName === 'list_directory' || toolName === 'create_folder' || toolName === 'delete_folder') {
       return args.path || args.dir_path || args.directory_path || '';
     }
@@ -328,6 +334,7 @@ function initializeChatSpace() {
       'get_current_datetime': '🕒',
       'sandbox': '📦',
       'ask_question': '❓',
+      'speak': '🔊',
       'spawn_subagent': '🤖',
       'subagent_response': '🤖',
       'wait_for_subagent': '⏳',
@@ -5862,6 +5869,16 @@ function initializeChatSpace() {
           '<div class="cr-running-subagents-panel" style="display:none"></div>' +
           '<div class="cr-agent-controls-panel" style="display:none"></div>' +
           '<div class="cr-question-banner" style="display:none"></div>' +
+          '<div class="cr-tts-banner" style="display:none" aria-hidden="true">' +
+            '<div class="cr-tts-banner-info">' +
+              '<span class="cr-tts-banner-icon">' + I.volumeOn + '</span>' +
+              '<span class="cr-tts-banner-text">AGENT SPEAKING</span>' +
+            '</div>' +
+            '<div class="cr-tts-banner-actions">' +
+              '<button type="button" class="cr-tts-action-btn cr-tts-action-btn--mute" title="Mute voice output">Mute</button>' +
+              '<button type="button" class="cr-tts-action-btn cr-tts-action-btn--stop" title="Stop speaking now">Stop</button>' +
+            '</div>' +
+          '</div>' +
           '<div class="cr-img-preview" style="display:none">' +
             '<img class="cr-preview-img" src="" alt=""/>' +
             '<button type="button" class="cr-clear-img-btn" title="Remove">' + I.close + '</button>' +
@@ -5965,6 +5982,10 @@ function initializeChatSpace() {
       var msgList    = container.querySelector('.cr-msg-list');
       var input      = container.querySelector('.cr-textarea');
       var micBtn     = container.querySelector('.cr-mic-btn');
+      var ttsBanner  = container.querySelector('.cr-tts-banner');
+      var ttsTextEl  = container.querySelector('.cr-tts-banner-text');
+      var ttsMuteBtn = container.querySelector('.cr-tts-action-btn--mute');
+      var ttsStopBtn = container.querySelector('.cr-tts-action-btn--stop');
       var sendBtn    = container.querySelector('.cr-send-btn');
       var attachBtn  = container.querySelector('.cr-attach-btn');
       var fileInput  = container.querySelector('.cr-file-input');
@@ -6096,6 +6117,31 @@ function initializeChatSpace() {
           }
         }
         micBtn.addEventListener('click', onMicBtnClick);
+      }
+
+      if (typeof window.registerTtsUI === 'function') {
+        window.registerTtsUI({
+          bannerEl: ttsBanner,
+          textEl: ttsTextEl,
+          muteBtnEl: ttsMuteBtn,
+          stopBtnEl: ttsStopBtn
+        });
+      }
+      if (ttsMuteBtn) {
+        function onBannerTtsMuteClick() {
+          if (typeof window.toggleTtsMute === 'function') {
+            window.toggleTtsMute(convId);
+          }
+        }
+        ttsMuteBtn.addEventListener('click', onBannerTtsMuteClick);
+      }
+      if (ttsStopBtn) {
+        function onBannerTtsStopClick() {
+          if (typeof window.stopTtsPlayback === 'function') {
+            window.stopTtsPlayback(convId);
+          }
+        }
+        ttsStopBtn.addEventListener('click', onBannerTtsStopClick);
       }
 
       if (stopBtn) {

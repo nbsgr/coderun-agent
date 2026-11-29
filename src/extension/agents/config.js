@@ -29,6 +29,9 @@ export function getConfig() {
     organization: cfg.get('organization', null),
     project: cfg.get('project', null),
     enableTools: cfg.get('enableTools', true),
+    enableTts: cfg.get('enableTts', true),
+    ttsRate: cfg.get('ttsRate', 1.0),
+    ttsVoice: cfg.get('ttsVoice', ''),
     apiType: cfg.get('apiType', 'openai'),
     browserBackend: cfg.get('browserBackend', 'vscodeLm'),
     browserHeadless: cfg.get('browserHeadless', true)
@@ -53,6 +56,9 @@ export function getProviderConfig() {
     organization: cfg.organization,
     project: cfg.project,
     enableTools: cfg.enableTools !== false,
+    enableTts: cfg.enableTts !== false,
+    ttsRate: cfg.ttsRate || 1.0,
+    ttsVoice: cfg.ttsVoice || '',
     apiType: cfg.apiType || 'openai'
   };
 }

@@ -234,6 +234,23 @@
           "default": true,
           "description": "Automatically check/install Nemotron 3.5 ASR on first install and preload the speech model into RAM at extension startup (without activating the microphone until requested)."
         },
+        "coderun.enableTts": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable selective model-initiated voice output (speak tool) using OS built-in Text-to-Speech."
+        },
+        "coderun.ttsRate": {
+          "type": "number",
+          "default": 1.0,
+          "minimum": 0.5,
+          "maximum": 2.0,
+          "description": "Speech rate multiplier for OS Text-to-Speech output (0.5 to 2.0)."
+        },
+        "coderun.ttsVoice": {
+          "type": "string",
+          "default": "",
+          "description": "Optional OS TTS voice name override (leave empty for system default voice)."
+        },
         "coderun.browserBackend": {
           "type": "string",
           "default": "vscodeLm",

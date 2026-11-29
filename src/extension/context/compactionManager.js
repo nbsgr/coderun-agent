@@ -118,6 +118,11 @@ function compactToolResult(toolName, toolMsg) {
       var ans = result.answer || result.output || '';
       return '❓ Asked user: ' + (result.question || 'clarification') + (ans ? ' -> Answered: "' + ans + '"' : '');
 
+    case 'speak':
+      var spokenSample = result.spokenText || result.text || '';
+      if (spokenSample.length > 80) spokenSample = spokenSample.substring(0, 80) + '...';
+      return success ? ('🔊 Spoke aloud: "' + spokenSample + '"') : '🔇 Voice update skipped';
+
     default:
       var actionTarget = filePath || result.command || result.query || result.pattern || '';
       var label = toolName ? toolName : (actionTarget ? actionTarget : 'action');

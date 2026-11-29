@@ -23,6 +23,7 @@ import * as contextEngine from './contextEngine.js';
 import * as mediaRuntime from './mediaRuntime.js';
 import * as delegationEngine from './delegationEngine.js';
 import * as decisionEngine from './decisionEngine.js';
+import * as appConfig from './config.js';
 import {
   isReadOnlyTool,
   cleanToolArgs,
@@ -531,6 +532,12 @@ export async function runAgentLoop(userPrompt, config, options) {
   var activeTrace = startupCtx.activeTrace;
 
 
+  var liveStartupCfg = appConfig.getConfig();
+  var initialEnableTts = config.enableTts !== undefined ? config.enableTts : (liveStartupCfg.enableTts !== false);
+  if (config.enableTts === undefined) config.enableTts = initialEnableTts;
+  if (config.ttsRate === undefined) config.ttsRate = liveStartupCfg.ttsRate || 1.0;
+  if (config.ttsVoice === undefined) config.ttsVoice = liveStartupCfg.ttsVoice || '';
+
   var messages = await buildMessages(userPrompt, {
     workspace: workspace,
     history: history,
@@ -540,6 +547,7 @@ export async function runAgentLoop(userPrompt, config, options) {
     model: config.model,
     provider: config.provider,
     mcpContext: mcpCtx,
+    enableTts: initialEnableTts,
     shellName: terminalManager.getShellName(),
     platformName: terminalManager.getPlatformName()
   });
@@ -646,7 +654,14 @@ export async function runAgentLoop(userPrompt, config, options) {
       // Stream from provider
       try {
         var chatSignal = (signal && signal.signal) ? signal.signal : signal;
-        var activeToolDefinitions = (config && config.enableTools === false) ? [] : getDefinitions({ agentType: (agentIdentity ? agentIdentity.agentType : 'root'), modelModality: extractModelModality(config && config.model) });
+        var iterCfg = appConfig.getConfig();
+        var iterEnableTts = iterCfg && iterCfg.enableTts !== undefined ? iterCfg.enableTts : (config && config.enableTts !== false);
+        if (config) {
+          config.enableTts = iterEnableTts;
+          config.ttsRate = (iterCfg && iterCfg.ttsRate) || config.ttsRate || 1.0;
+          config.ttsVoice = (iterCfg && iterCfg.ttsVoice !== undefined) ? iterCfg.ttsVoice : (config.ttsVoice || '');
+        }
+        var activeToolDefinitions = (config && config.enableTools === false) ? [] : getDefinitions({ agentType: (agentIdentity ? agentIdentity.agentType : 'root'), modelModality: extractModelModality(config && config.model), enableTts: Boolean(iterEnableTts) });
         var stream = provider.chat(config, messages, activeToolDefinitions, { signal: chatSignal });
         for await (var chunk of stream) {
           if (signal && (signal.stopped || signal.aborted)) {

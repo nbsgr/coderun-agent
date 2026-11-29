@@ -9,6 +9,14 @@ import {
   initializeDictationOnStartup,
   disposeDictationRuntime
 } from '../manager/dictationManager.js';
+import {
+  setTtsStatusListener,
+  disposeTtsRuntime
+} from '../manager/ttsManager.js';
+import {
+  broadcastTtsStatus,
+  sendTtsState
+} from '../manager/ttshandler.js';
 import { purgeRetiredQwenData } from '../manager/qwenCleanup.js';
 import { runAgent } from '../agents/agent.js';
 import { runAgentLoop } from '../agents/agentLoop.js';
@@ -144,6 +152,8 @@ export async function activate(context) {
     console.warn('[CODERUN] Background speech model setup skipped:', dErr ? dErr.message : dErr);
   });
 
+  setTtsStatusListener(broadcastTtsStatus);
+
   var wsFolder = getWorkspaceFolder();
   if (wsFolder) {
     workspaceIntelligence.scan(wsFolder).catch(function onScanErr(scanErr) {
@@ -220,6 +230,9 @@ export async function activate(context) {
             console.warn('[CODERUN] Speech model reload skipped:', dErr ? dErr.message : dErr);
           });
         }
+        if (e.affectsConfiguration('coderun.enableTts') || e.affectsConfiguration('coderun.ttsRate') || e.affectsConfiguration('coderun.ttsVoice')) {
+          sendTtsState(null);
+        }
       }
     })
   );
@@ -249,6 +262,11 @@ export async function deactivate() {
     await disposeDictationRuntime();
   } catch (dictErr) {
     console.debug('[CODERUN] Error stopping dictation:', dictErr ? dictErr.message : dictErr);
+  }
+  try {
+    await disposeTtsRuntime();
+  } catch (ttsErr) {
+    console.debug('[CODERUN] Error stopping TTS:', ttsErr ? ttsErr.message : ttsErr);
   }
   try {
     await projectKnowledge.dispose();

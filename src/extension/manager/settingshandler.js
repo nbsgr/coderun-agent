@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import * as config from '../agents/config.js';
 import { PROVIDER_DEFAULTS } from '../agents/constants.js';
 import { checkProviderHealth } from './modelshandler.js';
+import { sendTtsState } from './ttshandler.js';
 
 export async function sendCurrentSettings(webview, extensionContext) {
   var activeProvider = extensionContext?.globalState.get('coderun_selected_provider', '') || '';
@@ -85,6 +86,9 @@ export async function sendCurrentSettings(webview, extensionContext) {
         showThinking: cfg.showThinking,
         confirmDangerous: cfg.confirmDangerous,
         enableTools: cfg.enableTools !== false,
+        enableTts: config.getConfig().enableTts !== false,
+        ttsRate: config.getConfig().ttsRate || 1.0,
+        ttsVoice: config.getConfig().ttsVoice || '',
         hasApiKey: hasKey,
         subagentProvider: config.getConfig().subagentProvider || '',
         subagentModel: config.getConfig().subagentModel || '',
@@ -111,6 +115,9 @@ export async function handleSaveSettings(message, webview, extensionContext, sta
     if (message.settings.showThinking !== undefined) settingsToUpdate.showThinking = message.settings.showThinking;
     if (message.settings.confirmDangerous !== undefined) settingsToUpdate.confirmDangerous = message.settings.confirmDangerous;
     if (message.settings.enableTools !== undefined) settingsToUpdate.enableTools = message.settings.enableTools;
+    if (message.settings.enableTts !== undefined) settingsToUpdate.enableTts = message.settings.enableTts;
+    if (message.settings.ttsRate !== undefined) settingsToUpdate.ttsRate = message.settings.ttsRate;
+    if (message.settings.ttsVoice !== undefined) settingsToUpdate.ttsVoice = message.settings.ttsVoice;
     if (message.settings.subagentProvider !== undefined) settingsToUpdate.subagentProvider = message.settings.subagentProvider;
     if (message.settings.subagentModel !== undefined) settingsToUpdate.subagentModel = message.settings.subagentModel;
     if (message.settings.subagentMaxConcurrent !== undefined) settingsToUpdate.subagentMaxConcurrent = message.settings.subagentMaxConcurrent;
@@ -172,6 +179,7 @@ export async function handleSaveSettings(message, webview, extensionContext, sta
     }
 
     await sendCurrentSettings(webview, extensionContext);
+    sendTtsState(null);
   } catch (e) {
     console.error('[SETTINGS] Failed to save settings:', e);
     if (webview && typeof webview.postMessage === 'function') {

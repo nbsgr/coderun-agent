@@ -96,6 +96,13 @@ import {
 } from '../manager/dictationhandler.js';
 
 import {
+  sendTtsState,
+  handleToggleTts,
+  handleStopSpeech,
+  handleMuteCurrentSpeech
+} from '../manager/ttshandler.js';
+
+import {
   handleLoadKeybindings,
   handleSaveKeybindings,
   handleResetKeybindings
@@ -223,6 +230,14 @@ function handlemessage(message, webview, context, statusBarItem) {
     handleStartDictation(message, webview, context);
   } else if (msgType === 'stopDictation') {
     handleStopDictation(webview);
+  } else if (msgType === 'getTtsState') {
+    sendTtsState(webview);
+  } else if (msgType === 'toggleTts') {
+    handleToggleTts(message, webview);
+  } else if (msgType === 'muteCurrentSpeech') {
+    handleMuteCurrentSpeech(message, webview);
+  } else if (msgType === 'stopSpeech') {
+    handleStopSpeech(message, webview);
   } else if (msgType === 'openExternal') {
     handleOpenExternal(message);
   } else if (msgType === 'loadKeybindings') {

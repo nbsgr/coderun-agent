@@ -67,7 +67,10 @@ function initializeDashboard() {
       streaming: true,
       showThinking: true,
       autoScroll: true,
-      confirmDangerous: true
+      confirmDangerous: true,
+      enableTts: true,
+      ttsRate: 1.0,
+      ttsVoice: ""
     }
   };
 
@@ -272,6 +275,9 @@ function initializeDashboard() {
     if (vscodeSettings.showThinking !== undefined) state.settings.showThinking = vscodeSettings.showThinking;
     if (vscodeSettings.confirmDangerous !== undefined) state.settings.confirmDangerous = vscodeSettings.confirmDangerous;
     if (vscodeSettings.enableTools !== undefined) state.settings.enableTools = vscodeSettings.enableTools;
+    if (vscodeSettings.enableTts !== undefined) state.settings.enableTts = vscodeSettings.enableTts;
+    if (vscodeSettings.ttsRate !== undefined) state.settings.ttsRate = vscodeSettings.ttsRate;
+    if (vscodeSettings.ttsVoice !== undefined) state.settings.ttsVoice = vscodeSettings.ttsVoice;
     if (vscodeSettings.hasApiKey !== undefined) state.hasApiKey = vscodeSettings.hasApiKey;
 
     // Subagent settings
@@ -400,6 +406,12 @@ function initializeDashboard() {
     if (streamingEl) streamingEl.checked = state.settings.streaming !== false;
     if (showThinkingEl) showThinkingEl.checked = state.settings.showThinking !== false;
     if (confirmEl) confirmEl.checked = state.settings.confirmDangerous !== false;
+    var enableTtsEl = document.getElementById("cfgEnableTts");
+    var ttsRateEl = document.getElementById("cfgTtsRate");
+    var ttsVoiceEl = document.getElementById("cfgTtsVoice");
+    if (enableTtsEl) enableTtsEl.checked = state.settings.enableTts !== false;
+    if (ttsRateEl) ttsRateEl.value = state.settings.ttsRate || 1.0;
+    if (ttsVoiceEl) ttsVoiceEl.value = state.settings.ttsVoice || '';
     var globalToolsToggle = document.getElementById("mcpGlobalToolsToggle");
     if (globalToolsToggle) globalToolsToggle.checked = state.settings.enableTools !== false;
   }
@@ -665,6 +677,9 @@ function initializeDashboard() {
                 '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgStreaming" checked> Enable Streaming</label></div>' +
                 '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgShowThinking" checked> Show Thinking</label></div>' +
                 '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgConfirmDangerous" checked> Confirm Dangerous Actions</label></div>' +
+                '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgEnableTts" checked> Enable Voice Output (OS TTS speak tool)</label></div>' +
+                '<div class="cr-input-group"><label>TTS Speech Rate (0.5 - 2.0)</label><input type="number" id="cfgTtsRate" value="1.0" min="0.5" max="2.0" step="0.1"></div>' +
+                '<div class="cr-input-group"><label>TTS Voice Name (Optional)</label><input type="text" id="cfgTtsVoice" value="" placeholder="System default voice"></div>' +
                 '<button id="saveSettingsBtn" class="cr-save-btn">Save Settings</button>' +
                 '<button id="clearAllConvBtn" class="cr-danger-btn">Clear All Conversations</button>' +
                 '<div id="savedProvidersSection" class="cr-saved-providers"></div>' +
@@ -4640,6 +4655,13 @@ function initializeDashboard() {
     var newStreaming = document.getElementById("cfgStreaming").checked;
     var newShowThinking = document.getElementById("cfgShowThinking").checked;
     var newConfirm = document.getElementById("cfgConfirmDangerous").checked;
+    var enableTtsInput = document.getElementById("cfgEnableTts");
+    var ttsRateInput = document.getElementById("cfgTtsRate");
+    var ttsVoiceInput = document.getElementById("cfgTtsVoice");
+    var newEnableTts = enableTtsInput ? enableTtsInput.checked : true;
+    var parsedTtsRate = ttsRateInput ? parseFloat(ttsRateInput.value) : 1.0;
+    var newTtsRate = (!isNaN(parsedTtsRate) && parsedTtsRate >= 0.5 && parsedTtsRate <= 2.0) ? parsedTtsRate : 1.0;
+    var newTtsVoice = ttsVoiceInput ? ttsVoiceInput.value.trim() : "";
 
     state.provider = newProvider;
     state.baseUrl = newBaseUrl || defaultUrl;
@@ -4650,6 +4672,9 @@ function initializeDashboard() {
     state.settings.streaming = newStreaming;
     state.settings.showThinking = newShowThinking;
     state.settings.confirmDangerous = newConfirm;
+    state.settings.enableTts = newEnableTts;
+    state.settings.ttsRate = newTtsRate;
+    state.settings.ttsVoice = newTtsVoice;
     state.settings.apiType = customApiType;
 
     if (newModel) {
@@ -4678,6 +4703,9 @@ function initializeDashboard() {
           streaming: newStreaming,
           showThinking: newShowThinking,
           confirmDangerous: newConfirm,
+          enableTts: newEnableTts,
+          ttsRate: newTtsRate,
+          ttsVoice: newTtsVoice,
           apiType: customApiType
         },
         apiKey: apiKeyToSend

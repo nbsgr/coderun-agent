@@ -3516,6 +3516,7 @@ body.vscode-light .cr-rules-divider {
   justify-content: space-between;
   gap: 10px;
   min-width: 0;
+  flex-shrink: 0;
   padding: 16px 20px;
   border-bottom: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.15));
   background: var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.08));
@@ -3578,10 +3579,11 @@ body.vscode-light .cr-rules-divider {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   min-width: 0;
-  max-height: calc(90vh - 140px);
 }
 
 /* Section 1: Quick Setup Card */
@@ -3592,7 +3594,9 @@ body.vscode-light .cr-rules-divider {
   padding: 14px 16px;
   width: 100%;
   min-width: 0;
-  overflow: hidden;
+  flex-shrink: 0;
+  overflow-x: hidden;
+  overflow-y: visible;
 }
 
 .cr-mcp-sec-header-row {
@@ -4152,6 +4156,7 @@ body.vscode-light .cr-rules-divider {
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
+  flex-shrink: 0;
   padding: 14px 20px;
   border-top: 1px solid #21262d;
   background: #161b22;
@@ -4173,7 +4178,6 @@ body.vscode-light .cr-rules-divider {
   .cr-mcp-modal-body {
     padding: 12px;
     gap: 12px;
-    max-height: calc(100vh - 150px);
   }
 
   .cr-mcp-modal-section {

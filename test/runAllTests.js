@@ -51,6 +51,8 @@ import * as shortcutsManager from '../src/UI/shortcuts/shortcuts-manager.js';
 import * as shortcutsHandler from '../src/UI/shortcuts/shortcuts-handler.js';
 import * as shortcutsPanel from '../src/UI/shortcuts/shortcuts-panel.js';
 import { handleWebviewReady } from '../src/extension/manager/chatshandler.js';
+import * as ttsManager from '../src/extension/manager/ttsManager.js';
+import { compactToolResult } from '../src/extension/context/compactionManager.js';
 
 function noopResolve() {}
 
@@ -4902,6 +4904,139 @@ assert.ok(dashboardSrc95.includes('if (message.type === "modelsRefreshComplete")
 
 console.log('✓ Vector 95 Passed: Startup automatic model list preload, status bar isolation & UI loading state verified.');
 
+// --- TEST 96: Selective Model-Initiated OS TTS (speak tool), Queue, Filtering & Top-of-Input Controls ---
+console.log('\n--- TEST 96: Selective Model-Initiated OS TTS (speak tool), Queue, Filtering & Top-of-Input Controls ---');
+
+// 1. Spoken text normalization & cross-platform safe spawn spec
+var cleanedSpeech96 = ttsManager.normalizeSpokenText('Found **bug** in `auth.js` with [docs](https://example.com) and ```var x = 1;```');
+assert.strictEqual(cleanedSpeech96.includes('**'), false, 'Markdown bold stripped from speech');
+assert.strictEqual(cleanedSpeech96.includes('https://'), false, 'Raw markdown URL stripped from speech');
+
+var dangerousInput96 = 'Done! $(calc.exe); "quotes" `echo pwn` & lines';
+var winSpec96 = ttsManager.buildTtsCommandSpec({ text: dangerousInput96, voice: 'Microsoft David', rate: 1.5 }, 'win32');
+assert.strictEqual(winSpec96.command, 'powershell.exe');
+assert.strictEqual(winSpec96.options.shell, false, 'Windows TTS never uses shell:true');
+assert.strictEqual(winSpec96.options.env.CODERUN_TTS_TEXT, ttsManager.normalizeSpokenText(dangerousInput96), 'Spoken text passed safely via env var');
+assert.strictEqual(winSpec96.options.env.CODERUN_TTS_VOICE, 'Microsoft David');
+assert.strictEqual(winSpec96.options.env.CODERUN_TTS_RATE, '3');
+
+var macSpec96 = ttsManager.buildTtsCommandSpec({ text: 'Hello mac', voice: 'Samantha', rate: 1.0 }, 'darwin');
+assert.strictEqual(macSpec96.command, 'say');
+assert.strictEqual(macSpec96.options.shell, false);
+
+var linuxSpec96 = ttsManager.buildTtsCommandSpec({ text: 'Hello linux', rate: 1.0 }, 'linux');
+assert.strictEqual(linuxSpec96.command, 'espeak-ng');
+assert.strictEqual(linuxSpec96.fallbackCommand, 'espeak');
+assert.strictEqual(linuxSpec96.options.shell, false);
+
+// 2. Sequential FIFO playback + interrupt preemption + stopSpeech
+var spawnLog96 = [];
+var statusLog96 = [];
+ttsManager.setTtsStatusListener(function onStatus96(ev) {
+  statusLog96.push(ev);
+});
+
+function createMockTtsSpawn96() {
+  return function mockSpawn96(cmd, args, opts) {
+    var listeners = {};
+    var proc = {
+      pid: 9600 + spawnLog96.length,
+      killed: false,
+      on: function onEv96(name, fn) { listeners[name] = fn; },
+      kill: function killProc96() {
+        proc.killed = true;
+        if (listeners.close) listeners.close(null);
+      },
+      emitClose: function emitClose96(code) {
+        if (listeners.close) listeners.close(code);
+      }
+    };
+    spawnLog96.push({
+      cmd: cmd,
+      text: opts && opts.env ? opts.env.CODERUN_TTS_TEXT : (args[args.length - 1] || ''),
+      proc: proc
+    });
+    return proc;
+  };
+}
+
+var mockSpawnFn96 = createMockTtsSpawn96();
+var qRes1_96 = ttsManager.enqueueSpeech({ text: 'First update mid iteration.', sessionId: 's96', spawnFn: mockSpawnFn96, platform: 'win32' });
+var qRes2_96 = ttsManager.enqueueSpeech({ text: 'Second update after fix.', sessionId: 's96', spawnFn: mockSpawnFn96, platform: 'win32' });
+assert.strictEqual(qRes1_96.queued, true, 'First utterance queued non-blocking');
+assert.strictEqual(qRes2_96.queued, true, 'Second utterance queued behind first');
+assert.strictEqual(spawnLog96.length, 1, 'Only first utterance starts playing immediately (no overlap)');
+assert.strictEqual(spawnLog96[0].text, 'First update mid iteration.');
+
+// Finish first -> second starts automatically
+spawnLog96[0].proc.emitClose(0);
+await new Promise(resolveAfter10);
+assert.strictEqual(spawnLog96.length, 2, 'Second utterance starts sequentially after first ends');
+assert.strictEqual(spawnLog96[1].text, 'Second update after fix.');
+
+// Interrupt with urgent speech
+var qRes3_96 = ttsManager.enqueueSpeech({ text: 'Urgent warning!', interrupt: true, sessionId: 's96', spawnFn: mockSpawnFn96, platform: 'win32' });
+assert.strictEqual(qRes3_96.success, true);
+assert.strictEqual(spawnLog96[1].proc.killed, true, 'Interrupt terminates currently playing utterance');
+await new Promise(resolveAfter10);
+assert.strictEqual(spawnLog96.length, 3, 'Interrupting utterance starts immediately');
+assert.strictEqual(spawnLog96[2].text, 'Urgent warning!');
+await ttsManager.disposeTtsRuntime();
+assert.strictEqual(ttsManager.getTtsRuntimeState().speaking, false, 'disposeTtsRuntime stops active speech');
+
+// 3. Tool execution (speak), enableTts definition filtering, rootOnly subagent check, prompt & compaction
+var toolResEvents96 = [];
+var speakGen96 = toolRegistry.execute('speak', { text: 'Tests are passing now.' }, {
+  sessionId: 's96_exec',
+  config: { enableTts: true, ttsRate: 1.0, ttsVoice: '' },
+  ttsSpawnFn: mockSpawnFn96,
+  ttsPlatform: 'win32'
+});
+for await (var sEv96 of speakGen96) {
+  if (sEv96.type === 'tool_result') toolResEvents96.push(sEv96);
+}
+assert.strictEqual(toolResEvents96.length, 1);
+assert.strictEqual(toolResEvents96[0].success, true);
+assert.strictEqual(toolResEvents96[0].spokenText, 'Tests are passing now.');
+await ttsManager.disposeTtsRuntime();
+
+var mutedEvents96 = [];
+var mutedGen96 = toolRegistry.execute('speak', { text: 'Should be skipped.' }, {
+  config: { enableTts: false }
+});
+for await (var mEv96 of mutedGen96) {
+  if (mEv96.type === 'tool_result') mutedEvents96.push(mEv96);
+}
+assert.strictEqual(mutedEvents96[0].success, false);
+assert.strictEqual(mutedEvents96[0].muted, true, 'Muted TTS rejects speak gracefully');
+
+var defsEnabled96 = toolRegistry.getDefinitions({ agentType: 'root', enableTts: true });
+var defsDisabled96 = toolRegistry.getDefinitions({ agentType: 'root', enableTts: false });
+var defsSubagent96 = toolRegistry.getDefinitions({ agentType: 'subagent', enableTts: true });
+assert.ok(defsEnabled96.some(function hasSpeak96(d) { return d.function && d.function.name === 'speak'; }), 'speak exposed when enableTts is true');
+assert.strictEqual(defsDisabled96.some(function hasSpeakDis96(d) { return d.function && d.function.name === 'speak'; }), false, 'speak hidden when enableTts is false');
+assert.strictEqual(defsSubagent96.some(function hasSpeakSub96(d) { return d.function && d.function.name === 'speak'; }), false, 'speak hidden for subagents');
+
+var msgsTtsOn96 = await buildMessages('hello', { workspace: process.cwd(), enableTts: true });
+var msgsTtsOff96 = await buildMessages('hello', { workspace: process.cwd(), enableTts: false });
+assert.ok(msgsTtsOn96[0].content.includes('VOICE OUTPUT (PRIMARY CONVERSATIONAL TTS VIA speak)'), 'Prompt includes proactive conversational TTS guidance when enabled');
+assert.strictEqual(msgsTtsOff96[0].content.includes('VOICE OUTPUT (PRIMARY CONVERSATIONAL TTS VIA speak)'), false, 'Prompt omits TTS guidance when disabled');
+
+var compactedSpeak96 = compactToolResult('speak', { result: { success: true, spokenText: 'Tests are passing now.' } });
+assert.ok(compactedSpeak96.includes('Spoke aloud: "Tests are passing now."'), 'compactionManager summarizes speak tool results cleanly');
+
+// 4. Top-of-input-box Mute & Stop UI wiring check
+var chatsSrc96 = fs.readFileSync(path.resolve('src/UI/chats/chats.js'), 'utf-8');
+var ttsUiSrc96 = fs.readFileSync(path.resolve('src/UI/chats/chats-tts-manager.js'), 'utf-8');
+assert.ok(chatsSrc96.includes('cr-tts-banner') && chatsSrc96.includes('AGENT SPEAKING') && chatsSrc96.includes('cr-tts-action-btn--mute') && chatsSrc96.includes('cr-tts-action-btn--stop'), 'Top-of-input-box TTS banner has predefined AGENT SPEAKING label with Mute and Stop buttons');
+assert.strictEqual(chatsSrc96.includes('cr-tts-btn'), false, 'Permanent input-box speaker button is not rendered when idle');
+assert.ok(ttsUiSrc96.includes('AGENT SPEAKING') && ttsUiSrc96.includes('muteCurrentSpeech') && ttsUiSrc96.includes('stopTtsPlayback'), 'TTS UI manager displays AGENT SPEAKING and Mute/Stop only silence the active speak call');
+var ttsHandlerSrc96 = fs.readFileSync(path.resolve('src/extension/manager/ttshandler.js'), 'utf-8');
+assert.ok(ttsHandlerSrc96.includes('handleMuteCurrentSpeech') && ttsHandlerSrc96.includes('handleStopSpeech'), 'ttshandler handles muteCurrentSpeech and stopSpeech without disabling future agent speak calls');
+assert.strictEqual(ttsUiSrc96.includes('=>') || /\bclass\s+/.test(ttsUiSrc96) || ttsUiSrc96.includes('.bind('), false, 'chats-tts-manager.js obeys strict coding style rules');
+
+console.log('✓ Vector 96 Passed: Selective OS TTS (speak tool), queue, prompt/tool filtering & top-of-input Mute/Stop UI verified.');
+
 // Teardown
 try {
   terminalManager.dispose();
@@ -4914,7 +5049,7 @@ try {
 } catch (_) {}
 
 console.log('\n================================================================');
-console.log('=== ALL 95 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
+console.log('=== ALL 96 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
 console.log('================================================================\n');
 
 process.exit(0);

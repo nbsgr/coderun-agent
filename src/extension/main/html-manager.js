@@ -65,6 +65,7 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
   var webviewSharedJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'webview-shared.js'))).toString() + '?cb=' + cb;
   var dashboardJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'dashboard', 'dashboard.js'))).toString() + '?cb=' + cb;
   var dictationManagerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'chats-dictation-manager.js'))).toString() + '?cb=' + cb;
+  var ttsManagerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'chats-tts-manager.js'))).toString() + '?cb=' + cb;
   var chatSpaceJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'chats.js'))).toString() + '?cb=' + cb;
   var hostControllerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'controller', 'host-controller.js'))).toString() + '?cb=' + cb;
   var subagentPanelJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'SubagentPanel.js'))).toString() + '?cb=' + cb;
@@ -213,6 +214,7 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
       "${webviewSharedJs}",
       "${dashboardJs}",
       "${dictationManagerJs}",
+      "${ttsManagerJs}",
       "${chatSpaceJs}"
     ], 0);
   </script>

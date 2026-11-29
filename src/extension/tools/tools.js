@@ -24,6 +24,7 @@ import * as subagentTools from './subagentTools.js';
 import * as vscodeBrowserTools from './vscodeBrowserTools.js';
 import * as mediaManager from '../media/mediaManager.js';
 import * as providerManager from '../providers/providerManager.js';
+import * as ttsManager from '../manager/ttsManager.js';
 
 var DEBUG = false;
 function dbg() { if (DEBUG) console.log.apply(console, arguments); }
@@ -2241,6 +2242,65 @@ async function* ask_question(args, context) {
   }
 }
 
+export async function* speak(args, context) {
+  var rawText = args && args.text !== undefined ? String(args.text) : '';
+  if (!rawText.trim()) {
+    yield { type: 'tool_result', tool: 'speak', success: false, message: 'Missing required parameter: text' };
+    return;
+  }
+
+  var liveCfg = (context && context.config) || {};
+  if (liveCfg.enableTts === false) {
+    yield {
+      type: 'tool_result',
+      tool: 'speak',
+      success: false,
+      muted: true,
+      message: 'Voice output (TTS) is currently muted by the user.'
+    };
+    return;
+  }
+
+  if (context && context.signal && (context.signal.stopped || context.signal.aborted)) {
+    yield { type: 'tool_result', tool: 'speak', success: false, cancelled: true, message: 'Cancelled.' };
+    return;
+  }
+
+  var preview = rawText.trim().length > 70 ? rawText.trim().substring(0, 70) + '...' : rawText.trim();
+  yield { type: 'action', action: 'Speaking: "' + preview + '"' };
+
+  var outcome = ttsManager.enqueueSpeech({
+    text: rawText,
+    interrupt: Boolean(args && args.interrupt),
+    sessionId: (context && context.sessionId) || '',
+    voice: liveCfg.ttsVoice || '',
+    rate: liveCfg.ttsRate !== undefined ? liveCfg.ttsRate : 1.0,
+    spawnFn: (context && typeof context.ttsSpawnFn === 'function') ? context.ttsSpawnFn : undefined,
+    platform: (context && context.ttsPlatform) ? context.ttsPlatform : undefined
+  });
+
+  if (!outcome || !outcome.success) {
+    yield {
+      type: 'tool_result',
+      tool: 'speak',
+      success: false,
+      message: (outcome && outcome.error) || 'Failed to queue speech output.'
+    };
+    return;
+  }
+
+  yield {
+    type: 'tool_result',
+    tool: 'speak',
+    success: true,
+    utteranceId: outcome.utteranceId,
+    spokenText: outcome.text,
+    queued: true,
+    queueLength: outcome.queueLength,
+    message: 'Spoken aloud via OS TTS: "' + outcome.text + '"'
+  };
+}
+
 // =====================================================
 // REGISTER ALL TOOLS — using descriptor-based toolRegistry
 // =====================================================
@@ -2556,6 +2616,27 @@ export function registerAllTools() {
       }
     },
     required: ['question']
+  });
+
+  reg('speak', speak, {
+    category: 'interaction',
+    rootOnly: true,
+    dangerous: false,
+    needsPermission: false,
+    concurrency: 'serialized',
+    sideEffect: 'notification',
+    description: 'Proactively speak a short, natural conversational response or progress update aloud to the user via OS Text-to-Speech. Use this regularly by default on substantive replies, task start/phase transitions, mid-iteration discoveries, warnings, questions, and task completion summaries. Keep text conversational and spoken-friendly (1-3 sentences; no markdown, code syntax, URLs, or raw paths). Non-blocking: returns immediately while audio plays sequentially.',
+    parameters: {
+      text: {
+        type: 'string',
+        description: 'Natural conversational sentence(s) to speak aloud (1-3 sentences, plain spoken wording without markdown, backticks, or code blocks).'
+      },
+      interrupt: {
+        type: 'boolean',
+        description: 'Optional: set true to interrupt any currently playing speech and speak this message immediately.'
+      }
+    },
+    required: ['text']
   });
 
   // ── Subagents (Root Only) ───────────────────────────

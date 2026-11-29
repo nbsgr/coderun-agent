@@ -65,6 +65,10 @@ function handlemessage(message) {
     if (typeof window !== 'undefined' && typeof window.handleDictationMessage === 'function') {
       window.handleDictationMessage(message);
     }
+  } else if (msgType === 'ttsState' || msgType === 'ttsStatus') {
+    if (typeof window !== 'undefined' && typeof window.handleTtsMessage === 'function') {
+      window.handleTtsMessage(message);
+    }
   } else if (msgType === 'showAlert') {
     if (message.message && typeof alert === 'function') {
       alert(message.message);

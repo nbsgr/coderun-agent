@@ -1,7 +1,7 @@
 // promptBuilder.js — Assembles the final prompt from all context pieces
 // No concatenation inside agent.js — everything happens here.
 
-import { SYSTEM_PROMPT, SUBAGENT_SYSTEM_PROMPT } from './constants.js';
+import { SYSTEM_PROMPT, SUBAGENT_SYSTEM_PROMPT, TTS_SYSTEM_GUIDANCE } from './constants.js';
 import { loadRules } from '../context/rulesLoader.js';
 import { compactToolResult } from '../context/compactionManager.js';
 import * as pathSecurity from '../tools/pathSecurity.js';
@@ -156,6 +156,9 @@ export async function buildMessages(userPrompt, options) {
   // 1. System prompt
   var isSubagent = !!(options && ((options.agentIdentity && (options.agentIdentity.agentType === 'subagent' || options.agentIdentity.parentAgentId || options.agentIdentity.role)) || options.agentType === 'subagent'));
   var systemContent = isSubagent ? SUBAGENT_SYSTEM_PROMPT : SYSTEM_PROMPT;
+  if (!isSubagent && options.enableTts !== false) {
+    systemContent += '\n\n' + TTS_SYSTEM_GUIDANCE;
+  }
   if (workspace) {
     systemContent += '\n\n## CURRENT WORKSPACE\nThe active workspace directory is: ' + workspace;
     systemContent += '\nYou are running inside this folder. Use relative paths (e.g., \'src/main.py\' or \'.\').';

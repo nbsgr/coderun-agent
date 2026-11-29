@@ -20,6 +20,8 @@ import { convertMediaPathsToWebviewUris, convertStoredConversationsToWebviewUris
 import { sendCurrentSettings } from './settingshandler.js';
 import { refreshAllProviderModels } from './modelshandler.js';
 import { handleLoadKeybindings } from './keybindingshandler.js';
+import { sendTtsState } from './ttshandler.js';
+import { stopSpeech } from './ttsManager.js';
 
 var abortControllers = {};
 
@@ -61,6 +63,7 @@ export async function handleWebviewReady(webview, extensionContext, statusBarIte
   webview.postMessage({ type: 'workspaceFolder', path: wsFolder });
   await sendCurrentSettings(webview, extensionContext);
   handleLoadKeybindings(webview, extensionContext);
+  sendTtsState(webview);
   try {
     var stored = extensionContext?.globalState.get('coderun_conversations', '[]') || '[]';
     var selectedModel = extensionContext?.globalState.get('coderun_selected_model', '') || '';
@@ -229,6 +232,7 @@ export function handleStopChat(message) {
     var stopTarget = (message && message.target) || 'foreground';
     terminalManager.stopTerminal(stopSessionId, stopTarget);
     subagentManager.stopSubagents(stopSessionId, 'Parent agent stopped');
+    stopSpeech(stopSessionId);
   } else {
     for (var sidKey in abortControllers) {
       if (abortControllers[sidKey]) {
@@ -243,6 +247,7 @@ export function handleStopChat(message) {
     questionManager.cancelAllQuestions();
     terminalManager.dispose();
     subagentManager.stopAllSubagents('Parent agent stopped');
+    stopSpeech('');
   }
 }
 

@@ -379,7 +379,8 @@ export function getDefinitions(filterOptions) {
   // modelModality is derived from extractModelModality(config.model) in agentLoop.
   var modality = (filterOptions && filterOptions.modelModality) || 'chat';
   var excludeMedia = (modality !== 'image' && modality !== 'video');
-  if (isSubagent || excludeMedia) {
+  var excludeTts = Boolean(filterOptions && filterOptions.enableTts === false);
+  if (isSubagent || excludeMedia || excludeTts) {
     var filtered = [];
     for (var i = 0; i < _definitions.length; i++) {
       var dName = _definitions[i] && _definitions[i].function ? _definitions[i].function.name : '';
@@ -388,6 +389,9 @@ export function getDefinitions(filterOptions) {
         continue;
       }
       if (excludeMedia && toolObj && toolObj.metadata && toolObj.metadata.category === 'media') {
+        continue;
+      }
+      if (excludeTts && dName === 'speak') {
         continue;
       }
       filtered.push(_definitions[i]);
