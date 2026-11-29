@@ -1500,6 +1500,9 @@ function initializeChatSpace() {
     if (input) {
       input.disabled = on;
       input.classList.toggle('cr-textarea--generating', on);
+      if (input.parentNode && input.parentNode.classList && input.parentNode.classList.contains('cr-input-wrap')) {
+        input.parentNode.classList.toggle('cr-input-wrap--generating', on);
+      }
     }
     if (sendBtn) sendBtn.classList.toggle('cr-send-btn--busy', on);
     if (stopBtn) stopBtn.style.display = on ? 'flex' : 'none';

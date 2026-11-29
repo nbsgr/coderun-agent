@@ -1,6 +1,6 @@
 [
   {
-    "id": "run_1795935393875_itgowj",
+    "id": "run_1795935889924_6zmqfp",
     "sessionId": "sess_suite_59",
     "agentId": "root",
     "name": "Root Architect",
@@ -10,9 +10,9 @@
     "depth": 0,
     "role": "architect",
     "agentType": "root",
-    "startedAt": 1795935393875,
-    "completedAt": 1795935393876,
-    "durationMs": 1,
+    "startedAt": 1795935889924,
+    "completedAt": 1795935889924,
+    "durationMs": 0,
     "status": "completed",
     "provider": "ollama",
     "model": "qwen2.5-coder",
@@ -47,7 +47,7 @@
         },
         "toolCalls": [
           {
-            "id": "tool_1795935393876",
+            "id": "tool_1795935889924",
             "toolName": "list_directory",
             "command": "",
             "input": {
@@ -58,7 +58,7 @@
             "durationMs": 18,
             "checkpointId": null,
             "filePath": "",
-            "timestamp": 1795935393876
+            "timestamp": 1795935889924
           }
         ]
       }
@@ -69,7 +69,7 @@
       "durationMs": 0
     },
     "metrics": {
-      "totalDurationMs": 1,
+      "totalDurationMs": 0,
       "totalTokens": {
         "input": 60,
         "output": 30,
