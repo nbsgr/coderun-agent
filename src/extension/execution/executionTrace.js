@@ -13,6 +13,8 @@ var _completedTracesBySession = {};
 var _defaultStoragePath = null;
 var _fileWriteQueues = {};
 var _tmpFileSeq = 0;
+var _completedRunSnapshotCache = {};
+var MAX_COMPLETED_RUN_CACHE = 40;
 
 export function setDefaultStoragePath(storagePath) {
   _defaultStoragePath = storagePath || null;
@@ -484,6 +486,7 @@ export function clearTraces(sessionId) {
   } else {
     _activeTracesBySession = {};
     _completedTracesBySession = {};
+    _completedRunSnapshotCache = {};
   }
 }
 
@@ -592,14 +595,92 @@ async function atomicWriteTraceFile(filePath, jsonStr) {
   }
 }
 
-async function writeTraceDirectorySafe(targetDir, filename, memTraces) {
+function cloneTraceEntry(entry) {
+  if (typeof structuredClone === 'function') {
+    try {
+      return structuredClone(entry);
+    } catch (_) {
+      // Fallback when entry includes non-cloneable fields
+    }
+  }
+  return JSON.parse(JSON.stringify(entry));
+}
+
+function cacheCompletedRunSnapshot(cacheKey, snapshot) {
+  var keys = Object.keys(_completedRunSnapshotCache);
+  if (keys.length >= MAX_COMPLETED_RUN_CACHE) {
+    delete _completedRunSnapshotCache[keys[0]];
+  }
+  _completedRunSnapshotCache[cacheKey] = snapshot;
+}
+
+function buildTraceSnapshot(traces) {
+  var sanitizedList = [];
+  var memIds = {};
+  var memCompletedIds = {};
+  for (var i = 0; i < traces.length; i++) {
+    var item = traces[i];
+    if (!item) continue;
+    if (item.id) {
+      memIds[item.id] = true;
+      if (item.completedAt) {
+        memCompletedIds[item.id] = true;
+      }
+    }
+    if (item.id && item.completedAt) {
+      var stepsCount = Array.isArray(item.steps) ? item.steps.length : 0;
+      var respLen = item.finalResponse && item.finalResponse.text ? item.finalResponse.text.length : 0;
+      var cacheKey = item.id + '|' + item.completedAt + '|' + (item.status || '') + '|' + stepsCount + '|' + respLen;
+      if (_completedRunSnapshotCache[cacheKey]) {
+        sanitizedList.push(_completedRunSnapshotCache[cacheKey]);
+        continue;
+      }
+      var clonedDone = redactSensitiveData(cloneTraceEntry(item));
+      cacheCompletedRunSnapshot(cacheKey, clonedDone);
+      sanitizedList.push(clonedDone);
+    } else {
+      sanitizedList.push(redactSensitiveData(cloneTraceEntry(item)));
+    }
+  }
+  return {
+    sanitizedList: sanitizedList,
+    memIds: memIds,
+    memCompletedIds: memCompletedIds,
+    serializedJson: null
+  };
+}
+
+function needsDiskMerge(diskParsed, sharedSnapshot) {
+  for (var i = 0; i < diskParsed.length; i++) {
+    var entry = diskParsed[i];
+    if (!entry || !entry.id) {
+      return true;
+    }
+    if (!sharedSnapshot.memIds[entry.id]) {
+      return true;
+    }
+    if (entry.completedAt && !sharedSnapshot.memCompletedIds[entry.id]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getSharedSerializedJson(sharedSnapshot) {
+  if (sharedSnapshot.serializedJson === null) {
+    sharedSnapshot.serializedJson = JSON.stringify(sharedSnapshot.sanitizedList, null, 2);
+  }
+  return sharedSnapshot.serializedJson;
+}
+
+async function writeTraceDirectorySafe(targetDir, filename, sharedSnapshot) {
   var filePath = path.join(targetDir, filename);
 
   async function performSerializedWrite() {
     if (!existsSync(targetDir)) {
       await fs.mkdir(targetDir, { recursive: true });
     }
-    var effectiveTraces = memTraces.slice();
+    var jsonStr = '';
     if (existsSync(filePath)) {
       var diskContent = '';
       var readSucceeded = false;
@@ -614,8 +695,9 @@ async function writeTraceDirectorySafe(targetDir, filename, memTraces) {
         try {
           var diskParsed = JSON.parse(diskContent);
           if (Array.isArray(diskParsed)) {
-            if (diskParsed.length > 0) {
-              effectiveTraces = mergeDiskAndMemoryTraces(diskParsed, memTraces);
+            if (diskParsed.length > 0 && needsDiskMerge(diskParsed, sharedSnapshot)) {
+              var merged = mergeDiskAndMemoryTraces(redactSensitiveData(diskParsed), sharedSnapshot.sanitizedList);
+              jsonStr = JSON.stringify(merged, null, 2);
             }
           } else {
             await preserveCorruptTraceFile(filePath);
@@ -627,8 +709,9 @@ async function writeTraceDirectorySafe(targetDir, filename, memTraces) {
       }
     }
 
-    var sanitized = redactSensitiveData(effectiveTraces);
-    var jsonStr = JSON.stringify(sanitized, null, 2);
+    if (!jsonStr) {
+      jsonStr = getSharedSerializedJson(sharedSnapshot);
+    }
     await atomicWriteTraceFile(filePath, jsonStr);
     return filePath;
   }
@@ -644,8 +727,8 @@ export async function saveTraceToDisk(globalStoragePath, sessionId) {
   }
   if (!traces.length) return '';
 
-  // Snapshot in-memory trace state immediately so concurrent mutations never skew an earlier queued save
-  var tracesSnapshot = JSON.parse(JSON.stringify(traces));
+  // Snapshot and redact dirty/active runs incrementally using structuredClone, reusing immutable completed runs and serialized JSON across target dirs
+  var sharedSnapshot = buildTraceSnapshot(traces);
 
   var targetDirs = [];
   if (globalStoragePath) {
@@ -663,7 +746,7 @@ export async function saveTraceToDisk(globalStoragePath, sessionId) {
   var writePromises = [];
 
   for (var i = 0; i < targetDirs.length; i++) {
-    writePromises.push(writeTraceDirectorySafe(targetDirs[i], filename, tracesSnapshot));
+    writePromises.push(writeTraceDirectorySafe(targetDirs[i], filename, sharedSnapshot));
   }
 
   var results = await Promise.allSettled(writePromises);
