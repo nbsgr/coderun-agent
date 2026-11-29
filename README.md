@@ -4,7 +4,7 @@
   <img src="./icons/logo.png" width="480" alt="CodeRun Logo"/>
 </p>
 
-[![Version](https://img.shields.io/badge/version-v1.7.9-blue.svg)](https://github.com/nbsgr/coderun-agent)
+[![Version](https://img.shields.io/badge/version-v1.8.0-blue.svg)](https://github.com/nbsgr/coderun-agent)
 [![VS Code Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code&label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![VS Code Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![Documentation](https://img.shields.io/badge/Documentation-GitHub%20Pages-blue?logo=github&logoColor=white)](https://nbsgr.github.io/coderun-agent/)
@@ -113,7 +113,7 @@ The repository enforces strict physical and logical separation between the Backe
    * Located in `src/extension/manager/*handler.js` (backend) and `src/UI/chats/chats-*-manager.js` (frontend).
    * Validate incoming payloads, coordinate domain managers, and return formatted responses via IPC.
 4. **Manager Tier (Business Logic & Core Engines):**
-   * `src/extension/tools/tools.js` & `vscodeBrowserTools.js` (47 registered tool implementations across 10 categories), `agentLoop.js` (orchestration), `projectKnowledge.js` (SQLite AST indexer via `SQL.js`), `checkpointManager.js` (snapshots & rollbacks), `diffManager.js` (staged diffs), `terminalManager.js` (dual terminal lifecycle).
+   * `src/extension/tools/tools.js` & `vscodeBrowserTools.js` (48 registered tool implementations across 10 categories), `agentLoop.js` (orchestration), `projectKnowledge.js` (SQLite AST indexer via `SQL.js`), `checkpointManager.js` (snapshots & rollbacks), `diffManager.js` (staged diffs), `terminalManager.js` (dual terminal lifecycle).
 5. **Anti-Collision Namespacing:**
    * Isolate command names (`coderun.*`), view container IDs, terminal session names (`CodeRun(main)` and `CodeRun(BG)`), and storage under `context.globalStorageUri`.
 
@@ -122,7 +122,7 @@ The repository enforces strict physical and logical separation between the Backe
 * **Quality Gates:** Every commit must pass:
   1. `node --check <file>`: Strict JavaScript syntax verification.
   2. `npm run lint`: ESLint with custom AST rules enforcing **0 errors**.
-  3. `npm test`: Full adversarial regression suite with **all 94 test groups passing cleanly**.
+  3. `npm test`: Full adversarial regression suite with **all 96 test groups passing cleanly**.
 
 ---
 
@@ -392,17 +392,18 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **Dynamic Card Error Containment** | Dynamic card sizing & auto-wrapping CSS (`overflow-wrap: anywhere`) | ✅ **Auto-wrapping & no boundary overflow** on long uninterrupted URLs and JSON payloads |
 | **Live Monotonic Token Tracking** | Real-time context window gauge with model limit store (`modelContextWindows`) | ✅ **Real-time saturation warnings** (proactive visual alerts at 70% and 90%) |
 | **Interactive User Questions** | Session-isolated question lifecycle manager (`src/extension/tools/questionManager.js`) | ✅ **`ask_question` with interactive option chips & custom write-in** |
+| **Model-Initiated OS Voice Output (TTS)** | OS built-in sequential speech queue (`src/extension/manager/ttsManager.js`) + `speak` tool | ✅ **Proactive conversational voice updates (`speak`)** mid-iteration & at completion, with **`AGENT SPEAKING`** Mute/Stop banner above chat input |
 | **Native VS Code LSP & Diagnostics** | Language Server Protocol integration in `src/extension/tools/tools.js` & `src/extension/execution/reviewEngine.js` | ✅ **Native LSP** (`get_definition`, `find_references`, `document_symbols`) + live compiler diagnostic self-healing |
-| **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/chats/chats.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation across agent loops |
+| **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/chats/chats.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation + automatic startup model preload |
 | **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
-| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **94 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools, line-ranged reads, shortcuts & speech model lifecycle |
+| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **96 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools, line-ranged reads, shortcuts, speech model lifecycle, startup model preload & OS TTS `speak` |
 
 
 ---
 
-## 🧰 Complete Tool Matrix (47 Core & Integrated Browser Tools)
+## 🧰 Complete Tool Matrix (48 Core & Integrated Browser Tools)
 
-CodeRun exposes **47 registered tools** organized across **10 operational categories** (`query_project_db` is internal/hidden, and `generate_image`/`generate_video` are filtered out for chat-only models, leaving 44 default chat definitions). Heavy index operations (such as SQLite indexing) run deterministically in the background.
+CodeRun exposes **48 registered tools** organized across **10 operational categories** (`query_project_db` is internal/hidden, and `generate_image`/`generate_video` are filtered out for chat-only models, leaving 45 default chat definitions when OS TTS is enabled). Heavy index operations (such as SQLite indexing) run deterministically in the background.
 
 | Category | Tool | Description | Dangerous / Permissions |
 | :--- | :--- | :--- | :--- |
@@ -437,6 +438,7 @@ CodeRun exposes **47 registered tools** organized across **10 operational catego
 | | `handleDialog` (`handle_dialog`) | Accept or dismiss JavaScript alert/confirm/prompt dialogs | ⚠️ Yes |
 | | `runPlaywrightCode` (`run_playwright_code`) | Execute multi-step Playwright automation scripts on the shared tab | ⚠️ Yes |
 | **💬 Interaction** | `ask_question` | Ask user clarification questions with clickable choice chips or custom write-in | No |
+| | `speak` | Proactively speak a natural conversational update aloud via OS built-in TTS (non-blocking FIFO queue) | No |
 | **📋 Planning & Progress** | `create_plan` | Initialize a structured task checklist | No |
 | | `update_plan` | Update task statuses (`[ ]` pending, `[/]` in progress, `[x]` done) | No |
 | **🤖 Subagents** | `spawn_subagent` | Launch an autonomous child agent in `sync` (background) or `wait` mode | ⚠️ Yes |
@@ -489,7 +491,7 @@ Install **"CodeRun AI Agent"** via the Extensions view (`Ctrl+Shift+X`) in VS Co
 ```bash
 code --install-extension Bala-Siva-Ganesh.ai-agent
 # Or install from local VSIX:
-code --install-extension coderun-agent-1.7.9.vsix
+code --install-extension coderun-agent-1.8.0.vsix
 ```
 
 ### 2. Development Setup (From Source)
@@ -519,7 +521,7 @@ node test/runAllTests.js
 
 ## 🧪 Adversarial Test Suite
 
-CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **94 adversarial test groups** with 0 external dependencies:
+CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **96 adversarial test groups** with 0 external dependencies:
 * Session isolation across terminal instances and permission choices.
 * Concurrency protection via SHA-256 optimistic locking and hierarchical file locks.
 * SSRF protection blocking all private and loopback subnets.
@@ -561,6 +563,8 @@ CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering *
 * `read_file_lines` line slicing, bounds & window caps, permission parity, compaction & UI card formatting (Vector 92).
 * Customizable keyboard shortcuts manager, conflict detection, DOM action dispatch, `#rail-shortcuts` panel & persistence (Vector 93).
 * On-device speech recognition first-install check, background RAM preload at startup, concurrent mic STT & shutdown offload (Vector 94).
+* Automatic startup model list preload on `webviewReady`, active status-bar isolation & UI loading state (Vector 95).
+* Selective OS built-in TTS (`speak` tool), sequential queue, `enableTts` prompt/tool filtering & top-of-input `AGENT SPEAKING` Mute/Stop UI (Vector 96).
 
 Run all tests anytime:
 ```bash
@@ -611,6 +615,8 @@ cline-ollama/
 │   │   │   ├── subagentshandler.js   ← Subagent status queries & lifecycle operations
 │   │   │   ├── terminalhandler.js    ← Terminal executions, shell input, and interrupts
 │   │   │   ├── traceshandler.js      ← Execution traces querying & disk exports
+│   │   │   ├── ttshandler.js         ← Voice output Mute/Stop & runtime state coordinator
+│   │   │   ├── ttsManager.js         ← OS built-in Text-to-Speech sequential queue & process lifecycle
 │   │   │   ├── vscodebrowserhandler.js ← Integrated browser state & open-page IPC handler
 │   │   │   └── vscodeBrowserToolsManager.js ← Dual-backend (VS Code LM / CDP) browser bridge
 │   │   │
@@ -684,8 +690,8 @@ cline-ollama/
 │   │   │   └── providerCompatible.js ← Custom OpenAI/Anthropic/Gemini compatible endpoints
 │   │   │
 │   │   └── tools/                    ← Core tool implementations and security
-│   │       ├── tools.js              ← 37 core async tool generators across 9 core categories
-│   │       ├── vscodeBrowserTools.js ← 10 integrated browser tools (47 registered tools across 10 categories)
+│   │       ├── tools.js              ← 38 core async tool generators across 9 core categories
+│   │       ├── vscodeBrowserTools.js ← 10 integrated browser tools (48 registered tools across 10 categories)
 │   │       ├── vscodeBrowserToolsDefinitions.js ← Browser tool schemas and snake_case/camelCase aliases
 │   │       ├── toolDefinitions.js    ← Declares JSON schemas (functions, parameters) sent to the LLM
 │   │       ├── toolExecutor.js       ← Argument parsing, execution reporting & result formatting
@@ -726,6 +732,7 @@ cline-ollama/
 │       │   ├── chats-question-manager.js ← Interactive question chips & write-in input box
 │       │   ├── chats-stream-parser.js ← Chunk parser, thought blocks & tool call stream buffer
 │       │   ├── chats-subagent-manager.js ← Subagent lifecycle events & dropdown status sync
+│       │   ├── chats-tts-manager.js ← Top-of-input AGENT SPEAKING banner (Mute & Stop controls)
 │       │   ├── MarkdownRenderer.js   ← Client-side markdown processor with syntax highlighting
 │       │   ├── SubagentPanel.js      ← Collapsible subagent dropdown panel with timeline
 │       │   ├── SubagentPanel.css     ← Subagent dropdown styling, tokens gauge & status dots

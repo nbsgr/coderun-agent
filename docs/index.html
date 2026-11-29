@@ -1689,10 +1689,10 @@
   <!-- Top Navbar -->
   <header class="doc-navbar">
     <a href="#introduction" class="nav-brand">
-      <img src="logo.png?v=1.7.9" alt="CodeRun AI Agent" class="nav-logo-img">
+      <img src="logo.png?v=1.8.0" alt="CodeRun AI Agent" class="nav-logo-img">
       <div class="nav-title">
         CodeRun AI Agent
-        <span class="nav-badge">v1.7.9</span>
+        <span class="nav-badge">v1.8.0</span>
       </div>
     </a>
 
@@ -1724,7 +1724,7 @@
           <li><a href="#architecture" class="sidebar-link">Agentic Loop & Engine</a></li>
           <li><a href="#three-tier" class="sidebar-link">3-Tier Architecture</a></li>
           <li><a href="#features" class="sidebar-link">Architecture and Features</a></li>
-          <li><a href="#voice-dictation" class="sidebar-link">On-Device Voice Dictation</a></li>
+          <li><a href="#voice-dictation" class="sidebar-link">Voice Dictation &amp; OS TTS</a></li>
           <li><a href="#installation" class="sidebar-link">Installation & Setup</a></li>
         </ul>
       </div>
@@ -1767,7 +1767,7 @@
         <ul class="sidebar-menu">
           <li><a href="#user-sandbox" class="sidebar-link">User Sandbox & Workspace</a></li>
           <li><a href="#lsp-intelligence" class="sidebar-link">Native LSP &amp; Diagnostics</a></li>
-          <li><a href="#tools-matrix" class="sidebar-link">Complete 47-Tool Matrix</a></li>
+          <li><a href="#tools-matrix" class="sidebar-link">Complete 48-Tool Matrix</a></li>
           <li><a href="#ask-question" class="sidebar-link">Interactive User Questions</a></li>
           <li><a href="#copy-actions" class="sidebar-link">Message Copy Buttons</a></li>
           <li><a href="#terminal-repl" class="sidebar-link">Interactive Terminal REPLs</a></li>
@@ -1786,7 +1786,7 @@
           <li><a href="#rules-engine" class="sidebar-link">Global & Workspace Rules</a></li>
           <li><a href="#keyboard-shortcuts" class="sidebar-link">Keyboard Shortcuts UI</a></li>
           <li><a href="#engineering-contract" class="sidebar-link">Engineering Contract</a></li>
-          <li><a href="#test-suite" class="sidebar-link">94 Adversarial Tests</a></li>
+          <li><a href="#test-suite" class="sidebar-link">96 Adversarial Tests</a></li>
           <li><a href="#troubleshooting" class="sidebar-link">Troubleshooting & FAQ</a></li>
         </ul>
       </div>
@@ -1808,7 +1808,7 @@
           The comprehensive developer reference manual and architecture specification for <strong>CodeRun AI Agent</strong> (<code>AI-AGENT</code>) — Visual Studio Code's multi-provider autonomous software engineer.
         </p>
         <div class="hero-logo-banner-wrap" style="margin: 28px 0 12px 0; text-align: center;">
-          <img src="logo.png?v=1.7.9" alt="CodeRun: AI Agent for Software Engineering" style="max-width: 620px; width: 100%; height: auto; aspect-ratio: 1536 / 1024; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(56, 189, 248, 0.25); display: inline-block;" />
+          <img src="logo.png?v=1.8.0" alt="CodeRun: AI Agent for Software Engineering" style="max-width: 620px; width: 100%; height: auto; aspect-ratio: 1536 / 1024; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(56, 189, 248, 0.25); display: inline-block;" />
         </div>
       </section>
 
@@ -1913,7 +1913,7 @@
             <div class="card-icon">⚙️</div>
             <div class="card-title">Tier 3: Managers (Core Business Logic)</div>
             <div class="card-text">
-              <code>tools.js</code> &amp; <code>vscodeBrowserTools.js</code> (47 registered tools across 10 categories), <code>agentLoop.js</code>, <code>projectKnowledge.js</code> (SQLite AST indexing via SQL.js), <code>checkpointManager.js</code>, <code>diffManager.js</code>, and <code>terminalManager.js</code> implement pure business logic, state mutations, and storage.
+              <code>tools.js</code> &amp; <code>vscodeBrowserTools.js</code> (48 registered tools across 10 categories), <code>agentLoop.js</code>, <code>projectKnowledge.js</code> (SQLite AST indexing via SQL.js), <code>checkpointManager.js</code>, <code>diffManager.js</code>, and <code>terminalManager.js</code> implement pure business logic, state mutations, and storage.
             </div>
           </div>
         </div>
@@ -2073,11 +2073,11 @@
         </div>
       </section>
 
-      <!-- On-Device Voice Dictation -->
+      <!-- On-Device Voice Dictation & Model-Initiated OS TTS -->
       <section id="voice-dictation">
-        <h2 class="section-heading">🎙️ On-Device Voice Dictation</h2>
+        <h2 class="section-heading">🎙️ On-Device Voice Dictation &amp; OS TTS (<code>speak</code>)</h2>
         <p>
-          CodeRun provides English voice dictation directly in the chat composer. The microphone is captured by the VS Code extension host and streamed to <strong>Foundry Local</strong> for on-device inference with the <strong>Nemotron 3.5 ASR Streaming 0.6B generic CPU</strong> model. Interim transcript updates appear in the input as they are produced. Click the microphone again to stop and finalize the transcript.
+          CodeRun provides English voice dictation directly in the chat composer alongside selective, model-initiated <strong>OS built-in Text-to-Speech</strong> via the <code>speak</code> tool. Microphone audio is captured by the VS Code extension host and streamed to <strong>Foundry Local</strong> for on-device inference with the <strong>Nemotron 3.5 ASR Streaming 0.6B generic CPU</strong> model, while conversational spoken updates play sequentially through your system voice engine.
         </p>
 
         <div class="card-grid">
@@ -2096,17 +2096,17 @@
             </div>
           </div>
           <div class="feature-card">
-            <div class="card-icon">🎛️</div>
-            <div class="card-title">Optional Existing Model</div>
+            <div class="card-icon">🔊</div>
+            <div class="card-title">Model-Initiated OS TTS (<code>speak</code>)</div>
             <div class="card-text">
-              Set <code>coderun.dictationModelPath</code> to a directory containing predownloaded Nemotron model assets to register that local copy with Foundry Local.
+              The LLM proactively speaks natural conversational summaries and mid-iteration updates via <code>speak</code> (Windows SAPI, macOS <code>say</code>, Linux <code>espeak-ng</code>) using a non-blocking sequential queue. When speaking, an <strong>AGENT SPEAKING</strong> banner above the input bar exposes single-call <strong>Mute</strong> and <strong>Stop</strong> controls without disabling future speech; configure global defaults via <code>coderun.enableTts</code>, <code>coderun.ttsRate</code>, and <code>coderun.ttsVoice</code>.
             </div>
           </div>
           <div class="feature-card">
             <div class="card-icon">💻</div>
-            <div class="card-title">CPU Inference</div>
+            <div class="card-title">CPU Inference &amp; Existing Model Path</div>
             <div class="card-text">
-              The current configured model variant is generic CPU. This implementation does not use Intel Xe integrated GPU acceleration; recognition speed depends on the machine and model load time.
+              Nemotron ASR targets CPU inference; set <code>coderun.dictationModelPath</code> to a directory containing predownloaded assets to register a local copy with Foundry Local.
             </div>
           </div>
         </div>
@@ -2183,7 +2183,7 @@
               <span>VSIX Installation</span>
               <button class="copy-btn" onclick="copyCode(this)">Copy</button>
             </div>
-            <pre><code>code --install-extension coderun-agent-1.7.9.vsix</code></pre>
+            <pre><code>code --install-extension coderun-agent-1.8.0.vsix</code></pre>
           </div>
           <p style="font-size: 13px; color: var(--text-muted); margin-top: 6px;">Or in VS Code: open the Extensions view &rarr; click the <strong>···</strong> (More Actions) menu &rarr; select <strong>Install from VSIX...</strong>.</p>
         </div>
@@ -3602,11 +3602,11 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
         </div>
       </section>
 
-      <!-- 47 Tools Matrix -->
+      <!-- 48 Tools Matrix -->
       <section id="tools-matrix">
-        <h2 class="section-heading">🧰 The Complete 47-Tool Matrix</h2>
+        <h2 class="section-heading">🧰 The Complete 48-Tool Matrix</h2>
         <p>
-          CodeRun comes equipped with 47 built-in core &amp; browser tools across 10 operational categories:
+          CodeRun comes equipped with 48 built-in core &amp; browser tools across 10 operational categories:
         </p>
 
         <div class="table-wrap">
@@ -3804,6 +3804,12 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
                 <td><strong>💬 Interaction</strong></td>
                 <td><code>ask_question</code></td>
                 <td>Ask user clarification questions with option chips and write-in input</td>
+                <td>Safe</td>
+              </tr>
+              <tr>
+                <td></td>
+                <td><code>speak</code></td>
+                <td>Proactively speak conversational updates aloud via OS built-in TTS (non-blocking sequential queue)</td>
                 <td>Safe</td>
               </tr>
               <tr>
@@ -4225,9 +4231,9 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
 
       <!-- Adversarial Test Suite -->
       <section id="test-suite">
-        <h2 class="section-heading">🧪 94 Adversarial Regression Test Suite</h2>
+        <h2 class="section-heading">🧪 96 Adversarial Regression Test Suite</h2>
         <p>
-          Every build of CodeRun is verified against an exhaustive 94-group adversarial test suite with 0 external dependencies:
+          Every build of CodeRun is verified against an exhaustive 96-group adversarial test suite with 0 external dependencies:
         </p>
         <div class="code-container">
           <div class="code-header">
@@ -4237,7 +4243,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
           <pre><code>node test/runAllTests.js</code></pre>
         </div>
         <p>
-          Tests verify multi-session isolation, optimistic concurrency SHA-256 locking, SSRF protection filters, secret token redaction, checkpoint rollbacks, binary-safe image and folder restoration, signal cancellation, interactive command detection, MCP dynamic registration, dedicated sandbox tools &amp; terminal CWD synchronization, multi-turn historical tool result optimization, complete response summary preservation, interactive user question lifecycle, subagent identity hierarchy &amp; recursion blocking (Vector 51), subagent lifecycle state machine transitions (Vector 52), subagent manager operations (Vector 53), checkpoint &amp; diff attribution per agentId (Vector 54), execution trace subagent isolation (Vector 55), subagent tools suite execution (Vector 56), subagent UI panel contracts (Vector 57), subagent wait/async execution modes (Vector 58), subagent trace persistence (Vector 59), UI scrollability (Vector 60), parallel non-blocking execution with live dropdown updates (Vector 61), multi-step subagent execution chaining (Vector 62), subagent background polling &amp; wait_for_subagent timeout handling (Vector 63), subagent error boundaries &amp; tool failure containment (Vector 64), model inheritance fallback &amp; dedicated provider resolution (Vector 65), subagent token usage attribution (Vector 66), staged diff isolation across concurrent subagents (Vector 67), multi-agent message bus synchronization (Vector 68), subagent abort signal propagation &amp; process cleanup (Vector 69), subagent UI panel state retention across tab switches (Vector 70), live dropdown synchronization during background agent runs (Vector 71), subagent checkpoint undo reflection across diff cards, tool cards, and chat traces (Vector 72), model modality classification, UI badging, media endpoint routing, and globalStorage persistence (Vector 73), webview media display, dynamic URI rewriting, and chat persistence (Vector 74), Save to Project direct workspace download &amp; stored conversation loading (Vector 75), custom interactive HTML5 video player controls &amp; progress scrubber (Vector 76), universal OpenAI-compatible image &amp; video extraction, polling &amp; adaptive retry (Vector 77), differentiated request timeouts for 10m local LLMs vs 30s cloud endpoints (Vector 78), dual terminal sessions (direct &amp; background) per chat with distinct CodeRun(main) / CodeRun(BG) naming, lifecycle isolation, and selective stopping (Vector 79), pure JavaScript Python MCP Manager, environment isolation, unbuffered stdio, and template assets (Vector 80), calling model API animation &amp; unified reasoning tokens contract (Vector 81), universal provider reasoning deduplication, tool fallback &amp; chronological DOM contract (Vector 82), terminal execution integrity, stream tool buffering &amp; redundant thought prevention (Vector 83), model-driven interactivity &amp; background decision contract (Vector 84), terminal pager hang prevention, git pager suppression &amp; model selection sync (Vector 85), check_terminal_state tool contract, main vs background introspection &amp; exit code zero verification (Vector 86), agent loop active input box animation (Copilot blue border flow) contract &amp; state synchronization (Vector 87), prompt builder orphan tool call sanitization, executionTrace path binding &amp; stream watchdog message sequence integrity (Vector 88), VS Code integrated browser tools contract, schemas, alias execution &amp; Puppeteer coexistence (Vector 89), question timeout lifecycle, abort cleanup &amp; msgList tool-call safety (Vector 90), single-layer browser permissions, CDP backend routing &amp; first-install settings setup (Vector 91), <code>read_file_lines</code> line slicing, bounds/window caps, permission parity, compaction &amp; UI card formatting (Vector 92), and customizable keyboard shortcuts manager, conflict detection, DOM dispatch, <code>#rail-shortcuts</code> panel &amp; persistence (Vector 93), and on-device speech recognition first-install check, startup RAM preload, concurrent mic STT &amp; shutdown offload (Vector 94).
+          Tests verify multi-session isolation, optimistic concurrency SHA-256 locking, SSRF protection filters, secret token redaction, checkpoint rollbacks, binary-safe image and folder restoration, signal cancellation, interactive command detection, MCP dynamic registration, dedicated sandbox tools &amp; terminal CWD synchronization, multi-turn historical tool result optimization, complete response summary preservation, interactive user question lifecycle, subagent identity hierarchy &amp; recursion blocking (Vector 51), subagent lifecycle state machine transitions (Vector 52), subagent manager operations (Vector 53), checkpoint &amp; diff attribution per agentId (Vector 54), execution trace subagent isolation (Vector 55), subagent tools suite execution (Vector 56), subagent UI panel contracts (Vector 57), subagent wait/async execution modes (Vector 58), subagent trace persistence (Vector 59), UI scrollability (Vector 60), parallel non-blocking execution with live dropdown updates (Vector 61), multi-step subagent execution chaining (Vector 62), subagent background polling &amp; wait_for_subagent timeout handling (Vector 63), subagent error boundaries &amp; tool failure containment (Vector 64), model inheritance fallback &amp; dedicated provider resolution (Vector 65), subagent token usage attribution (Vector 66), staged diff isolation across concurrent subagents (Vector 67), multi-agent message bus synchronization (Vector 68), subagent abort signal propagation &amp; process cleanup (Vector 69), subagent UI panel state retention across tab switches (Vector 70), live dropdown synchronization during background agent runs (Vector 71), subagent checkpoint undo reflection across diff cards, tool cards, and chat traces (Vector 72), model modality classification, UI badging, media endpoint routing, and globalStorage persistence (Vector 73), webview media display, dynamic URI rewriting, and chat persistence (Vector 74), Save to Project direct workspace download &amp; stored conversation loading (Vector 75), custom interactive HTML5 video player controls &amp; progress scrubber (Vector 76), universal OpenAI-compatible image &amp; video extraction, polling &amp; adaptive retry (Vector 77), differentiated request timeouts for 10m local LLMs vs 30s cloud endpoints (Vector 78), dual terminal sessions (direct &amp; background) per chat with distinct CodeRun(main) / CodeRun(BG) naming, lifecycle isolation, and selective stopping (Vector 79), pure JavaScript Python MCP Manager, environment isolation, unbuffered stdio, and template assets (Vector 80), calling model API animation &amp; unified reasoning tokens contract (Vector 81), universal provider reasoning deduplication, tool fallback &amp; chronological DOM contract (Vector 82), terminal execution integrity, stream tool buffering &amp; redundant thought prevention (Vector 83), model-driven interactivity &amp; background decision contract (Vector 84), terminal pager hang prevention, git pager suppression &amp; model selection sync (Vector 85), check_terminal_state tool contract, main vs background introspection &amp; exit code zero verification (Vector 86), agent loop active input box animation (Copilot blue border flow) contract &amp; state synchronization (Vector 87), prompt builder orphan tool call sanitization, executionTrace path binding &amp; stream watchdog message sequence integrity (Vector 88), VS Code integrated browser tools contract, schemas, alias execution &amp; Puppeteer coexistence (Vector 89), question timeout lifecycle, abort cleanup &amp; msgList tool-call safety (Vector 90), single-layer browser permissions, CDP backend routing &amp; first-install settings setup (Vector 91), <code>read_file_lines</code> line slicing, bounds/window caps, permission parity, compaction &amp; UI card formatting (Vector 92), and customizable keyboard shortcuts manager, conflict detection, DOM dispatch, <code>#rail-shortcuts</code> panel &amp; persistence (Vector 93), and on-device speech recognition first-install check, startup RAM preload, concurrent mic STT &amp; shutdown offload (Vector 94), automatic startup model dropdown preload on <code>webviewReady</code> &amp; active status bar isolation (Vector 95), and selective OS built-in TTS (<code>speak</code> tool), sequential queue, <code>enableTts</code> filtering &amp; top-of-input <code>AGENT SPEAKING</code> Mute/Stop controls (Vector 96).
         </p>
       </section>
 
@@ -4270,7 +4276,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         <li class="toc-item"><a href="#introduction" class="toc-link">Overview</a></li>
         <li class="toc-item"><a href="#architecture" class="toc-link">Agentic Loop</a></li>
         <li class="toc-item"><a href="#features" class="toc-link">Architecture and Features</a></li>
-        <li class="toc-item"><a href="#voice-dictation" class="toc-link">On-Device Voice Dictation</a></li>
+        <li class="toc-item"><a href="#voice-dictation" class="toc-link">Voice Dictation &amp; OS TTS</a></li>
         <li class="toc-item"><a href="#installation" class="toc-link">Installation & Setup</a></li>
         <li class="toc-item"><a href="#providers-overview" class="toc-link">Supported Providers</a></li>
         <li class="toc-item"><a href="#saving-providers" class="toc-link">How to Save Providers</a></li>
@@ -4288,7 +4294,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         <li class="toc-item"><a href="#subagent-tools" class="toc-link">Subagent Tools</a></li>
         <li class="toc-item"><a href="#subagent-traces" class="toc-link">Subagent Traces</a></li>
         <li class="toc-item"><a href="#lsp-intelligence" class="toc-link">LSP &amp; Diagnostics</a></li>
-        <li class="toc-item"><a href="#tools-matrix" class="toc-link">47-Tool Matrix</a></li>
+        <li class="toc-item"><a href="#tools-matrix" class="toc-link">48-Tool Matrix</a></li>
         <li class="toc-item"><a href="#ask-question" class="toc-link">User Questions</a></li>
         <li class="toc-item"><a href="#terminal-repl" class="toc-link">Terminal REPLs</a></li>
         <li class="toc-item"><a href="#error-containment" class="toc-link">Error Boundary</a></li>
@@ -4298,7 +4304,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         <li class="toc-item"><a href="#rules-engine" class="toc-link">Rules Engine</a></li>
         <li class="toc-item"><a href="#keyboard-shortcuts" class="toc-link">Keyboard Shortcuts</a></li>
         <li class="toc-item"><a href="#engineering-contract" class="toc-link">Engineering Contract</a></li>
-        <li class="toc-item"><a href="#test-suite" class="toc-link">94 Test Suite</a></li>
+        <li class="toc-item"><a href="#test-suite" class="toc-link">96 Test Suite</a></li>
         <li class="toc-item"><a href="#troubleshooting" class="toc-link">Troubleshooting &amp; FAQ</a></li>
       </ul>
     </aside>
@@ -4433,6 +4439,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
       { name: 'handle_dialog', cat: 'browser', perm: 'danger' },
       { name: 'run_playwright_code', cat: 'browser', perm: 'danger' },
       { name: 'ask_question', cat: 'interaction', perm: 'safe' },
+      { name: 'speak', cat: 'interaction', perm: 'safe' },
       { name: 'create_plan', cat: 'planning', perm: 'safe' },
       { name: 'update_plan', cat: 'planning', perm: 'safe' },
       { name: 'spawn_subagent', cat: 'subagent', perm: 'danger' },
