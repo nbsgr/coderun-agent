@@ -60,6 +60,7 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
   var chatSpaceCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'chat.css'))).toString() + '?cb=' + cb;
   var subagentPanelCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'SubagentPanel.css'))).toString() + '?cb=' + cb;
   var settingsCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'settings', 'settings.css'))).toString() + '?cb=' + cb;
+  var shortcutsCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'shortcuts', 'shortcuts.css'))).toString() + '?cb=' + cb;
   var markdownJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'MarkdownRenderer.js'))).toString() + '?cb=' + cb;
   var webviewSharedJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'webview-shared.js'))).toString() + '?cb=' + cb;
   var dashboardJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'dashboard', 'dashboard.js'))).toString() + '?cb=' + cb;
@@ -71,6 +72,9 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
   var toolsHandlerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'controller', 'tools-handler.js'))).toString() + '?cb=' + cb;
   var permissionCardJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'permission-manager', 'permission-card.js'))).toString() + '?cb=' + cb;
   var logoManagerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'dashboard', 'logo-manager.js'))).toString() + '?cb=' + cb;
+  var shortcutsManagerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'shortcuts', 'shortcuts-manager.js'))).toString() + '?cb=' + cb;
+  var shortcutsHandlerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'shortcuts', 'shortcuts-handler.js'))).toString() + '?cb=' + cb;
+  var shortcutsPanelJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'shortcuts', 'shortcuts-panel.js'))).toString() + '?cb=' + cb;
   var botAvatarUri = webview.asWebviewUri(vscode.Uri.file(path.join(iconsPath, 'bot-avatar.jpg'))).toString();
   var logoUri = webview.asWebviewUri(vscode.Uri.file(path.join(iconsPath, 'logo.png'))).toString();
   var userAvatarUri = webview.asWebviewUri(vscode.Uri.file(path.join(iconsPath, 'user-avatar.svg'))).toString();
@@ -115,6 +119,7 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
   <link rel="stylesheet" href="${chatSpaceCss}">
   <link rel="stylesheet" href="${subagentPanelCss}">
   <link rel="stylesheet" href="${settingsCss}">
+  <link rel="stylesheet" href="${shortcutsCss}">
 </head>
 <body>
   <div id="app"></div>
@@ -145,6 +150,9 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
     import * as ToolsHandler from "${toolsHandlerJs}";
     import * as PermissionCard from "${permissionCardJs}";
     import * as LogoManager from "${logoManagerJs}";
+    import * as ShortcutsManager from "${shortcutsManagerJs}";
+    import * as ShortcutsHandler from "${shortcutsHandlerJs}";
+    import * as ShortcutsPanel from "${shortcutsPanelJs}";
 
     function loadClassicScript(src) {
       return new Promise(function onScriptLoadPromise(resolve, reject) {
@@ -163,6 +171,7 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
         console.log("[CODERUN WEBVIEW] Scripts loaded, calling renderDashboard...");
         if (typeof renderDashboard === 'function') {
           renderDashboard(document.getElementById('app'));
+          ShortcutsManager.applyShortcutHints(document);
         } else {
           document.getElementById('app').innerHTML = '<div style="color:red;padding:20px;">Error: renderDashboard not found</div>';
         }
@@ -177,14 +186,26 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
     }
 
     registerresponses();
+    ShortcutsHandler.registerShortcutListener();
     window.SubagentPanel = SubagentPanel;
+    window.CODERUN_SHORTCUTS = {
+      manager: ShortcutsManager,
+      handler: ShortcutsHandler,
+      panel: ShortcutsPanel,
+      mountShortcutsPanel: ShortcutsPanel.mountShortcutsPanel,
+      applyShortcutHints: ShortcutsManager.applyShortcutHints,
+      handleGlobalKeyDown: ShortcutsHandler.handleGlobalKeyDown
+    };
     window.CODERUN_UI_MODULES = {
       subscribeToHostMessages: subscribeToHostMessages,
       SubagentPanel: SubagentPanel,
       SettingsModule: SettingsModule,
       ToolsHandler: ToolsHandler,
       PermissionCard: PermissionCard,
-      LogoManager: LogoManager
+      LogoManager: LogoManager,
+      ShortcutsManager: ShortcutsManager,
+      ShortcutsHandler: ShortcutsHandler,
+      ShortcutsPanel: ShortcutsPanel
     };
 
     loadClassicScripts([

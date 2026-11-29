@@ -122,7 +122,7 @@ The repository enforces strict physical and logical separation between the Backe
 * **Quality Gates:** Every commit must pass:
   1. `node --check <file>`: Strict JavaScript syntax verification.
   2. `npm run lint`: ESLint with custom AST rules enforcing **0 errors**.
-  3. `npm test`: Full adversarial regression suite with **all 92 test groups passing cleanly**.
+  3. `npm test`: Full adversarial regression suite with **all 93 test groups passing cleanly**.
 
 ---
 
@@ -395,7 +395,7 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **Native VS Code LSP & Diagnostics** | Language Server Protocol integration in `src/extension/tools/tools.js` & `src/extension/execution/reviewEngine.js` | ✅ **Native LSP** (`get_definition`, `find_references`, `document_symbols`) + live compiler diagnostic self-healing |
 | **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/chats/chats.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation across agent loops |
 | **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
-| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **92 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools & line-ranged reads |
+| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **93 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools, line-ranged reads & customizable shortcuts |
 
 
 ---
@@ -519,7 +519,7 @@ node test/runAllTests.js
 
 ## 🧪 Adversarial Test Suite
 
-CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **92 adversarial test groups** with 0 external dependencies:
+CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **93 adversarial test groups** with 0 external dependencies:
 * Session isolation across terminal instances and permission choices.
 * Concurrency protection via SHA-256 optimistic locking and hierarchical file locks.
 * SSRF protection blocking all private and loopback subnets.
@@ -559,6 +559,7 @@ CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering *
 * Question timeout lifecycle, abort cleanup, diff timer cleanup & `msgList` tool-call safety (Vector 90).
 * Single-layer browser permissions, CDP backend routing & first-install settings setup (Vector 91).
 * `read_file_lines` line slicing, bounds & window caps, permission parity, compaction & UI card formatting (Vector 92).
+* Customizable keyboard shortcuts manager, conflict detection, DOM action dispatch, `#rail-shortcuts` panel & persistence (Vector 93).
 
 Run all tests anytime:
 ```bash
@@ -597,6 +598,7 @@ cline-ollama/
 │   │   │   ├── dictationhandler.js   ← Voice dictation start/stop IPC handler
 │   │   │   ├── dictationManager.js   ← Audio capture & Foundry Local Nemotron ASR runtime
 │   │   │   ├── diffshandler.js       ← Diff acceptance, rejection, and subagent diff status sync
+│   │   │   ├── keybindingshandler.js ← IPC handler for loading, saving, and resetting shortcuts
 │   │   │   ├── mcphandler.js         ← MCP server discovery, restart, and tool invocation
 │   │   │   ├── mediahandler.js       ← Media resolution, base64 extraction & workspace saving
 │   │   │   ├── melSpectrogram.js     ← Audio feature extraction for local ASR pipeline
@@ -604,6 +606,7 @@ cline-ollama/
 │   │   │   ├── qwenCleanup.js        ← One-time purge of retired Qwen credentials & profiles
 │   │   │   ├── ruleshandler.js       ← User rules loading, saving & directory watching
 │   │   │   ├── settingshandler.js    ← Provider configs, API keys & user settings sync
+│   │   │   ├── keybindingsManager.js ← Persistent globalState manager & catalog for keyboard shortcuts
 │   │   │   ├── subagentshandler.js   ← Subagent status queries & lifecycle operations
 │   │   │   ├── terminalhandler.js    ← Terminal executions, shell input, and interrupts
 │   │   │   ├── traceshandler.js      ← Execution traces querying & disk exports
@@ -736,6 +739,12 @@ cline-ollama/
 │       │   ├── browser-cards.js      ← Dynamic authentication & session status cards
 │       │   └── browser.css           ← Styles for browser automation modals & session widgets
 │       │
+│       ├── shortcuts/                ← Customizable keyboard shortcuts, capture panel & hints
+│       │   ├── shortcuts-manager.js  ← Keymap state, normalization, conflicts & <kbd> hints
+│       │   ├── shortcuts-handler.js  ← Global keydown dispatcher & IPC handler
+│       │   ├── shortcuts-panel.js    ← Left-rail Keyboard Shortcuts UI & live key recorder
+│       │   └── shortcuts.css         ← Panel styling, <kbd> pills & conflict badges
+│       │
 │       └── settings/                 ← Provider, model, MCP, rules & trace panels
 │           ├── settings.js           ← Settings panel container
 │           ├── settings.css          ← Settings inputs, provider cards & tables
@@ -749,17 +758,28 @@ cline-ollama/
 
 ---
 
-## ⌨️ Keyboard Shortcuts
+## ⌨️ Customizable Keyboard Shortcuts
 
-| Shortcut | Action |
+Open the **Keyboard Shortcuts** panel (`⌨️` icon `#rail-shortcuts` in the left navigation rail, or press `Alt+Shift+6`) to view, search, customize, conflict-check, or reset shortcuts persistently (`extensionContext.globalState`). Toggle single-key bare approvals (`Y`/`N`/`A`/`D`, `1–9` when not typing in an input) and inline `<kbd>` button badges directly in the panel.
+
+| Shortcut (Chord / Quick) | Action |
 | :--- | :--- |
-| `Enter` | Send message |
-| `Shift + Enter` | Insert new line in chat input |
-| `Ctrl + V` / `Cmd + V` | Paste image directly into chat |
+| `Alt + Y` / `Y` | Allow active tool permission request (or accept pending diff) |
+| `Alt + N` / `N` | Deny active tool permission request (or reject pending diff) |
+| `Alt + Shift + Y` / `A` | Always Allow tool for the active session |
+| `Alt + Shift + N` / `D` | Always Deny tool for the active session |
+| `Alt + Shift + A` / `Shift + Y` | Accept All pending file diffs |
+| `Alt + Shift + R` / `Shift + N` | Reject All pending file diffs |
+| `Alt + O` / `O` | Open Full Diff in native VS Code diff editor |
+| `Alt + 1–9` / `1–9`, `↑` / `↓`, `Enter` | Select or navigate options in Clarification Question banner (`Alt + Q` / `C` focuses write-in) |
+| `Escape` | Close open dropdown/modal, or Stop active generation stream |
+| `Enter` / `Shift + Enter` | Send message / insert new line in chat input |
+| `Alt + M` / `Alt + I` / `Alt + K` / `Alt + T` / `Alt + C` | Toggle dictation / attach image / compact chat / toggle token info / focus chat input |
+| `Ctrl + L` / `Cmd + L` | Start a new conversation thread |
+| `Alt + S` / `Alt + P` / `Alt + R` / `Alt + [` / `Alt + ]` | Toggle sidebar / open model picker / refresh models / cycle sub-views |
+| `Alt + Shift + 1..6` | Switch left-rail panels (Chat, Settings, Rules, MCP, Subagents, Shortcuts) |
 | `Ctrl + S` / `Cmd + S` | Save rules when inside the Rules editor |
-| `Ctrl + Shift + P` → `CodeRun: Open Sidebar` | Focus the CodeRun agent sidebar |
-| `Ctrl + Shift + P` → `CodeRun: New Chat` | Start a fresh isolated conversation |
-| `Ctrl + Shift + P` → `CodeRun: Undo Last Edit` | Restore previous workspace snapshot |
+| `Ctrl + Alt + C` / `Ctrl + Alt + P` / `Ctrl + Alt + Z` | VS Code Global: Open Sidebar / Open Panel / Undo Last Edit (`Cmd` on macOS) |
 
 ---
 

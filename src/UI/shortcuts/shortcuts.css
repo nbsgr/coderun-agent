@@ -1,0 +1,394 @@
+/* shortcuts.css — VS Code-native styling aligned with Settings & MCP Panels */
+
+.cr-shortcuts-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  padding: 16px;
+  overflow-y: auto;
+  gap: 14px;
+  background: var(--vscode-sideBar-background, var(--vscode-editor-background, #1e1e1e));
+}
+
+/* Header block */
+.cr-shortcuts-top-header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cr-shortcuts-header-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.cr-shortcuts-header-title-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cr-shortcuts-icon-box {
+  width: 36px;
+  height: 36px;
+  border-radius: 7px;
+  background: var(--cr-card-bg, rgba(128, 128, 128, 0.08));
+  border: 1px solid var(--cr-card-border, rgba(128, 128, 128, 0.18));
+  color: var(--vscode-foreground, #e2e8f0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cr-shortcuts-title-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cr-shortcuts-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--vscode-foreground, #e2e8f0);
+  line-height: 1.25;
+}
+
+.cr-shortcuts-platform-note {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground, #8b949e);
+}
+
+.cr-shortcuts-header-divider {
+  height: 1px;
+  width: 100%;
+  background: var(--cr-card-border, rgba(128, 128, 128, 0.18));
+}
+
+.cr-shortcuts-subtitle {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--vscode-descriptionForeground, #8b949e);
+}
+
+/* Primary & Danger buttons matching Save Settings / Clear All Conversations palette */
+.cr-shortcuts-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cr-shortcuts-action-btn {
+  height: 30px;
+  padding: 0 13px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+/* Preferences card */
+.cr-shortcuts-prefs-card {
+  background: var(--cr-card-bg, rgba(128, 128, 128, 0.06));
+  border: 1px solid var(--cr-card-border, rgba(128, 128, 128, 0.18));
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cr-shortcuts-pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cr-shortcuts-pref-divider {
+  height: 1px;
+  width: 100%;
+  background: var(--cr-card-border, rgba(128, 128, 128, 0.12));
+}
+
+.cr-shortcuts-pref-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cr-shortcuts-pref-text strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--vscode-foreground, #e2e8f0);
+  line-height: 1.3;
+}
+
+.cr-shortcuts-pref-text span {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground, #8b949e);
+  line-height: 1.35;
+}
+
+/* Search bar */
+.cr-shortcuts-toolbar {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.cr-shortcuts-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.cr-shortcuts-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--vscode-descriptionForeground, #8b949e);
+  pointer-events: none;
+}
+
+.cr-shortcuts-search {
+  width: 100%;
+  background: var(--vscode-input-background, #1e1e1e);
+  color: var(--vscode-input-foreground, #e2e8f0);
+  border: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.25));
+  border-radius: 6px;
+  padding: 7px 10px 7px 30px;
+  font-size: 12px;
+  outline: none;
+}
+
+.cr-shortcuts-search:focus {
+  border-color: var(--vscode-focusBorder, #38bdf8);
+}
+
+/* Conflict notice */
+.cr-shortcuts-conflict-banner {
+  background: var(--cr-card-bg, rgba(128, 128, 128, 0.08));
+  border: 1px solid rgba(217, 159, 66, 0.45);
+  color: var(--vscode-foreground, #e2e8f0);
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+/* Category groups */
+.cr-shortcuts-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 14px;
+}
+
+.cr-shortcuts-group {
+  background: var(--cr-card-bg, rgba(128, 128, 128, 0.05));
+  border: 1px solid var(--cr-card-border, rgba(128, 128, 128, 0.18));
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.cr-shortcuts-group-header {
+  background: var(--cr-card-head-bg, rgba(128, 128, 128, 0.08));
+  padding: 8px 14px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--vscode-descriptionForeground, #8b949e);
+  border-bottom: 1px solid var(--cr-card-border, rgba(128, 128, 128, 0.14));
+}
+
+.cr-shortcuts-list {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Uniform stacked rows with aligned 2-slot grid so Chord and Quick stay on 1 row cleanly */
+.cr-shortcut-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--cr-card-border, rgba(128, 128, 128, 0.12));
+}
+
+.cr-shortcut-row:last-child {
+  border-bottom: none;
+}
+
+.cr-shortcut-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+
+.cr-shortcut-info-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cr-shortcut-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--vscode-foreground, #e2e8f0);
+  line-height: 1.3;
+}
+
+.cr-shortcut-desc {
+  font-size: 11.5px;
+  color: var(--vscode-descriptionForeground, #8b949e);
+  line-height: 1.4;
+}
+
+.cr-shortcut-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.cr-shortcut-controls.is-two-slot {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.cr-kbd-slot-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cr-kbd-slot-tag {
+  font-size: 10.5px;
+  color: var(--vscode-descriptionForeground, #8b949e);
+  flex-shrink: 0;
+}
+
+.cr-kbd-pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cr-kbd-pill {
+  font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--cr-card-border, rgba(128, 128, 128, 0.28));
+  background: var(--cr-card-pre-bg, rgba(0, 0, 0, 0.22));
+  color: var(--vscode-foreground, #e2e8f0);
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: center;
+  min-width: 44px;
+  flex: 1;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.cr-kbd-pill:hover {
+  border-color: var(--vscode-focusBorder, rgba(14, 99, 156, 0.65));
+  background: rgba(14, 99, 156, 0.16);
+}
+
+.cr-kbd-pill.is-unassigned {
+  color: var(--vscode-descriptionForeground, #8b949e);
+  border-style: dashed;
+}
+
+.cr-kbd-pill.is-readonly {
+  cursor: default;
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  opacity: 0.85;
+}
+
+.cr-kbd-pill.is-readonly:hover {
+  border-color: var(--cr-card-border, rgba(128, 128, 128, 0.28));
+  background: var(--cr-card-pre-bg, rgba(0, 0, 0, 0.22));
+}
+
+.cr-kbd-pill.is-recording {
+  border-color: var(--vscode-focusBorder, #38bdf8);
+  background: rgba(14, 99, 156, 0.35);
+  color: #ffffff;
+}
+
+.cr-kbd-pill.is-conflict {
+  border-color: rgba(217, 159, 66, 0.65);
+}
+
+.cr-shortcut-mini-btn {
+  background: transparent;
+  border: 1px solid var(--cr-card-border, rgba(128, 128, 128, 0.2));
+  color: var(--vscode-descriptionForeground, #8b949e);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 10.5px;
+  line-height: 1.2;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cr-shortcut-mini-btn:hover {
+  color: var(--vscode-foreground, #e2e8f0);
+  border-color: var(--vscode-focusBorder, rgba(56, 189, 248, 0.55));
+}
+
+.cr-shortcuts-empty {
+  background: var(--cr-card-bg, rgba(128, 128, 128, 0.05));
+  border: 1px solid var(--cr-card-border, rgba(128, 128, 128, 0.18));
+  border-radius: 8px;
+  padding: 18px 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground, #8b949e);
+}
+
+/* Compact Inline Button Keycap Hints */
+.cr-kbd-hint {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  font-size: 10px;
+  line-height: 1.3;
+  font-weight: 500;
+  font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: inherit;
+  opacity: 0.88;
+  pointer-events: none;
+}
+
+.cr-kbd-hint--option {
+  margin-left: auto;
+  background: rgba(128, 128, 128, 0.12);
+  border-color: var(--cr-card-border, rgba(128, 128, 128, 0.22));
+  color: var(--vscode-descriptionForeground, #8b949e);
+}

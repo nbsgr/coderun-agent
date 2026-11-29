@@ -81,6 +81,29 @@
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "coderun.openSidebar",
+        "key": "ctrl+alt+c",
+        "mac": "cmd+alt+c"
+      },
+      {
+        "command": "coderun.openPanel",
+        "key": "ctrl+alt+p",
+        "mac": "cmd+alt+p"
+      },
+      {
+        "command": "coderun.newChat",
+        "key": "ctrl+l",
+        "mac": "cmd+l",
+        "when": "focusedView == coderun.chatView"
+      },
+      {
+        "command": "coderun.undoLastEdit",
+        "key": "ctrl+alt+z",
+        "mac": "cmd+alt+z"
+      }
+    ],
     "configuration": {
       "title": "CodeRun Agent",
       "properties": {

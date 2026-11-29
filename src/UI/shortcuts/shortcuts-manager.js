@@ -1,0 +1,519 @@
+// shortcuts-manager.js (UI manager tier)
+// Manages keyboard shortcut state, combo normalization, conflict detection, persistence, and UI <kbd> hints.
+// Pure module functions, traditional function declarations only.
+
+import { vscode } from '../controller/vscode-api.js';
+
+var LOCAL_STORAGE_KEY = 'coderun_keybindings';
+
+var FALLBACK_CATALOG = [
+  { id: 'perm.allow', category: 'permissions', scope: 'permission', label: 'Allow Tool Call', description: 'Approve the active pending permission request once', defaultChord: 'Alt+Y', defaultBare: 'Y' },
+  { id: 'perm.deny', category: 'permissions', scope: 'permission', label: 'Deny Tool Call', description: 'Deny the active pending permission request once', defaultChord: 'Alt+N', defaultBare: 'N' },
+  { id: 'perm.alwaysAllow', category: 'permissions', scope: 'permission', label: 'Always Allow Tool', description: 'Allow and remember approval for this tool in the active session', defaultChord: 'Alt+Shift+Y', defaultBare: 'A' },
+  { id: 'perm.alwaysDeny', category: 'permissions', scope: 'permission', label: 'Always Deny Tool', description: 'Deny and remember block for this tool in the active session', defaultChord: 'Alt+Shift+N', defaultBare: 'D' },
+  { id: 'diff.acceptAll', category: 'permissions', scope: 'diff', label: 'Accept Pending Diff(s)', description: 'Accept all queued pending file changes (or active diff)', defaultChord: 'Alt+Shift+A', defaultBare: 'Shift+Y' },
+  { id: 'diff.rejectAll', category: 'permissions', scope: 'diff', label: 'Reject Pending Diff(s)', description: 'Reject all queued pending file changes (or active diff)', defaultChord: 'Alt+Shift+R', defaultBare: 'Shift+N' },
+  { id: 'diff.openFull', category: 'permissions', scope: 'diff', label: 'Open Full Diff Editor', description: 'Open the first pending diff in the native VS Code diff viewer', defaultChord: 'Alt+O', defaultBare: 'O' },
+  { id: 'question.prevOption', category: 'questions', scope: 'question', label: 'Previous Question Option', description: 'Highlight previous option in the clarification banner', defaultChord: 'ArrowUp', defaultBare: 'ArrowUp' },
+  { id: 'question.nextOption', category: 'questions', scope: 'question', label: 'Next Question Option', description: 'Highlight next option in the clarification banner', defaultChord: 'ArrowDown', defaultBare: 'ArrowDown' },
+  { id: 'question.focusInput', category: 'questions', scope: 'question', label: 'Focus Custom Answer Input', description: 'Focus the custom write-in box inside the question banner', defaultChord: 'Alt+Q', defaultBare: 'C' },
+  { id: 'chat.stopStream', category: 'composer', scope: 'global', label: 'Stop Generation / Close Popup', description: 'Close active overlay or abort streaming response', defaultChord: 'Escape', defaultBare: '' },
+  { id: 'chat.toggleDictation', category: 'composer', scope: 'global', label: 'Toggle Voice Dictation', description: 'Start or stop on-device microphone voice input', defaultChord: 'Alt+M', defaultBare: '' },
+  { id: 'chat.attachImage', category: 'composer', scope: 'global', label: 'Attach Image', description: 'Open image attachment picker in chat composer', defaultChord: 'Alt+I', defaultBare: '' },
+  { id: 'chat.clearAttachment', category: 'composer', scope: 'global', label: 'Clear Attached Image', description: 'Remove staged image preview from chat composer', defaultChord: 'Alt+X', defaultBare: '' },
+  { id: 'chat.toggleUsageInfo', category: 'composer', scope: 'global', label: 'Toggle Session Token Info', description: 'Open or close the context window & token stats popover', defaultChord: 'Alt+T', defaultBare: '' },
+  { id: 'chat.compact', category: 'composer', scope: 'global', label: 'Compact Conversation', description: 'Run deterministic 0ms conversation compaction', defaultChord: 'Alt+K', defaultBare: '' },
+  { id: 'chat.focusInput', category: 'composer', scope: 'global', label: 'Focus Chat Input', description: 'Switch to Chat panel and focus the message composer', defaultChord: 'Alt+C', defaultBare: '' },
+  { id: 'nav.newChat', category: 'navigation', scope: 'global', label: 'New Chat', description: 'Start a new conversation thread', defaultChord: 'Mod+L', defaultBare: '' },
+  { id: 'nav.toggleSidebar', category: 'navigation', scope: 'global', label: 'Toggle Chats Sidebar', description: 'Show or collapse the conversation history sidebar', defaultChord: 'Alt+S', defaultBare: '' },
+  { id: 'nav.panelChat', category: 'navigation', scope: 'global', label: 'Switch to Chat Panel', description: 'Activate the Chat view from anywhere in CodeRun', defaultChord: 'Alt+Shift+1', defaultBare: '' },
+  { id: 'nav.panelSettings', category: 'navigation', scope: 'global', label: 'Switch to Settings Panel', description: 'Open provider and agent settings from the rail', defaultChord: 'Alt+Shift+2', defaultBare: '' },
+  { id: 'nav.panelRules', category: 'navigation', scope: 'global', label: 'Switch to Rules Panel', description: 'Open global and workspace agent rules editor', defaultChord: 'Alt+Shift+3', defaultBare: '' },
+  { id: 'nav.panelMcp', category: 'navigation', scope: 'global', label: 'Switch to MCP Panel', description: 'Open MCP servers and built-in tools configuration', defaultChord: 'Alt+Shift+4', defaultBare: '' },
+  { id: 'nav.panelSubagents', category: 'navigation', scope: 'global', label: 'Switch to Subagent Settings', description: 'Open subagent model and concurrency settings', defaultChord: 'Alt+Shift+5', defaultBare: '' },
+  { id: 'nav.panelShortcuts', category: 'navigation', scope: 'global', label: 'Switch to Keyboard Shortcuts', description: 'Open this Keyboard Shortcuts customization panel', defaultChord: 'Alt+Shift+6', defaultBare: '' },
+  { id: 'nav.prevSubView', category: 'navigation', scope: 'global', label: 'Previous Chat Sub-View', description: 'Cycle backward across A-Chats, A-Traces, Subagents, and Sub-Traces', defaultChord: 'Alt+[', defaultBare: '' },
+  { id: 'nav.nextSubView', category: 'navigation', scope: 'global', label: 'Next Chat Sub-View', description: 'Cycle forward across A-Chats, A-Traces, Subagents, and Sub-Traces', defaultChord: 'Alt+]', defaultBare: '' },
+  { id: 'nav.openModelPicker', category: 'navigation', scope: 'global', label: 'Open Model Selector', description: 'Open and focus the searchable model combobox', defaultChord: 'Alt+P', defaultBare: '' },
+  { id: 'nav.refreshModels', category: 'navigation', scope: 'global', label: 'Refresh Models List', description: 'Re-fetch available models from the active provider', defaultChord: 'Alt+R', defaultBare: '' }
+];
+
+var state = {
+  catalog: FALLBACK_CATALOG.slice(),
+  defaults: buildDefaultsFromCatalog(FALLBACK_CATALOG),
+  bindings: buildDefaultsFromCatalog(FALLBACK_CATALOG),
+  prefs: {
+    allowBarePermissionKeys: true,
+    showShortcutHints: true
+  },
+  listeners: []
+};
+
+loadFromLocalStorageFallback();
+
+function buildDefaultsFromCatalog(catalogList) {
+  var map = {};
+  for (var i = 0; i < catalogList.length; i++) {
+    var item = catalogList[i];
+    map[item.id] = {
+      chord: item.defaultChord || '',
+      bare: item.defaultBare || ''
+    };
+  }
+  return map;
+}
+
+export function isMacPlatform() {
+  if (typeof navigator !== 'undefined' && navigator.platform) {
+    return /mac|iphone|ipad|ipod/i.test(navigator.platform);
+  }
+  return false;
+}
+
+function normalizeKeyName(rawKey, code) {
+  if (!rawKey) return '';
+  if (rawKey === ' ' || rawKey === 'Spacebar') return 'Space';
+  var low = String(rawKey).toLowerCase();
+  if (low === 'esc' || low === 'escape') return 'Escape';
+  if (low === 'enter' || low === 'return') return 'Enter';
+  if (low === 'arrowup' || low === 'up') return 'ArrowUp';
+  if (low === 'arrowdown' || low === 'down') return 'ArrowDown';
+  if (low === 'arrowleft' || low === 'left') return 'ArrowLeft';
+  if (low === 'arrowright' || low === 'right') return 'ArrowRight';
+  if (low === 'backspace') return 'Backspace';
+  if (low === 'delete' || low === 'del') return 'Delete';
+  if (low === 'tab') return 'Tab';
+  if (low === 'control' || low === 'shift' || low === 'alt' || low === 'meta') return '';
+  if (code && /^Digit([0-9])$/.test(code)) {
+    return code.slice(5);
+  }
+  if (/^f([1-9]|1[0-2])$/i.test(rawKey)) return rawKey.toUpperCase();
+  if (rawKey.length === 1) return rawKey.toUpperCase();
+  return rawKey.charAt(0).toUpperCase() + rawKey.slice(1);
+}
+
+export function normalizeComboString(comboStr) {
+  if (!comboStr) return '';
+  var parts = String(comboStr).trim().split('+');
+  var hasMod = false;
+  var hasCtrl = false;
+  var hasAlt = false;
+  var hasShift = false;
+  var hasMeta = false;
+  var mainKey = '';
+
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i].trim();
+    if (!p) continue;
+    var low = p.toLowerCase();
+    if (low === 'mod' || low === 'cmdorctrl' || low === 'ctrl/cmd') {
+      hasMod = true;
+    } else if (low === 'ctrl' || low === 'control') {
+      hasCtrl = true;
+    } else if (low === 'alt' || low === 'option') {
+      hasAlt = true;
+    } else if (low === 'shift') {
+      hasShift = true;
+    } else if (low === 'meta' || low === 'cmd' || low === 'command' || low === 'win' || low === 'super') {
+      hasMeta = true;
+    } else {
+      mainKey = normalizeKeyName(p, '');
+    }
+  }
+
+  if (!mainKey) return '';
+  var out = [];
+  if (hasMod) out.push('Mod');
+  if (hasCtrl && !hasMod) out.push('Ctrl');
+  if (hasAlt) out.push('Alt');
+  if (hasShift) out.push('Shift');
+  if (hasMeta && !hasMod) out.push('Meta');
+  out.push(mainKey);
+  return out.join('+');
+}
+
+export function eventToCombo(evt) {
+  if (!evt) return '';
+  var mainKey = normalizeKeyName(evt.key, evt.code);
+  if (!mainKey) return '';
+  var out = [];
+  if (evt.ctrlKey) out.push('Ctrl');
+  if (evt.altKey) out.push('Alt');
+  if (evt.shiftKey) out.push('Shift');
+  if (evt.metaKey) out.push('Meta');
+  out.push(mainKey);
+  return out.join('+');
+}
+
+export function eventToRecordableCombo(evt) {
+  if (!evt) return '';
+  var mainKey = normalizeKeyName(evt.key, evt.code);
+  if (!mainKey) return '';
+  var out = [];
+  var isMac = isMacPlatform();
+  if ((isMac && evt.metaKey && !evt.ctrlKey) || (!isMac && evt.ctrlKey && !evt.metaKey)) {
+    out.push('Mod');
+  } else {
+    if (evt.ctrlKey) out.push('Ctrl');
+    if (evt.metaKey) out.push('Meta');
+  }
+  if (evt.altKey) out.push('Alt');
+  if (evt.shiftKey) out.push('Shift');
+  out.push(mainKey);
+  return out.join('+');
+}
+
+export function resolveEffectiveCombo(comboStr) {
+  var norm = normalizeComboString(comboStr);
+  if (!norm) return '';
+  if (norm.indexOf('Mod+') === 0) {
+    return (isMacPlatform() ? 'Meta+' : 'Ctrl+') + norm.slice(4);
+  }
+  return norm;
+}
+
+export function comboMatchesEvent(evt, bindingCombo) {
+  if (!evt || !bindingCombo) return false;
+  var evtCombo = eventToCombo(evt);
+  if (!evtCombo) return false;
+  return evtCombo === resolveEffectiveCombo(bindingCombo);
+}
+
+export function formatComboDisplay(comboStr) {
+  var norm = normalizeComboString(comboStr);
+  if (!norm) return 'Unassigned';
+  var isMac = isMacPlatform();
+  return norm
+    .replace(/\bMod\b/g, isMac ? 'Cmd' : 'Ctrl')
+    .replace(/\bMeta\b/g, isMac ? 'Cmd' : 'Win')
+    .replace(/\bAlt\b/g, isMac ? 'Option' : 'Alt')
+    .replace(/\bArrowUp\b/g, '↑')
+    .replace(/\bArrowDown\b/g, '↓')
+    .replace(/\bArrowLeft\b/g, '←')
+    .replace(/\bArrowRight\b/g, '→')
+    .replace(/\bEscape\b/g, 'Esc');
+}
+
+export function isEditableTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  var tag = target.tagName ? String(target.tagName).toUpperCase() : '';
+  if (tag === 'TEXTAREA') return !target.readOnly && !target.disabled;
+  if (tag === 'INPUT') {
+    var type = target.type ? String(target.type).toLowerCase() : 'text';
+    if (type === 'button' || type === 'checkbox' || type === 'radio' || type === 'submit' || type === 'reset' || type === 'file') {
+      return false;
+    }
+    return !target.readOnly && !target.disabled;
+  }
+  if (tag === 'SELECT') return true;
+  if (target.isContentEditable) return true;
+  return false;
+}
+
+function saveToLocalStorageFallback() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({
+        bindings: state.bindings,
+        prefs: state.prefs
+      }));
+    }
+  } catch (err) {
+    console.debug('[SHORTCUTS] localStorage write skipped:', err ? err.message : err);
+  }
+}
+
+function loadFromLocalStorageFallback() {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    var raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (!raw) return;
+    var parsed = JSON.parse(raw);
+    if (parsed && parsed.bindings) {
+      applyServerState({ bindings: parsed.bindings, prefs: parsed.prefs }, false);
+    }
+  } catch (err) {
+    console.debug('[SHORTCUTS] localStorage read skipped:', err ? err.message : err);
+  }
+}
+
+function notifyListeners() {
+  for (var i = 0; i < state.listeners.length; i++) {
+    try {
+      state.listeners[i](getShortcutStateSnapshot());
+    } catch (err) {
+      console.warn('[SHORTCUTS] Listener callback error:', err ? err.message : err);
+    }
+  }
+}
+
+export function onShortcutsChanged(fn) {
+  if (typeof fn === 'function') {
+    state.listeners.push(fn);
+  }
+}
+
+export function getShortcutStateSnapshot() {
+  return {
+    catalog: state.catalog.slice(),
+    defaults: JSON.parse(JSON.stringify(state.defaults)),
+    bindings: JSON.parse(JSON.stringify(state.bindings)),
+    prefs: Object.assign({}, state.prefs)
+  };
+}
+
+export function applyServerState(payload, shouldPersistLocal) {
+  if (!payload || typeof payload !== 'object') return;
+  if (Array.isArray(payload.catalog) && payload.catalog.length > 0) {
+    state.catalog = payload.catalog.slice();
+    state.defaults = buildDefaultsFromCatalog(state.catalog);
+  }
+  if (payload.defaults && typeof payload.defaults === 'object') {
+    state.defaults = Object.assign({}, state.defaults, payload.defaults);
+  }
+  if (payload.bindings && typeof payload.bindings === 'object') {
+    var next = buildDefaultsFromCatalog(state.catalog);
+    var keys = Object.keys(next);
+    for (var i = 0; i < keys.length; i++) {
+      var id = keys[i];
+      var incoming = payload.bindings[id];
+      if (incoming && typeof incoming === 'object') {
+        next[id] = {
+          chord: incoming.chord !== undefined ? normalizeComboString(incoming.chord) : next[id].chord,
+          bare: incoming.bare !== undefined ? normalizeComboString(incoming.bare) : next[id].bare
+        };
+      }
+    }
+    state.bindings = next;
+  }
+  if (payload.prefs && typeof payload.prefs === 'object') {
+    if (typeof payload.prefs.allowBarePermissionKeys === 'boolean') {
+      state.prefs.allowBarePermissionKeys = payload.prefs.allowBarePermissionKeys;
+    }
+    if (typeof payload.prefs.showShortcutHints === 'boolean') {
+      state.prefs.showShortcutHints = payload.prefs.showShortcutHints;
+    }
+  }
+  if (shouldPersistLocal !== false) {
+    saveToLocalStorageFallback();
+  }
+  applyShortcutHints();
+  notifyListeners();
+}
+
+function postExtensionMessage(msg) {
+  var api = (typeof window !== 'undefined' && (window.VSCODE_API || window.vscode)) || vscode;
+  if (api && typeof api.postMessage === 'function') {
+    api.postMessage(msg);
+  }
+}
+
+export function requestKeybindingsFromHost() {
+  postExtensionMessage({ type: 'loadKeybindings' });
+}
+
+export function updateSingleBinding(actionId, slot, comboValue) {
+  if (!state.bindings[actionId]) return getShortcutStateSnapshot();
+  var slotKey = slot === 'bare' ? 'bare' : 'chord';
+  state.bindings[actionId][slotKey] = normalizeComboString(comboValue);
+  saveToLocalStorageFallback();
+  postExtensionMessage({
+    type: 'saveKeybindings',
+    bindings: state.bindings,
+    prefs: state.prefs
+  });
+  applyShortcutHints();
+  notifyListeners();
+  return getShortcutStateSnapshot();
+}
+
+export function updateShortcutPrefs(partialPrefs) {
+  if (!partialPrefs || typeof partialPrefs !== 'object') return getShortcutStateSnapshot();
+  if (typeof partialPrefs.allowBarePermissionKeys === 'boolean') {
+    state.prefs.allowBarePermissionKeys = partialPrefs.allowBarePermissionKeys;
+  }
+  if (typeof partialPrefs.showShortcutHints === 'boolean') {
+    state.prefs.showShortcutHints = partialPrefs.showShortcutHints;
+  }
+  saveToLocalStorageFallback();
+  postExtensionMessage({
+    type: 'saveKeybindings',
+    bindings: state.bindings,
+    prefs: state.prefs
+  });
+  applyShortcutHints();
+  notifyListeners();
+  return getShortcutStateSnapshot();
+}
+
+export function resetSingleShortcut(actionId) {
+  var def = state.defaults[actionId];
+  if (def && state.bindings[actionId]) {
+    state.bindings[actionId] = { chord: def.chord || '', bare: def.bare || '' };
+    saveToLocalStorageFallback();
+  }
+  postExtensionMessage({
+    type: 'resetKeybindings',
+    actionId: actionId
+  });
+  applyShortcutHints();
+  notifyListeners();
+  return getShortcutStateSnapshot();
+}
+
+export function resetAllShortcuts() {
+  state.bindings = buildDefaultsFromCatalog(state.catalog);
+  state.prefs = { allowBarePermissionKeys: true, showShortcutHints: true };
+  saveToLocalStorageFallback();
+  postExtensionMessage({
+    type: 'resetKeybindings'
+  });
+  applyShortcutHints();
+  notifyListeners();
+  return getShortcutStateSnapshot();
+}
+
+function scopesCanCollide(scopeA, scopeB) {
+  if (scopeA === scopeB) return true;
+  if (scopeA === 'global' || scopeB === 'global') return true;
+  if ((scopeA === 'permission' && scopeB === 'diff') || (scopeA === 'diff' && scopeB === 'permission')) {
+    return true;
+  }
+  return false;
+}
+
+export function findConflicts(candidateCombo, excludeActionId, slot) {
+  var targetEff = resolveEffectiveCombo(candidateCombo);
+  if (!targetEff) return [];
+  var sourceItem = null;
+  for (var i = 0; i < state.catalog.length; i++) {
+    if (state.catalog[i].id === excludeActionId) {
+      sourceItem = state.catalog[i];
+      break;
+    }
+  }
+  var sourceScope = sourceItem ? sourceItem.scope : 'global';
+  var conflicts = [];
+
+  for (var j = 0; j < state.catalog.length; j++) {
+    var item = state.catalog[j];
+    if (item.id === excludeActionId) continue;
+    if (!scopesCanCollide(sourceScope, item.scope)) continue;
+    var binding = state.bindings[item.id];
+    if (!binding) continue;
+
+    if (slot !== 'bare' && binding.chord && resolveEffectiveCombo(binding.chord) === targetEff) {
+      conflicts.push({ id: item.id, label: item.label, slot: 'chord', combo: binding.chord });
+    }
+    if (slot !== 'chord' && binding.bare && resolveEffectiveCombo(binding.bare) === targetEff) {
+      conflicts.push({ id: item.id, label: item.label, slot: 'bare', combo: binding.bare });
+    }
+  }
+  return conflicts;
+}
+
+export function getPrimaryHintForAction(actionId) {
+  var entry = state.bindings[actionId];
+  if (!entry) return '';
+  if (state.prefs.allowBarePermissionKeys && entry.bare) {
+    return formatComboDisplay(entry.bare);
+  }
+  if (entry.chord) {
+    return formatComboDisplay(entry.chord);
+  }
+  return '';
+}
+
+export function getFullTitleSuffix(actionId) {
+  var entry = state.bindings[actionId];
+  if (!entry) return '';
+  var parts = [];
+  if (entry.chord) parts.push(formatComboDisplay(entry.chord));
+  if (state.prefs.allowBarePermissionKeys && entry.bare && entry.bare !== entry.chord) {
+    parts.push(formatComboDisplay(entry.bare));
+  }
+  return parts.length > 0 ? (' (' + parts.join(' / ') + ')') : '';
+}
+
+function setButtonTitleAndBadge(btn, baseTitle, actionId, showBadge) {
+  if (!btn) return;
+  if (!btn.dataset.crBaseTitle) {
+    btn.dataset.crBaseTitle = btn.getAttribute('title') || baseTitle || '';
+  }
+  var origTitle = btn.dataset.crBaseTitle;
+  var suffix = getFullTitleSuffix(actionId);
+  if (origTitle) {
+    btn.setAttribute('title', origTitle + suffix);
+  } else if (suffix) {
+    btn.setAttribute('title', suffix.trim());
+  }
+
+  var existingKbd = btn.querySelector('.cr-kbd-hint');
+  if (existingKbd) {
+    existingKbd.remove();
+  }
+  if (showBadge && state.prefs.showShortcutHints) {
+    var hintText = getPrimaryHintForAction(actionId);
+    if (hintText) {
+      var kbd = document.createElement('kbd');
+      kbd.className = 'cr-kbd-hint';
+      kbd.textContent = hintText;
+      btn.appendChild(kbd);
+    }
+  }
+}
+
+export function applyShortcutHints(rootEl) {
+  if (typeof document === 'undefined') return;
+  var scopeRoot = rootEl || document;
+
+  var badgeTargets = [
+    { selector: '.cr-controls-buttons button[data-action="allow"], .cr-permission-actions button[data-action="allow"]', action: 'perm.allow', title: 'Allow this call', badge: true },
+    { selector: '.cr-controls-buttons button[data-action="deny"], .cr-permission-actions button[data-action="deny"]', action: 'perm.deny', title: 'Deny this call', badge: true },
+    { selector: '.cr-controls-buttons button[data-action="always-allow"], .cr-permission-actions button[data-action="always-allow"]', action: 'perm.alwaysAllow', title: 'Always allow this tool', badge: true },
+    { selector: '.cr-controls-buttons button[data-action="always-deny"], .cr-permission-actions button[data-action="always-deny"]', action: 'perm.alwaysDeny', title: 'Always deny this tool', badge: true },
+    { selector: '.cr-btn-accept-all-diffs', action: 'diff.acceptAll', title: 'Accept all pending file changes', badge: true },
+    { selector: '.cr-btn-reject-all-diffs', action: 'diff.rejectAll', title: 'Reject all pending file changes', badge: true },
+    { selector: '.cr-diff-accept', action: 'perm.allow', title: 'Accept this file change', badge: true },
+    { selector: '.cr-diff-reject', action: 'perm.deny', title: 'Reject this file change', badge: true },
+    { selector: '.cr-diff-full-btn', action: 'diff.openFull', title: 'Open in VS Code diff editor', badge: true },
+    { selector: '.cr-stop-btn', action: 'chat.stopStream', title: 'Stop generation', badge: false },
+    { selector: '.cr-mic-btn', action: 'chat.toggleDictation', title: 'Voice dictation', badge: false },
+    { selector: '.cr-attach-btn', action: 'chat.attachImage', title: 'Attach image', badge: false },
+    { selector: '.cr-clear-img-btn', action: 'chat.clearAttachment', title: 'Remove image', badge: false },
+    { selector: '.cr-usage-badge', action: 'chat.toggleUsageInfo', title: 'Session Info & Tokens', badge: false },
+    { selector: '#cr-compact-btn', action: 'chat.compact', title: 'Compact Conversation', badge: true },
+    { selector: '#newChatBtn, #newChatHeaderBtn', action: 'nav.newChat', title: 'New chat', badge: false },
+    { selector: '#rail-toggle', action: 'nav.toggleSidebar', title: 'Toggle chats', badge: false },
+    { selector: '#rail-chat', action: 'nav.panelChat', title: 'Chat', badge: false },
+    { selector: '#rail-settings', action: 'nav.panelSettings', title: 'Settings', badge: false },
+    { selector: '#rail-rules', action: 'nav.panelRules', title: 'Rules', badge: false },
+    { selector: '#rail-mcp', action: 'nav.panelMcp', title: 'Model Context Protocol (MCP)', badge: false },
+    { selector: '#rail-subagents', action: 'nav.panelSubagents', title: 'Subagent Settings', badge: false },
+    { selector: '#rail-shortcuts', action: 'nav.panelShortcuts', title: 'Keyboard Shortcuts', badge: false },
+    { selector: '#refreshModelsBtn', action: 'nav.refreshModels', title: 'Refresh models', badge: false }
+  ];
+
+  for (var i = 0; i < badgeTargets.length; i++) {
+    var spec = badgeTargets[i];
+    var els = scopeRoot.querySelectorAll(spec.selector);
+    for (var j = 0; j < els.length; j++) {
+      setButtonTitleAndBadge(els[j], spec.title, spec.action, spec.badge);
+    }
+  }
+
+  // Stamp numbered keycaps on question options 1-9
+  var optEls = scopeRoot.querySelectorAll('.cr-question-banner .cr-question-option-item');
+  for (var qi = 0; qi < optEls.length; qi++) {
+    var optEl = optEls[qi];
+    var oldOptKbd = optEl.querySelector('.cr-kbd-hint');
+    if (oldOptKbd) oldOptKbd.remove();
+    if (state.prefs.showShortcutHints && qi < 9) {
+      var labelNum = state.prefs.allowBarePermissionKeys ? String(qi + 1) : ('Alt+' + (qi + 1));
+      var kbdOpt = document.createElement('kbd');
+      kbdOpt.className = 'cr-kbd-hint cr-kbd-hint--option';
+      kbdOpt.textContent = labelNum;
+      optEl.appendChild(kbdOpt);
+    }
+  }
+}

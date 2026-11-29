@@ -95,6 +95,12 @@ import {
   handleStopDictation
 } from '../manager/dictationhandler.js';
 
+import {
+  handleLoadKeybindings,
+  handleSaveKeybindings,
+  handleResetKeybindings
+} from '../manager/keybindingshandler.js';
+
 export function uiresponse(webviewView, context, statusBarItem) {
   console.log('[CODERUN] Message listener attached to webviewView');
   var webview = webviewView.webview || webviewView;
@@ -219,6 +225,12 @@ function handlemessage(message, webview, context, statusBarItem) {
     handleStopDictation(webview);
   } else if (msgType === 'openExternal') {
     handleOpenExternal(message);
+  } else if (msgType === 'loadKeybindings') {
+    handleLoadKeybindings(webview, context);
+  } else if (msgType === 'saveKeybindings') {
+    handleSaveKeybindings(message, webview, context);
+  } else if (msgType === 'resetKeybindings') {
+    handleResetKeybindings(message, webview, context);
   } else {
     console.log('[CODERUN] Unknown message type:', msgType);
   }

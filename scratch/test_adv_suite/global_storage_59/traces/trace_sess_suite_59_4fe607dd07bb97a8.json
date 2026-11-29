@@ -1,6 +1,6 @@
 [
   {
-    "id": "run_1795927132610_uzrim9",
+    "id": "run_1795929059677_b1oclv",
     "sessionId": "sess_suite_59",
     "agentId": "root",
     "name": "Root Architect",
@@ -10,8 +10,8 @@
     "depth": 0,
     "role": "architect",
     "agentType": "root",
-    "startedAt": 1795927132610,
-    "completedAt": 1795927132611,
+    "startedAt": 1795929059677,
+    "completedAt": 1795929059678,
     "durationMs": 1,
     "status": "completed",
     "provider": "ollama",
@@ -47,7 +47,7 @@
         },
         "toolCalls": [
           {
-            "id": "tool_1795927132610",
+            "id": "tool_1795929059678",
             "toolName": "list_directory",
             "command": "",
             "input": {
@@ -58,7 +58,7 @@
             "durationMs": 18,
             "checkpointId": null,
             "filePath": "",
-            "timestamp": 1795927132610
+            "timestamp": 1795929059678
           }
         ]
       }

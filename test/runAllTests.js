@@ -38,6 +38,11 @@ import {
   applyTranscriptionResult,
   createTranscriptState
 } from '../src/extension/manager/dictationManager.js';
+import * as keybindingsManager from '../src/extension/manager/keybindingsManager.js';
+import * as keybindingsHandler from '../src/extension/manager/keybindingshandler.js';
+import * as shortcutsManager from '../src/UI/shortcuts/shortcuts-manager.js';
+import * as shortcutsHandler from '../src/UI/shortcuts/shortcuts-handler.js';
+import * as shortcutsPanel from '../src/UI/shortcuts/shortcuts-panel.js';
 
 function noopResolve() {}
 
@@ -4349,6 +4354,228 @@ assert.ok(chatSpaceCode74.includes("'read_file_lines': 'Read File Lines'"), 'cha
 
 console.log('✓ Vector 92 Passed: read_file_lines line slicing, caps, safety guards, engine integration & UI formatting verified.');
 
+// --- TEST 93: Customizable Keyboard Shortcuts Manager, Handler Dispatch, Rail UI & Persistence ---
+console.log('\n--- TEST 93: Customizable Keyboard Shortcuts Manager, Handler Dispatch, Rail UI & Persistence ---');
+
+// 1. keybindingsManager normalization, persistence & reset
+assert.strictEqual(keybindingsManager.normalizeShortcutCombo(' alt + shift + y '), 'Alt+Shift+Y', 'Normalizes modifier casing and ordering');
+assert.strictEqual(keybindingsManager.normalizeShortcutCombo('cmdorctrl+l'), 'Mod+L', 'Normalizes CmdOrCtrl into Mod+L');
+assert.strictEqual(keybindingsManager.normalizeShortcutCombo('esc'), 'Escape', 'Normalizes esc alias to Escape');
+assert.strictEqual(keybindingsManager.normalizeShortcutCombo('Alt'), '', 'Rejects standalone modifier without primary key');
+
+var mockStore93 = {};
+var mockCtx93 = {
+  globalState: {
+    get: function getState93(k, defVal) {
+      return mockStore93[k] !== undefined ? mockStore93[k] : defVal;
+    },
+    update: async function updateState93(k, val) {
+      mockStore93[k] = val;
+    }
+  }
+};
+var postedKb93 = [];
+var mockWebview93 = {
+  postMessage: function postKb93(msg) {
+    postedKb93.push(msg);
+  }
+};
+
+keybindingsHandler.handleLoadKeybindings(mockWebview93, mockCtx93);
+assert.strictEqual(postedKb93.length, 1, 'handleLoadKeybindings posts initial payload');
+assert.strictEqual(postedKb93[0].type, 'keybindingsLoaded');
+assert.strictEqual(postedKb93[0].bindings['perm.allow'].chord, 'Alt+Y', 'Default allow chord is Alt+Y');
+assert.strictEqual(postedKb93[0].bindings['perm.allow'].bare, 'Y', 'Default allow bare key is Y');
+assert.strictEqual(postedKb93[0].prefs.allowBarePermissionKeys, true, 'Bare permission keys enabled by default');
+
+await keybindingsHandler.handleSaveKeybindings({
+  bindings: {
+    'perm.allow': { chord: 'ctrl+alt+a', bare: 'k' },
+    'invalid.action.ignored': { chord: 'Alt+Z', bare: '' }
+  },
+  prefs: { allowBarePermissionKeys: false, showShortcutHints: false }
+}, mockWebview93, mockCtx93);
+
+var savedMsg93 = postedKb93[postedKb93.length - 1];
+assert.strictEqual(savedMsg93.type, 'keybindingsSaved');
+assert.strictEqual(savedMsg93.bindings['perm.allow'].chord, 'Ctrl+Alt+A', 'Custom chord persisted cleanly');
+assert.strictEqual(savedMsg93.bindings['perm.allow'].bare, 'K', 'Custom bare key persisted cleanly');
+assert.strictEqual(savedMsg93.bindings['invalid.action.ignored'], undefined, 'Unknown action IDs are stripped');
+assert.strictEqual(savedMsg93.prefs.allowBarePermissionKeys, false, 'allowBarePermissionKeys preference persisted');
+assert.strictEqual(savedMsg93.prefs.showShortcutHints, false, 'showShortcutHints preference persisted');
+
+await keybindingsHandler.handleResetKeybindings({ actionId: 'perm.allow' }, mockWebview93, mockCtx93);
+var partialReset93 = postedKb93[postedKb93.length - 1];
+assert.strictEqual(partialReset93.bindings['perm.allow'].chord, 'Alt+Y', 'Single action reset restores perm.allow chord');
+
+await keybindingsHandler.handleResetKeybindings({}, mockWebview93, mockCtx93);
+var fullReset93 = postedKb93[postedKb93.length - 1];
+assert.strictEqual(fullReset93.prefs.allowBarePermissionKeys, true, 'Full reset restores prefs defaults');
+
+// 2. shortcutsManager combo matching, editable-target guard & conflict detection
+shortcutsManager.applyServerState(fullReset93, false);
+assert.strictEqual(shortcutsManager.isEditableTarget({ tagName: 'TEXTAREA', readOnly: false, disabled: false }), true, 'Active textarea counts as editable');
+assert.strictEqual(shortcutsManager.isEditableTarget({ tagName: 'TEXTAREA', readOnly: false, disabled: true }), false, 'Disabled textarea does not block shortcuts');
+assert.strictEqual(shortcutsManager.isEditableTarget({ tagName: 'INPUT', type: 'text', readOnly: true, disabled: false }), false, 'Readonly #modelInput does not block shortcuts');
+assert.strictEqual(shortcutsManager.isEditableTarget({ tagName: 'BUTTON' }), false, 'Buttons are non-editable targets');
+
+assert.strictEqual(shortcutsManager.comboMatchesEvent({ key: 'y', altKey: true, ctrlKey: false, shiftKey: false, metaKey: false }, 'Alt+Y'), true, 'Matches Alt+Y');
+assert.strictEqual(shortcutsManager.comboMatchesEvent({ key: 'l', ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }, 'Mod+L'), true, 'Mod+L matches Ctrl+L on non-Mac');
+var conflicts93 = shortcutsManager.findConflicts('Alt+Y', 'perm.deny', 'chord');
+assert.ok(conflicts93.length >= 1 && conflicts93[0].id === 'perm.allow', 'Conflict detection identifies duplicate Alt+Y in permission scope');
+
+// 3. shortcutsHandler DOM action dispatch & safety guards
+var origDoc93 = globalThis.document;
+var origWin93 = globalThis.window;
+var allowClicked93 = 0;
+var opt2Clicked93 = 0;
+var stopClicked93 = 0;
+var dropdownClosed93 = false;
+
+var mockAllowBtn93 = {
+  disabled: false,
+  style: {},
+  click: function onMockAllow93() { allowClicked93++; }
+};
+var mockOpt1_93 = {
+  classList: { contains: function hasC1() { return false; }, add: function addC1() {}, remove: function remC1() {} },
+  click: function onMockOpt1() {}
+};
+var mockOpt2_93 = {
+  classList: { contains: function hasC2() { return false; }, add: function addC2() {}, remove: function remC2() {} },
+  click: function onMockOpt2() { opt2Clicked93++; }
+};
+var mockBanner93 = {
+  style: { display: 'block' },
+  querySelectorAll: function qBannerAll(sel) {
+    if (sel === '.cr-question-option-item') return [mockOpt1_93, mockOpt2_93];
+    return [];
+  },
+  querySelector: function qBannerOne() { return null; }
+};
+var mockControls93 = { style: { display: 'block' } };
+var mockStopBtn93 = { disabled: false, style: { display: 'flex' }, click: function onMockStop93() { stopClicked93++; } };
+var mockDropdown93 = { style: { display: 'block' } };
+
+globalThis.window = {
+  getComputedStyle: function mockCompStyle(el) {
+    return { display: (el && el.style && el.style.display) || 'block', visibility: 'visible' };
+  }
+};
+globalThis.document = {
+  getElementById: function mockGetById93(id) {
+    if (id === 'modelDropdownList') return mockDropdown93;
+    return null;
+  },
+  querySelector: function mockQSel93(sel) {
+    if (sel === '.cr-question-banner') return mockBanner93;
+    if (sel === '.cr-agent-controls-panel') return mockControls93;
+    return null;
+  },
+  querySelectorAll: function mockQSelAll93(sel) {
+    if (sel.indexOf('data-action="allow"') !== -1) return [mockAllowBtn93];
+    if (sel === '.cr-stop-btn') return [mockStopBtn93];
+    return [];
+  }
+};
+
+try {
+  // Bare 'y' should NOT fire while focused inside editable custom input
+  var prevDefCalls93 = 0;
+  function preventDef93() { prevDefCalls93++; }
+  var blockedWhileTyping93 = shortcutsHandler.handleGlobalKeyDown({
+    key: 'y',
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    target: { tagName: 'INPUT', type: 'text', readOnly: false, disabled: false },
+    preventDefault: preventDef93
+  });
+  assert.strictEqual(blockedWhileTyping93, false, 'Bare permission shortcut does not fire while typing inside editable input');
+  assert.strictEqual(allowClicked93, 0);
+
+  // Alt+Y fires Allow even when button bar is active
+  var altYRes93 = shortcutsHandler.handleGlobalKeyDown({
+    key: 'y',
+    ctrlKey: false,
+    altKey: true,
+    shiftKey: false,
+    metaKey: false,
+    target: { tagName: 'BODY' },
+    preventDefault: preventDef93
+  });
+  assert.strictEqual(altYRes93, true, 'Alt+Y dispatches perm.allow');
+  assert.strictEqual(allowClicked93, 1);
+
+  // Bare '2' selects second option in visible question banner
+  var bareNumRes93 = shortcutsHandler.handleGlobalKeyDown({
+    key: '2',
+    code: 'Digit2',
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    target: { tagName: 'BODY' },
+    preventDefault: preventDef93
+  });
+  assert.strictEqual(bareNumRes93, true, 'Numeric key 2 picks option 2 on question banner');
+  assert.strictEqual(opt2Clicked93, 1);
+
+  // Escape first closes open model dropdown before stopping stream
+  shortcutsHandler.handleGlobalKeyDown({
+    key: 'Escape',
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    target: { tagName: 'BODY' },
+    preventDefault: preventDef93
+  });
+  dropdownClosed93 = mockDropdown93.style.display === 'none';
+  assert.strictEqual(dropdownClosed93, true, 'First Escape closes open model dropdown before stopping stream');
+  assert.strictEqual(stopClicked93, 0);
+
+  // Next Escape clicks Stop button when no overlays remain open
+  shortcutsHandler.handleGlobalKeyDown({
+    key: 'Escape',
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    target: { tagName: 'BODY' },
+    preventDefault: preventDef93
+  });
+  assert.strictEqual(stopClicked93, 1, 'Second Escape triggers .cr-stop-btn when streaming');
+  assert.ok(prevDefCalls93 >= 4, 'preventDefault invoked on handled shortcuts');
+} finally {
+  globalThis.document = origDoc93;
+  globalThis.window = origWin93;
+}
+
+// 4. Mount check for shortcuts-panel & UI/manifest integration invariants
+var mountedPanelEl93 = {
+  innerHTML: '',
+  querySelector: function noopQ() { return null; }
+};
+assert.strictEqual(typeof shortcutsPanel.mountShortcutsPanel, 'function', 'shortcuts-panel exports mountShortcutsPanel');
+shortcutsPanel.mountShortcutsPanel(mountedPanelEl93);
+assert.ok(mountedPanelEl93.innerHTML.includes('Keyboard Shortcuts'), 'shortcuts-panel renders Keyboard Shortcuts heading');
+assert.ok(mountedPanelEl93.innerHTML.includes('crShortcutsSaveBtn'), 'shortcuts-panel renders Save Shortcuts button');
+assert.ok(mountedPanelEl93.innerHTML.includes('crShortcutsResetAllBtn'), 'shortcuts-panel renders Reset to Defaults button');
+
+var uiCtrlSrc93 = fs.readFileSync(path.resolve('src/extension/controller/UI-controller.js'), 'utf-8');
+assert.ok(uiCtrlSrc93.includes("msgType === 'saveKeybindings'") && uiCtrlSrc93.includes("msgType === 'resetKeybindings'"), 'UI-controller routes keybindings IPC');
+var dashSrc93 = fs.readFileSync(path.resolve('src/UI/dashboard/dashboard.js'), 'utf-8');
+assert.ok(dashSrc93.includes('id="rail-shortcuts"') && dashSrc93.includes('title="Keyboard Shortcuts"'), 'dashboard.js adds #rail-shortcuts icon with tooltip');
+assert.ok(dashSrc93.includes('id="panel-shortcuts"'), 'dashboard.js adds #panel-shortcuts container');
+var htmlMgrSrc93 = fs.readFileSync(path.resolve('src/extension/main/html-manager.js'), 'utf-8');
+assert.ok(htmlMgrSrc93.includes('shortcuts.css') && htmlMgrSrc93.includes('shortcuts-panel.js'), 'html-manager.js loads shortcuts styles and modules');
+var pkgJson93 = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8'));
+assert.ok(Array.isArray(pkgJson93.contributes && pkgJson93.contributes.keybindings) && pkgJson93.contributes.keybindings.length >= 4, 'package.json contributes extension keybindings');
+
+console.log('✓ Vector 93 Passed: Customizable keyboard shortcuts manager, handler, conflict checks, rail UI & persistence verified.');
+
 // Teardown
 try {
   terminalManager.dispose();
@@ -4361,7 +4588,7 @@ try {
 } catch (_) {}
 
 console.log('\n================================================================');
-console.log('=== ALL 92 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
+console.log('=== ALL 93 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
 console.log('================================================================\n');
 
 process.exit(0);

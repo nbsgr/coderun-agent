@@ -614,6 +614,9 @@ function initializeDashboard() {
               '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>' +
             '</button>' +
             '<button id="rail-subagents" class="cr-rail-btn" title="Subagent Settings">🤖</button>' +
+            '<button id="rail-shortcuts" class="cr-rail-btn" title="Keyboard Shortcuts">' +
+              '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2" ry="2"></rect><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"></path></svg>' +
+            '</button>' +
           '</nav>' +
           '<main class="cr-viewport">' +
             '<section id="panel-chat" class="cr-panel active">' +
@@ -901,6 +904,7 @@ function initializeDashboard() {
                 '</div>' +
               '</div>' +
             '</section>' +
+            '<section id="panel-shortcuts" class="cr-panel"></section>' +
           '</main>' +
         '</div>' +
         '<div id="mcpModalOverlay" class="cr-mcp-modal-overlay" style="display:none;">' +
@@ -1176,6 +1180,9 @@ function initializeDashboard() {
 
     var railSubagentsBtn = document.getElementById("rail-subagents");
     if (railSubagentsBtn) railSubagentsBtn.onclick = handleRailSubagentsClick;
+
+    var railShortcutsBtn = document.getElementById("rail-shortcuts");
+    if (railShortcutsBtn) railShortcutsBtn.onclick = handleRailShortcutsClick;
 
     var saveSubagentBtn = document.getElementById("saveSubagentSettingsBtn");
     if (saveSubagentBtn) saveSubagentBtn.onclick = handleSaveSubagentSettingsClick;
@@ -3052,6 +3059,17 @@ function initializeDashboard() {
     renderSubagentSettings();
   }
 
+  function handleRailShortcutsClick() {
+    switchPanel("panel-shortcuts", this);
+    var shortcutsPanel = document.getElementById("panel-shortcuts");
+    if (shortcutsPanel && window.CODERUN_SHORTCUTS && typeof window.CODERUN_SHORTCUTS.mountShortcutsPanel === "function") {
+      window.CODERUN_SHORTCUTS.mountShortcutsPanel(shortcutsPanel);
+    }
+    if (state.isVsCode && window.VSCODE_API) {
+      window.VSCODE_API.postMessage({ type: "loadKeybindings" });
+    }
+  }
+
   function renderSubagentSettings() {
     var provSelect = document.getElementById("subagentCfgProvider");
     var modelInput = document.getElementById("subagentModelInput");
@@ -4706,6 +4724,9 @@ function initializeDashboard() {
 
 
   function handleDocumentKeyDown(event) {
+    if (window.CODERUN_SHORTCUTS && typeof window.CODERUN_SHORTCUTS.handleGlobalKeyDown === "function") {
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") {
       event.preventDefault();
       createNewChat();

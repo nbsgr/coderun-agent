@@ -18,6 +18,7 @@ import { buildCompactCheckpoint } from '../context/compactionManager.js';
 import { handleAskPermission } from '../permission-manager/permission-store.js';
 import { convertMediaPathsToWebviewUris, convertStoredConversationsToWebviewUris } from './mediahandler.js';
 import { sendCurrentSettings } from './settingshandler.js';
+import { handleLoadKeybindings } from './keybindingshandler.js';
 
 var abortControllers = {};
 
@@ -54,6 +55,7 @@ export async function handleWebviewReady(webview, extensionContext, statusBarIte
   var wsFolder = getWorkspaceFolder();
   webview.postMessage({ type: 'workspaceFolder', path: wsFolder });
   await sendCurrentSettings(webview, extensionContext);
+  handleLoadKeybindings(webview, extensionContext);
   try {
     var stored = extensionContext?.globalState.get('coderun_conversations', '[]') || '[]';
     var selectedModel = extensionContext?.globalState.get('coderun_selected_model', '') || '';

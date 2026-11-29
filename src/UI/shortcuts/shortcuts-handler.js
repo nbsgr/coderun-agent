@@ -1,0 +1,329 @@
+// shortcuts-handler.js (UI handler tier)
+// Centralized keyboard shortcut event dispatcher and IPC handler for keybindings.
+// Pure functions, traditional function declarations only.
+
+import * as shortcutsManager from './shortcuts-manager.js';
+
+var _listenerAttached = false;
+var _recordingPaused = false;
+
+export function setRecordingPaused(paused) {
+  _recordingPaused = Boolean(paused);
+}
+
+export function handleKeybindingsMessage(message) {
+  if (!message || typeof message !== 'object') return;
+  if (message.type === 'keybindingsLoaded' || message.type === 'keybindingsSaved') {
+    shortcutsManager.applyServerState({
+      bindings: message.bindings,
+      prefs: message.prefs,
+      defaults: message.defaults,
+      catalog: message.catalog
+    }, true);
+  }
+}
+
+export function registerShortcutListener() {
+  if (typeof document === 'undefined' || _listenerAttached) return;
+  _listenerAttached = true;
+  document.addEventListener('keydown', handleGlobalKeyDown);
+}
+
+export function unregisterShortcutListener() {
+  if (typeof document === 'undefined' || !_listenerAttached) return;
+  _listenerAttached = false;
+  document.removeEventListener('keydown', handleGlobalKeyDown);
+}
+
+function isVisibleEl(el) {
+  if (!el) return false;
+  if (el.style && el.style.display === 'none') return false;
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    var cs = window.getComputedStyle(el);
+    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+  }
+  return true;
+}
+
+function clickFirstVisible(selectors) {
+  for (var i = 0; i < selectors.length; i++) {
+    var list = document.querySelectorAll(selectors[i]);
+    for (var j = 0; j < list.length; j++) {
+      if (isVisibleEl(list[j]) && !list[j].disabled) {
+        list[j].click();
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function getActiveQuestionBanner() {
+  var banner = document.querySelector('.cr-question-banner');
+  if (!banner || !isVisibleEl(banner)) return null;
+  return banner;
+}
+
+function hasPendingPermissionsOrDiffs() {
+  var controlsPanel = document.querySelector('.cr-agent-controls-panel');
+  if (controlsPanel && isVisibleEl(controlsPanel)) return true;
+  var pendingPerm = document.querySelector('.cr-permission-actions button[data-action="allow"]');
+  if (pendingPerm && isVisibleEl(pendingPerm)) return true;
+  var pendingDiff = document.querySelector('.cr-diff-card[data-diff-status="pending"] .cr-diff-accept');
+  if (pendingDiff && isVisibleEl(pendingDiff)) return true;
+  return false;
+}
+
+function closeOpenOverlaysOnEscape() {
+  var mcpModal = document.getElementById('mcpModalOverlay');
+  if (mcpModal && isVisibleEl(mcpModal)) {
+    var closeMcp = document.getElementById('closeMcpModalBtn');
+    if (closeMcp) closeMcp.click();
+    return true;
+  }
+
+  var modelList = document.getElementById('modelDropdownList');
+  if (modelList && isVisibleEl(modelList)) {
+    modelList.style.display = 'none';
+    return true;
+  }
+
+  var subModelList = document.getElementById('subagentModelDropdownList');
+  if (subModelList && isVisibleEl(subModelList)) {
+    subModelList.style.display = 'none';
+    return true;
+  }
+
+  var usageCard = document.querySelector('.cr-usage-card.open');
+  if (usageCard) {
+    var closeUsage = document.querySelector('.cr-usage-close-btn');
+    if (closeUsage) closeUsage.click();
+    else usageCard.classList.remove('open');
+    return true;
+  }
+
+  return false;
+}
+
+function stepQuestionSelection(banner, delta) {
+  var items = banner.querySelectorAll('.cr-question-option-item');
+  if (!items || items.length === 0) return false;
+  var currentIdx = -1;
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].classList.contains('selected')) {
+      currentIdx = i;
+      break;
+    }
+  }
+  var nextIdx = currentIdx === -1 ? (delta > 0 ? 0 : items.length - 1) : (currentIdx + delta + items.length) % items.length;
+  for (var j = 0; j < items.length; j++) {
+    items[j].classList.remove('selected');
+  }
+  items[nextIdx].classList.add('selected');
+  if (typeof items[nextIdx].scrollIntoView === 'function') {
+    items[nextIdx].scrollIntoView({ block: 'nearest' });
+  }
+  return true;
+}
+
+function cycleChatSubView(delta) {
+  var ids = ['viewNavChatsBtn', 'viewNavTracesBtn', 'viewNavSubagentsBtn', 'viewNavSubagentTracesBtn'];
+  var activeIdx = 0;
+  for (var i = 0; i < ids.length; i++) {
+    var el = document.getElementById(ids[i]);
+    if (el && el.classList.contains('active')) {
+      activeIdx = i;
+      break;
+    }
+  }
+  var targetIdx = (activeIdx + delta + ids.length) % ids.length;
+  var targetEl = document.getElementById(ids[targetIdx]);
+  if (targetEl) {
+    targetEl.click();
+    return true;
+  }
+  return false;
+}
+
+function findMatchingActionForScope(evt, snap, allowedScopes, isTypingInField) {
+  var allowBare = Boolean(snap.prefs && snap.prefs.allowBarePermissionKeys);
+  for (var i = 0; i < snap.catalog.length; i++) {
+    var item = snap.catalog[i];
+    if (allowedScopes.indexOf(item.scope) === -1) continue;
+    var binding = snap.bindings[item.id];
+    if (!binding) continue;
+
+    if (binding.chord && shortcutsManager.comboMatchesEvent(evt, binding.chord)) {
+      var chordHasModifier = Boolean(evt.altKey || evt.ctrlKey || evt.metaKey || item.id === 'chat.stopStream');
+      if (!isTypingInField || chordHasModifier) {
+        return item.id;
+      }
+    }
+    if (!isTypingInField && allowBare && binding.bare && shortcutsManager.comboMatchesEvent(evt, binding.bare)) {
+      return item.id;
+    }
+  }
+  return null;
+}
+
+function executeShortcutAction(actionId, evt) {
+  if (!actionId) return false;
+
+  if (actionId === 'perm.allow') {
+    return clickFirstVisible([
+      '.cr-agent-controls-panel .cr-controls-buttons button[data-action="allow"]',
+      '.cr-permission-actions button[data-action="allow"]',
+      '.cr-diff-card[data-diff-status="pending"] .cr-diff-accept'
+    ]);
+  }
+  if (actionId === 'perm.deny') {
+    return clickFirstVisible([
+      '.cr-agent-controls-panel .cr-controls-buttons button[data-action="deny"]',
+      '.cr-permission-actions button[data-action="deny"]',
+      '.cr-diff-card[data-diff-status="pending"] .cr-diff-reject'
+    ]);
+  }
+  if (actionId === 'perm.alwaysAllow') {
+    return clickFirstVisible([
+      '.cr-agent-controls-panel .cr-controls-buttons button[data-action="always-allow"]',
+      '.cr-permission-actions button[data-action="always-allow"]'
+    ]);
+  }
+  if (actionId === 'perm.alwaysDeny') {
+    return clickFirstVisible([
+      '.cr-agent-controls-panel .cr-controls-buttons button[data-action="always-deny"]',
+      '.cr-permission-actions button[data-action="always-deny"]'
+    ]);
+  }
+  if (actionId === 'diff.acceptAll') {
+    return clickFirstVisible([
+      '.cr-btn-accept-all-diffs',
+      '.cr-diff-card[data-diff-status="pending"] .cr-diff-accept'
+    ]);
+  }
+  if (actionId === 'diff.rejectAll') {
+    return clickFirstVisible([
+      '.cr-btn-reject-all-diffs',
+      '.cr-diff-card[data-diff-status="pending"] .cr-diff-reject'
+    ]);
+  }
+  if (actionId === 'diff.openFull') {
+    return clickFirstVisible(['.cr-diff-card[data-diff-status="pending"] .cr-diff-full-btn']);
+  }
+
+  var banner = getActiveQuestionBanner();
+  if (actionId === 'question.prevOption' && banner) {
+    return stepQuestionSelection(banner, -1);
+  }
+  if (actionId === 'question.nextOption' && banner) {
+    return stepQuestionSelection(banner, 1);
+  }
+  if (actionId === 'question.focusInput' && banner) {
+    var qInput = banner.querySelector('.cr-question-custom-input');
+    if (qInput) {
+      qInput.focus();
+      return true;
+    }
+    return false;
+  }
+
+  if (actionId === 'chat.stopStream') {
+    if (closeOpenOverlaysOnEscape()) return true;
+    if (clickFirstVisible(['.cr-stop-btn'])) return true;
+    if (evt && evt.target && evt.target.classList && evt.target.classList.contains('cr-question-custom-input')) {
+      evt.target.blur();
+      return true;
+    }
+    return false;
+  }
+  if (actionId === 'chat.toggleDictation') return clickFirstVisible(['.cr-mic-btn']);
+  if (actionId === 'chat.attachImage') return clickFirstVisible(['.cr-attach-btn']);
+  if (actionId === 'chat.clearAttachment') return clickFirstVisible(['.cr-clear-img-btn']);
+  if (actionId === 'chat.toggleUsageInfo') return clickFirstVisible(['.cr-usage-badge']);
+  if (actionId === 'chat.compact') return clickFirstVisible(['#cr-compact-btn']);
+  if (actionId === 'chat.focusInput') {
+    clickFirstVisible(['#rail-chat']);
+    clickFirstVisible(['#viewNavChatsBtn']);
+    var textarea = document.querySelector('.cr-textarea');
+    if (textarea && !textarea.disabled) {
+      textarea.focus();
+      return true;
+    }
+    return false;
+  }
+
+  if (actionId === 'nav.newChat') return clickFirstVisible(['#newChatBtn', '#newChatHeaderBtn']);
+  if (actionId === 'nav.toggleSidebar') return clickFirstVisible(['#rail-toggle']);
+  if (actionId === 'nav.panelChat') return clickFirstVisible(['#rail-chat']);
+  if (actionId === 'nav.panelSettings') return clickFirstVisible(['#rail-settings']);
+  if (actionId === 'nav.panelRules') return clickFirstVisible(['#rail-rules']);
+  if (actionId === 'nav.panelMcp') return clickFirstVisible(['#rail-mcp']);
+  if (actionId === 'nav.panelSubagents') return clickFirstVisible(['#rail-subagents']);
+  if (actionId === 'nav.panelShortcuts') return clickFirstVisible(['#rail-shortcuts']);
+  if (actionId === 'nav.prevSubView') return cycleChatSubView(-1);
+  if (actionId === 'nav.nextSubView') return cycleChatSubView(1);
+  if (actionId === 'nav.openModelPicker') {
+    clickFirstVisible(['#rail-chat']);
+    return clickFirstVisible(['#modelInput']);
+  }
+  if (actionId === 'nav.refreshModels') return clickFirstVisible(['#refreshModelsBtn']);
+
+  return false;
+}
+
+export function handleGlobalKeyDown(evt) {
+  if (!evt || _recordingPaused) return false;
+  var snap = shortcutsManager.getShortcutStateSnapshot();
+  var isTyping = shortcutsManager.isEditableTarget(evt.target);
+
+  // 1. Contextual Clarification Question Banner numeric 1-9 and Enter on selected option
+  var banner = getActiveQuestionBanner();
+  if (banner && !isTyping) {
+    var rawNumMatch = String(evt.key || '').match(/^([1-9])$/);
+    var digitIndex = rawNumMatch ? (parseInt(rawNumMatch[1], 10) - 1) : -1;
+    var allowNumShortcut = digitIndex >= 0 && (Boolean(evt.altKey) || Boolean(snap.prefs && snap.prefs.allowBarePermissionKeys));
+    if (allowNumShortcut && !evt.ctrlKey && !evt.metaKey) {
+      var optItems = banner.querySelectorAll('.cr-question-option-item');
+      if (optItems && optItems[digitIndex]) {
+        evt.preventDefault();
+        optItems[digitIndex].click();
+        return true;
+      }
+    }
+    if (evt.key === 'Enter' && !evt.altKey && !evt.ctrlKey && !evt.metaKey) {
+      var selectedOpt = banner.querySelector('.cr-question-option-item.selected');
+      if (selectedOpt) {
+        evt.preventDefault();
+        selectedOpt.click();
+        return true;
+      }
+    }
+  }
+
+  // 2. Prioritize Question actions when question banner is visible
+  if (banner) {
+    var qAction = findMatchingActionForScope(evt, snap, ['question'], isTyping);
+    if (qAction && executeShortcutAction(qAction, evt)) {
+      evt.preventDefault();
+      return true;
+    }
+  }
+
+  // 3. Prioritize Permission / Diff actions when pending items exist
+  if (hasPendingPermissionsOrDiffs()) {
+    var permAction = findMatchingActionForScope(evt, snap, ['permission', 'diff'], isTyping);
+    if (permAction && executeShortcutAction(permAction, evt)) {
+      evt.preventDefault();
+      return true;
+    }
+  }
+
+  // 4. Global Composer & Navigation shortcuts
+  var globalAction = findMatchingActionForScope(evt, snap, ['global'], isTyping);
+  if (globalAction && executeShortcutAction(globalAction, evt)) {
+    evt.preventDefault();
+    return true;
+  }
+
+  return false;
+}

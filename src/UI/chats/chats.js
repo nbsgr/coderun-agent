@@ -751,6 +751,12 @@ function initializeChatSpace() {
     updateAgentControlsPanel(chatCtx);
   }
 
+  function syncShortcutHints(targetEl) {
+    if (typeof window !== 'undefined' && window.CODERUN_SHORTCUTS && typeof window.CODERUN_SHORTCUTS.applyShortcutHints === 'function') {
+      window.CODERUN_SHORTCUTS.applyShortcutHints(targetEl || document);
+    }
+  }
+
   function updateAgentControlsPanel(chatCtx) {
     var controlsPanel = chatCtx.controlsPanel;
     var msgList = chatCtx.msgList;
@@ -865,6 +871,7 @@ function initializeChatSpace() {
         function onRejectAllDiffsClick() { handleRejectAllDiffsClick(chatCtx); }
         rejectAllDiffsBtn.onclick = onRejectAllDiffsClick;
       }
+      syncShortcutHints(controlsPanel);
     } else {
       controlsPanel.style.display = 'none';
       controlsPanel.innerHTML = '';
@@ -1000,6 +1007,7 @@ function initializeChatSpace() {
       setTimeout(function onFocusCustom() { customInput.focus(); }, 60);
     }
 
+    syncShortcutHints(banner);
     scrollBottom(chatCtx.msgList);
   }
 
@@ -4155,6 +4163,7 @@ function initializeChatSpace() {
     actions.addEventListener('click', onPermActionClick);
     scrollBottom(chatCtx.msgList);
     updateAgentControlsPanel(chatCtx);
+    syncShortcutHints(d);
     return d;
   }
 
@@ -4984,6 +4993,7 @@ function initializeChatSpace() {
     effectiveBody.appendChild(card);
     scrollBottom(chatCtx.msgList);
     updateAgentControlsPanel(chatCtx);
+    syncShortcutHints(card);
     return card;
   }
 
@@ -6234,6 +6244,7 @@ function initializeChatSpace() {
       }
 
       window._activeChatCtx = chatCtx;
+      syncShortcutHints(container);
     } catch (e) {
       console.error("[CHATSPACE] Error inside renderChatSpace:", e);
     }

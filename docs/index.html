@@ -1784,8 +1784,9 @@
           <li><a href="#context-optimization" class="sidebar-link">Context Optimization</a></li>
           <li><a href="#diff-concurrency" class="sidebar-link">Diffs & SHA-256 Locking</a></li>
           <li><a href="#rules-engine" class="sidebar-link">Global & Workspace Rules</a></li>
+          <li><a href="#keyboard-shortcuts" class="sidebar-link">Keyboard Shortcuts UI</a></li>
           <li><a href="#engineering-contract" class="sidebar-link">Engineering Contract</a></li>
-          <li><a href="#test-suite" class="sidebar-link">92 Adversarial Tests</a></li>
+          <li><a href="#test-suite" class="sidebar-link">93 Adversarial Tests</a></li>
           <li><a href="#troubleshooting" class="sidebar-link">Troubleshooting & FAQ</a></li>
         </ul>
       </div>
@@ -1928,7 +1929,7 @@
 │   ├── extension/                    ← 100% Backend Extension Host Logic
 │   │   ├── main/                     ← Extension lifecycle &amp; activation (extension.js, html-manager.js)
 │   │   ├── controller/               ← Pure message router (UI-controller.js)
-│   │   ├── manager/                  ← Domain request handlers (chatshandler.js, diffshandler.js, etc.)
+│   │   ├── manager/                  ← Domain request handlers (chatshandler.js, keybindingshandler.js, keybindingsManager.js, etc.)
 │   │   ├── browser/                  ← Browser integration utilities
 │   │   ├── permission-manager/       ← Unified permission storage (permission-store.js)
 │   │   ├── agents/                   ← Core agent loop, state machine &amp; subagents
@@ -1944,6 +1945,7 @@
 │       ├── dashboard/                ← Shell layout, header status, navigation &amp; logo
 │       ├── chats/                    ← Chat rendering, timeline, dictation, diffs, checkpoints &amp; subagents
 │       ├── permission-manager/       ← Reusable permission prompt dialogs (permission-card.js)
+│       ├── shortcuts/                ← Customizable keybindings UI panel, keycap hints &amp; global keydown dispatcher
 │       └── settings/                 ← Provider, model, MCP, rules &amp; trace panels</code></pre>
         </div>
       </section>
@@ -2064,7 +2066,7 @@
               <tr>
                 <td><strong>Adversarial Regression Test Suite</strong></td>
                 <td>Standalone test harness (<code>test/runAllTests.js</code>) with zero external test dependencies</td>
-                <td><span class="pill-badge green">✅ 92 Test Groups</span> Comprehensive regression suite for reliability</td>
+                <td><span class="pill-badge green">✅ 93 Test Groups</span> Comprehensive regression suite for reliability</td>
               </tr>
             </tbody>
           </table>
@@ -4155,11 +4157,77 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         </div>
       </section>
 
+      <!-- Keyboard Shortcuts -->
+      <section id="keyboard-shortcuts">
+        <h2 class="section-heading">⌨️ Customizable Keyboard Shortcuts</h2>
+        <p>
+          Open the dedicated <strong>Keyboard Shortcuts</strong> panel (<code>#rail-shortcuts</code> in the left navigation rail, or <code>Alt+Shift+6</code>) to inspect, search, customize, conflict-check, or reset keybindings persistently via <code>extensionContext.globalState</code>. Toggle optional bare single-key approvals (<code>Y</code>/<code>N</code>/<code>A</code>/<code>D</code>, <code>1–9</code> when not typing) and inline <code>&lt;kbd&gt;</code> button badges directly from the UI.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Action</th>
+                <th>Chord Shortcut</th>
+                <th>Quick Key (Unfocused)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Allow Tool Call / Accept Pending Diff</td>
+                <td><code>Alt+Y</code></td>
+                <td><code>Y</code></td>
+              </tr>
+              <tr>
+                <td>Deny Tool Call / Reject Pending Diff</td>
+                <td><code>Alt+N</code></td>
+                <td><code>N</code></td>
+              </tr>
+              <tr>
+                <td>Always Allow / Always Deny Tool</td>
+                <td><code>Alt+Shift+Y</code> / <code>Alt+Shift+N</code></td>
+                <td><code>A</code> / <code>D</code></td>
+              </tr>
+              <tr>
+                <td>Accept All / Reject All Diffs / Open Full Diff</td>
+                <td><code>Alt+Shift+A</code> / <code>Alt+Shift+R</code> / <code>Alt+O</code></td>
+                <td><code>Shift+Y</code> / <code>Shift+N</code> / <code>O</code></td>
+              </tr>
+              <tr>
+                <td>Clarification Question Options &amp; Focus</td>
+                <td><code>Alt+1–9</code>, <code>↑</code>/<code>↓</code>, <code>Enter</code>, <code>Alt+Q</code></td>
+                <td><code>1–9</code>, <code>C</code></td>
+              </tr>
+              <tr>
+                <td>Stop Generation / Close Popup</td>
+                <td><code>Escape</code></td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Dictation / Attach / Compact / Token Info / Focus Input</td>
+                <td><code>Alt+M</code> / <code>Alt+I</code> / <code>Alt+K</code> / <code>Alt+T</code> / <code>Alt+C</code></td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>New Chat / Toggle Sidebar / Switch Rail Panels</td>
+                <td><code>Ctrl/Cmd+L</code> / <code>Alt+S</code> / <code>Alt+Shift+1..6</code></td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>VS Code Global: Sidebar / Panel / Undo Last Edit</td>
+                <td><code>Ctrl+Alt+C</code> / <code>Ctrl+Alt+P</code> / <code>Ctrl+Alt+Z</code></td>
+                <td>—</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <!-- Adversarial Test Suite -->
       <section id="test-suite">
-        <h2 class="section-heading">🧪 92 Adversarial Regression Test Suite</h2>
+        <h2 class="section-heading">🧪 93 Adversarial Regression Test Suite</h2>
         <p>
-          Every build of CodeRun is verified against an exhaustive 92-group adversarial test suite with 0 external dependencies:
+          Every build of CodeRun is verified against an exhaustive 93-group adversarial test suite with 0 external dependencies:
         </p>
         <div class="code-container">
           <div class="code-header">
@@ -4169,7 +4237,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
           <pre><code>node test/runAllTests.js</code></pre>
         </div>
         <p>
-          Tests verify multi-session isolation, optimistic concurrency SHA-256 locking, SSRF protection filters, secret token redaction, checkpoint rollbacks, binary-safe image and folder restoration, signal cancellation, interactive command detection, MCP dynamic registration, dedicated sandbox tools &amp; terminal CWD synchronization, multi-turn historical tool result optimization, complete response summary preservation, interactive user question lifecycle, subagent identity hierarchy &amp; recursion blocking (Vector 51), subagent lifecycle state machine transitions (Vector 52), subagent manager operations (Vector 53), checkpoint &amp; diff attribution per agentId (Vector 54), execution trace subagent isolation (Vector 55), subagent tools suite execution (Vector 56), subagent UI panel contracts (Vector 57), subagent wait/async execution modes (Vector 58), subagent trace persistence (Vector 59), UI scrollability (Vector 60), parallel non-blocking execution with live dropdown updates (Vector 61), multi-step subagent execution chaining (Vector 62), subagent background polling &amp; wait_for_subagent timeout handling (Vector 63), subagent error boundaries &amp; tool failure containment (Vector 64), model inheritance fallback &amp; dedicated provider resolution (Vector 65), subagent token usage attribution (Vector 66), staged diff isolation across concurrent subagents (Vector 67), multi-agent message bus synchronization (Vector 68), subagent abort signal propagation &amp; process cleanup (Vector 69), subagent UI panel state retention across tab switches (Vector 70), live dropdown synchronization during background agent runs (Vector 71), subagent checkpoint undo reflection across diff cards, tool cards, and chat traces (Vector 72), model modality classification, UI badging, media endpoint routing, and globalStorage persistence (Vector 73), webview media display, dynamic URI rewriting, and chat persistence (Vector 74), Save to Project direct workspace download &amp; stored conversation loading (Vector 75), custom interactive HTML5 video player controls &amp; progress scrubber (Vector 76), universal OpenAI-compatible image &amp; video extraction, polling &amp; adaptive retry (Vector 77), differentiated request timeouts for 10m local LLMs vs 30s cloud endpoints (Vector 78), dual terminal sessions (direct &amp; background) per chat with distinct CodeRun(main) / CodeRun(BG) naming, lifecycle isolation, and selective stopping (Vector 79), pure JavaScript Python MCP Manager, environment isolation, unbuffered stdio, and template assets (Vector 80), calling model API animation &amp; unified reasoning tokens contract (Vector 81), universal provider reasoning deduplication, tool fallback &amp; chronological DOM contract (Vector 82), terminal execution integrity, stream tool buffering &amp; redundant thought prevention (Vector 83), model-driven interactivity &amp; background decision contract (Vector 84), terminal pager hang prevention, git pager suppression &amp; model selection sync (Vector 85), check_terminal_state tool contract, main vs background introspection &amp; exit code zero verification (Vector 86), agent loop active input box animation (Copilot blue border flow) contract &amp; state synchronization (Vector 87), prompt builder orphan tool call sanitization, executionTrace path binding &amp; stream watchdog message sequence integrity (Vector 88), VS Code integrated browser tools contract, schemas, alias execution &amp; Puppeteer coexistence (Vector 89), question timeout lifecycle, abort cleanup &amp; msgList tool-call safety (Vector 90), and single-layer browser permissions, CDP backend routing &amp; first-install settings setup (Vector 91), and <code>read_file_lines</code> line slicing, bounds/window caps, permission parity, compaction &amp; UI card formatting (Vector 92).
+          Tests verify multi-session isolation, optimistic concurrency SHA-256 locking, SSRF protection filters, secret token redaction, checkpoint rollbacks, binary-safe image and folder restoration, signal cancellation, interactive command detection, MCP dynamic registration, dedicated sandbox tools &amp; terminal CWD synchronization, multi-turn historical tool result optimization, complete response summary preservation, interactive user question lifecycle, subagent identity hierarchy &amp; recursion blocking (Vector 51), subagent lifecycle state machine transitions (Vector 52), subagent manager operations (Vector 53), checkpoint &amp; diff attribution per agentId (Vector 54), execution trace subagent isolation (Vector 55), subagent tools suite execution (Vector 56), subagent UI panel contracts (Vector 57), subagent wait/async execution modes (Vector 58), subagent trace persistence (Vector 59), UI scrollability (Vector 60), parallel non-blocking execution with live dropdown updates (Vector 61), multi-step subagent execution chaining (Vector 62), subagent background polling &amp; wait_for_subagent timeout handling (Vector 63), subagent error boundaries &amp; tool failure containment (Vector 64), model inheritance fallback &amp; dedicated provider resolution (Vector 65), subagent token usage attribution (Vector 66), staged diff isolation across concurrent subagents (Vector 67), multi-agent message bus synchronization (Vector 68), subagent abort signal propagation &amp; process cleanup (Vector 69), subagent UI panel state retention across tab switches (Vector 70), live dropdown synchronization during background agent runs (Vector 71), subagent checkpoint undo reflection across diff cards, tool cards, and chat traces (Vector 72), model modality classification, UI badging, media endpoint routing, and globalStorage persistence (Vector 73), webview media display, dynamic URI rewriting, and chat persistence (Vector 74), Save to Project direct workspace download &amp; stored conversation loading (Vector 75), custom interactive HTML5 video player controls &amp; progress scrubber (Vector 76), universal OpenAI-compatible image &amp; video extraction, polling &amp; adaptive retry (Vector 77), differentiated request timeouts for 10m local LLMs vs 30s cloud endpoints (Vector 78), dual terminal sessions (direct &amp; background) per chat with distinct CodeRun(main) / CodeRun(BG) naming, lifecycle isolation, and selective stopping (Vector 79), pure JavaScript Python MCP Manager, environment isolation, unbuffered stdio, and template assets (Vector 80), calling model API animation &amp; unified reasoning tokens contract (Vector 81), universal provider reasoning deduplication, tool fallback &amp; chronological DOM contract (Vector 82), terminal execution integrity, stream tool buffering &amp; redundant thought prevention (Vector 83), model-driven interactivity &amp; background decision contract (Vector 84), terminal pager hang prevention, git pager suppression &amp; model selection sync (Vector 85), check_terminal_state tool contract, main vs background introspection &amp; exit code zero verification (Vector 86), agent loop active input box animation (Copilot blue border flow) contract &amp; state synchronization (Vector 87), prompt builder orphan tool call sanitization, executionTrace path binding &amp; stream watchdog message sequence integrity (Vector 88), VS Code integrated browser tools contract, schemas, alias execution &amp; Puppeteer coexistence (Vector 89), question timeout lifecycle, abort cleanup &amp; msgList tool-call safety (Vector 90), single-layer browser permissions, CDP backend routing &amp; first-install settings setup (Vector 91), <code>read_file_lines</code> line slicing, bounds/window caps, permission parity, compaction &amp; UI card formatting (Vector 92), and customizable keyboard shortcuts manager, conflict detection, DOM dispatch, <code>#rail-shortcuts</code> panel &amp; persistence (Vector 93).
         </p>
       </section>
 
@@ -4228,8 +4296,9 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         <li class="toc-item"><a href="#context-compaction" class="toc-link">Context Compaction</a></li>
         <li class="toc-item"><a href="#context-optimization" class="toc-link">Context Optimization</a></li>
         <li class="toc-item"><a href="#rules-engine" class="toc-link">Rules Engine</a></li>
+        <li class="toc-item"><a href="#keyboard-shortcuts" class="toc-link">Keyboard Shortcuts</a></li>
         <li class="toc-item"><a href="#engineering-contract" class="toc-link">Engineering Contract</a></li>
-        <li class="toc-item"><a href="#test-suite" class="toc-link">92 Test Suite</a></li>
+        <li class="toc-item"><a href="#test-suite" class="toc-link">93 Test Suite</a></li>
         <li class="toc-item"><a href="#troubleshooting" class="toc-link">Troubleshooting &amp; FAQ</a></li>
       </ul>
     </aside>
