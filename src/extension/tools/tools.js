@@ -179,6 +179,128 @@ async function* read_file(args, context) {
   }
 }
 
+function parseLineIntegerArg(val) {
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? val : null;
+  }
+  if (typeof val === 'string' && /^-?\d+$/.test(val.trim())) {
+    var parsed = Number(val.trim());
+    return Number.isInteger(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function formatLineRangeSlice(lines, startLine, endLine, includeNumbers) {
+  var selected = lines.slice(startLine - 1, endLine);
+  if (!includeNumbers) {
+    return selected.join('\n');
+  }
+  var numbered = [];
+  for (var i = 0; i < selected.length; i++) {
+    numbered.push((startLine + i) + ': ' + selected[i]);
+  }
+  return numbered.join('\n');
+}
+
+async function* read_file_lines(args, context) {
+  var workspace = extractWorkspace(context);
+  var filePath = (args && args.file_path) || '';
+  var startLine = parseLineIntegerArg(args && args.start_line);
+  var hasEndArg = Boolean(args && args.end_line !== undefined && args.end_line !== null && args.end_line !== '');
+  var rawEndLine = hasEndArg ? parseLineIntegerArg(args.end_line) : null;
+  var includeNumbers = !(args && args.include_line_numbers === false);
+
+  yield { type: 'action', action: 'read_file_lines', message: 'Reading lines from ' + filePath };
+
+  if (!filePath) {
+    yield { type: 'tool_result', tool: 'read_file_lines', success: false, message: 'Missing required parameter: file_path' };
+    return;
+  }
+  if (startLine === null || startLine < 1) {
+    yield { type: 'tool_result', tool: 'read_file_lines', success: false, file_path: filePath, message: 'Invalid start_line: expected an integer >= 1' };
+    return;
+  }
+  if (hasEndArg && (rawEndLine === null || rawEndLine < 1)) {
+    yield { type: 'tool_result', tool: 'read_file_lines', success: false, file_path: filePath, message: 'Invalid end_line: expected an integer >= 1' };
+    return;
+  }
+  if (rawEndLine !== null && rawEndLine < startLine) {
+    yield {
+      type: 'tool_result',
+      tool: 'read_file_lines',
+      success: false,
+      file_path: filePath,
+      message: 'Invalid line range: end_line (' + rawEndLine + ') cannot be less than start_line (' + startLine + ')'
+    };
+    return;
+  }
+
+  try {
+    var target = _safePath(workspace, filePath);
+    if (!existsSync(target)) {
+      yield { type: 'tool_result', tool: 'read_file_lines', success: false, file_path: filePath, message: 'File not found: ' + filePath };
+      return;
+    }
+    var fileStat = await fs.stat(target);
+    if (!fileStat.isFile()) {
+      yield { type: 'tool_result', tool: 'read_file_lines', success: false, file_path: filePath, message: 'Path is not a file: ' + filePath };
+      return;
+    }
+
+    var rawContent = await fs.readFile(target, 'utf-8');
+    if (rawContent.length === 0) {
+      yield {
+        type: 'tool_result',
+        tool: 'read_file_lines',
+        success: true,
+        file_path: filePath,
+        start_line: 0,
+        end_line: 0,
+        total_lines: 0,
+        truncated: false,
+        content: '',
+        message: 'File is empty (0 lines): ' + filePath
+      };
+      return;
+    }
+
+    var lines = normalizeLineBreaks(rawContent).split('\n');
+    var totalLines = lines.length;
+    if (startLine > totalLines) {
+      yield {
+        type: 'tool_result',
+        tool: 'read_file_lines',
+        success: false,
+        file_path: filePath,
+        total_lines: totalLines,
+        message: 'Start line ' + startLine + ' exceeds total lines (' + totalLines + ') in ' + filePath
+      };
+      return;
+    }
+
+    var requestedEnd = rawEndLine !== null ? rawEndLine : (startLine + 199);
+    var maxAllowedEnd = startLine + 499;
+    var actualEnd = Math.min(requestedEnd, maxAllowedEnd, totalLines);
+    var isTruncated = requestedEnd > maxAllowedEnd && actualEnd < Math.min(requestedEnd, totalLines);
+    var slicedContent = formatLineRangeSlice(lines, startLine, actualEnd, includeNumbers);
+
+    yield {
+      type: 'tool_result',
+      tool: 'read_file_lines',
+      success: true,
+      file_path: filePath,
+      start_line: startLine,
+      end_line: actualEnd,
+      total_lines: totalLines,
+      truncated: isTruncated,
+      content: slicedContent,
+      message: 'Showing lines ' + startLine + '-' + actualEnd + ' of ' + totalLines + (isTruncated ? ' (capped at 500 lines)' : '')
+    };
+  } catch (e) {
+    yield { type: 'tool_result', tool: 'read_file_lines', success: false, file_path: filePath, message: e.message };
+  }
+}
+
 async function* write_file(args, context) {
   var workspace = extractWorkspace(context);
   var sessionId = (context && context.sessionId) || 'default';
@@ -2163,6 +2285,20 @@ export function registerAllTools() {
     description: 'Read the full contents of a file at the given relative path inside the workspace.',
     parameters: { file_path: { type: 'string', description: "Relative path e.g. 'src/main.py'" } },
     required: ['file_path'],
+    dangerous: true
+  });
+  reg('read_file_lines', read_file_lines, {
+    aliases: ['read_lines', 'read_file_range'],
+    category: 'filesystem',
+    readOnly: true,
+    description: 'Read a 1-based inclusive line range from a file (defaults to 200 lines; max 500 lines per call). Prefer this over read_file for large files.',
+    parameters: {
+      file_path: { type: 'string', description: "Relative path e.g. 'src/main.js'" },
+      start_line: { type: 'integer', description: '1-based inclusive start line number (>= 1)' },
+      end_line: { type: 'integer', description: '1-based inclusive end line number (optional; defaults to start_line + 199)' },
+      include_line_numbers: { type: 'boolean', description: 'Prefix each line with its 1-based line number (default: true)' }
+    },
+    required: ['file_path', 'start_line'],
     dangerous: true
   });
   reg('write_file', write_file, {

@@ -38,6 +38,10 @@ function compactToolResult(toolName, toolMsg) {
     case 'read_file':
       return (success ? '✅' : '❌') + " Read file '" + (filePath || 'file') + "' " + statusWord;
 
+    case 'read_file_lines':
+      var rangeLabel = (result.start_line && result.end_line) ? (' (lines ' + result.start_line + '-' + result.end_line + ')') : '';
+      return (success ? '✅' : '❌') + " Read lines" + rangeLabel + " of '" + (filePath || 'file') + "' " + statusWord;
+
     case 'write_file':
       return (success ? '✅' : '❌') + " Wrote file '" + (filePath || 'file') + "' " + statusWord;
 

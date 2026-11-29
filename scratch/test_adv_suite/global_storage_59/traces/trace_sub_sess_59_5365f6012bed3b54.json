@@ -1,6 +1,6 @@
 [
   {
-    "id": "run_1795926316723_typh6f",
+    "id": "run_1795927132643_c6tn4q",
     "sessionId": "sub_sess_59",
     "agentId": "subagent_tester_59",
     "name": "Security Tester",
@@ -10,8 +10,8 @@
     "depth": 0,
     "role": "debugger",
     "agentType": "subagent",
-    "startedAt": 1795926316723,
-    "completedAt": 1795926316723,
+    "startedAt": 1795927132643,
+    "completedAt": 1795927132643,
     "durationMs": 0,
     "status": "completed",
     "provider": "ollama",
@@ -47,7 +47,7 @@
         },
         "toolCalls": [
           {
-            "id": "tool_1795926316723",
+            "id": "tool_1795927132643",
             "toolName": "run_command",
             "command": "npm test -- --grep \"security\"",
             "input": {
@@ -58,7 +58,7 @@
             "durationMs": 95,
             "checkpointId": null,
             "filePath": "",
-            "timestamp": 1795926316723
+            "timestamp": 1795927132643
           }
         ]
       }

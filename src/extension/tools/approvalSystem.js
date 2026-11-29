@@ -71,6 +71,7 @@ export function requiresApproval(toolName, args, config) {
       canonicalName === 'create_folder' ||
       canonicalName === 'delete_folder' ||
       canonicalName === 'read_file' ||
+      canonicalName === 'read_file_lines' ||
       canonicalName === 'terminal_input' ||
       canonicalName === 'terminal_key' ||
       canonicalName === 'web_request') {

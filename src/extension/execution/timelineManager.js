@@ -67,8 +67,9 @@ export function addToolEvent(toolName, args, success, message, sessionId) {
     addEvent('file:' + (toolName === 'write_file' ? 'write' : 'edit'), (args.file_path || ''), sessionId);
   } else if (toolName === 'delete_file') {
     addEvent('file:delete', (args.file_path || ''), sessionId);
-  } else if (toolName === 'read_file') {
-    addEvent('file:read', (args.file_path || ''), sessionId);
+  } else if (toolName === 'read_file' || toolName === 'read_file_lines') {
+    var lineLabel = (toolName === 'read_file_lines' && args.start_line) ? (' (L' + args.start_line + (args.end_line ? '-' + args.end_line : '') + ')') : '';
+    addEvent('file:read', (args.file_path || '') + lineLabel, sessionId);
   } else if (toolName === 'run_terminal') {
     addEvent('terminal:run', '$ ' + String(args.command || '').substring(0, 80), sessionId);
   } else if (toolName === 'list_directory') {

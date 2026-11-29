@@ -205,6 +205,7 @@ function initializeChatSpace() {
   function formatToolName(name) {
     var map = {
       'read_file': 'Read File',
+      'read_file_lines': 'Read File Lines',
       'write_file': 'Write File',
       'edit_file': 'Edit File',
       'delete_file': 'Delete File',
@@ -260,6 +261,13 @@ function initializeChatSpace() {
     if (toolName === 'wait_for_subagent') {
       return args.name ? (args.name + ' (' + (args.agentId || '') + ')') : (args.agentId || '');
     }
+    if (toolName === 'read_file_lines') {
+      var rangedPath = args.path || args.file_path || args.target_file || '';
+      if (args.start_line) {
+        return rangedPath + (args.end_line ? (' (L' + args.start_line + '-' + args.end_line + ')') : (' (from L' + args.start_line + ')'));
+      }
+      return rangedPath;
+    }
     if (toolName === 'read_file' || toolName === 'write_file' || toolName === 'edit_file' || toolName === 'delete_file') {
       return args.path || args.file_path || args.target_file || '';
     }
@@ -302,6 +310,7 @@ function initializeChatSpace() {
   function getToolIcon(name) {
     var iconMap = {
       'read_file': '📄',
+      'read_file_lines': '📄',
       'write_file': '✏️',
       'edit_file': '📝',
       'delete_file': '🗑️',
@@ -3324,6 +3333,8 @@ function initializeChatSpace() {
       toolName = 'find_by_name';
     } else if (raw.indexOf('write_file') !== -1 || raw.indexOf('Wrote file') !== -1 || raw.indexOf('Created file') !== -1) {
       toolName = 'write_file';
+    } else if (raw.indexOf('read_file_lines') !== -1 || raw.indexOf('Read lines') !== -1) {
+      toolName = 'read_file_lines';
     } else if (raw.indexOf('read_file') !== -1 || raw.indexOf('Read file') !== -1) {
       toolName = 'read_file';
     } else if (raw.indexOf('edit_file') !== -1 || raw.indexOf('apply_diff') !== -1 || raw.indexOf('Applied diff') !== -1) {
@@ -3383,7 +3394,7 @@ function initializeChatSpace() {
   function getCpToolIcon(toolName) {
     if (toolName === 'create_plan' || toolName === 'update_plan') return '📋';
     if (toolName === 'list_directory') return '📁';
-    if (toolName === 'list_files' || toolName === 'read_file') return '📄';
+    if (toolName === 'list_files' || toolName === 'read_file' || toolName === 'read_file_lines') return '📄';
     if (toolName === 'search_files' || toolName === 'grep_search' || toolName === 'find_by_name') return '🔍';
     if (toolName === 'write_file' || toolName === 'edit_file' || toolName === 'apply_diff') return '✏️';
     if (toolName === 'web_search' || toolName === 'web_request') return '🌐';

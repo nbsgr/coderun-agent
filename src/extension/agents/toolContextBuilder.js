@@ -41,6 +41,7 @@ export function isReadOnlyTool(toolName) {
   }
   var readTools = {
     read_file: true,
+    read_file_lines: true,
     search_code: true,
     search_files: true,
     list_dir: true,

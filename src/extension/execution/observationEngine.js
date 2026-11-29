@@ -55,8 +55,9 @@ export function generateObservation(toolName, args, result, durationMs, sessionI
   var target = args.file_path || args.command || args.pattern || args.url || '';
   if (toolName === 'run_terminal') {
     summary = 'Executed terminal: ' + String(target).substring(0, 50);
-  } else if (toolName === 'read_file' || toolName === 'write_file' || toolName === 'edit_file' || toolName === 'delete_file') {
-    summary = toolName + ' on ' + String(target).substring(0, 50);
+  } else if (toolName === 'read_file' || toolName === 'read_file_lines' || toolName === 'write_file' || toolName === 'edit_file' || toolName === 'delete_file') {
+    var obsRange = (toolName === 'read_file_lines' && args.start_line) ? (' (L' + args.start_line + (args.end_line ? '-' + args.end_line : '') + ')') : '';
+    summary = toolName + ' on ' + String(target).substring(0, 50) + obsRange;
   } else {
     summary = 'Called tool ' + toolName;
   }

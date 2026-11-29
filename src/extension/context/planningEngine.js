@@ -277,12 +277,14 @@ function identifyRequiredTools(intent, goal) {
       break;
     case 'refactoring':
       tools.add('read_file');
+      tools.add('read_file_lines');
       tools.add('edit_file');
       tools.add('search_files');
       tools.add('list_directory');
       break;
     case 'debugging':
       tools.add('read_file');
+      tools.add('read_file_lines');
       tools.add('search_files');
       tools.add('run_terminal');
       tools.add('edit_file');
@@ -299,6 +301,7 @@ function identifyRequiredTools(intent, goal) {
       break;
     case 'exploration':
       tools.add('read_file');
+      tools.add('read_file_lines');
       tools.add('search_files');
       tools.add('list_directory');
       tools.add('find_in_files');
@@ -314,12 +317,14 @@ function identifyRequiredTools(intent, goal) {
       break;
     case 'architecture':
       tools.add('read_file');
+      tools.add('read_file_lines');
       tools.add('list_directory');
       tools.add('search_files');
       tools.add('find_in_files');
       break;
     default:
       tools.add('read_file');
+      tools.add('read_file_lines');
       tools.add('search_files');
       break;
   }

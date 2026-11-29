@@ -33,6 +33,7 @@ import * as subagentPanel from '../src/UI/chats/SubagentPanel.js';
 import '../src/UI/chats/MarkdownRenderer.js';
 import * as reviewEngine from '../src/extension/execution/reviewEngine.js';
 import * as toolContextBuilder from '../src/extension/agents/toolContextBuilder.js';
+import { DANGEROUS_TOOLS } from '../src/extension/agents/constants.js';
 import {
   applyTranscriptionResult,
   createTranscriptState
@@ -4217,6 +4218,137 @@ vscode91.window.tabGroups.all = origTabGroups91;
 
 console.log('✓ Vector 91 Passed: Browser permissions, native VS Code routing, CDP preview helper & first-install settings setup verified.');
 
+// --- TEST 92: read_file_lines Tool Contract, Safety Guards, Engine Parity & UI Formatting ---
+console.log('\n--- TEST 92: read_file_lines Tool Contract, Safety Guards, Engine Parity & UI Formatting ---');
+
+async function execReadLines92(toolName, args, ctx) {
+  var finalRes = null;
+  for await (var ev of toolRegistry.execute(toolName, args, ctx)) {
+    if (ev && ev.type === 'tool_result') {
+      finalRes = ev;
+    }
+  }
+  return finalRes;
+}
+
+var linesDir92 = path.join(testDir, 'read_lines_92');
+fs.mkdirSync(linesDir92, { recursive: true });
+var bigFile92 = path.join(linesDir92, 'sample.txt');
+var emptyFile92 = path.join(linesDir92, 'empty.txt');
+var lineArr92 = [];
+for (var li92 = 1; li92 <= 620; li92++) {
+  lineArr92.push('line_content_' + li92);
+}
+fs.writeFileSync(bigFile92, lineArr92.join('\r\n'), 'utf-8');
+fs.writeFileSync(emptyFile92, '', 'utf-8');
+
+var ctx92 = { workspace: linesDir92, sessionId: 'sess_read_lines_92' };
+
+// 1. Metadata & safety parity
+assert.strictEqual(toolRegistry.resolveAlias('read_lines'), 'read_file_lines', 'Alias read_lines resolves to read_file_lines');
+assert.strictEqual(toolRegistry.resolveAlias('read_file_range'), 'read_file_lines', 'Alias read_file_range resolves to read_file_lines');
+assert.strictEqual(toolRegistry.isReadOnly('read_file_lines'), true, 'read_file_lines is readOnly');
+assert.strictEqual(toolContextBuilder.isReadOnlyTool('read_file_lines'), true, 'toolContextBuilder recognizes read_file_lines as readOnly');
+assert.strictEqual(toolRegistry.isDangerous('read_file_lines'), true, 'read_file_lines is dangerous=true like read_file');
+assert.strictEqual(DANGEROUS_TOOLS.has('read_file_lines'), true, 'DANGEROUS_TOOLS includes read_file_lines');
+assert.strictEqual(approvalSystem.requiresApproval('read_file_lines', { file_path: 'sample.txt', start_line: 1 }, { confirmDangerous: true }), true, 'approvalSystem requires approval for read_file_lines when confirmDangerous=true');
+
+// 2. Normal 1-based inclusive range with default line numbers
+var resSlice92 = await execReadLines92('read_file_lines', { file_path: 'sample.txt', start_line: 100, end_line: 103 }, ctx92);
+assert.strictEqual(resSlice92.success, true, 'Valid range read succeeds');
+assert.strictEqual(resSlice92.start_line, 100, 'start_line matches 100');
+assert.strictEqual(resSlice92.end_line, 103, 'end_line matches 103');
+assert.strictEqual(resSlice92.total_lines, 620, 'total_lines matches 620');
+assert.strictEqual(resSlice92.truncated, false, '4-line slice is not truncated');
+assert.strictEqual(
+  resSlice92.content,
+  '100: line_content_100\n101: line_content_101\n102: line_content_102\n103: line_content_103',
+  'Returns 1-based numbered lines with CRLF normalized'
+);
+
+// 3. Raw mode via alias without line numbers
+var resRaw92 = await execReadLines92('read_lines', { file_path: 'sample.txt', start_line: 2, end_line: 4, include_line_numbers: false }, ctx92);
+assert.strictEqual(resRaw92.success, true, 'Alias execution succeeds');
+assert.strictEqual(resRaw92.content, 'line_content_2\nline_content_3\nline_content_4', 'include_line_numbers=false returns raw lines');
+
+// 4. Omitted end_line uses bounded 200-line default window
+var resDefaultWin92 = await execReadLines92('read_file_lines', { file_path: 'sample.txt', start_line: 10 }, ctx92);
+assert.strictEqual(resDefaultWin92.success, true, 'Omitted end_line succeeds');
+assert.strictEqual(resDefaultWin92.start_line, 10);
+assert.strictEqual(resDefaultWin92.end_line, 209, 'Omitted end_line defaults to start_line + 199 (200 lines)');
+assert.strictEqual(resDefaultWin92.truncated, false);
+
+// 5. Large requested range caps cleanly at 500 lines
+var resCap92 = await execReadLines92('read_file_lines', { file_path: 'sample.txt', start_line: 1, end_line: 600 }, ctx92);
+assert.strictEqual(resCap92.success, true, 'Capped range read succeeds');
+assert.strictEqual(resCap92.start_line, 1);
+assert.strictEqual(resCap92.end_line, 500, 'Range is capped at 500 lines');
+assert.strictEqual(resCap92.truncated, true, 'truncated=true when requested window exceeds 500 lines');
+
+// 6. Clamp to EOF when end_line > total_lines
+var resEofClamp92 = await execReadLines92('read_file_lines', { file_path: 'sample.txt', start_line: 618, end_line: 900 }, ctx92);
+assert.strictEqual(resEofClamp92.success, true);
+assert.strictEqual(resEofClamp92.start_line, 618);
+assert.strictEqual(resEofClamp92.end_line, 620, 'Clamps end_line to total_lines (620)');
+assert.strictEqual(resEofClamp92.truncated, false, 'EOF clamp within 500 lines is not flagged as window-capped');
+
+// 7. Empty file and error guards (out of bounds, bad range, directory, missing file, path traversal)
+var resEmpty92 = await execReadLines92('read_file_lines', { file_path: 'empty.txt', start_line: 1 }, ctx92);
+assert.strictEqual(resEmpty92.success, true, 'Empty file read succeeds with 0 lines');
+assert.strictEqual(resEmpty92.total_lines, 0);
+assert.strictEqual(resEmpty92.content, '');
+
+var resPastEof92 = await execReadLines92('read_file_lines', { file_path: 'sample.txt', start_line: 700 }, ctx92);
+assert.strictEqual(resPastEof92.success, false, 'start_line beyond EOF returns error');
+
+var resBadStart92 = await execReadLines92('read_file_lines', { file_path: 'sample.txt', start_line: 0 }, ctx92);
+assert.strictEqual(resBadStart92.success, false, 'start_line < 1 returns error');
+
+var resReverse92 = await execReadLines92('read_file_lines', { file_path: 'sample.txt', start_line: 50, end_line: 10 }, ctx92);
+assert.strictEqual(resReverse92.success, false, 'end_line < start_line returns error');
+
+var resDir92 = await execReadLines92('read_file_lines', { file_path: '.', start_line: 1 }, ctx92);
+assert.strictEqual(resDir92.success, false, 'Directory path is rejected');
+
+var resMissing92 = await execReadLines92('read_file_lines', { file_path: 'missing.txt', start_line: 1 }, ctx92);
+assert.strictEqual(resMissing92.success, false, 'Missing file returns error');
+
+var resTraversal92 = await execReadLines92('read_file_lines', { file_path: '../outside.txt', start_line: 1 }, ctx92);
+assert.strictEqual(resTraversal92.success, false, 'Path traversal outside workspace is blocked');
+
+// 8. Verification, compaction & UI card formatting parity
+var verifyLines92 = await verificationManager.verifyStep(resSlice92, { action: 'read_file_lines' }, linesDir92);
+assert.strictEqual(verifyLines92.verified, true, 'verificationManager verifies read_file_lines output');
+
+var compactMsgs92 = await buildMessages('Next step', {
+  history: [
+    { role: 'user', content: 'Inspect lines 100-103' },
+    {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'tc_rl_92', type: 'function', function: { name: 'read_file_lines', arguments: JSON.stringify({ file_path: 'sample.txt', start_line: 100, end_line: 103 }) } }]
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'tc_rl_92',
+      tool_name: 'read_file_lines',
+      content: 'Tool: read_file_lines\nSuccess: true\nContent:' + massiveContent,
+      result: { success: true, file_path: 'sample.txt', start_line: 100, end_line: 103, content: massiveContent }
+    }
+  ],
+  toolResults: []
+});
+var compactedReadLines92 = null;
+for (var cmi92 = 0; cmi92 < compactMsgs92.length; cmi92++) {
+  if (compactMsgs92[cmi92].role === 'tool' && compactMsgs92[cmi92].tool_call_id === 'tc_rl_92') {
+    compactedReadLines92 = compactMsgs92[cmi92].content;
+  }
+}
+assert.ok(compactedReadLines92 && compactedReadLines92.includes('(lines 100-103)'), 'Historical read_file_lines compacts cleanly with line range summary');
+assert.ok(chatSpaceCode74.includes("'read_file_lines': 'Read File Lines'"), 'chats.js formats read_file_lines tool card title');
+
+console.log('✓ Vector 92 Passed: read_file_lines line slicing, caps, safety guards, engine integration & UI formatting verified.');
+
 // Teardown
 try {
   terminalManager.dispose();
@@ -4229,7 +4361,7 @@ try {
 } catch (_) {}
 
 console.log('\n================================================================');
-console.log('=== ALL 91 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
+console.log('=== ALL 92 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
 console.log('================================================================\n');
 
 process.exit(0);

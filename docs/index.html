@@ -1767,7 +1767,7 @@
         <ul class="sidebar-menu">
           <li><a href="#user-sandbox" class="sidebar-link">User Sandbox & Workspace</a></li>
           <li><a href="#lsp-intelligence" class="sidebar-link">Native LSP &amp; Diagnostics</a></li>
-          <li><a href="#tools-matrix" class="sidebar-link">Complete 46-Tool Matrix</a></li>
+          <li><a href="#tools-matrix" class="sidebar-link">Complete 47-Tool Matrix</a></li>
           <li><a href="#ask-question" class="sidebar-link">Interactive User Questions</a></li>
           <li><a href="#copy-actions" class="sidebar-link">Message Copy Buttons</a></li>
           <li><a href="#terminal-repl" class="sidebar-link">Interactive Terminal REPLs</a></li>
@@ -1785,7 +1785,7 @@
           <li><a href="#diff-concurrency" class="sidebar-link">Diffs & SHA-256 Locking</a></li>
           <li><a href="#rules-engine" class="sidebar-link">Global & Workspace Rules</a></li>
           <li><a href="#engineering-contract" class="sidebar-link">Engineering Contract</a></li>
-          <li><a href="#test-suite" class="sidebar-link">91 Adversarial Tests</a></li>
+          <li><a href="#test-suite" class="sidebar-link">92 Adversarial Tests</a></li>
           <li><a href="#troubleshooting" class="sidebar-link">Troubleshooting & FAQ</a></li>
         </ul>
       </div>
@@ -1912,7 +1912,7 @@
             <div class="card-icon">⚙️</div>
             <div class="card-title">Tier 3: Managers (Core Business Logic)</div>
             <div class="card-text">
-              <code>tools.js</code> &amp; <code>vscodeBrowserTools.js</code> (46 registered tools across 10 categories), <code>agentLoop.js</code>, <code>projectKnowledge.js</code> (SQLite AST indexing via SQL.js), <code>checkpointManager.js</code>, <code>diffManager.js</code>, and <code>terminalManager.js</code> implement pure business logic, state mutations, and storage.
+              <code>tools.js</code> &amp; <code>vscodeBrowserTools.js</code> (47 registered tools across 10 categories), <code>agentLoop.js</code>, <code>projectKnowledge.js</code> (SQLite AST indexing via SQL.js), <code>checkpointManager.js</code>, <code>diffManager.js</code>, and <code>terminalManager.js</code> implement pure business logic, state mutations, and storage.
             </div>
           </div>
         </div>
@@ -1937,7 +1937,7 @@
 │   │   ├── mcp/                      ← MCP clients &amp; Python virtualenv manager
 │   │   ├── media/                    ← Media extraction, formatting &amp; disk persistence
 │   │   ├── providers/                ← 8 native LLM providers &amp; model classifier
-│   │   └── tools/                    ← 46 registered tools across 10 categories &amp; security guards
+│   │   └── tools/                    ← 47 registered tools across 10 categories &amp; security guards
 │   │
 │   └── UI/                           ← 100% Frontend Webview DOM &amp; Styling
 │       ├── controller/               ← Pure Webview message routing (host-controller.js, vscode-api.js)
@@ -2064,7 +2064,7 @@
               <tr>
                 <td><strong>Adversarial Regression Test Suite</strong></td>
                 <td>Standalone test harness (<code>test/runAllTests.js</code>) with zero external test dependencies</td>
-                <td><span class="pill-badge green">✅ 91 Test Groups</span> Comprehensive regression suite for reliability</td>
+                <td><span class="pill-badge green">✅ 92 Test Groups</span> Comprehensive regression suite for reliability</td>
               </tr>
             </tbody>
           </table>
@@ -2767,7 +2767,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
                   <summary class="cr-builtin-summary">
                     <div class="cr-builtin-summary-left">
                       <span>⚡ Core Agent Built-in Tools</span>
-                      <span class="cr-builtin-badge" id="simBuiltinBadge">Built-in (46 active)</span>
+                      <span class="cr-builtin-badge" id="simBuiltinBadge">Built-in (47 active)</span>
                     </div>
                     <span style="font-size:11px;color:#8b949e;">Filesystem, Search, Terminal, Browser, Planning, Interaction, Utility, Sandbox, Database, Subagent, Media</span>
                   </summary>
@@ -3600,11 +3600,11 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
         </div>
       </section>
 
-      <!-- 46 Tools Matrix -->
+      <!-- 47 Tools Matrix -->
       <section id="tools-matrix">
-        <h2 class="section-heading">🧰 The Complete 46-Tool Matrix</h2>
+        <h2 class="section-heading">🧰 The Complete 47-Tool Matrix</h2>
         <p>
-          CodeRun comes equipped with 46 built-in core &amp; browser tools across 10 operational categories:
+          CodeRun comes equipped with 47 built-in core &amp; browser tools across 10 operational categories:
         </p>
 
         <div class="table-wrap">
@@ -3621,7 +3621,13 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
               <tr>
                 <td><strong>📁 Filesystem</strong></td>
                 <td><code>read_file</code></td>
-                <td>Reads file contents with line limits and offset controls</td>
+                <td>Reads complete file contents at a relative path or inside sandbox</td>
+                <td>⚠️ Dangerous</td>
+              </tr>
+              <tr>
+                <td></td>
+                <td><code>read_file_lines</code></td>
+                <td>Reads a 1-based inclusive line range (default 200 lines; max 500 per call)</td>
                 <td>⚠️ Dangerous</td>
               </tr>
               <tr>
@@ -4151,9 +4157,9 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
 
       <!-- Adversarial Test Suite -->
       <section id="test-suite">
-        <h2 class="section-heading">🧪 91 Adversarial Regression Test Suite</h2>
+        <h2 class="section-heading">🧪 92 Adversarial Regression Test Suite</h2>
         <p>
-          Every build of CodeRun is verified against an exhaustive 91-group adversarial test suite with 0 external dependencies:
+          Every build of CodeRun is verified against an exhaustive 92-group adversarial test suite with 0 external dependencies:
         </p>
         <div class="code-container">
           <div class="code-header">
@@ -4163,7 +4169,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
           <pre><code>node test/runAllTests.js</code></pre>
         </div>
         <p>
-          Tests verify multi-session isolation, optimistic concurrency SHA-256 locking, SSRF protection filters, secret token redaction, checkpoint rollbacks, binary-safe image and folder restoration, signal cancellation, interactive command detection, MCP dynamic registration, dedicated sandbox tools &amp; terminal CWD synchronization, multi-turn historical tool result optimization, complete response summary preservation, interactive user question lifecycle, subagent identity hierarchy &amp; recursion blocking (Vector 51), subagent lifecycle state machine transitions (Vector 52), subagent manager operations (Vector 53), checkpoint &amp; diff attribution per agentId (Vector 54), execution trace subagent isolation (Vector 55), subagent tools suite execution (Vector 56), subagent UI panel contracts (Vector 57), subagent wait/async execution modes (Vector 58), subagent trace persistence (Vector 59), UI scrollability (Vector 60), parallel non-blocking execution with live dropdown updates (Vector 61), multi-step subagent execution chaining (Vector 62), subagent background polling &amp; wait_for_subagent timeout handling (Vector 63), subagent error boundaries &amp; tool failure containment (Vector 64), model inheritance fallback &amp; dedicated provider resolution (Vector 65), subagent token usage attribution (Vector 66), staged diff isolation across concurrent subagents (Vector 67), multi-agent message bus synchronization (Vector 68), subagent abort signal propagation &amp; process cleanup (Vector 69), subagent UI panel state retention across tab switches (Vector 70), live dropdown synchronization during background agent runs (Vector 71), subagent checkpoint undo reflection across diff cards, tool cards, and chat traces (Vector 72), model modality classification, UI badging, media endpoint routing, and globalStorage persistence (Vector 73), webview media display, dynamic URI rewriting, and chat persistence (Vector 74), Save to Project direct workspace download &amp; stored conversation loading (Vector 75), custom interactive HTML5 video player controls &amp; progress scrubber (Vector 76), universal OpenAI-compatible image &amp; video extraction, polling &amp; adaptive retry (Vector 77), differentiated request timeouts for 10m local LLMs vs 30s cloud endpoints (Vector 78), dual terminal sessions (direct &amp; background) per chat with distinct CodeRun(main) / CodeRun(BG) naming, lifecycle isolation, and selective stopping (Vector 79), pure JavaScript Python MCP Manager, environment isolation, unbuffered stdio, and template assets (Vector 80), calling model API animation &amp; unified reasoning tokens contract (Vector 81), universal provider reasoning deduplication, tool fallback &amp; chronological DOM contract (Vector 82), terminal execution integrity, stream tool buffering &amp; redundant thought prevention (Vector 83), model-driven interactivity &amp; background decision contract (Vector 84), terminal pager hang prevention, git pager suppression &amp; model selection sync (Vector 85), check_terminal_state tool contract, main vs background introspection &amp; exit code zero verification (Vector 86), agent loop active input box animation (Copilot blue border flow) contract &amp; state synchronization (Vector 87), prompt builder orphan tool call sanitization, executionTrace path binding &amp; stream watchdog message sequence integrity (Vector 88), VS Code integrated browser tools contract, schemas, alias execution &amp; Puppeteer coexistence (Vector 89), question timeout lifecycle, abort cleanup &amp; msgList tool-call safety (Vector 90), and single-layer browser permissions, CDP backend routing &amp; first-install settings setup (Vector 91).
+          Tests verify multi-session isolation, optimistic concurrency SHA-256 locking, SSRF protection filters, secret token redaction, checkpoint rollbacks, binary-safe image and folder restoration, signal cancellation, interactive command detection, MCP dynamic registration, dedicated sandbox tools &amp; terminal CWD synchronization, multi-turn historical tool result optimization, complete response summary preservation, interactive user question lifecycle, subagent identity hierarchy &amp; recursion blocking (Vector 51), subagent lifecycle state machine transitions (Vector 52), subagent manager operations (Vector 53), checkpoint &amp; diff attribution per agentId (Vector 54), execution trace subagent isolation (Vector 55), subagent tools suite execution (Vector 56), subagent UI panel contracts (Vector 57), subagent wait/async execution modes (Vector 58), subagent trace persistence (Vector 59), UI scrollability (Vector 60), parallel non-blocking execution with live dropdown updates (Vector 61), multi-step subagent execution chaining (Vector 62), subagent background polling &amp; wait_for_subagent timeout handling (Vector 63), subagent error boundaries &amp; tool failure containment (Vector 64), model inheritance fallback &amp; dedicated provider resolution (Vector 65), subagent token usage attribution (Vector 66), staged diff isolation across concurrent subagents (Vector 67), multi-agent message bus synchronization (Vector 68), subagent abort signal propagation &amp; process cleanup (Vector 69), subagent UI panel state retention across tab switches (Vector 70), live dropdown synchronization during background agent runs (Vector 71), subagent checkpoint undo reflection across diff cards, tool cards, and chat traces (Vector 72), model modality classification, UI badging, media endpoint routing, and globalStorage persistence (Vector 73), webview media display, dynamic URI rewriting, and chat persistence (Vector 74), Save to Project direct workspace download &amp; stored conversation loading (Vector 75), custom interactive HTML5 video player controls &amp; progress scrubber (Vector 76), universal OpenAI-compatible image &amp; video extraction, polling &amp; adaptive retry (Vector 77), differentiated request timeouts for 10m local LLMs vs 30s cloud endpoints (Vector 78), dual terminal sessions (direct &amp; background) per chat with distinct CodeRun(main) / CodeRun(BG) naming, lifecycle isolation, and selective stopping (Vector 79), pure JavaScript Python MCP Manager, environment isolation, unbuffered stdio, and template assets (Vector 80), calling model API animation &amp; unified reasoning tokens contract (Vector 81), universal provider reasoning deduplication, tool fallback &amp; chronological DOM contract (Vector 82), terminal execution integrity, stream tool buffering &amp; redundant thought prevention (Vector 83), model-driven interactivity &amp; background decision contract (Vector 84), terminal pager hang prevention, git pager suppression &amp; model selection sync (Vector 85), check_terminal_state tool contract, main vs background introspection &amp; exit code zero verification (Vector 86), agent loop active input box animation (Copilot blue border flow) contract &amp; state synchronization (Vector 87), prompt builder orphan tool call sanitization, executionTrace path binding &amp; stream watchdog message sequence integrity (Vector 88), VS Code integrated browser tools contract, schemas, alias execution &amp; Puppeteer coexistence (Vector 89), question timeout lifecycle, abort cleanup &amp; msgList tool-call safety (Vector 90), and single-layer browser permissions, CDP backend routing &amp; first-install settings setup (Vector 91), and <code>read_file_lines</code> line slicing, bounds/window caps, permission parity, compaction &amp; UI card formatting (Vector 92).
         </p>
       </section>
 
@@ -4214,7 +4220,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         <li class="toc-item"><a href="#subagent-tools" class="toc-link">Subagent Tools</a></li>
         <li class="toc-item"><a href="#subagent-traces" class="toc-link">Subagent Traces</a></li>
         <li class="toc-item"><a href="#lsp-intelligence" class="toc-link">LSP &amp; Diagnostics</a></li>
-        <li class="toc-item"><a href="#tools-matrix" class="toc-link">46-Tool Matrix</a></li>
+        <li class="toc-item"><a href="#tools-matrix" class="toc-link">47-Tool Matrix</a></li>
         <li class="toc-item"><a href="#ask-question" class="toc-link">User Questions</a></li>
         <li class="toc-item"><a href="#terminal-repl" class="toc-link">Terminal REPLs</a></li>
         <li class="toc-item"><a href="#error-containment" class="toc-link">Error Boundary</a></li>
@@ -4223,7 +4229,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         <li class="toc-item"><a href="#context-optimization" class="toc-link">Context Optimization</a></li>
         <li class="toc-item"><a href="#rules-engine" class="toc-link">Rules Engine</a></li>
         <li class="toc-item"><a href="#engineering-contract" class="toc-link">Engineering Contract</a></li>
-        <li class="toc-item"><a href="#test-suite" class="toc-link">91 Test Suite</a></li>
+        <li class="toc-item"><a href="#test-suite" class="toc-link">92 Test Suite</a></li>
         <li class="toc-item"><a href="#troubleshooting" class="toc-link">Troubleshooting &amp; FAQ</a></li>
       </ul>
     </aside>
@@ -4328,6 +4334,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
 
     var SIM_BUILTIN_TOOLS = [
       { name: 'read_file', cat: 'filesystem', perm: 'danger' },
+      { name: 'read_file_lines', cat: 'filesystem', perm: 'danger' },
       { name: 'write_file', cat: 'filesystem', perm: 'danger' },
       { name: 'edit_file', cat: 'filesystem', perm: 'danger' },
       { name: 'patch_file', cat: 'filesystem', perm: 'danger' },

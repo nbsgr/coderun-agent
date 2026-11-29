@@ -113,7 +113,7 @@ The repository enforces strict physical and logical separation between the Backe
    * Located in `src/extension/manager/*handler.js` (backend) and `src/UI/chats/chats-*-manager.js` (frontend).
    * Validate incoming payloads, coordinate domain managers, and return formatted responses via IPC.
 4. **Manager Tier (Business Logic & Core Engines):**
-   * `src/extension/tools/tools.js` & `vscodeBrowserTools.js` (46 registered tool implementations across 10 categories), `agentLoop.js` (orchestration), `projectKnowledge.js` (SQLite AST indexer via `SQL.js`), `checkpointManager.js` (snapshots & rollbacks), `diffManager.js` (staged diffs), `terminalManager.js` (dual terminal lifecycle).
+   * `src/extension/tools/tools.js` & `vscodeBrowserTools.js` (47 registered tool implementations across 10 categories), `agentLoop.js` (orchestration), `projectKnowledge.js` (SQLite AST indexer via `SQL.js`), `checkpointManager.js` (snapshots & rollbacks), `diffManager.js` (staged diffs), `terminalManager.js` (dual terminal lifecycle).
 5. **Anti-Collision Namespacing:**
    * Isolate command names (`coderun.*`), view container IDs, terminal session names (`CodeRun(main)` and `CodeRun(BG)`), and storage under `context.globalStorageUri`.
 
@@ -122,7 +122,7 @@ The repository enforces strict physical and logical separation between the Backe
 * **Quality Gates:** Every commit must pass:
   1. `node --check <file>`: Strict JavaScript syntax verification.
   2. `npm run lint`: ESLint with custom AST rules enforcing **0 errors**.
-  3. `npm test`: Full adversarial regression suite with **all 91 test groups passing cleanly**.
+  3. `npm test`: Full adversarial regression suite with **all 92 test groups passing cleanly**.
 
 ---
 
@@ -209,7 +209,7 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 
 ### 🧠 Advanced Agent Loop & Concurrency
 *   **Think → Plan → Act → Verify:** Multi-iteration loop executing tool actions, verifying outputs, and learning repository patterns.
-*   **Parallel Concurrency for Read-Only Tools:** Concurrent execution of independent read and search operations (`read_file`, `search_files`, `find_in_files`, `get_file_info`) via `Promise.all` for maximum speed.
+*   **Parallel Concurrency for Read-Only Tools:** Concurrent execution of independent read and search operations (`read_file`, `read_file_lines`, `search_files`, `find_in_files`, `get_file_info`) via `Promise.all` for maximum speed.
 *   **Per-File Mutation Serialization:** Atomic file write locking via `fileLockManager.js` ensures sequential safety during concurrent writes.
 *   **Repetitive Failure Circuit Breaker:** Automatically detects repeated tool failures on identical arguments, halting loops and prompting reflection.
 *   **Zero-Latency Reasoning Stream:** Real-time synchronous token extraction and rendering for reasoning models (DeepSeek-R1, Gemma 4, o3-mini) in collapsible **Thought Process** blocks with live auto-scroll.
@@ -235,7 +235,7 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 *   **Deduplicated Error Pipeline:** Webview error handling unifies internal agent loop events and terminal stream failures, stripping redundant `"Error: "` prefixes and preventing duplicate stacked error cards.
 
 ### 🔍 Diff Management & Approval Pipeline
-*   **Granular Tool Permission Gating:** Sensitive filesystem and execution tools (`read_file`, `create_folder`, `write_file`, `edit_file`, `patch_file`, `delete_file`, `delete_folder`, `run_terminal`, `terminal_input`) require explicit user confirmation before executing.
+*   **Granular Tool Permission Gating:** Sensitive filesystem and execution tools (`read_file`, `read_file_lines`, `create_folder`, `write_file`, `edit_file`, `patch_file`, `delete_file`, `delete_folder`, `run_terminal`, `terminal_input`) require explicit user confirmation before executing.
 *   **Centralized Single-Line Confirmation Bar:** Permission actions (`Allow`, `Deny`, `Always Allow`, `Always Deny`) are cleanly anchored in a single, non-wrapping row within the sticky controls panel above the chat input. Designed with a cohesive Blue & Red palette with crisp white typography, matching the active Send button (`#0e639c`) and Stop button (`#d43d36`) aesthetics and hover border-highlights.
 *   **Clean Dropdown Tool Cards:** Embedded tool cards display tool inputs and parameters cleanly with an active "Permission Required" status badge, automatically updating to `✓ Allowed` or `✗ Denied` once resolved without redundant nested buttons.
 *   **SHA-256 Optimistic Concurrency:** Stages proposed file changes in memory with baseline SHA-256 hashing to prevent overwriting external disk edits.
@@ -289,7 +289,7 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 ### 📦 Transparent User Sandbox Directory & Terminal CWD Synchronization
 *   **Dedicated Isolated Workspace:** Transparently provides a dedicated scratch sandbox directory at `~/.coderun/sandbox/` alongside the main workspace.
 *   **Automatic Terminal CWD Synchronization:** When running terminal commands targeting sandbox files or test scripts, CodeRun automatically sets the terminal working directory (`cwd`) to `~/.coderun/sandbox/`, allowing relative script and tool execution without dirtying the repository.
-*   **Built-in Path Isolation & Security:** All standard file operations (`read_file`, `write_file`, `edit_file`, `patch_file`, `delete_file`) natively accept paths inside the user sandbox directory, with automatic path canonicalization and directory traversal protection.
+*   **Built-in Path Isolation & Security:** All standard file operations (`read_file`, `read_file_lines`, `write_file`, `edit_file`, `patch_file`, `delete_file`) natively accept paths inside the user sandbox directory, with automatic path canonicalization and directory traversal protection.
 *   **Dedicated `sandbox` Management Tool:** Inspect sandbox status, list sandbox contents, or clean temporary files on demand (`action: 'status' | 'list' | 'clean'`).
 
 ### 🌐 VS Code Integrated Browser & "Sharing with Agent"
@@ -330,7 +330,7 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 *   **Dual Execution Modes:**
     *   `sync` / `parallel` / `async`: Launches subagents in the background non-blocking, immediately returning confirmation while the child agent works in parallel with the main agent. The main agent can concurrently run terminal commands or perform inspections while the subagent runs.
     *   `wait`: Synchronously blocks until the subagent completes its full loop and delivers verified final results back to the parent session.
-*   **Tool Isolation & Anti-Recursion Safety:** Subagents are provisioned with full workspace manipulation tools (`create_folder`, `write_file`, `edit_file`, `read_file`, `run_terminal`, etc.) while subagent delegation tools are filtered out, strictly preventing runaway recursive spawning loops.
+*   **Tool Isolation & Anti-Recursion Safety:** Subagents are provisioned with full workspace manipulation tools (`create_folder`, `write_file`, `edit_file`, `read_file`, `read_file_lines`, `run_terminal`, etc.) while subagent delegation tools are filtered out, strictly preventing runaway recursive spawning loops.
 * **Per-Action Checkpointing & Instant Undo Rollback (`↩ Undo`):** File creation, writing, editing, and deletion operations generate automatic snapshot checkpoints with single dedicated `↩ Undo` buttons under approved diff cards.
 * **Binary-Safe Snapshots:** Checkpoints now preserve binary files exactly by storing invalid UTF-8 or NUL-containing files as base64. Undo restores PNG, ZIP, PDF, image, and other binary files byte-for-byte. Oversized binary snapshots and unreadable folder snapshots abort destructive operations instead of risking incomplete backups.
 *   **Bi-Directional Undo Reflection Across All Views:** Undoing a checkpoint (from the main chat diff card or the Subagents tab) immediately transitions the card status to `✓ RESTORED` / `✓ Restored` across open views, subagent execution chat, traces, and backend storage.
@@ -395,18 +395,19 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **Native VS Code LSP & Diagnostics** | Language Server Protocol integration in `src/extension/tools/tools.js` & `src/extension/execution/reviewEngine.js` | ✅ **Native LSP** (`get_definition`, `find_references`, `document_symbols`) + live compiler diagnostic self-healing |
 | **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/chats/chats.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation across agent loops |
 | **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
-| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **91 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools & coexistence |
+| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **92 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools & line-ranged reads |
 
 
 ---
 
-## 🧰 Complete Tool Matrix (46 Core & Integrated Browser Tools)
+## 🧰 Complete Tool Matrix (47 Core & Integrated Browser Tools)
 
-CodeRun exposes **46 registered tools** organized across **10 operational categories** (`query_project_db` is internal/hidden, and `generate_image`/`generate_video` are filtered out for chat-only models, leaving 43 default chat definitions). Heavy index operations (such as SQLite indexing) run deterministically in the background.
+CodeRun exposes **47 registered tools** organized across **10 operational categories** (`query_project_db` is internal/hidden, and `generate_image`/`generate_video` are filtered out for chat-only models, leaving 44 default chat definitions). Heavy index operations (such as SQLite indexing) run deterministically in the background.
 
 | Category | Tool | Description | Dangerous / Permissions |
 | :--- | :--- | :--- | :--- |
 | **📁 File Operations** | `read_file` | Read complete file contents at a relative path or inside sandbox | ⚠️ Yes |
+| | `read_file_lines` (`read_lines`, `read_file_range`) | Read a 1-based inclusive line range from a file (defaults to 200 lines; max 500 lines per call) | ⚠️ Yes |
 | | `write_file` | Create or overwrite a file with full diff preview | ⚠️ Yes |
 | | `edit_file` | Find and replace a single exact string occurrence | ⚠️ Yes |
 | | `patch_file` | Apply multiple search-and-replace edit blocks | ⚠️ Yes |
@@ -518,7 +519,7 @@ node test/runAllTests.js
 
 ## 🧪 Adversarial Test Suite
 
-CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **91 adversarial test groups** with 0 external dependencies:
+CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **92 adversarial test groups** with 0 external dependencies:
 * Session isolation across terminal instances and permission choices.
 * Concurrency protection via SHA-256 optimistic locking and hierarchical file locks.
 * SSRF protection blocking all private and loopback subnets.
@@ -557,6 +558,7 @@ CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering *
 * VS Code integrated browser tools contract, schemas, alias execution & Puppeteer coexistence (Vector 89).
 * Question timeout lifecycle, abort cleanup, diff timer cleanup & `msgList` tool-call safety (Vector 90).
 * Single-layer browser permissions, CDP backend routing & first-install settings setup (Vector 91).
+* `read_file_lines` line slicing, bounds & window caps, permission parity, compaction & UI card formatting (Vector 92).
 
 Run all tests anytime:
 ```bash
@@ -678,8 +680,8 @@ cline-ollama/
 │   │   │   └── providerCompatible.js ← Custom OpenAI/Anthropic/Gemini compatible endpoints
 │   │   │
 │   │   └── tools/                    ← Core tool implementations and security
-│   │       ├── tools.js              ← 36 core async tool generators across 9 core categories
-│   │       ├── vscodeBrowserTools.js ← 10 integrated browser tools (46 registered tools across 10 categories)
+│   │       ├── tools.js              ← 37 core async tool generators across 9 core categories
+│   │       ├── vscodeBrowserTools.js ← 10 integrated browser tools (47 registered tools across 10 categories)
 │   │       ├── vscodeBrowserToolsDefinitions.js ← Browser tool schemas and snake_case/camelCase aliases
 │   │       ├── toolDefinitions.js    ← Declares JSON schemas (functions, parameters) sent to the LLM
 │   │       ├── toolExecutor.js       ← Argument parsing, execution reporting & result formatting

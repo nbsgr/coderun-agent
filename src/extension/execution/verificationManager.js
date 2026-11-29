@@ -58,6 +58,7 @@ export async function verifyStep(stepResult, stepArgs, workspace) {
       break;
 
     case 'read_file':
+    case 'read_file_lines':
     case 'get_file_info':
     case 'read':
       checks = checks.concat(verifyReadStep(stepResult));

@@ -44,7 +44,7 @@ function isIdempotentTool(toolName, err) {
   if (err.includes('ebusy') || err.includes('etxtbsy') || err.includes('resource busy') || err.includes('file is locked') || err.includes('econnreset') || err.includes('etimedout')) {
     return true;
   }
-  var safeTools = ['read_file', 'search_files', 'list_directory', 'get_file_info', 'find_in_files', 'list_symbols'];
+  var safeTools = ['read_file', 'read_file_lines', 'search_files', 'list_directory', 'get_file_info', 'find_in_files', 'list_symbols'];
   return safeTools.indexOf(toolName) !== -1;
 }
 
