@@ -14,7 +14,7 @@ export async function ensureBrowserSettingsOnInstall(context, options) {
 
   if (!force && context && context.globalState && typeof context.globalState.get === 'function') {
     if (context.globalState.get(SETUP_STATE_KEY)) {
-      return { skipped: true, reason: 'already_initialized' };
+      return { skipped: true, reason: 'already_initialized', errors: [] };
     }
   }
 

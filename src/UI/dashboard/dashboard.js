@@ -4680,6 +4680,7 @@ function initializeDashboard() {
       var isHidden = list.style.display === "none";
       list.style.display = isHidden ? "block" : "none";
       if (isHidden) {
+        loadModels();
         var filterInput = document.getElementById("modelFilterInput");
         if (filterInput) {
           setTimeout(focusModelFilterInput, 40, filterInput);

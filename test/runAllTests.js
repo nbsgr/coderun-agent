@@ -3955,6 +3955,17 @@ import * as cdpBrowserMgr91 from '../src/extension/manager/cdpBrowserManager.js'
 import { ensureBrowserSettingsOnInstall } from '../src/extension/manager/browserSettingsSetup.js';
 import * as vscode91 from 'vscode';
 
+assert.strictEqual(
+  mcpManager.buildBrowserInstallCommand('C:\\Users\\Jane Doe\\AppData\\Local\\CodeRun Browser', 'win32'),
+  'npx.cmd @puppeteer/browsers install chrome@stable --path "C:\\Users\\Jane Doe\\AppData\\Local\\CodeRun Browser"',
+  'Windows browser install command quotes paths containing spaces'
+);
+assert.strictEqual(
+  mcpManager.buildBrowserInstallCommand("/Users/Jane Doe/CodeRun's Browser", 'darwin'),
+  "npx @puppeteer/browsers install chrome@stable --path '/Users/Jane Doe/CodeRun'\\''s Browser'",
+  'POSIX browser install command safely quotes paths containing spaces and apostrophes'
+);
+
 // 1. Layer 1 permission gating: mutating/navigation/open browser tools require Layer 1 approval, read-only tools do not
 var layer1Required = ['openBrowserPage', 'navigatePage', 'clickElement', 'typeInPage', 'dragElement', 'handleDialog', 'runPlaywrightCode'];
 for (var l1i = 0; l1i < layer1Required.length; l1i++) {
@@ -4117,6 +4128,7 @@ assert.strictEqual(env91a.store['chat.tools.global.autoApprove'], undefined, 'Br
 // 4b. Second activation skips once globalState flag is set
 var setupRes91b = await ensureBrowserSettingsOnInstall(env91a.mockCtx, { vscodeApi: env91a.mockVs });
 assert.strictEqual(setupRes91b.skipped, true, 'Subsequent activations skip once initialized');
+assert.deepStrictEqual(setupRes91b.errors, [], 'Skipped browser setup returns an empty errors array');
 
 // 4c. Existing user browser setting and global approval preference are preserved
 var env91c = createMockVscodeSettingsEnv({

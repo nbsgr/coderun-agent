@@ -474,9 +474,6 @@ async function* delete_file(args, context) {
         return { success: false, message: 'Checkpoint creation failed for ' + filePath + '; deletion aborted for safety.' };
       }
       await _safeUnlink(target);
-      try {
-        projectKnowledge.deleteFile(filePath);
-      } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
       return { success: true, checkpointId: cpId };
     }
 

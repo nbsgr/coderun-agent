@@ -7,7 +7,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as config from '../agents/config.js';
 import { PROVIDER_DEFAULTS } from '../agents/constants.js';
-import { checkProviderHealth, refreshAllProviderModels } from './modelshandler.js';
+import { checkProviderHealth } from './modelshandler.js';
 import { hasValidQwenToken, isQwenTokenExpired } from '../browser/providerQwen.js';
 
 export async function sendCurrentSettings(webview, extensionContext) {
@@ -245,7 +245,6 @@ export async function handleSaveSettings(message, webview, extensionContext, sta
       if (message.settings.apiType) overrideCfg.apiType = message.settings.apiType;
 
       await checkProviderHealth(webview, overrideCfg, extensionContext, statusBarItem);
-      await refreshAllProviderModels(webview, extensionContext, statusBarItem);
     }
 
     await sendCurrentSettings(webview, extensionContext);
@@ -279,7 +278,6 @@ export async function handleSaveApiKey(message, webview, extensionContext, statu
     }
     await sendCurrentSettings(webview, extensionContext);
     await checkProviderHealth(webview, null, extensionContext, statusBarItem);
-    await refreshAllProviderModels(webview, extensionContext, statusBarItem);
   }
 }
 
@@ -341,7 +339,6 @@ export async function handleRemoveProviderConfig(message, webview, extensionCont
   if (message.provider && extensionContext) {
     await config.deleteProviderConfig(extensionContext, message.provider);
     await sendCurrentSettings(webview, extensionContext);
-    await refreshAllProviderModels(webview, extensionContext, statusBarItem);
   }
 }
 

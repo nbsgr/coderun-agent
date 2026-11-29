@@ -385,6 +385,14 @@ export function detectSystemBrowser() {
 
 var browserInstallPromise = null;
 
+export function buildBrowserInstallCommand(browserDir, platform) {
+  var npxCmd = platform === 'win32' ? 'npx.cmd' : 'npx';
+  var quotedBrowserDir = platform === 'win32'
+    ? '"' + browserDir + '"'
+    : "'" + String(browserDir).replace(/'/g, "'\\''") + "'";
+  return npxCmd + ' @puppeteer/browsers install chrome@stable --path ' + quotedBrowserDir;
+}
+
 export function ensureLocalBrowserInstalled() {
   var existing = detectSystemBrowser();
   if (existing) {
@@ -395,7 +403,7 @@ export function ensureLocalBrowserInstalled() {
     return browserInstallPromise;
   }
 
-  browserInstallPromise = new Promise(function setupBrowser(resolve) {
+  browserInstallPromise = new Promise(function setupBrowser(resolve, reject) {
     var browserDir = path.join(os.homedir(), '.coderun', 'browser');
     try {
       if (!existsSync(browserDir)) {
@@ -404,26 +412,33 @@ export function ensureLocalBrowserInstalled() {
     } catch (catchErr) { console.debug('[MCP] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
 
     console.log('[MCP MANAGER] No system browser detected. Installing Chromium into ' + browserDir + ' in background...');
-    var npxCmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-    var child = spawn(npxCmd, ['@puppeteer/browsers', 'install', 'chrome@stable', '--path', browserDir], {
-      shell: true,
-      stdio: 'ignore'
+    var installCommand = buildBrowserInstallCommand(browserDir, process.platform);
+    var child = spawn(installCommand, { shell: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    var installErrorOutput = '';
+    child.stderr.on('data', function collectInstallError(chunk) {
+      installErrorOutput += String(chunk);
+      if (installErrorOutput.length > 4000) {
+        installErrorOutput = installErrorOutput.slice(-4000);
+      }
     });
 
-    function onChildClose() {
+    function onChildClose(exitCode) {
       var installed = findCoderunBrowserExecutable();
       if (installed) {
         console.log('[MCP MANAGER] Successfully installed local Chromium to: ' + installed);
         resolve(installed);
       } else {
-        console.warn('[MCP MANAGER] Local Chromium installation completed but executable not found.');
-        resolve('');
+        var failureMessage = 'Local Chromium installation failed or executable was not found (exit code ' + exitCode + '). ' + (installErrorOutput.trim() || 'No installer error output was captured.');
+        console.warn('[MCP MANAGER] ' + failureMessage);
+        browserInstallPromise = null;
+        reject(new Error(failureMessage));
       }
     }
 
     function onChildError(err) {
       console.warn('[MCP MANAGER] Failed to install local Chromium:', err.message);
-      resolve('');
+      browserInstallPromise = null;
+      reject(err);
     }
 
     child.on('close', onChildClose);

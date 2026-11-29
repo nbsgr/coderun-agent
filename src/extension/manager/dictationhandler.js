@@ -21,7 +21,13 @@ function sendDictationMessage(webview, payload) {
 
 export async function handleStartDictation(message, webview, context) {
   var langTag = (message && message.langTag) ? String(message.langTag) : '<en-US>';
+  var startupStartedAt = Date.now();
+  var readyLogged = false;
   function onDictationStatus(status) {
+    if (status === 'listening' && !readyLogged) {
+      readyLogged = true;
+      console.log('[DICTATION] Capture ready after ' + (Date.now() - startupStartedAt) + 'ms.');
+    }
     sendDictationMessage(webview, {
       type: 'dictationStatus',
       status: status
@@ -67,6 +73,7 @@ export async function handleStartDictation(message, webview, context) {
       onError: onDictationError
     });
   } catch (err) {
+    console.warn('[DICTATION] Startup failed after ' + (Date.now() - startupStartedAt) + 'ms:', err && err.message ? err.message : String(err));
     sendDictationMessage(webview, {
       type: 'dictationStatus',
       status: 'stopped'

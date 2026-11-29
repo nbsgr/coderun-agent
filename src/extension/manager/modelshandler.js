@@ -21,7 +21,7 @@ export async function checkProviderHealth(webview, overrideConfig, extensionCont
   console.log('[CODERUN] Checking health for provider:', cfg.provider, 'at', cfg.baseUrl, 'model:', cfg.model);
 
   if (!cfg.baseUrl) {
-    console.error('[CODERUN] Health check skipped: No baseUrl configured');
+    console.error('[CODERUN] Health check skipped for provider ' + (cfg.provider || 'none') + ': No baseUrl configured');
     if (statusBarItem) {
       statusBarItem.text = '$(warning) CodeRun (No URL)';
       statusBarItem.tooltip = 'Please configure base URL in CodeRun settings';
@@ -38,7 +38,7 @@ export async function checkProviderHealth(webview, overrideConfig, extensionCont
   }
 
   if (config.needsApiKey(cfg.provider) && !cfg.apiKey) {
-    console.error('[CODERUN] Health check skipped: API key required but not set');
+    console.error('[CODERUN] Health check skipped for provider ' + cfg.provider + ': API key required but not set');
     if (statusBarItem) {
       statusBarItem.text = '$(warning) CodeRun (No API Key)';
       statusBarItem.tooltip = 'Please set API key in CodeRun settings';
@@ -73,7 +73,7 @@ export async function checkProviderHealth(webview, overrideConfig, extensionCont
       });
     }
   } catch (err) {
-    console.error('[CODERUN] Health check failed:', err.message);
+    console.error('[CODERUN] Health check failed for provider ' + cfg.provider + ' at ' + cfg.baseUrl + ':', err.message);
     if (statusBarItem) {
       statusBarItem.text = '$(warning) CodeRun (Offline)';
       statusBarItem.tooltip = 'Cannot reach ' + cfg.provider + ' at ' + cfg.baseUrl + ' - ' + err.message;

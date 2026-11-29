@@ -71,7 +71,7 @@ import * as projectKnowledge from '../context/projectKnowledge.js';
 import * as events from '../agents/events.js';
 import { EVENT_TYPES } from '../agents/constants.js';
 import { getWorkspaceFolder } from '../context/workspaceContext.js';
-import { checkProviderHealth, refreshAllProviderModels } from '../manager/modelshandler.js';
+import { checkProviderHealth } from '../manager/modelshandler.js';
 import { sendCurrentSettings } from '../manager/settingshandler.js';
 import { handleAgentEvent } from '../manager/chatshandler.js';
 import { handleAskPermission } from '../permission-manager/permission-store.js';

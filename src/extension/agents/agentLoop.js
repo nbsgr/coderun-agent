@@ -569,6 +569,7 @@ export async function runAgentLoop(userPrompt, config, options) {
   var baseStepOffset = (isContinuation && activeTrace && activeTrace.steps) ? activeTrace.steps.length : 0;
 
   var iteration = 0;
+  var loopExitReason = 'max_iterations';
   var fullThinking = '';
   var fullContent = '';
   var sessionUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
@@ -595,6 +596,7 @@ export async function runAgentLoop(userPrompt, config, options) {
   try {
     while (iteration < maxIterations) {
       if (signal && (signal.stopped || signal.aborted)) {
+        loopExitReason = 'stopped';
         console.log('[AGENT LOOP] Stop requested at iteration ' + iteration);
         return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
       }
@@ -606,6 +608,7 @@ export async function runAgentLoop(userPrompt, config, options) {
         sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'paused', sessionId: sessionId, iteration: iteration });
         await pauseSignal.resumePromise;
         if (signal && (signal.stopped || signal.aborted)) {
+          loopExitReason = 'stopped';
           return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
         }
         agentState.transitionWithTrace('thinking', sessionId, executionTrace);
@@ -1105,6 +1108,7 @@ export async function runAgentLoop(userPrompt, config, options) {
           report: executionReportText,
           completionEvidence: completionEvidence
         });
+        loopExitReason = 'completed';
         return {
           content: fullContent,
           thinking: fullThinking,
@@ -1291,6 +1295,7 @@ export async function runAgentLoop(userPrompt, config, options) {
       dbg('[AGENT LOOP] End of iteration', iteration, '- next iteration starting...');
     }
   } catch (err) {
+    loopExitReason = 'failed';
     console.error('[AGENT LOOP] Error in loop:', err);
     if (!agentState.isTerminal(sessionId)) {
       agentState.transitionWithTrace('failed', sessionId, executionTrace);
@@ -1318,7 +1323,7 @@ export async function runAgentLoop(userPrompt, config, options) {
     }
     throw err;
   } finally {
-    console.log('[AGENT LOOP] While loop exited. finally block.');
+    console.log('[AGENT LOOP] Loop exited: ' + loopExitReason + ' after ' + iteration + ' iteration(s).');
     sendHistoryUpdate();
   }
 

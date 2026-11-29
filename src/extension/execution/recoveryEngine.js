@@ -75,14 +75,15 @@ export async function diagnoseAndRecover(toolName, errorMsg, context) {
     retries = 1;
   }
 
-  console.log('[RECOVERY ENGINE] Diagnosis run for ' + toolName + '. Retry #' + retries + '/' + MAX_RETRIES);
-
   if (retries > MAX_RETRIES) {
+    console.log('[RECOVERY ENGINE] ' + toolName + ' failed again (attempt ' + retries + ', limit ' + MAX_RETRIES + '): passing the error to the model. Error:', String(errorMsg || 'Unknown error').slice(0, 200));
     return {
       action: 'ask_user',
       message: 'Max retry limit (' + MAX_RETRIES + ') reached for ' + toolName + '. Passing error to model.'
     };
   }
+
+  console.log('[RECOVERY ENGINE] Diagnosing ' + toolName + ' failure (attempt ' + retries + '/' + MAX_RETRIES + '). Error:', String(errorMsg || 'Unknown error').slice(0, 200));
 
   // 1. Diagnose: Missing Node.js dependency -> Request LLM to verify package and execute run_terminal
   if (err.includes('cannot find module') || err.includes('module_not_found') || (err.includes('not found') && err.includes('require'))) {

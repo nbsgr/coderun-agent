@@ -19,7 +19,6 @@ import * as providerQwen from '../browser/providerQwen.js';
 import { handleAskPermission } from '../permission-manager/permission-store.js';
 import { convertMediaPathsToWebviewUris, convertStoredConversationsToWebviewUris } from './mediahandler.js';
 import { sendCurrentSettings } from './settingshandler.js';
-import { refreshAllProviderModels } from './modelshandler.js';
 
 var abortControllers = {};
 
@@ -78,7 +77,6 @@ export async function handleWebviewReady(webview, extensionContext, statusBarIte
   } catch (e) {
     console.error('[CHAT] Failed to send initial data to webview:', e ? e.message : e);
   }
-  await refreshAllProviderModels(webview, extensionContext, statusBarItem);
 }
 
 var savedExtensionContext = null;
