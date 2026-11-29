@@ -70,23 +70,22 @@ export function applyTranscriptionResult(state, result) {
   };
 }
 
-function getConfiguredModelPath() {
-  var configuration = vscode.workspace.getConfiguration('coderun');
-  var configuredPath = configuration && typeof configuration.get === 'function'
-    ? String(configuration.get('dictationModelPath', '') || '').trim()
-    : '';
-
-  if (configuredPath) {
-    var resolvedPath = path.resolve(configuredPath);
-    if (!fs.existsSync(resolvedPath)) {
-      throw new Error('Configured Nemotron model directory does not exist: ' + resolvedPath);
-    }
-    return resolvedPath;
+function resolveConfiguredModelDir(vscodeApi) {
+  var api = vscodeApi || vscode;
+  var configuration = api && api.workspace && typeof api.workspace.getConfiguration === 'function'
+    ? api.workspace.getConfiguration('coderun')
+    : null;
+  if (!configuration || typeof configuration.get !== 'function') {
+    return '';
   }
+  return String(configuration.get('dictationModelPath', '') || '').trim();
+}
 
+function getCopilotDefaultModelDir() {
   var appData = process.env.APPDATA || '';
-  if (!appData) return '';
-
+  if (!appData) {
+    return '';
+  }
   var defaultPath = path.join(
     appData,
     'Code',
@@ -95,7 +94,47 @@ function getConfiguredModelPath() {
     MODEL_VARIANT + '-3',
     'v3'
   );
-  return fs.existsSync(defaultPath) ? defaultPath : '';
+  if (fs.existsSync(path.join(defaultPath, 'inference_model.json'))) {
+    return defaultPath;
+  }
+  return '';
+}
+
+export function resolveDictationLocations(defaultCacheDir, configuredPathOverride, vscodeApi) {
+  var fallbackCache = defaultCacheDir ? path.resolve(String(defaultCacheDir)) : '';
+  if (configuredPathOverride === '') {
+    return {
+      cacheDir: fallbackCache,
+      modelPath: '',
+      customCachePath: ''
+    };
+  }
+  var rawOverride = configuredPathOverride !== undefined && configuredPathOverride !== null
+    ? String(configuredPathOverride).trim()
+    : '';
+  var configuredPath = rawOverride || resolveConfiguredModelDir(vscodeApi);
+
+  if (configuredPath) {
+    var resolvedPath = path.resolve(configuredPath);
+    if (fs.existsSync(path.join(resolvedPath, 'inference_model.json'))) {
+      return {
+        cacheDir: fallbackCache,
+        modelPath: resolvedPath,
+        customCachePath: ''
+      };
+    }
+    return {
+      cacheDir: resolvedPath,
+      modelPath: '',
+      customCachePath: resolvedPath
+    };
+  }
+
+  return {
+    cacheDir: fallbackCache,
+    modelPath: getCopilotDefaultModelDir(),
+    customCachePath: ''
+  };
 }
 
 function readLocalModelId(modelPath) {
@@ -158,18 +197,51 @@ function selectCachedModelVariant(model) {
   }
 }
 
-async function loadFoundryModel(cacheDir, modelPath, onStatus, options) {
-  options = options || {};
-  var allowDownload = options.allowDownload !== false;
-  var sdk = typeof options.sdkLoader === 'function'
-    ? await options.sdkLoader()
-    : await import('foundry-local-sdk');
+async function resetFoundryManagerRuntime() {
+  var model = foundryModel;
+  var manager = foundryManager;
+  foundryModel = null;
+  foundryModelPath = '';
+  foundryManager = null;
+  foundryCacheDir = '';
 
-  if (foundryManager && foundryCacheDir !== cacheDir) {
-    throw new Error('Foundry Local is already initialized with a different model cache directory.');
+  if (model) {
+    try {
+      if (await model.isLoaded()) {
+        await model.unload();
+      }
+    } catch (unloadErr) {
+      console.warn('[DICTATION] Could not unload previous model during cache switch:', unloadErr ? unloadErr.message : unloadErr);
+    }
   }
+  if (manager) {
+    try {
+      manager.dispose();
+    } catch (disposeErr) {
+      console.warn('[DICTATION] Could not dispose previous Foundry manager:', disposeErr ? disposeErr.message : disposeErr);
+    }
+  }
+}
 
+async function resolveSdkModule(options) {
+  if (options && typeof options.sdkLoader === 'function') {
+    return await options.sdkLoader();
+  }
+  return await import('foundry-local-sdk');
+}
+
+async function getOrCreateFoundryManager(sdk, cacheDir) {
+  if (foundryManager && foundryCacheDir !== cacheDir) {
+    await resetFoundryManagerRuntime();
+  }
   if (!foundryManager) {
+    if (cacheDir) {
+      try {
+        fs.mkdirSync(cacheDir, { recursive: true });
+      } catch (mkdirErr) {
+        console.warn('[DICTATION] Could not pre-create cache directory:', mkdirErr ? mkdirErr.message : mkdirErr);
+      }
+    }
     foundryManager = await sdk.FoundryLocalManager.createAsync({
       appName: MODEL_APP_NAME,
       appDataDir: path.join(cacheDir, 'app-data'),
@@ -179,12 +251,34 @@ async function loadFoundryModel(cacheDir, modelPath, onStatus, options) {
     });
     foundryCacheDir = cacheDir;
   }
+  return foundryManager;
+}
+
+async function checkDictationModelAvailable(cacheDir, modelPath, options) {
+  if (modelPath && fs.existsSync(path.join(modelPath, 'inference_model.json'))) {
+    return { available: true, model: null };
+  }
+  var sdk = await resolveSdkModule(options);
+  var manager = await getOrCreateFoundryManager(sdk, cacheDir);
+  var catalogModel = await manager.catalog.getModel(MODEL_ALIAS);
+  selectCachedModelVariant(catalogModel);
+  return {
+    available: Boolean(catalogModel && catalogModel.isCached),
+    model: catalogModel
+  };
+}
+
+async function loadFoundryModel(cacheDir, modelPath, onStatus, options) {
+  options = options || {};
+  var allowDownload = options.allowDownload !== false;
+  var sdk = await resolveSdkModule(options);
+  var manager = await getOrCreateFoundryManager(sdk, cacheDir);
 
   var model;
   if (modelPath) {
-    model = await registerLocalModel(sdk, foundryManager, modelPath);
+    model = await registerLocalModel(sdk, manager, modelPath);
   } else {
-    model = await foundryManager.catalog.getModel(MODEL_ALIAS);
+    model = await manager.catalog.getModel(MODEL_ALIAS);
     selectCachedModelVariant(model);
     if (!model.isCached) {
       if (!allowDownload) {
@@ -477,10 +571,16 @@ async function beginDictationSession(options) {
   var recorder = options.recorderFactory
     ? options.recorderFactory()
     : new (require('@kstonekuan/audio-capture')).Recorder();
+  var resolvedLocations = resolveDictationLocations(options.cacheDir, options.modelPath, options.vscodeApi);
+  var effectiveCacheDir = options.cacheDir ? path.resolve(String(options.cacheDir)) : resolvedLocations.cacheDir;
+  var effectiveModelPath = options.modelPath !== undefined ? String(options.modelPath || '') : resolvedLocations.modelPath;
+  if (!options.modelPath && resolvedLocations.customCachePath) {
+    effectiveCacheDir = resolvedLocations.customCachePath;
+  }
   var state = {
     recorder: recorder,
-    cacheDir: options.cacheDir,
-    modelPath: options.modelPath !== undefined ? String(options.modelPath || '') : getConfiguredModelPath(),
+    cacheDir: effectiveCacheDir,
+    modelPath: effectiveModelPath,
     sdkLoader: options.sdkLoader || null,
     language: String(options.langTag || 'en-US').replace(/^</, '').replace(/>$/, ''),
     onStatus: options.onStatus,
@@ -600,6 +700,200 @@ export function isDictationModelLoaded() {
   return Boolean(foundryModel);
 }
 
+async function promptDownloadChoice(vscodeApi, options) {
+  var message = 'CodeRun can download the offline Nemotron 3.5 speech recognition model (~600 MB) for on-device dictation.';
+  var buttons = ['Download (Default)', 'Choose Folder & Download', 'Not Now'];
+  if (options && typeof options.promptFn === 'function') {
+    return await options.promptFn(message, buttons);
+  }
+  if (vscodeApi && vscodeApi.window && typeof vscodeApi.window.showInformationMessage === 'function') {
+    return await vscodeApi.window.showInformationMessage(message, 'Download (Default)', 'Choose Folder & Download', 'Not Now');
+  }
+  return '';
+}
+
+async function promptFolderSelection(defaultCacheDir, vscodeApi, options) {
+  var dialogOptions = {
+    canSelectFolders: true,
+    canSelectFiles: false,
+    canSelectMany: false,
+    openLabel: 'Select Speech Model Folder',
+    title: 'Choose Folder for Nemotron 3.5 Speech Model'
+  };
+  if (defaultCacheDir && fs.existsSync(defaultCacheDir) && vscodeApi && vscodeApi.Uri && typeof vscodeApi.Uri.file === 'function') {
+    dialogOptions.defaultUri = vscodeApi.Uri.file(defaultCacheDir);
+  }
+  if (options && typeof options.folderPickerFn === 'function') {
+    return await options.folderPickerFn(dialogOptions);
+  }
+  if (vscodeApi && vscodeApi.window && typeof vscodeApi.window.showOpenDialog === 'function') {
+    return await vscodeApi.window.showOpenDialog(dialogOptions);
+  }
+  return null;
+}
+
+async function persistConfiguredModelPath(folderPath, vscodeApi, options) {
+  if (options && typeof options.configUpdaterFn === 'function') {
+    await options.configUpdaterFn(folderPath);
+    return;
+  }
+  if (vscodeApi && vscodeApi.workspace && typeof vscodeApi.workspace.getConfiguration === 'function') {
+    var cfg = vscodeApi.workspace.getConfiguration('coderun');
+    if (cfg && typeof cfg.update === 'function') {
+      var target = vscodeApi.ConfigurationTarget && vscodeApi.ConfigurationTarget.Global !== undefined
+        ? vscodeApi.ConfigurationTarget.Global
+        : true;
+      await cfg.update('dictationModelPath', folderPath, target);
+    }
+  }
+}
+
+export async function requestDownloadPermissionAndFolder(defaultCacheDir, currentCustomPath, vscodeApi, options) {
+  var choice = await promptDownloadChoice(vscodeApi, options);
+  if (!choice || choice === 'Not Now') {
+    return {
+      approved: false,
+      choice: choice || 'Not Now',
+      locations: resolveDictationLocations(defaultCacheDir, currentCustomPath || '', vscodeApi)
+    };
+  }
+
+  if (choice === 'Choose Folder & Download') {
+    var picked = await promptFolderSelection(defaultCacheDir, vscodeApi, options);
+    var firstEntry = Array.isArray(picked) && picked.length > 0 ? picked[0] : null;
+    var rawFolder = firstEntry
+      ? (firstEntry.fsPath || firstEntry.path || (typeof firstEntry === 'string' ? firstEntry : ''))
+      : '';
+    if (!rawFolder) {
+      return {
+        approved: false,
+        choice: 'cancelled_folder_picker',
+        locations: resolveDictationLocations(defaultCacheDir, currentCustomPath || '', vscodeApi)
+      };
+    }
+    var chosenFolder = path.resolve(String(rawFolder));
+    await persistConfiguredModelPath(chosenFolder, vscodeApi, options);
+    return {
+      approved: true,
+      choice: choice,
+      locations: resolveDictationLocations(defaultCacheDir, chosenFolder, vscodeApi)
+    };
+  }
+
+  return {
+    approved: true,
+    choice: choice,
+    locations: resolveDictationLocations(defaultCacheDir, currentCustomPath || '', vscodeApi)
+  };
+}
+
+async function runWithDownloadProgress(vscodeApi, options, taskFn) {
+  var progressLocation = (vscodeApi && vscodeApi.ProgressLocation && vscodeApi.ProgressLocation.Notification !== undefined)
+    ? vscodeApi.ProgressLocation.Notification
+    : 15;
+  var progressOptions = {
+    location: progressLocation,
+    title: 'Downloading Nemotron 3.5 speech recognition model (~600 MB)...',
+    cancellable: false
+  };
+  if (options && typeof options.progressFn === 'function') {
+    return await options.progressFn(progressOptions, taskFn);
+  }
+  if (vscodeApi && vscodeApi.window && typeof vscodeApi.window.withProgress === 'function') {
+    return await vscodeApi.window.withProgress(progressOptions, taskFn);
+  }
+  return await taskFn();
+}
+
+export async function prepareDictationModelInteractive(options) {
+  options = options || {};
+  var vscodeApi = options.vscodeApi || vscode;
+  var defaultCacheDir = options.cacheDir ? path.resolve(String(options.cacheDir)) : '';
+  if (!defaultCacheDir) {
+    throw new Error('Dictation requires the extension global storage directory.');
+  }
+
+  var onStatus = typeof options.onStatus === 'function' ? options.onStatus : quietStatusNoop;
+  var locations = resolveDictationLocations(defaultCacheDir, options.modelPath, vscodeApi);
+  var availability = await checkDictationModelAvailable(locations.cacheDir, locations.modelPath, options);
+
+  if (availability.available) {
+    if (options.loadIfReady === false) {
+      return {
+        ready: true,
+        loaded: isDictationModelLoaded(),
+        downloaded: false,
+        reason: 'cached_ready',
+        locations: locations,
+        model: availability.model
+      };
+    }
+    var existingModel = await ensureFoundryModel(locations.cacheDir, locations.modelPath, onStatus, {
+      allowDownload: false,
+      sdkLoader: options.sdkLoader
+    });
+    return {
+      ready: Boolean(existingModel),
+      loaded: Boolean(existingModel),
+      downloaded: false,
+      reason: existingModel ? 'loaded_from_cache' : 'model_not_cached',
+      locations: locations,
+      model: existingModel
+    };
+  }
+
+  if (options.allowDownload === false) {
+    return {
+      ready: false,
+      loaded: false,
+      downloaded: false,
+      reason: 'model_not_cached',
+      locations: locations,
+      model: null
+    };
+  }
+
+  var consent = await requestDownloadPermissionAndFolder(defaultCacheDir, locations.customCachePath, vscodeApi, options);
+  if (!consent.approved) {
+    return {
+      ready: false,
+      loaded: false,
+      downloaded: false,
+      reason: 'download_declined',
+      choice: consent.choice,
+      locations: consent.locations,
+      model: null
+    };
+  }
+
+  async function performDownloadTask() {
+    return await ensureFoundryModel(consent.locations.cacheDir, consent.locations.modelPath, onStatus, {
+      allowDownload: true,
+      sdkLoader: options.sdkLoader
+    });
+  }
+
+  var downloadedModel = await runWithDownloadProgress(vscodeApi, options, performDownloadTask);
+  return {
+    ready: Boolean(downloadedModel),
+    loaded: Boolean(downloadedModel),
+    downloaded: Boolean(downloadedModel),
+    reason: downloadedModel ? 'downloaded_and_loaded' : 'download_failed',
+    locations: consent.locations,
+    model: downloadedModel
+  };
+}
+
+async function markDictationPromptInitialized(context) {
+  if (context && context.globalState && typeof context.globalState.update === 'function') {
+    try {
+      await context.globalState.update(DICTATION_INSTALL_INIT_KEY, true);
+    } catch (stateErr) {
+      console.warn('[DICTATION] Could not persist initialization flag:', stateErr ? stateErr.message : stateErr);
+    }
+  }
+}
+
 export async function initializeDictationOnStartup(context, options) {
   options = options || {};
   var vscodeApi = options.vscodeApi || vscode;
@@ -622,15 +916,7 @@ export async function initializeDictationOnStartup(context, options) {
   if (!rawCacheDir) {
     return { loaded: false, skipped: true, reason: 'no_storage_uri' };
   }
-  var cacheDir = path.resolve(String(rawCacheDir));
-
-  var modelPath = '';
-  try {
-    modelPath = options.modelPath !== undefined ? String(options.modelPath || '') : getConfiguredModelPath();
-  } catch (pathErr) {
-    console.warn('[DICTATION] Skipping startup preload due to invalid model path:', pathErr ? pathErr.message : pathErr);
-    return { loaded: false, skipped: true, reason: 'invalid_configured_path', error: pathErr ? pathErr.message : String(pathErr) };
-  }
+  var defaultCacheDir = path.resolve(String(rawCacheDir));
 
   var hasInitFlag = Boolean(
     context && context.globalState && typeof context.globalState.get === 'function' &&
@@ -638,13 +924,28 @@ export async function initializeDictationOnStartup(context, options) {
   );
   var isFirstInstall = !hasInitFlag;
   var onStatus = typeof options.onStatus === 'function' ? options.onStatus : quietStatusNoop;
+  var locations = resolveDictationLocations(defaultCacheDir, options.modelPath, vscodeApi);
 
-  var model = await ensureFoundryModel(cacheDir, modelPath, onStatus, {
-    allowDownload: isFirstInstall,
-    sdkLoader: options.sdkLoader
-  });
+  var availability = await checkDictationModelAvailable(locations.cacheDir, locations.modelPath, options);
+  if (availability.available) {
+    var cachedModel = await ensureFoundryModel(locations.cacheDir, locations.modelPath, onStatus, {
+      allowDownload: false,
+      sdkLoader: options.sdkLoader
+    });
+    if (isFirstInstall && cachedModel) {
+      await markDictationPromptInitialized(context);
+    }
+    return {
+      loaded: Boolean(cachedModel),
+      skipped: !cachedModel,
+      firstInstall: isFirstInstall,
+      downloaded: false,
+      fromPath: Boolean(locations.modelPath),
+      cacheDir: locations.cacheDir
+    };
+  }
 
-  if (!model) {
+  if (options.allowDownload === false || (!isFirstInstall && options.promptOnSubsequentStartup !== true)) {
     return {
       loaded: false,
       skipped: true,
@@ -653,19 +954,47 @@ export async function initializeDictationOnStartup(context, options) {
     };
   }
 
-  if (isFirstInstall && context && context.globalState && typeof context.globalState.update === 'function') {
-    try {
-      await context.globalState.update(DICTATION_INSTALL_INIT_KEY, true);
-    } catch (stateErr) {
-      console.warn('[DICTATION] Could not persist initialization flag:', stateErr ? stateErr.message : stateErr);
-    }
+  var prep = await prepareDictationModelInteractive({
+    cacheDir: defaultCacheDir,
+    modelPath: options.modelPath,
+    vscodeApi: vscodeApi,
+    sdkLoader: options.sdkLoader,
+    onStatus: onStatus,
+    promptFn: options.promptFn,
+    folderPickerFn: options.folderPickerFn,
+    progressFn: options.progressFn,
+    configUpdaterFn: options.configUpdaterFn
+  });
+
+  if (prep.reason === 'download_declined' && prep.choice === 'Not Now') {
+    await markDictationPromptInitialized(context);
+    return {
+      loaded: false,
+      skipped: true,
+      firstInstall: isFirstInstall,
+      reason: 'download_declined',
+      choice: prep.choice
+    };
   }
 
+  if (!prep.loaded) {
+    return {
+      loaded: false,
+      skipped: true,
+      firstInstall: isFirstInstall,
+      reason: prep.reason || 'model_not_cached',
+      choice: prep.choice
+    };
+  }
+
+  await markDictationPromptInitialized(context);
   return {
     loaded: true,
     skipped: false,
     firstInstall: isFirstInstall,
-    fromPath: Boolean(modelPath)
+    downloaded: Boolean(prep.downloaded),
+    fromPath: Boolean(prep.locations && prep.locations.modelPath),
+    cacheDir: prep.locations ? prep.locations.cacheDir : locations.cacheDir
   };
 }
 

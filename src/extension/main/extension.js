@@ -35,7 +35,7 @@ import * as projectKnowledge from '../context/projectKnowledge.js';
 import * as events from '../agents/events.js';
 import { EVENT_TYPES } from '../agents/constants.js';
 import { getWorkspaceFolder } from '../context/workspaceContext.js';
-import { checkProviderHealth } from '../manager/modelshandler.js';
+import { checkProviderHealth, invalidateHealthCache } from '../manager/modelshandler.js';
 import { sendCurrentSettings } from '../manager/settingshandler.js';
 import {
   handleOpenSidebarCommand,
@@ -51,6 +51,18 @@ import {
 } from './agentview-manager.js';
 
 var statusBarItem = null;
+
+export function shouldRecheckProviderHealth(e) {
+  if (!e || typeof e.affectsConfiguration !== 'function') {
+    return false;
+  }
+  return (
+    e.affectsConfiguration('coderun.provider') ||
+    e.affectsConfiguration('coderun.baseUrl') ||
+    e.affectsConfiguration('coderun.model') ||
+    e.affectsConfiguration('coderun.apiType')
+  );
+}
 
 export async function activate(context) {
   console.log('[CODERUN] Activating extension...');
@@ -224,7 +236,10 @@ export async function activate(context) {
         if (actWv) {
           sendCurrentSettings(actWv, context);
         }
-        checkProviderHealth(actWv, null, context, statusBarItem);
+        if (shouldRecheckProviderHealth(e)) {
+          invalidateHealthCache();
+          checkProviderHealth(actWv, null, context, statusBarItem, { force: true });
+        }
         if (e.affectsConfiguration('coderun.dictationModelPath') || e.affectsConfiguration('coderun.preloadDictationModel')) {
           initializeDictationOnStartup(context).catch(function onDictationReloadErr(dErr) {
             console.warn('[CODERUN] Speech model reload skipped:', dErr ? dErr.message : dErr);

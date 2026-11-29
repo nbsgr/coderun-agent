@@ -183,9 +183,9 @@ function handlemessage(message, webview, context, statusBarItem) {
   } else if (msgType === 'requestConversations') {
     handleRequestConversations(webview, context);
   } else if (msgType === 'checkHealth') {
-    checkProviderHealth(webview, null, context, statusBarItem);
+    checkProviderHealth(webview, null, context, statusBarItem, { force: Boolean(message && message.force) });
   } else if (msgType === 'refreshAllModels') {
-    refreshAllProviderModels(webview, context, statusBarItem);
+    refreshAllProviderModels(webview, context, statusBarItem, { force: Boolean(message && message.force) });
   } else if (msgType === 'openFile') {
     handleOpenFile(message);
   } else if (msgType === 'undoFile') {

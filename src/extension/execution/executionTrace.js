@@ -11,6 +11,8 @@ import * as crypto from 'crypto';
 var _activeTracesBySession = {};
 var _completedTracesBySession = {};
 var _defaultStoragePath = null;
+var _fileWriteQueues = {};
+var _tmpFileSeq = 0;
 
 export function setDefaultStoragePath(storagePath) {
   _defaultStoragePath = storagePath || null;
@@ -492,6 +494,148 @@ function getSafeTraceFilename(sessionId) {
   return 'trace_' + (clean ? clean + '_' : '') + hash + '.json';
 }
 
+function enqueueTraceFileWrite(filePath, taskFn) {
+  var queueKey = path.resolve(filePath);
+  var prev = _fileWriteQueues[queueKey] || Promise.resolve();
+  function runTask() {
+    return taskFn();
+  }
+  var next = prev.then(runTask, runTask);
+  function cleanupQueue() {
+    if (_fileWriteQueues[queueKey] === next) {
+      delete _fileWriteQueues[queueKey];
+    }
+  }
+  _fileWriteQueues[queueKey] = next;
+  next.then(cleanupQueue, cleanupQueue);
+  return next;
+}
+
+function resolveDelay20ms(resolve) {
+  setTimeout(resolve, 20);
+}
+
+async function preserveCorruptTraceFile(filePath) {
+  var backupPath = filePath + '.corrupt-' + Date.now();
+  try {
+    await fs.rename(filePath, backupPath);
+    console.warn('[EXECUTION TRACE] Preserved unreadable trace file at ' + backupPath);
+    return backupPath;
+  } catch (renameErr) {
+    try {
+      await fs.copyFile(filePath, backupPath);
+      console.warn('[EXECUTION TRACE] Copied unreadable trace file to ' + backupPath + ' (' + (renameErr ? renameErr.message : '') + ')');
+      return backupPath;
+    } catch (copyErr) {
+      console.warn('[EXECUTION TRACE] Failed to preserve unreadable trace file at ' + filePath + ':', copyErr ? copyErr.message : copyErr);
+      return '';
+    }
+  }
+}
+
+function mergeDiskAndMemoryTraces(diskParsed, memTraces) {
+  var merged = diskParsed.slice();
+  for (var ti = 0; ti < memTraces.length; ti++) {
+    var currT = memTraces[ti];
+    var foundIdx = -1;
+    for (var mi = 0; mi < merged.length; mi++) {
+      if (merged[mi] && currT && merged[mi].id === currT.id) {
+        foundIdx = mi;
+        break;
+      }
+    }
+    if (foundIdx >= 0) {
+      var existingDisk = merged[foundIdx];
+      var diskIsCompleted = Boolean(existingDisk && existingDisk.completedAt);
+      var memIsCompleted = Boolean(currT && currT.completedAt);
+      if (!(diskIsCompleted && !memIsCompleted)) {
+        merged[foundIdx] = currT;
+      }
+    } else if (currT) {
+      merged.push(currT);
+    }
+  }
+  return merged;
+}
+
+async function atomicWriteTraceFile(filePath, jsonStr) {
+  _tmpFileSeq += 1;
+  var tmpPath = filePath + '.tmp.' + process.pid + '.' + _tmpFileSeq;
+  try {
+    await fs.writeFile(tmpPath, jsonStr, 'utf-8');
+    try {
+      await fs.rename(tmpPath, filePath);
+      return;
+    } catch (renameErr) {
+      var errCode = renameErr && renameErr.code ? String(renameErr.code) : '';
+      if (errCode === 'EPERM' || errCode === 'EBUSY' || errCode === 'EXDEV') {
+        await new Promise(resolveDelay20ms);
+        try {
+          await fs.rename(tmpPath, filePath);
+          return;
+        } catch (retryErr) {
+          console.warn('[EXECUTION TRACE] Atomic rename blocked (' + (retryErr ? retryErr.message : errCode) + '); using direct write fallback.');
+          await fs.writeFile(filePath, jsonStr, 'utf-8');
+          return;
+        }
+      }
+      throw renameErr;
+    }
+  } finally {
+    try {
+      if (existsSync(tmpPath)) {
+        await fs.unlink(tmpPath);
+      }
+    } catch (unlinkErr) {
+      console.debug('[EXECUTION TRACE] Non-fatal temp trace cleanup skip:', unlinkErr ? unlinkErr.message : unlinkErr);
+    }
+  }
+}
+
+async function writeTraceDirectorySafe(targetDir, filename, memTraces) {
+  var filePath = path.join(targetDir, filename);
+
+  async function performSerializedWrite() {
+    if (!existsSync(targetDir)) {
+      await fs.mkdir(targetDir, { recursive: true });
+    }
+    var effectiveTraces = memTraces.slice();
+    if (existsSync(filePath)) {
+      var diskContent = '';
+      var readSucceeded = false;
+      try {
+        diskContent = await fs.readFile(filePath, 'utf-8');
+        readSucceeded = true;
+      } catch (readErr) {
+        console.warn('[EXECUTION TRACE] Failed reading existing trace file ' + filePath + ':', readErr ? readErr.message : readErr);
+      }
+
+      if (readSucceeded && diskContent && diskContent.trim()) {
+        try {
+          var diskParsed = JSON.parse(diskContent);
+          if (Array.isArray(diskParsed)) {
+            if (diskParsed.length > 0) {
+              effectiveTraces = mergeDiskAndMemoryTraces(diskParsed, memTraces);
+            }
+          } else {
+            await preserveCorruptTraceFile(filePath);
+          }
+        } catch (parseErr) {
+          console.warn('[EXECUTION TRACE] Corrupt trace JSON detected at ' + filePath + ':', parseErr ? parseErr.message : parseErr);
+          await preserveCorruptTraceFile(filePath);
+        }
+      }
+    }
+
+    var sanitized = redactSensitiveData(effectiveTraces);
+    var jsonStr = JSON.stringify(sanitized, null, 2);
+    await atomicWriteTraceFile(filePath, jsonStr);
+    return filePath;
+  }
+
+  return await enqueueTraceFileWrite(filePath, performSerializedWrite);
+}
+
 export async function saveTraceToDisk(globalStoragePath, sessionId) {
   var traces = getTraces(sessionId);
   if (!traces.length) {
@@ -499,6 +643,9 @@ export async function saveTraceToDisk(globalStoragePath, sessionId) {
     if (active) traces = [active];
   }
   if (!traces.length) return '';
+
+  // Snapshot in-memory trace state immediately so concurrent mutations never skew an earlier queued save
+  var tracesSnapshot = JSON.parse(JSON.stringify(traces));
 
   var targetDirs = [];
   if (globalStoragePath) {
@@ -512,54 +659,25 @@ export async function saveTraceToDisk(globalStoragePath, sessionId) {
     targetDirs.push(fallbackHome);
   }
 
-  var primaryPath = '';
   var filename = getSafeTraceFilename(sessionId);
+  var writePromises = [];
 
   for (var i = 0; i < targetDirs.length; i++) {
-    var targetDir = targetDirs[i];
-    try {
-      if (!existsSync(targetDir)) {
-        await fs.mkdir(targetDir, { recursive: true });
-      }
-      var filePath = path.join(targetDir, filename);
-      var effectiveTraces = traces.slice();
-      if (existsSync(filePath)) {
-        try {
-          var diskContent = await fs.readFile(filePath, 'utf-8');
-          if (diskContent && diskContent.trim()) {
-            var diskParsed = JSON.parse(diskContent);
-            if (Array.isArray(diskParsed) && diskParsed.length > 0) {
-            var merged = diskParsed.slice();
-            for (var ti = 0; ti < traces.length; ti++) {
-              var currT = traces[ti];
-              var foundIdx = -1;
-              for (var mi = 0; mi < merged.length; mi++) {
-                if (merged[mi].id === currT.id) {
-                  foundIdx = mi;
-                  break;
-                }
-              }
-              if (foundIdx >= 0) {
-                merged[foundIdx] = currT;
-              } else {
-                merged.push(currT);
-              }
-            }
-            effectiveTraces = merged;
-          }
-        }
-      } catch (catchErr) { console.debug('[TRACE] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
-      }
-      var sanitized = redactSensitiveData(effectiveTraces);
-      var jsonStr = JSON.stringify(sanitized, null, 2);
-      await fs.writeFile(filePath, jsonStr, 'utf-8');
-      if (!primaryPath) primaryPath = filePath;
-    } catch (err) {
-      console.warn('[EXECUTION TRACE] Failed to save trace to disk at ' + targetDir + ':', err.message);
+    writePromises.push(writeTraceDirectorySafe(targetDirs[i], filename, tracesSnapshot));
+  }
+
+  var results = await Promise.allSettled(writePromises);
+  for (var j = 0; j < results.length; j++) {
+    if (results[j].status === 'fulfilled' && results[j].value) {
+      return results[j].value;
+    }
+    if (results[j].status === 'rejected') {
+      var errMsg = results[j].reason && results[j].reason.message ? results[j].reason.message : String(results[j].reason);
+      console.warn('[EXECUTION TRACE] Failed to save trace to disk at ' + targetDirs[j] + ':', errMsg);
     }
   }
 
-  return primaryPath;
+  return '';
 }
 
 export async function loadTracesFromDisk(globalStoragePath, sessionId) {

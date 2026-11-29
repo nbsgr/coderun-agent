@@ -1154,7 +1154,8 @@ function initializeDashboard() {
     if (openWsBtn) openWsBtn.onclick = handleOpenWorkspaceRulesFile;
     document.getElementById("newChatBtn").onclick = createNewChat;
     document.getElementById("newChatHeaderBtn").onclick = createNewChat;
-    document.getElementById("refreshModelsBtn").onclick = loadModels;
+    var refreshBtn = document.getElementById("refreshModelsBtn");
+    if (refreshBtn) refreshBtn.onclick = handleRefreshModelsBtnClick;
     var clearTermBtn = document.getElementById("clearTerminalBtn");
     if (clearTermBtn) clearTermBtn.onclick = clearTerminal;
 
@@ -4527,7 +4528,7 @@ function initializeDashboard() {
       var isHidden = list.style.display === "none";
       list.style.display = isHidden ? "block" : "none";
       if (isHidden) {
-        loadModels();
+        loadModels(false);
         var filterInput = document.getElementById("modelFilterInput");
         if (filterInput) {
           setTimeout(focusModelFilterInput, 40, filterInput);
@@ -4848,9 +4849,17 @@ function initializeDashboard() {
   }
 
   var lastRefreshTime = 0;
-  function loadModels() {
+  function handleRefreshModelsBtnClick() {
+    loadModels(true);
+  }
+
+  function loadModels(forceRefresh) {
+    var isForce = forceRefresh === true;
+    if (!isForce && state.isVsCode && window.VSCODE_API && ((state.models && state.models.length > 0) || state.isLoadingModels)) {
+      return;
+    }
     var now = Date.now();
-    if (now - lastRefreshTime < 1500) {
+    if (!isForce && now - lastRefreshTime < 1500) {
       return;
     }
     lastRefreshTime = now;
@@ -4861,7 +4870,7 @@ function initializeDashboard() {
       list.innerHTML = '<div class="cr-combobox-item loading">Loading models...</div>';
     }
     if (state.isVsCode && window.VSCODE_API) {
-      window.VSCODE_API.postMessage({ type: "refreshAllModels" });
+      window.VSCODE_API.postMessage({ type: "refreshAllModels", force: isForce });
       return;
     }
     checkHealth();

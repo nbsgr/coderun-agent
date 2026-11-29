@@ -39,18 +39,27 @@ import {
   DICTATION_INSTALL_INIT_KEY,
   applyTranscriptionResult,
   createTranscriptState,
+  resolveDictationLocations,
+  prepareDictationModelInteractive,
   initializeDictationOnStartup,
   startDictationSession,
   stopDictationSession,
   isDictationModelLoaded,
   disposeDictationRuntime
 } from '../src/extension/manager/dictationManager.js';
+import { handleStartDictation } from '../src/extension/manager/dictationhandler.js';
 import * as keybindingsManager from '../src/extension/manager/keybindingsManager.js';
 import * as keybindingsHandler from '../src/extension/manager/keybindingshandler.js';
 import * as shortcutsManager from '../src/UI/shortcuts/shortcuts-manager.js';
 import * as shortcutsHandler from '../src/UI/shortcuts/shortcuts-handler.js';
 import * as shortcutsPanel from '../src/UI/shortcuts/shortcuts-panel.js';
 import { handleWebviewReady } from '../src/extension/manager/chatshandler.js';
+import {
+  checkProviderHealth,
+  refreshAllProviderModels,
+  invalidateHealthCache
+} from '../src/extension/manager/modelshandler.js';
+import { shouldRecheckProviderHealth } from '../src/extension/main/extension.js';
 import * as ttsManager from '../src/extension/manager/ttsManager.js';
 import { compactToolResult } from '../src/extension/context/compactionManager.js';
 
@@ -4664,7 +4673,7 @@ function createMockDictationSdk94(opts) {
   };
 }
 
-// 1. First install with missing cache downloads + loads into RAM and sets install flag
+// 1. Missing cache asks permission first: "Not Now" skips silent download and records init prompt
 await disposeDictationRuntime();
 var dictState94 = {};
 var dictCtx94 = {
@@ -4674,24 +4683,97 @@ var dictCtx94 = {
     update: async function updD94(k, v) { dictState94[k] = v; }
   }
 };
-var harnessA94 = createMockDictationSdk94({ isCached: false });
-var firstRes94 = await initializeDictationOnStartup(dictCtx94, {
+var declinePrompts94 = 0;
+var harnessDecline94 = createMockDictationSdk94({ isCached: false });
+var declinedRes94 = await initializeDictationOnStartup(dictCtx94, {
   modelPath: '',
   forcePreload: true,
-  sdkLoader: harnessA94.sdkLoader
+  sdkLoader: harnessDecline94.sdkLoader,
+  promptFn: async function declinePrompt94() {
+    declinePrompts94++;
+    return 'Not Now';
+  }
 });
-assert.strictEqual(firstRes94.loaded, true, 'First install loads model into RAM');
-assert.strictEqual(firstRes94.firstInstall, true, 'Detects first install cleanly');
-assert.strictEqual(harnessA94.counters.downloads, 1, 'Downloads model once when uncached on first install');
-assert.strictEqual(harnessA94.counters.loads, 1, 'Loads model into RAM at startup');
-assert.strictEqual(dictState94[DICTATION_INSTALL_INIT_KEY], true, 'Persists initialization flag after install+load');
-assert.strictEqual(isDictationModelLoaded(), true, 'Model remains cached in RAM ready for mic click');
+assert.strictEqual(declinePrompts94, 1, 'Asks user permission before downloading missing speech model');
+assert.strictEqual(declinedRes94.loaded, false, 'Not Now skips download cleanly');
+assert.strictEqual(harnessDecline94.counters.downloads, 0, 'No silent background download on Not Now');
+assert.strictEqual(dictState94[DICTATION_INSTALL_INIT_KEY], true, 'Records prompt dismissal so startup does not re-nag');
+
+// Subsequent startup respects dismissal without re-prompting automatically
+var subsequentPrompts94 = 0;
+var subsequentRes94 = await initializeDictationOnStartup(dictCtx94, {
+  modelPath: '',
+  forcePreload: true,
+  sdkLoader: harnessDecline94.sdkLoader,
+  promptFn: async function countPrompt94() {
+    subsequentPrompts94++;
+    return 'Download (Default)';
+  }
+});
+assert.strictEqual(subsequentPrompts94, 0, 'Does not re-prompt automatically at startup after Not Now');
+assert.strictEqual(subsequentRes94.reason, 'model_not_cached');
+
+// 1b. Approving "Choose Folder & Download" picks custom folder, persists config, shows progress, and keeps loaded until close
+var chosenCustomDir94 = path.join(dictStorageDir94, 'custom-user-speech-dir');
+var savedConfiguredPath94 = '';
+var progressTitles94 = [];
+var harnessA94 = createMockDictationSdk94({ isCached: false });
+var customLocPrep94 = await prepareDictationModelInteractive({
+  cacheDir: path.join(dictStorageDir94, 'dictation-models'),
+  modelPath: '',
+  sdkLoader: harnessA94.sdkLoader,
+  promptFn: async function chooseFolderPrompt94() { return 'Choose Folder & Download'; },
+  folderPickerFn: async function pickFolder94() { return [{ fsPath: chosenCustomDir94 }]; },
+  configUpdaterFn: async function savePathCfg94(folder) { savedConfiguredPath94 = folder; },
+  progressFn: async function runProgress94(opts, taskFn) {
+    progressTitles94.push(opts.title);
+    return await taskFn();
+  }
+});
+assert.strictEqual(customLocPrep94.loaded, true, 'Approved folder download loads model into RAM');
+assert.strictEqual(savedConfiguredPath94, path.resolve(chosenCustomDir94), 'Persists user-selected folder to coderun.dictationModelPath');
+assert.strictEqual(customLocPrep94.locations.cacheDir, path.resolve(chosenCustomDir94), 'Uses selected custom folder as cacheDir');
+assert.strictEqual(progressTitles94.length, 1, 'Shows progress notification during approved download');
+assert.strictEqual(harnessA94.counters.downloads, 1, 'Downloads model once after explicit approval');
+assert.strictEqual(harnessA94.counters.loads, 1, 'Loads model into RAM after download');
+assert.strictEqual(isDictationModelLoaded(), true, 'Model stays loaded in RAM until VS Code closes');
+
+// Switching to a different cacheDir cleanly resets Foundry manager rather than throwing
+var switchedDir94 = path.join(dictStorageDir94, 'switched-cache-dir');
+var harnessSwitch94 = createMockDictationSdk94({ isCached: true });
+var switchedVscode94 = {
+  workspace: {
+    getConfiguration: function getSwCfg94() {
+      return {
+        get: function getKey94(k, defVal) {
+          return k === 'dictationModelPath' ? switchedDir94 : defVal;
+        }
+      };
+    }
+  }
+};
+var switchRes94 = await initializeDictationOnStartup(dictCtx94, {
+  vscodeApi: switchedVscode94,
+  forcePreload: true,
+  sdkLoader: harnessSwitch94.sdkLoader
+});
+assert.strictEqual(switchRes94.loaded, true, 'Switching dictationModelPath cache folder resets manager cleanly without error');
+assert.strictEqual(switchRes94.cacheDir, path.resolve(switchedDir94), 'Startup preload honors custom dictationModelPath');
+
+// Also verify manual mic click routes through resolveDictationLocations and persisted custom folder
+var resolvedCustomLoc94 = resolveDictationLocations(path.join(dictStorageDir94, 'dictation-models'), switchedDir94);
+assert.strictEqual(resolvedCustomLoc94.cacheDir, path.resolve(switchedDir94), 'Custom download folder used for both startup and mic');
+
+var micHandlerMsgs94 = [];
+var micHandlerWebview94 = {
+  postMessage: function postMic94(m) { micHandlerMsgs94.push(m); }
+};
 await disposeDictationRuntime();
-assert.strictEqual(harnessA94.counters.unloads, 1, 'disposeDictationRuntime unloads model on extension close');
-assert.strictEqual(harnessA94.counters.managerDisposes, 1, 'disposeDictationRuntime disposes Foundry manager');
+assert.strictEqual(harnessSwitch94.counters.unloads, 1, 'disposeDictationRuntime unloads model on extension close');
+assert.strictEqual(harnessA94.counters.unloads, 1, 'Prior model unloaded on close/reset');
 assert.strictEqual(isDictationModelLoaded(), false, 'Model cleared after extension close');
 
-// 2. Normal startup for existing user (already cached & initialized) skips download + handles concurrent mic click
+// 2. Normal startup for existing user (already cached & initialized) skips download + handles concurrent mic click via handleStartDictation
 var loadGate94 = {};
 function loadGateExecutor94(resolve) { loadGate94.resolve = resolve; }
 var loadGatePromise94 = new Promise(loadGateExecutor94);
@@ -4713,27 +4795,18 @@ function mockRecorderFactory94() {
 }
 
 var warmupPromise94 = initializeDictationOnStartup(dictCtx94, {
-  modelPath: '',
+  vscodeApi: switchedVscode94,
   forcePreload: true,
   sdkLoader: harnessB94.sdkLoader
 });
-var statusEvents94 = [];
-var partialEvents94 = [];
-var finalTexts94 = [];
-var micPromise94 = startDictationSession({
-  cacheDir: path.join(dictStorageDir94, 'dictation-models'),
-  modelPath: '',
+var micPromise94 = handleStartDictation({ langTag: '<en-US>' }, micHandlerWebview94, dictCtx94, {
   sdkLoader: harnessB94.sdkLoader,
   recorderFactory: mockRecorderFactory94,
-  onStatus: function onSt94(s) { statusEvents94.push(s); },
-  onPartial: function onPt94(t) { partialEvents94.push(t); },
-  onFinal: function onFn94(t) { finalTexts94.push(t); }
+  vscodeApi: switchedVscode94
 });
 await micPromise94;
 assert.strictEqual(recStarts94, 1, 'Mic capture starts immediately while startup warmup finishes');
-// Push sample PCM audio chunk while model is still warming up
 recAudioCb94(null, new Int16Array([100, -100, 200, -200]));
-// Release startup warmup load gate
 loadGate94.resolve();
 var warmRes94 = await warmupPromise94;
 assert.strictEqual(warmRes94.loaded, true);
@@ -4742,8 +4815,8 @@ assert.strictEqual(harnessB94.counters.loads, 1, 'Concurrent startup warmup + mi
 await stopDictationSession();
 assert.strictEqual(recStops94, 1, 'Stopping dictation stops mic capture');
 assert.ok(harnessB94.counters.appendedBytes >= 8, 'Buffered audio flushed into transcription session');
-assert.ok(finalTexts94.length === 1 && finalTexts94[0].indexOf('hello world') !== -1, 'Final transcript finalized cleanly');
-assert.strictEqual(harnessB94.counters.unloads, 0, 'Stopping dictation keeps model warm in RAM');
+assert.ok(micHandlerMsgs94.some(function hasFinal94(m) { return m.type === 'dictationFinal' && m.text.indexOf('hello world') !== -1; }), 'handleStartDictation finalizes transcript cleanly');
+assert.strictEqual(harnessB94.counters.unloads, 0, 'Stopping dictation keeps model warm in RAM until VS Code closes');
 
 // 3. Stale/external unload recovery reloads automatically on next request, then unloads on deactivate
 externalForceUnloaded94 = true;
@@ -4765,18 +4838,22 @@ assert.strictEqual(harnessB94.counters.loads, 2, 'Reloads automatically if Found
 await disposeDictationRuntime();
 assert.strictEqual(harnessB94.counters.unloads, 1, 'Deactivate offloads speech model from RAM cleanly');
 
-// 4. Extension & manifest wiring invariants
+// 4. Extension & manifest wiring invariants (no idle unload timer, RAM retention until close)
 var extSrc94 = fs.readFileSync(path.resolve('src/extension/main/extension.js'), 'utf-8');
+var dictMgrSrc94 = fs.readFileSync(path.resolve('src/extension/manager/dictationManager.js'), 'utf-8');
 assert.ok(extSrc94.includes('initializeDictationOnStartup(context).then('), 'extension.js launches dictation preload non-blocking on activation');
 assert.ok(extSrc94.includes('await disposeDictationRuntime()'), 'extension.js offloads dictation model on deactivate');
+assert.strictEqual(dictMgrSrc94.includes('idleUnload'), false, 'No idle unload timer; model stays loaded until VS Code closes');
 assert.strictEqual(pkgJson93.contributes.configuration.properties['coderun.preloadDictationModel'].default, true, 'package.json enables preloadDictationModel by default');
 
-console.log('✓ Vector 94 Passed: Startup speech model preload, first-install setup, concurrent mic STT & shutdown offload verified.');
+console.log('✓ Vector 94 Passed: Speech download permission prompt, custom folder persistence, startup RAM preload & shutdown offload verified.');
 
 // --- TEST 95: Startup Automatic Model Dropdown Preload & Active StatusBar Isolation ---
 console.log('\n--- TEST 95: Startup Automatic Model Dropdown Preload & Active StatusBar Isolation ---');
 
+var mockRequestCount95 = 0;
 var mockServer95 = http.createServer(function onMockModelReq95(req, res) {
+  mockRequestCount95++;
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({
     object: 'list',
@@ -4867,9 +4944,32 @@ var mockCtx95 = {
 
 var mockStatusBar95 = { text: '', tooltip: '' };
 
+var secondWebviewMsgs95 = [];
+var secondWebview95 = {
+  postMessage: function postMsg2_95(m) { secondWebviewMsgs95.push(m); }
+};
+var secondStatusBar95 = { text: '', tooltip: '' };
+
 try {
+  invalidateHealthCache();
   await handleWebviewReady(mockWebview95, mockCtx95, mockStatusBar95);
   await refreshCompletePromise95;
+
+  // Immediate cache hit + concurrent refresh coalescing should NOT make additional HTTP calls
+  var requestsAfterStartup95 = mockRequestCount95;
+  assert.strictEqual(requestsAfterStartup95, 1, 'Initial startup refresh queries active live endpoint once');
+
+  await Promise.all([
+    checkProviderHealth(secondWebview95, null, mockCtx95, secondStatusBar95),
+    refreshAllProviderModels(secondWebview95, mockCtx95, secondStatusBar95)
+  ]);
+  assert.strictEqual(mockRequestCount95, requestsAfterStartup95, 'Cached/coalesced health checks make 0 extra HTTP requests within TTL');
+  assert.ok(secondWebviewMsgs95.some(function hasReplayedHealth95(m) { return m.type === 'healthStatus' && m.provider === 'compatible:localtest' && m.online === true; }), 'Cached healthStatus replayed to caller webview');
+  assert.strictEqual(secondStatusBar95.text, '$(comment-discussion) CodeRun (Online)', 'Cached check updates caller status bar cleanly');
+
+  // Explicit force: true bypasses TTL cache and hits endpoint again
+  await refreshAllProviderModels(secondWebview95, mockCtx95, secondStatusBar95, { force: true });
+  assert.strictEqual(mockRequestCount95, 2, 'Explicit force:true bypasses health cache cleanly');
 } finally {
   await new Promise(function closeServer95(resolve) {
     mockServer95.close(resolve);
@@ -4901,8 +5001,13 @@ assert.ok(Boolean(completeMsg95), 'modelsRefreshComplete posted after initial we
 var dashboardSrc95 = fs.readFileSync(path.resolve('src/UI/dashboard/dashboard.js'), 'utf-8');
 assert.ok(dashboardSrc95.includes('state.isLoadingModels = true;') && dashboardSrc95.includes('window.VSCODE_API.postMessage({ type: "webviewReady" });'), 'dashboard.js enters model loading state on VS Code startup');
 assert.ok(dashboardSrc95.includes('if (message.type === "modelsRefreshComplete")'), 'dashboard.js clears loading state when modelsRefreshComplete arrives');
+assert.ok(dashboardSrc95.includes('handleRefreshModelsBtnClick') && dashboardSrc95.includes('loadModels(false)') && dashboardSrc95.includes('force: isForce'), 'dashboard.js restricts dropdown opens when loaded and forces refresh only on refresh button click');
 
-console.log('✓ Vector 95 Passed: Startup automatic model list preload, status bar isolation & UI loading state verified.');
+assert.strictEqual(shouldRecheckProviderHealth({ affectsConfiguration: function affTts(k) { return k === 'coderun.enableTts'; } }), false, 'onDidChangeConfiguration ignores non-provider settings like enableTts');
+assert.strictEqual(shouldRecheckProviderHealth({ affectsConfiguration: function affDict(k) { return k === 'coderun.dictationModelPath'; } }), false, 'onDidChangeConfiguration ignores dictationModelPath');
+assert.strictEqual(shouldRecheckProviderHealth({ affectsConfiguration: function affUrl(k) { return k === 'coderun.baseUrl'; } }), true, 'onDidChangeConfiguration re-checks when baseUrl changes');
+
+console.log('✓ Vector 95 Passed: Health-check caching, coalescing, config filtering & dropdown restraint verified.');
 
 // --- TEST 96: Selective Model-Initiated OS TTS (speak tool), Queue, Filtering & Top-of-Input Controls ---
 console.log('\n--- TEST 96: Selective Model-Initiated OS TTS (speak tool), Queue, Filtering & Top-of-Input Controls ---');
@@ -5037,6 +5142,80 @@ assert.strictEqual(ttsUiSrc96.includes('=>') || /\bclass\s+/.test(ttsUiSrc96) ||
 
 console.log('✓ Vector 96 Passed: Selective OS TTS (speak tool), queue, prompt/tool filtering & top-of-input Mute/Stop UI verified.');
 
+// --- TEST 97: Atomic Serialized Trace Saving, Disk History Preservation & .corrupt Backup ---
+console.log('\n--- TEST 97: Atomic Serialized Trace Saving, Disk History Preservation & .corrupt Backup ---');
+
+var traceDir97 = fs.mkdtempSync(path.join(path.resolve('scratch'), 'trace97-'));
+var ts97 = Date.now();
+var sess97 = 'session_atomic_97_' + ts97;
+var corruptSess97 = 'session_corrupt_97_' + ts97;
+var homeTracesDir97 = path.join((await import('os')).default.homedir(), '.coderun', 'traces');
+try {
+  // 1. Seed a completed historical run to disk, then wipe it from in-memory maps
+  executionTrace.startRun(sess97, 'run_old_disk_97', 'Historical disk trace', {}, 'qwen3', 'ollama');
+  executionTrace.finishRun(sess97, 'completed');
+  var seededPath97 = await executionTrace.saveTraceToDisk(traceDir97, sess97);
+  executionTrace.clearTraces(sess97);
+
+  // 2. Start a fresh run in memory and fire concurrent un-awaited saves
+  executionTrace.startRun(sess97, 'run_live_97', 'Concurrent active run', {}, 'qwen3', 'ollama');
+  var unawaitedBurst97 = [];
+  for (var b97 = 0; b97 < 12; b97++) {
+    executionTrace.recordToolCall(sess97, b97 + 1, {
+      name: 'read_file',
+      arguments: { path: 'mod_' + b97 + '.js' },
+      output: 'ok_' + 'y'.repeat(120),
+      durationMs: 2
+    });
+    unawaitedBurst97.push(executionTrace.saveTraceToDisk(traceDir97, sess97));
+  }
+  executionTrace.finishRun(sess97, 'completed');
+  unawaitedBurst97.push(executionTrace.saveTraceToDisk(traceDir97, sess97));
+  await Promise.all(unawaitedBurst97);
+
+  var loaded97 = await executionTrace.loadTracesFromDisk(traceDir97, sess97);
+  assert.strictEqual(loaded97.length, 2, 'Disk-only run preserved alongside merged active run across concurrent burst');
+  assert.ok(loaded97.some(function hasOld97(r) { return r.id === 'run_old_disk_97'; }), 'Historical disk trace intact');
+  assert.ok(loaded97.some(function hasNew97(r) { return r.id === 'run_live_97' && r.status === 'completed'; }), 'Active burst trace intact with completed status');
+
+  var tracesSubdir97 = path.dirname(seededPath97);
+  var leftTmp97 = fs.readdirSync(tracesSubdir97).filter(function isTmp97(n) { return n.indexOf('.tmp.') !== -1; });
+  assert.strictEqual(leftTmp97.length, 0, 'Zero leftover temp files remain after atomic rename');
+
+  // 3. Corrupt existing trace file gets preserved as .corrupt-<timestamp> instead of silent overwrite
+  executionTrace.startRun(corruptSess97, 'run_seed_corrupt_97', 'Seed', {}, 'qwen3', 'ollama');
+  executionTrace.finishRun(corruptSess97, 'completed');
+  var corruptPath97 = await executionTrace.saveTraceToDisk(traceDir97, corruptSess97);
+  executionTrace.clearTraces(corruptSess97);
+  fs.writeFileSync(corruptPath97, '{"broken":', 'utf-8');
+
+  executionTrace.startRun(corruptSess97, 'run_recovery_97', 'Recover cleanly', {}, 'qwen3', 'ollama');
+  executionTrace.finishRun(corruptSess97, 'completed');
+  await executionTrace.saveTraceToDisk(traceDir97, corruptSess97);
+
+  var corruptBase97 = path.basename(corruptPath97);
+  var corruptBackups97 = fs.readdirSync(tracesSubdir97).filter(function isBackup97(n) {
+    return n.indexOf(corruptBase97 + '.corrupt-') === 0;
+  });
+  assert.strictEqual(corruptBackups97.length, 1, 'Corrupt trace backed up with .corrupt-<timestamp> before rewriting');
+  var execTraceSrc97 = fs.readFileSync(path.resolve('src/extension/execution/executionTrace.js'), 'utf-8');
+  assert.strictEqual(execTraceSrc97.includes('=>') || /\bclass\s+/.test(execTraceSrc97) || execTraceSrc97.includes('.bind('), false, 'executionTrace.js obeys strict coding style rules');
+
+  // Clean up matching test artifacts from user home fallback trace dir
+  if (fs.existsSync(homeTracesDir97)) {
+    var homeFiles97 = fs.readdirSync(homeTracesDir97);
+    for (var hi97 = 0; hi97 < homeFiles97.length; hi97++) {
+      if (homeFiles97[hi97].indexOf('trace_session_atomic_97_' + ts97) === 0 || homeFiles97[hi97].indexOf('trace_session_corrupt_97_' + ts97) === 0) {
+        fs.rmSync(path.join(homeTracesDir97, homeFiles97[hi97]), { force: true });
+      }
+    }
+  }
+} finally {
+  fs.rmSync(traceDir97, { recursive: true, force: true });
+}
+
+console.log('✓ Vector 97 Passed: Atomic serialized trace saving, disk history preservation & .corrupt backup verified.');
+
 // Teardown
 try {
   terminalManager.dispose();
@@ -5049,7 +5228,7 @@ try {
 } catch (_) {}
 
 console.log('\n================================================================');
-console.log('=== ALL 96 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
+console.log('=== ALL 97 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
 console.log('================================================================\n');
 
 process.exit(0);

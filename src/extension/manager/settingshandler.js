@@ -5,7 +5,7 @@
 import * as vscode from 'vscode';
 import * as config from '../agents/config.js';
 import { PROVIDER_DEFAULTS } from '../agents/constants.js';
-import { checkProviderHealth } from './modelshandler.js';
+import { checkProviderHealth, invalidateHealthCache } from './modelshandler.js';
 import { sendTtsState } from './ttshandler.js';
 
 export async function sendCurrentSettings(webview, extensionContext) {
@@ -175,7 +175,8 @@ export async function handleSaveSettings(message, webview, extensionContext, sta
       if (message.settings.model) overrideCfg.model = message.settings.model;
       if (message.settings.apiType) overrideCfg.apiType = message.settings.apiType;
 
-      await checkProviderHealth(webview, overrideCfg, extensionContext, statusBarItem);
+      invalidateHealthCache(overrideCfg.provider);
+      await checkProviderHealth(webview, overrideCfg, extensionContext, statusBarItem, { force: true });
     }
 
     await sendCurrentSettings(webview, extensionContext);
@@ -197,13 +198,15 @@ export async function handleSaveApiKey(message, webview, extensionContext, statu
       await config.setApiKey(extensionContext, message.apiKey, targetProvider);
     }
     await sendCurrentSettings(webview, extensionContext);
-    await checkProviderHealth(webview, null, extensionContext, statusBarItem);
+    invalidateHealthCache(targetProvider);
+    await checkProviderHealth(webview, null, extensionContext, statusBarItem, { force: true });
   }
 }
 
 export async function handleRemoveProviderConfig(message, webview, extensionContext, statusBarItem) {
   if (message.provider && extensionContext) {
     await config.deleteProviderConfig(extensionContext, message.provider);
+    invalidateHealthCache(message.provider);
     await sendCurrentSettings(webview, extensionContext);
   }
 }

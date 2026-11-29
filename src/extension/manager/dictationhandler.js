@@ -5,6 +5,7 @@
 import * as path from 'node:path';
 import {
   DICTATION_INSTALL_INIT_KEY,
+  prepareDictationModelInteractive,
   startDictationSession,
   stopDictationSession,
   isDictationActive
@@ -20,7 +21,8 @@ function sendDictationMessage(webview, payload) {
   }
 }
 
-export async function handleStartDictation(message, webview, context) {
+export async function handleStartDictation(message, webview, context, options) {
+  options = options || {};
   var langTag = (message && message.langTag) ? String(message.langTag) : '<en-US>';
   var startupStartedAt = Date.now();
   var readyLogged = false;
@@ -74,8 +76,48 @@ export async function handleStartDictation(message, webview, context) {
       throw new Error('Dictation requires the extension global storage directory.');
     }
 
+    var defaultCacheDir = path.join(storagePath, 'dictation-models');
+    var prep = await prepareDictationModelInteractive({
+      cacheDir: defaultCacheDir,
+      loadIfReady: false,
+      vscodeApi: options.vscodeApi,
+      sdkLoader: options.sdkLoader,
+      onStatus: onDictationStatus,
+      promptFn: options.promptFn,
+      folderPickerFn: options.folderPickerFn,
+      progressFn: options.progressFn,
+      configUpdaterFn: options.configUpdaterFn,
+      allowDownload: options.allowDownload
+    });
+
+    if (!prep || !prep.ready) {
+      sendDictationMessage(webview, {
+        type: 'dictationStatus',
+        status: 'stopped'
+      });
+      if (prep && prep.reason !== 'download_declined') {
+        sendDictationMessage(webview, {
+          type: 'dictationError',
+          error: 'Speech recognition model is not available.'
+        });
+      }
+      return;
+    }
+
+    if (context && context.globalState && typeof context.globalState.update === 'function') {
+      try {
+        await context.globalState.update(DICTATION_INSTALL_INIT_KEY, true);
+      } catch (flagErr) {
+        console.warn('[DICTATION] Could not persist initialization flag:', flagErr ? flagErr.message : flagErr);
+      }
+    }
+
     await startDictationSession({
-      cacheDir: path.join(storagePath, 'dictation-models'),
+      cacheDir: prep.locations.cacheDir,
+      modelPath: prep.locations.modelPath,
+      sdkLoader: options.sdkLoader,
+      recorderFactory: options.recorderFactory,
+      vscodeApi: options.vscodeApi,
       langTag: langTag,
       onStatus: onDictationStatus,
       onPartial: onDictationPartial,

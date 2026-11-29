@@ -227,12 +227,12 @@
         "coderun.dictationModelPath": {
           "type": "string",
           "default": "",
-          "description": "Optional path to predownloaded Nemotron 3.5 ASR model assets. Defaults to the VS Code model cache."
+          "description": "Path to predownloaded Nemotron 3.5 ASR model assets or a custom folder chosen for downloading/caching speech models. Defaults to the VS Code extension model cache."
         },
         "coderun.preloadDictationModel": {
           "type": "boolean",
           "default": true,
-          "description": "Automatically check/install Nemotron 3.5 ASR on first install and preload the speech model into RAM at extension startup (without activating the microphone until requested)."
+          "description": "Preload the cached Nemotron 3.5 ASR model into RAM at extension startup until VS Code closes (prompts for download permission and folder location if not cached yet)."
         },
         "coderun.enableTts": {
           "type": "boolean",
