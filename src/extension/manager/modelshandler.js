@@ -105,6 +105,9 @@ async function executeHealthCheck(cfg, cacheKey) {
   try {
     var provider = providerManager.createProvider(cfg);
     var models = await provider.listModels(cfg);
+    if ((!models || !models.length) && cfg.model) {
+      models = [{ id: cfg.model }];
+    }
     var onlineResult = {
       statusBar: {
         text: '$(comment-discussion) CodeRun (Online)',

@@ -1689,10 +1689,10 @@
   <!-- Top Navbar -->
   <header class="doc-navbar">
     <a href="#introduction" class="nav-brand">
-      <img src="logo.png?v=1.8.1" alt="CodeRun AI Agent" class="nav-logo-img">
+      <img src="logo.png?v=1.8.2" alt="CodeRun AI Agent" class="nav-logo-img">
       <div class="nav-title">
         CodeRun AI Agent
-        <span class="nav-badge">v1.8.1</span>
+        <span class="nav-badge">v1.8.2</span>
       </div>
     </a>
 
@@ -1786,7 +1786,7 @@
           <li><a href="#rules-engine" class="sidebar-link">Global & Workspace Rules</a></li>
           <li><a href="#keyboard-shortcuts" class="sidebar-link">Keyboard Shortcuts UI</a></li>
           <li><a href="#engineering-contract" class="sidebar-link">Engineering Contract</a></li>
-          <li><a href="#test-suite" class="sidebar-link">97 Adversarial Tests</a></li>
+          <li><a href="#test-suite" class="sidebar-link">98 Adversarial Tests</a></li>
           <li><a href="#troubleshooting" class="sidebar-link">Troubleshooting & FAQ</a></li>
         </ul>
       </div>
@@ -1808,7 +1808,7 @@
           The comprehensive developer reference manual and architecture specification for <strong>CodeRun AI Agent</strong> (<code>AI-AGENT</code>) — Visual Studio Code's multi-provider autonomous software engineer.
         </p>
         <div class="hero-logo-banner-wrap" style="margin: 28px 0 12px 0; text-align: center;">
-          <img src="logo.png?v=1.8.1" alt="CodeRun: AI Agent for Software Engineering" style="max-width: 620px; width: 100%; height: auto; aspect-ratio: 1536 / 1024; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(56, 189, 248, 0.25); display: inline-block;" />
+          <img src="logo.png?v=1.8.2" alt="CodeRun: AI Agent for Software Engineering" style="max-width: 620px; width: 100%; height: auto; aspect-ratio: 1536 / 1024; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(56, 189, 248, 0.25); display: inline-block;" />
         </div>
       </section>
 
@@ -2183,7 +2183,7 @@
               <span>VSIX Installation</span>
               <button class="copy-btn" onclick="copyCode(this)">Copy</button>
             </div>
-            <pre><code>code --install-extension coderun-agent-1.8.1.vsix</code></pre>
+            <pre><code>code --install-extension coderun-agent-1.8.2.vsix</code></pre>
           </div>
           <p style="font-size: 13px; color: var(--text-muted); margin-top: 6px;">Or in VS Code: open the Extensions view &rarr; click the <strong>···</strong> (More Actions) menu &rarr; select <strong>Install from VSIX...</strong>.</p>
         </div>
@@ -4231,9 +4231,9 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
 
       <!-- Adversarial Test Suite -->
       <section id="test-suite">
-        <h2 class="section-heading">🧪 97 Adversarial Regression Test Suite</h2>
+        <h2 class="section-heading">🧪 98 Adversarial Regression Test Suite</h2>
         <p>
-          Every build of CodeRun is verified against an exhaustive 97-group adversarial test suite with 0 external dependencies:
+          Every build of CodeRun is verified against an exhaustive 98-group adversarial test suite with 0 external dependencies:
         </p>
         <div class="code-container">
           <div class="code-header">
@@ -4243,7 +4243,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
           <pre><code>node test/runAllTests.js</code></pre>
         </div>
         <p>
-          Tests verify multi-session isolation, optimistic concurrency SHA-256 locking, SSRF protection filters, secret token redaction, checkpoint rollbacks, binary-safe image and folder restoration, signal cancellation, interactive command detection, MCP dynamic registration, dedicated sandbox tools &amp; terminal CWD synchronization, multi-turn historical tool result optimization, complete response summary preservation, interactive user question lifecycle, subagent identity hierarchy &amp; recursion blocking (Vector 51), subagent lifecycle state machine transitions (Vector 52), subagent manager operations (Vector 53), checkpoint &amp; diff attribution per agentId (Vector 54), execution trace subagent isolation (Vector 55), subagent tools suite execution (Vector 56), subagent UI panel contracts (Vector 57), subagent wait/async execution modes (Vector 58), subagent trace persistence (Vector 59), UI scrollability (Vector 60), parallel non-blocking execution with live dropdown updates (Vector 61), multi-step subagent execution chaining (Vector 62), subagent background polling &amp; wait_for_subagent timeout handling (Vector 63), subagent error boundaries &amp; tool failure containment (Vector 64), model inheritance fallback &amp; dedicated provider resolution (Vector 65), subagent token usage attribution (Vector 66), staged diff isolation across concurrent subagents (Vector 67), multi-agent message bus synchronization (Vector 68), subagent abort signal propagation &amp; process cleanup (Vector 69), subagent UI panel state retention across tab switches (Vector 70), live dropdown synchronization during background agent runs (Vector 71), subagent checkpoint undo reflection across diff cards, tool cards, and chat traces (Vector 72), model modality classification, UI badging, media endpoint routing, and globalStorage persistence (Vector 73), webview media display, dynamic URI rewriting, and chat persistence (Vector 74), Save to Project direct workspace download &amp; stored conversation loading (Vector 75), custom interactive HTML5 video player controls &amp; progress scrubber (Vector 76), universal OpenAI-compatible image &amp; video extraction, polling &amp; adaptive retry (Vector 77), differentiated request timeouts for 10m local LLMs vs 30s cloud endpoints (Vector 78), dual terminal sessions (direct &amp; background) per chat with distinct CodeRun(main) / CodeRun(BG) naming, lifecycle isolation, and selective stopping (Vector 79), pure JavaScript Python MCP Manager, environment isolation, unbuffered stdio, and template assets (Vector 80), calling model API animation &amp; unified reasoning tokens contract (Vector 81), universal provider reasoning deduplication, tool fallback &amp; chronological DOM contract (Vector 82), terminal execution integrity, stream tool buffering &amp; redundant thought prevention (Vector 83), model-driven interactivity &amp; background decision contract (Vector 84), terminal pager hang prevention, git pager suppression &amp; model selection sync (Vector 85), check_terminal_state tool contract, main vs background introspection &amp; exit code zero verification (Vector 86), agent loop active input box animation (Copilot blue border flow) contract &amp; state synchronization (Vector 87), prompt builder orphan tool call sanitization, executionTrace path binding &amp; stream watchdog message sequence integrity (Vector 88), VS Code integrated browser tools contract, schemas, alias execution &amp; Puppeteer coexistence (Vector 89), question timeout lifecycle, abort cleanup &amp; msgList tool-call safety (Vector 90), single-layer browser permissions, CDP backend routing &amp; first-install settings setup (Vector 91), <code>read_file_lines</code> line slicing, bounds/window caps, permission parity, compaction &amp; UI card formatting (Vector 92), and customizable keyboard shortcuts manager, conflict detection, DOM dispatch, <code>#rail-shortcuts</code> panel &amp; persistence (Vector 93), and on-device speech recognition first-install check, startup RAM preload, concurrent mic STT &amp; shutdown offload (Vector 94), automatic startup model dropdown preload on <code>webviewReady</code> &amp; active status bar isolation (Vector 95), and selective OS built-in TTS (<code>speak</code> tool), sequential queue, <code>enableTts</code> filtering &amp; top-of-input <code>AGENT SPEAKING</code> Mute/Stop controls (Vector 96), and atomic serialized trace saving, disk history preservation &amp; <code>.corrupt-*</code> backup (Vector 97).
+          Tests verify multi-session isolation, optimistic concurrency SHA-256 locking, SSRF protection filters, secret token redaction, checkpoint rollbacks, binary-safe image and folder restoration, signal cancellation, interactive command detection, MCP dynamic registration, dedicated sandbox tools &amp; terminal CWD synchronization, multi-turn historical tool result optimization, complete response summary preservation, interactive user question lifecycle, subagent identity hierarchy &amp; recursion blocking (Vector 51), subagent lifecycle state machine transitions (Vector 52), subagent manager operations (Vector 53), checkpoint &amp; diff attribution per agentId (Vector 54), execution trace subagent isolation (Vector 55), subagent tools suite execution (Vector 56), subagent UI panel contracts (Vector 57), subagent wait/async execution modes (Vector 58), subagent trace persistence (Vector 59), UI scrollability (Vector 60), parallel non-blocking execution with live dropdown updates (Vector 61), multi-step subagent execution chaining (Vector 62), subagent background polling &amp; wait_for_subagent timeout handling (Vector 63), subagent error boundaries &amp; tool failure containment (Vector 64), model inheritance fallback &amp; dedicated provider resolution (Vector 65), subagent token usage attribution (Vector 66), staged diff isolation across concurrent subagents (Vector 67), multi-agent message bus synchronization (Vector 68), subagent abort signal propagation &amp; process cleanup (Vector 69), subagent UI panel state retention across tab switches (Vector 70), live dropdown synchronization during background agent runs (Vector 71), subagent checkpoint undo reflection across diff cards, tool cards, and chat traces (Vector 72), model modality classification, UI badging, media endpoint routing, and globalStorage persistence (Vector 73), webview media display, dynamic URI rewriting, and chat persistence (Vector 74), Save to Project direct workspace download &amp; stored conversation loading (Vector 75), custom interactive HTML5 video player controls &amp; progress scrubber (Vector 76), universal OpenAI-compatible image &amp; video extraction, polling &amp; adaptive retry (Vector 77), differentiated request timeouts for 10m local LLMs vs 30s cloud endpoints (Vector 78), dual terminal sessions (direct &amp; background) per chat with distinct CodeRun(main) / CodeRun(BG) naming, lifecycle isolation, and selective stopping (Vector 79), pure JavaScript Python MCP Manager, environment isolation, unbuffered stdio, and template assets (Vector 80), calling model API animation &amp; unified reasoning tokens contract (Vector 81), universal provider reasoning deduplication, tool fallback &amp; chronological DOM contract (Vector 82), terminal execution integrity, stream tool buffering &amp; redundant thought prevention (Vector 83), model-driven interactivity &amp; background decision contract (Vector 84), terminal pager hang prevention, git pager suppression &amp; model selection sync (Vector 85), check_terminal_state tool contract, main vs background introspection &amp; exit code zero verification (Vector 86), agent loop active input box animation (Copilot blue border flow) contract &amp; state synchronization (Vector 87), prompt builder orphan tool call sanitization, executionTrace path binding &amp; stream watchdog message sequence integrity (Vector 88), VS Code integrated browser tools contract, schemas, alias execution &amp; Puppeteer coexistence (Vector 89), question timeout lifecycle, abort cleanup &amp; msgList tool-call safety (Vector 90), single-layer browser permissions, CDP backend routing &amp; first-install settings setup (Vector 91), <code>read_file_lines</code> line slicing, bounds/window caps, permission parity, compaction &amp; UI card formatting (Vector 92), and customizable keyboard shortcuts manager, conflict detection, DOM dispatch, <code>#rail-shortcuts</code> panel &amp; persistence (Vector 93), and on-device speech recognition first-install check, startup RAM preload, concurrent mic STT &amp; shutdown offload (Vector 94), automatic startup model dropdown preload on <code>webviewReady</code> &amp; active status bar isolation (Vector 95), and selective OS built-in TTS (<code>speak</code> tool), sequential queue, <code>enableTts</code> filtering &amp; top-of-input <code>AGENT SPEAKING</code> Mute/Stop controls (Vector 96), and atomic serialized trace saving, disk history preservation &amp; <code>.corrupt-*</code> backup (Vector 97), and top-level array <code>/models</code> endpoint parsing &amp; saved compatible provider dashboard reflection (Vector 98).
         </p>
       </section>
 
@@ -4304,7 +4304,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         <li class="toc-item"><a href="#rules-engine" class="toc-link">Rules Engine</a></li>
         <li class="toc-item"><a href="#keyboard-shortcuts" class="toc-link">Keyboard Shortcuts</a></li>
         <li class="toc-item"><a href="#engineering-contract" class="toc-link">Engineering Contract</a></li>
-        <li class="toc-item"><a href="#test-suite" class="toc-link">97 Test Suite</a></li>
+        <li class="toc-item"><a href="#test-suite" class="toc-link">98 Test Suite</a></li>
         <li class="toc-item"><a href="#troubleshooting" class="toc-link">Troubleshooting &amp; FAQ</a></li>
       </ul>
     </aside>

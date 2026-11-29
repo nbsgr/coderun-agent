@@ -60,6 +60,8 @@ import {
   invalidateHealthCache
 } from '../src/extension/manager/modelshandler.js';
 import { shouldRecheckProviderHealth } from '../src/extension/main/extension.js';
+import { handleSaveSettings } from '../src/extension/manager/settingshandler.js';
+import * as providerCompatible from '../src/extension/providers/providerCompatible.js';
 import * as ttsManager from '../src/extension/manager/ttsManager.js';
 import { compactToolResult } from '../src/extension/context/compactionManager.js';
 
@@ -5216,6 +5218,91 @@ try {
 
 console.log('✓ Vector 97 Passed: Atomic serialized trace saving, disk history preservation & .corrupt backup verified.');
 
+// --- TEST 98: Top-Level Array /models Listing & Compatible Provider Save Activation ---
+console.log('\n--- TEST 98: Top-Level Array /models Listing & Compatible Provider Save Activation ---');
+
+var typhoonAuthHeader98 = '';
+var mockServer98 = http.createServer(function onReq98(req, res) {
+  typhoonAuthHeader98 = req.headers.authorization || '';
+  if (req.url === '/v1/models') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify([
+      { id: 'typhoon-v2.5-30b-a3b-instruct', object: 'model', display_name: 'typhoon-v2.5-30b-a3b-instruct' },
+      { id: 'typhoon-ocr-v1.5', object: 'model', display_name: 'typhoon-ocr-v1.5' }
+    ]));
+    return;
+  }
+  res.writeHead(404);
+  res.end('Not found');
+});
+
+await new Promise(function waitListen98(resolve) {
+  mockServer98.listen(0, '127.0.0.1', resolve);
+});
+
+try {
+  var port98 = mockServer98.address().port;
+  var baseUrl98 = 'http://127.0.0.1:' + port98 + '/v1';
+
+  // 1. Direct providerCompatible.listModels handles top-level JSON array response (OpenTyphoon format)
+  var listed98 = await providerCompatible.listModels({
+    provider: 'compatible:opentyphoon',
+    baseUrl: baseUrl98,
+    apiKey: 'typhoon-test-key-98'
+  });
+  assert.strictEqual(listed98.length, 2, 'Top-level array /v1/models response parsed instead of returning empty array');
+  assert.strictEqual(listed98[0].id, 'typhoon-v2.5-30b-a3b-instruct');
+  assert.strictEqual(typhoonAuthHeader98, 'Bearer typhoon-test-key-98');
+
+  // 2. handleSaveSettings switches active selected provider, persists key, and pushes populated healthStatus + currentSettings
+  var gsStore98 = {
+    coderun_selected_provider: 'ollama',
+    coderun_selected_model: 'llama3',
+    coderun_provider_configs: JSON.stringify({ ollama: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3', apiType: 'openai' } })
+  };
+  var secStore98 = {};
+  var mockCtx98 = {
+    globalState: {
+      get: function getGs98(k, d) { return Object.prototype.hasOwnProperty.call(gsStore98, k) ? gsStore98[k] : d; },
+      update: async function updGs98(k, v) { gsStore98[k] = v; }
+    },
+    secrets: {
+      get: async function getSec98(k) { return secStore98[k] || ''; },
+      store: async function setSec98(k, v) { secStore98[k] = v; },
+      delete: async function delSec98(k) { delete secStore98[k]; }
+    }
+  };
+  var sentMsgs98 = [];
+  var mockWv98 = { postMessage: function post98(m) { sentMsgs98.push(m); } };
+  var mockSb98 = { text: '', tooltip: '' };
+
+  await handleSaveSettings({
+    settings: {
+      provider: 'compatible:opentyphoon',
+      baseUrl: baseUrl98,
+      model: '',
+      apiType: 'openai'
+    },
+    apiKey: 'typhoon-secret-98'
+  }, mockWv98, mockCtx98, mockSb98);
+
+  assert.strictEqual(gsStore98.coderun_selected_provider, 'compatible:opentyphoon', 'Saving settings activates the saved compatible provider');
+  assert.strictEqual(secStore98['coderun.apiKey.compatible:opentyphoon'], 'typhoon-secret-98', 'Stores API key for custom compatible provider');
+  var health98 = sentMsgs98.find(function isH98(m) { return m.type === 'healthStatus' && m.provider === 'compatible:opentyphoon'; });
+  assert.ok(health98 && health98.online === true && health98.models.length === 2, 'Dashboard receives online healthStatus with fetched OpenTyphoon models');
+  var curSet98 = sentMsgs98.find(function isCs98(m) { return m.type === 'currentSettings'; });
+  assert.ok(curSet98 && curSet98.settings && curSet98.settings.provider === 'compatible:opentyphoon', 'currentSettings preserves saved custom provider without reverting to old provider');
+  assert.ok(curSet98.providerConfigs && curSet98.providerConfigs['compatible:opentyphoon'], 'currentSettings includes saved compatible provider in providerConfigs');
+
+  var dashSrc98 = fs.readFileSync(path.resolve('src/UI/dashboard/dashboard.js'), 'utf-8');
+  assert.ok(dashSrc98.includes('deriveCompatibleNameFromUrl'), 'dashboard.js derives custom compatible name from baseUrl if name left blank');
+  assert.ok(dashSrc98.includes('state.provider === providerName'), 'dashboard.js auto-expands newly saved active provider in model dropdown');
+} finally {
+  await new Promise(function close98(resolve) { mockServer98.close(resolve); });
+}
+
+console.log('✓ Vector 98 Passed: Top-level array /models support & saved compatible provider dashboard reflection verified.');
+
 // Teardown
 try {
   terminalManager.dispose();
@@ -5228,7 +5315,7 @@ try {
 } catch (_) {}
 
 console.log('\n================================================================');
-console.log('=== ALL 97 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
+console.log('=== ALL 98 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
 console.log('================================================================\n');
 
 process.exit(0);

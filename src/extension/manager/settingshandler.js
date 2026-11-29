@@ -169,11 +169,21 @@ export async function handleSaveSettings(message, webview, extensionContext, sta
         apiType: message.settings.apiType || 'openai'
       });
 
-      var overrideCfg = await config.getProviderConfigWithKey(extensionContext);
-      if (message.settings.provider) overrideCfg.provider = message.settings.provider;
-      if (message.settings.baseUrl) overrideCfg.baseUrl = message.settings.baseUrl;
-      if (message.settings.model) overrideCfg.model = message.settings.model;
+      if (extensionContext && extensionContext.globalState && typeof extensionContext.globalState.update === 'function') {
+        if (message.settings.provider !== undefined && savedProvider) {
+          await extensionContext.globalState.update('coderun_selected_provider', savedProvider);
+        }
+        if (message.settings.model !== undefined && message.settings.model !== '') {
+          await extensionContext.globalState.update('coderun_selected_model', message.settings.model);
+        }
+      }
+
+      var overrideCfg = await config.getProviderConfigByName(extensionContext, savedProvider);
+      overrideCfg.provider = savedProvider;
+      if (savedBaseUrl) overrideCfg.baseUrl = savedBaseUrl;
+      if (message.settings.model !== undefined) overrideCfg.model = message.settings.model;
       if (message.settings.apiType) overrideCfg.apiType = message.settings.apiType;
+      if (resolvedApiKey) overrideCfg.apiKey = resolvedApiKey;
 
       invalidateHealthCache(overrideCfg.provider);
       await checkProviderHealth(webview, overrideCfg, extensionContext, statusBarItem, { force: true });

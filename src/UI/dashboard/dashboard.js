@@ -4633,14 +4633,34 @@ function initializeDashboard() {
     }
   }
 
+  function deriveCompatibleNameFromUrl(baseUrl) {
+    if (!baseUrl) return '';
+    try {
+      var normalized = /^https?:\/\//i.test(baseUrl) ? baseUrl : ('https://' + baseUrl);
+      var parsedUrl = new URL(normalized);
+      var host = String(parsedUrl.hostname || '').replace(/^www\./i, '');
+      return host || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   function handleSaveSettingsClick() {
     var newProvider = document.getElementById("cfgProvider").value;
     var compNameEl = document.getElementById("cfgCompatibleName");
     var compApiTypeEl = document.getElementById("cfgCompatibleApiType");
+    var baseUrlInputEl = document.getElementById("cfgBaseUrl");
+    var typedBaseUrl = baseUrlInputEl ? baseUrlInputEl.value.trim() : '';
     var customApiType = 'openai';
     if (newProvider === 'compatible' || newProvider.startsWith('compatible:')) {
       var customName = compNameEl ? compNameEl.value.trim() : '';
       customApiType = compApiTypeEl ? compApiTypeEl.value : 'openai';
+      if (!customName && typedBaseUrl) {
+        customName = deriveCompatibleNameFromUrl(typedBaseUrl);
+        if (compNameEl && customName) {
+          compNameEl.value = customName;
+        }
+      }
       if (customName) {
         newProvider = 'compatible:' + customName;
       } else {
@@ -4664,6 +4684,7 @@ function initializeDashboard() {
     var newTtsRate = (!isNaN(parsedTtsRate) && parsedTtsRate >= 0.5 && parsedTtsRate <= 2.0) ? parsedTtsRate : 1.0;
     var newTtsVoice = ttsVoiceInput ? ttsVoiceInput.value.trim() : "";
 
+    var prevSavedProvider = state.settings.provider || state.provider;
     state.provider = newProvider;
     state.baseUrl = newBaseUrl || defaultUrl;
     state.settings.provider = newProvider;
@@ -4678,9 +4699,11 @@ function initializeDashboard() {
     state.settings.ttsVoice = newTtsVoice;
     state.settings.apiType = customApiType;
 
+    state.selectedProvider = newProvider;
     if (newModel) {
       state.selectedModel = newModel;
-      state.selectedProvider = newProvider;
+    } else if (prevSavedProvider !== newProvider && (!state.modelsByProvider || !state.modelsByProvider[newProvider] || !state.modelsByProvider[newProvider].length)) {
+      state.selectedModel = "";
     }
 
     if (state.isVsCode && window.VSCODE_API) {
@@ -4711,12 +4734,6 @@ function initializeDashboard() {
         },
         apiKey: apiKeyToSend
       });
-
-      if (newApiKey && newApiKey !== "••••••••") {
-        window.VSCODE_API.postMessage({ type: "saveApiKey", apiKey: newApiKey, provider: newProvider });
-      } else if (newApiKey === "" && hasExistingKey) {
-        window.VSCODE_API.postMessage({ type: "saveApiKey", apiKey: "", provider: newProvider });
-      }
     } else {
       try {
         localStorage.setItem(SETTINGS_KEY, JSON.stringify({
@@ -5076,7 +5093,7 @@ function initializeDashboard() {
       var groupContainer = document.createElement("div");
       groupContainer.className = "cr-combobox-group";
 
-      var isExpanded = filterQuery.length > 0 || !!state.openProviderGroups[providerName] || state.selectedProvider === providerName || (!state.selectedProvider && providerName === 'ollama');
+      var isExpanded = filterQuery.length > 0 || !!state.openProviderGroups[providerName] || state.selectedProvider === providerName || state.provider === providerName || (state.settings && state.settings.provider === providerName) || (!state.selectedProvider && !state.provider && providerName === 'ollama');
 
       var header = document.createElement("div");
       header.className = "cr-combobox-group-header" + (provError && !models.length ? " has-error" : "");
@@ -5989,6 +6006,11 @@ function initializeDashboard() {
         renderModelOptions();
       }
       window.applyVscodeSettings(message.settings);
+      if (message.settings && message.settings.provider) {
+        state.selectedProvider = message.settings.provider;
+      }
+      renderSavedProviders();
+      renderModelOptions();
       updateSettingsUI();
     }
     if (message.type === "healthStatus") {

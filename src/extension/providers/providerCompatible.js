@@ -140,8 +140,72 @@ export async function* chat(config, messages, tools, reqOpts) {
   }
 }
 
+function normalizeCompatibleModelList(rawEntries) {
+  var modelList = [];
+  if (!Array.isArray(rawEntries)) {
+    return modelList;
+  }
+  for (var i = 0; i < rawEntries.length; i++) {
+    var rawM = rawEntries[i];
+    if (typeof rawM === 'string' && rawM.trim()) {
+      modelList.push({
+        id: rawM.trim(),
+        modality: extractModelModality({ id: rawM.trim() }),
+        context_window: 0,
+        raw: rawM
+      });
+      continue;
+    }
+    if (!rawM || typeof rawM !== 'object') {
+      continue;
+    }
+    var mId = rawM.id || rawM.name || rawM.model || '';
+    if (!mId) {
+      continue;
+    }
+    modelList.push({
+      id: mId,
+      modality: extractModelModality(rawM),
+      context_window: rawM.context_window || rawM.context_length || rawM.max_tokens || 0,
+      raw: rawM
+    });
+  }
+  return modelList;
+}
+
+function extractCompatibleModelsFromPayload(response) {
+  if (!response) {
+    return [];
+  }
+  if (Array.isArray(response) && response.length > 0) {
+    return normalizeCompatibleModelList(response);
+  }
+  if (Array.isArray(response.data) && response.data.length > 0) {
+    return normalizeCompatibleModelList(response.data);
+  }
+  if (Array.isArray(response.body) && response.body.length > 0) {
+    return normalizeCompatibleModelList(response.body);
+  }
+  if (response.body && Array.isArray(response.body.data) && response.body.data.length > 0) {
+    return normalizeCompatibleModelList(response.body.data);
+  }
+  if (response.body && Array.isArray(response.body.models) && response.body.models.length > 0) {
+    return normalizeCompatibleModelList(response.body.models);
+  }
+  if (Array.isArray(response.models) && response.models.length > 0) {
+    return normalizeCompatibleModelList(response.models);
+  }
+  if (Array.isArray(response.items) && response.items.length > 0) {
+    return normalizeCompatibleModelList(response.items);
+  }
+  return [];
+}
+
 export async function listModels(config) {
   var baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : '';
+  if (baseUrl && !baseUrl.startsWith('http://') && !baseUrl.startsWith('https://')) {
+    baseUrl = 'https://' + baseUrl;
+  }
   var headers = {};
   if (config.apiKey) headers['Authorization'] = 'Bearer ' + config.apiKey;
 
@@ -171,25 +235,46 @@ export async function listModels(config) {
   try {
     var client = createClient(config);
     var response = await client.models.list();
-    var modelList = [];
-    if (response && response.data) {
-      for (var j = 0; j < response.data.length; j++) {
-        var rawM = response.data[j];
-        var mId = rawM.id || rawM.name;
-        if (!mId) continue;
-        modelList.push({
-          id: mId,
-          modality: extractModelModality(rawM),
-          context_window: rawM.context_window || rawM.context_length || rawM.max_tokens || 0,
-          raw: rawM
-        });
-      }
+    var modelList = extractCompatibleModelsFromPayload(response);
+    if (modelList.length > 0) {
+      return modelList;
     }
-    return modelList;
   } catch (e) {
     console.warn('[CODERUN] Failed to reach compatible endpoint via SDK:', e.message);
+    if (!baseUrl) {
+      throw e;
+    }
+    try {
+      var fallbackRes = await fetch(baseUrl + '/models', { headers: headers });
+      if (fallbackRes.ok) {
+        var fallbackJson = await safeReadJson(fallbackRes, 'Compatible');
+        var fallbackModels = extractCompatibleModelsFromPayload(fallbackJson);
+        if (fallbackModels.length > 0) {
+          return fallbackModels;
+        }
+      }
+    } catch (fallbackErr) {
+      console.warn('[CODERUN] Fallback /models fetch failed:', fallbackErr ? fallbackErr.message : fallbackErr);
+    }
     throw e;
   }
+
+  if (baseUrl) {
+    try {
+      var directRes = await fetch(baseUrl + '/models', { headers: headers });
+      if (directRes.ok) {
+        var directJson = await safeReadJson(directRes, 'Compatible');
+        var directModels = extractCompatibleModelsFromPayload(directJson);
+        if (directModels.length > 0) {
+          return directModels;
+        }
+      }
+    } catch (directErr) {
+      console.debug('[CODERUN] Direct /models fallback skipped:', directErr ? directErr.message : directErr);
+    }
+  }
+
+  return [];
 }
 
 export async function embeddings(config, texts) {
