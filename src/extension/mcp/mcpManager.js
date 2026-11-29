@@ -13,7 +13,7 @@ import { createMcpClient } from './mcpClient.js';
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path.dirname(__filename);
 var BUILTIN_FETCH_SERVER = path.join(__dirname, 'builtinServers', 'fetchServer.cjs');
-var PORTABLE_FETCH_SERVER_PATH = './src/mcp/builtinServers/fetchServer.cjs';
+var PORTABLE_FETCH_SERVER_PATH = './src/extension/mcp/builtinServers/fetchServer.cjs';
 
 var CONFIG_DIR = path.join(os.homedir(), '.coderun');
 var CONFIG_FILE = path.join(CONFIG_DIR, 'mcp_servers.json');

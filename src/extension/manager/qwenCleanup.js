@@ -6,7 +6,7 @@ import * as path from 'path';
 
 var DONE_FLAG = 'coderun.qwenDataPurged.v1';
 var SECRET_KEYS = ['coderun.apiKey.qwen'];
-var STATE_KEYS = ['coderun.qwenFallbackCookie', 'qwen-coderun.fallbackCookie'];
+var STATE_KEYS = ['coderun.qwenFallbackCookie', 'qwen-coderun.fallbackCookie', 'qwen_chat_sessions'];
 var COOKIE_FILE_NAME = 'qwen_extracted_cookie.txt';
 var TEMP_PROFILE_RE = /^coderun_qwen_(login|captcha)_(\d{10,})$/;
 var STALE_PROFILE_MS = 60 * 60 * 1000;

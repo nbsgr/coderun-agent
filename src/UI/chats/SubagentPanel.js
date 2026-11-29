@@ -694,7 +694,6 @@ export function buildSubagentDropdownCardHtml(subagent, isOpen) {
 export function buildSubagentExecutionChatHtml(subagent) {
   if (!subagent) return '';
   var agentId = subagent.agentId || subagent.id || 'subagent';
-  var role = formatRole(subagent.role);
   var status = formatStatus(subagent.status);
   var task = subagent.task || 'Autonomous Task';
   var trace = subagent.trace || null;
@@ -845,6 +844,12 @@ export function buildSubagentExecutionChatHtml(subagent) {
   );
 }
 
+function compareSubagentsByStartedAt(a, b) {
+  var ta = a.startedAt || 0;
+  var tb = b.startedAt || 0;
+  return ta - tb;
+}
+
 export function renderSubagentsView(container, targetSubagentId, customSessionId) {
   if (!container) return;
 
@@ -895,11 +900,7 @@ export function renderSubagentsView(container, targetSubagentId, customSessionId
     return;
   }
 
-  subagents.sort(function(a, b) {
-    var ta = a.startedAt || 0;
-    var tb = b.startedAt || 0;
-    return ta - tb;
-  });
+  subagents.sort(compareSubagentsByStartedAt);
 
   var existingOpen = container.querySelector ? container.querySelector('.cr-subagent-card[open]') : null;
   var openId = targetSubagentId || (existingOpen ? (existingOpen.getAttribute('data-subagent-id') || existingOpen.getAttribute('data-agent-id')) : null);

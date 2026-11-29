@@ -8,7 +8,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import net from 'net';
-import { detectSystemBrowser } from '../browser/browserLoginManager.js';
+import { detectSystemBrowser } from '../mcp/mcpManager.js';
 import * as mediaManager from '../media/mediaManager.js';
 
 var _browserProc = null;

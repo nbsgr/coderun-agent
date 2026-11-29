@@ -44,6 +44,10 @@ export function setStorageAdapter(adapter) {
   if (adapter) _storage = adapter;
 }
 
+export function getStorageAdapter() {
+  return _storage;
+}
+
 // ═══════════════════════════════════════════════════════════
 // DATA MODEL HELPERS
 // ═══════════════════════════════════════════════════════════
@@ -61,7 +65,6 @@ function generateTaskId(phaseOrder, taskOrder) {
 
 var VALID_PLAN_STATUSES = new Set(['draft', 'approved', 'in_progress', 'completed', 'failed', 'cancelled']);
 var VALID_TASK_STATUSES = new Set(['pending', 'active', 'completed', 'failed', 'skipped', 'blocked']);
-var VALID_PHASE_STATUSES = new Set(['pending', 'active', 'completed', 'failed', 'skipped']);
 
 // ═══════════════════════════════════════════════════════════
 // REQUEST ANALYSIS
@@ -74,7 +77,6 @@ var VALID_PHASE_STATUSES = new Set(['pending', 'active', 'completed', 'failed', 
  * @returns {object} AnalysisResult
  */
 export function analyzeRequest(goal, context, workspace) {
-  var lower = (goal || '').toLowerCase();
   var intent = detectIntent(goal, context);
   var complexity = estimateComplexity(goal, intent, context);
   var requiredTools = identifyRequiredTools(intent, goal);
@@ -638,7 +640,6 @@ function _getReadyTasksFromPlan(plan) {
     var phase = plan.phases[p];
     if (phase.status === 'completed' || phase.status === 'skipped') continue;
 
-    var allTasksResolved = true;
     for (var t = 0; t < phase.tasks.length; t++) {
       var task = phase.tasks[t];
       if (task.status !== 'pending' && task.status !== 'blocked') continue;
@@ -658,9 +659,6 @@ function _getReadyTasksFromPlan(plan) {
         if (task.status === 'pending' || task.status === 'blocked') {
           ready.push(task);
         }
-      } else {
-        // Not blocked yet, just pending dependency
-        allTasksResolved = false;
       }
     }
 

@@ -17,7 +17,6 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import * as projectKnowledge from './projectKnowledge.js';
-import * as searchManager from './searchManager.js';
 
 // ========================================================
 // PUBLIC API

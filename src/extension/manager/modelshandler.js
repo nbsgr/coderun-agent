@@ -2,7 +2,6 @@
 // Handles provider connectivity health checks and multi-provider model listing
 // Strict traditional function declarations only
 
-import * as vscode from 'vscode';
 import * as config from '../agents/config.js';
 import * as providerManager from '../providers/providerManager.js';
 

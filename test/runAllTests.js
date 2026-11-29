@@ -14,10 +14,7 @@ import * as verificationManager from '../src/extension/execution/verificationMan
 import * as recoveryEngine from '../src/extension/execution/recoveryEngine.js';
 import * as runtime from '../src/extension/agents/runtime.js';
 import * as agentState from '../src/extension/agents/agentState.js';
-import * as memoryManager from '../src/extension/context/memoryManager.js';
-import * as goalTracker from '../src/extension/context/goalTracker.js';
 import * as planningManager from '../src/extension/context/planningManager.js';
-import * as planningEngine from '../src/extension/context/planningEngine.js';
 import * as terminalManager from '../src/extension/tools/terminalManager.js';
 import * as permissions from '../src/extension/tools/permissions.js';
 import * as questionManager from '../src/extension/tools/questionManager.js';
@@ -26,7 +23,7 @@ import { registerAllTools, findFuzzyLineMatch, normalizeLineBreaks } from '../sr
 import * as approvalSystem from '../src/extension/tools/approvalSystem.js';
 import { createMcpClient } from '../src/extension/mcp/mcpClient.js';
 import * as mcpManager from '../src/extension/mcp/mcpManager.js';
-import { buildMessages, optimizeHistoricalToolMessage } from '../src/extension/agents/promptBuilder.js';
+import { buildMessages } from '../src/extension/agents/promptBuilder.js';
 import { buildCompactCheckpoint } from '../src/extension/context/compactionManager.js';
 import * as subagentTypes from '../src/extension/agents/subagentTypes.js';
 import * as subagentLifecycle from '../src/extension/agents/subagentLifecycle.js';
@@ -130,7 +127,7 @@ console.log('--- TEST 4: Same-File Mutation Serialization & Optimistic Concurren
 var conflictTarget = path.join(testDir, 'concurrency_test.txt');
 fs.writeFileSync(conflictTarget, 'INITIAL CONTENT', 'utf-8');
 
-var patch1 = diffManager.storePatch({
+diffManager.storePatch({
   id: 'diff_c1',
   tool: 'edit_file',
   file_path: conflictTarget,
@@ -140,7 +137,7 @@ var patch1 = diffManager.storePatch({
   deferred: { resolve: noopResolve }
 });
 
-var patch2 = diffManager.storePatch({
+diffManager.storePatch({
   id: 'diff_c2',
   tool: 'edit_file',
   file_path: conflictTarget,
@@ -343,7 +340,7 @@ console.log('--- TEST 16: Cross-Session Diff Authorization ---');
 var crossTarget = path.join(testDir, 'cross_session_diff.txt');
 fs.writeFileSync(crossTarget, 'ORIGINAL CONTENT', 'utf-8');
 
-var diffA = diffManager.storePatch({
+diffManager.storePatch({
   id: 'diff_sess_A_only',
   tool: 'edit_file',
   file_path: crossTarget,
@@ -549,7 +546,18 @@ console.log('--- TEST 28: Extension Webview Loading & Import Integrity ---');
 var ext = await import('../src/extension/main/extension.js');
 assert.ok(typeof ext.activate === 'function', 'activate function exported');
 assert.ok(typeof ext.deactivate === 'function', 'deactivate function exported');
-console.log('✓ Vector 28 Passed: Extension entrypoint and webview dependencies load cleanly.');
+var uiCtrlCode28 = fs.readFileSync(path.resolve('src/extension/controller/UI-controller.js'), 'utf-8');
+assert.ok(!uiCtrlCode28.includes("from 'vscode'"), 'UI-controller.js stays a pure router with zero direct vscode import');
+assert.ok(!uiCtrlCode28.includes('vscode.env.'), 'UI-controller.js delegates openExternal to terminalhandler');
+var hostCtrlCode28 = fs.readFileSync(path.resolve('src/UI/controller/host-controller.js'), 'utf-8');
+assert.ok(hostCtrlCode28.includes('window.subscribeToHostMessages = subscribeToHostMessages'), 'host-controller.js exposes centralized subscribeToHostMessages');
+var htmlMgrCode28 = fs.readFileSync(path.resolve('src/extension/main/html-manager.js'), 'utf-8');
+assert.ok(htmlMgrCode28.includes('registerresponses();') && htmlMgrCode28.indexOf('registerresponses();') < htmlMgrCode28.indexOf('loadClassicScripts(['), 'html-manager.js initializes host-controller before loading classic UI scripts');
+var dashCode28 = fs.readFileSync(path.resolve('src/UI/dashboard/dashboard.js'), 'utf-8');
+var chatCode28 = fs.readFileSync(path.resolve('src/UI/chats/chats.js'), 'utf-8');
+assert.ok(dashCode28.includes('window.subscribeToHostMessages(onHostDashboardMessage)'), 'dashboard.js routes host messages via centralized subscribeToHostMessages');
+assert.ok(chatCode28.includes('window.subscribeToHostMessages(onHostChatMessage)'), 'chats.js routes host messages via centralized subscribeToHostMessages');
+console.log('✓ Vector 28 Passed: Extension entrypoint, pure 3-tier routing & webview bootstrap order verified.');
 
 // 29. Terminal Manager Shell & Platform Inspection
 console.log('--- TEST 29: Terminal Manager Shell & Platform Inspection ---');
@@ -618,7 +626,7 @@ function assignDiffDeferred(resolve) {
   diffEvent.deferred = { resolve: resolveDiffApproval };
 }
 
-var deferredPromise = new Promise(assignDiffDeferred);
+new Promise(assignDiffDeferred);
 var patch = diffManager.storePatch(diffEvent);
 assert.strictEqual(patch.status, 'pending', 'Patch starts in pending state');
 
@@ -1201,7 +1209,7 @@ assert.strictEqual(
 );
 
 // Execute command targeting sandbox -> should automatically switch cwd to sandbox
-var sandboxExec = await terminalManager.executeCommand('node ~/.coderun/sandbox/test.js', 5, false, false, termSessionId, wsRoot);
+await terminalManager.executeCommand('node ~/.coderun/sandbox/test.js', 5, false, false, termSessionId, wsRoot);
 var sandboxCwd = terminalManager.getCurrentCwd(termSessionId);
 assert.strictEqual(
   pathSecurity.normalizeSeparators(sandboxCwd).toLowerCase(),
@@ -1210,7 +1218,7 @@ assert.strictEqual(
 );
 
 // Execute regular project command -> should automatically switch cwd back to workspace root
-var projectExec = await terminalManager.executeCommand('git status', 5, false, false, termSessionId, wsRoot);
+await terminalManager.executeCommand('git status', 5, false, false, termSessionId, wsRoot);
 var restoredWsCwd = terminalManager.getCurrentCwd(termSessionId);
 assert.strictEqual(
   pathSecurity.normalizeSeparators(restoredWsCwd).toLowerCase(),
@@ -1789,7 +1797,7 @@ assert.strictEqual(typeof statusRes58.value.elapsed_time_ms, 'number');
 // 4. reconcileOnStartup transitions dead running subagents to interrupted
 var spawnedRec58 = subagentManager.getSubagent(asyncRes58.value.agentId, 'sess_suite_58');
 spawnedRec58.status = 'running';
-var reconciledList58 = subagentManager.reconcileOnStartup('sess_suite_58');
+subagentManager.reconcileOnStartup('sess_suite_58');
 var recAfter58 = subagentManager.getSubagent(asyncRes58.value.agentId, 'sess_suite_58');
 assert.strictEqual(recAfter58.status, 'interrupted');
 
@@ -2058,13 +2066,16 @@ function mockTestRunner61(task, config, options) {
 subagentManager.setAgentRunner(mockTestRunner61);
 
 var testParentSession61 = 'test_parent_sess_61_' + Date.now();
+function mockSendEvent61() {}
+function mockAllowPermission61() { return Promise.resolve(true); }
+
 var mockContext61 = {
   workspace: testWs54 || '.',
   sessionId: testParentSession61,
   rootSessionId: testParentSession61,
   config: {},
-  sendEvent: function(ev) {},
-  askPermission: function() { return Promise.resolve(true); }
+  sendEvent: mockSendEvent61,
+  askPermission: mockAllowPermission61
 };
 
 // 1. spawn_subagent in parallel mode must return immediately without waiting
@@ -2355,16 +2366,7 @@ function mockParentSendEvent67(ev) {
   forwardedEvents67.push(ev);
 }
 
-var askedTool67 = null;
-var askedTcId67 = null;
-var askedSid67 = null;
-var askedPid67 = null;
-
 function mockParentAskPermission67(toolName, args, tcId, sendEv, sid, parentSid) {
-  askedTool67 = toolName;
-  askedTcId67 = tcId;
-  askedSid67 = sid;
-  askedPid67 = parentSid;
   return permissions.requestPermission(toolName, args, tcId, null, sid, parentSid);
 }
 
@@ -2738,13 +2740,15 @@ assert.ok(subagentChatHtml72.includes('✓ Restored'), 'Subagent chat stream dis
 // 4. Verify subagentManager.markSubagentDiffUndone export and backend persistence
 assert.strictEqual(typeof subagentManager.markSubagentDiffUndone, 'function', 'subagentManager exports markSubagentDiffUndone');
 var parentSid72 = 'sess_suite_72_' + Math.random().toString(36).slice(2, 8);
+function noopSendEvent72() {}
+
 var spawnedSub72 = await subagentManager.spawnSubagent({
   name: 'DiffUndoneTester',
   role: 'coder',
   task: 'Test undo reflection',
   parentSessionId: parentSid72,
   execution: 'async'
-}, { sendEvent: function() {} });
+}, { sendEvent: noopSendEvent72 });
 assert.ok(spawnedSub72, 'Subagent spawned for vector 72');
 
 // Attach a diff to the spawned subagent
@@ -2870,7 +2874,7 @@ var vidDef = toolRegistry.getDefinition('generate_video');
 assert.ok(vidDef && vidDef.function && vidDef.function.parameters.properties.prompt, 'generate_video requires prompt parameter');
 
 // 4. Verify MarkdownRenderer creates interactive media card
-var mdRendererModule = await import('../src/UI/chats/MarkdownRenderer.js');
+await import('../src/UI/chats/MarkdownRenderer.js');
 var renderedImgCard = globalThis.renderMarkdown('![My Logo](vscode-webview://test-path/image.png)');
 assert.ok(renderedImgCard.includes('cr-media-card cr-image-card'), 'Markdown renderer creates cr-media-card');
 assert.ok(renderedImgCard.includes('cr-btn-save-media'), 'Markdown renderer provides Save to Project action');
@@ -3545,12 +3549,6 @@ var mockInput = createMockElement();
 var mockSendBtn = createMockElement();
 var mockStopBtn = createMockElement();
 var mockS = { isStreaming: false };
-var mockChatCtx = {
-  S: mockS,
-  input: mockInput,
-  sendBtn: mockSendBtn,
-  stopBtn: mockStopBtn
-};
 
 // Simulate starting agent loop (on = true)
 mockS.isStreaming = true;
@@ -3631,7 +3629,6 @@ console.log('✓ Vector 88 Passed: Prompt builder orphan tool call sanitization,
 // --- TEST 89: VS Code Integrated Browser Tools Contract, Schemas & Coexistence with Puppeteer ---
 console.log('\n--- TEST 89: VS Code Integrated Browser Tools Contract, Schemas & Coexistence with Puppeteer ---');
 
-import * as vscodeBrowserTools from '../src/extension/tools/vscodeBrowserTools.js';
 import * as vscodeBrowserMgr from '../src/extension/manager/vscodeBrowserToolsManager.js';
 import { getVscodeBrowserToolDefinitions, getVscodeBrowserToolAliases } from '../src/extension/tools/vscodeBrowserToolsDefinitions.js';
 
@@ -3652,13 +3649,16 @@ for (var ti = 0; ti < expectedTools.length; ti++) {
   assert.strictEqual(found.metadata.category, 'browser', 'Tool ' + tName + ' must belong to browser category');
 }
 
-// Test Aliases Resolution
+// Test Aliases Resolution & Execution
 var bAliases = getVscodeBrowserToolAliases();
 for (var aKey in bAliases) {
   var targetCanonical = bAliases[aKey];
   var resolved = toolRegistry.resolveAlias(aKey);
-  assert.strictEqual(resolved, aKey, 'Alias ' + aKey + ' must be registered and resolve');
+  assert.strictEqual(resolved, targetCanonical, 'Alias ' + aKey + ' must resolve to ' + targetCanonical);
 }
+var aliasExecGen = toolRegistry.execute('open_browser_page', { url: 'https://example.com' }, { workspace: '.' });
+var aliasFirstStep = await aliasExecGen.next();
+assert.ok(aliasFirstStep.value && aliasFirstStep.value.type === 'action', 'Executing snake_case browser alias must invoke the handler instead of failing hidden-tool validation');
 
 // Coexistence test: Puppeteer MCP tools and VS Code integrated browser tools coexist seamlessly
 assert.ok(toolRegistry.get('openBrowserPage'), 'openBrowserPage exists');

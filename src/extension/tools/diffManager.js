@@ -10,7 +10,6 @@ import * as os from 'os';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import * as pathSecurity from './pathSecurity.js';
-import * as fileLockManager from './fileLockManager.js';
 
 // ── Internal state ───────────────────────────────────────────
 var _pendingPatches = {};    // { [diffId]: DiffPatch }

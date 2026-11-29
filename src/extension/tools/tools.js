@@ -2,7 +2,7 @@
 // Each tool is an async generator that yields action + result events
 
 import * as fs from 'fs/promises';
-import { existsSync, realpathSync } from 'fs';
+import { existsSync } from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import * as dns from 'dns/promises';
@@ -14,7 +14,6 @@ import * as planningManager from '../context/planningManager.js';
 import * as planningEngine from '../context/planningEngine.js';
 import * as goalTracker from '../context/goalTracker.js';
 import * as runtime from '../agents/runtime.js';
-import * as multiAgentRuntime from '../execution/multiAgentRuntime.js';
 import { parseSymbols } from '../context/symbolParser.js';
 import * as projectKnowledge from '../context/projectKnowledge.js';
 import * as pathSecurity from './pathSecurity.js';
@@ -601,7 +600,7 @@ async function* search_files(args, context) {
   var folderPath = args.folder_path || '.';
   yield { type: 'action', action: 'search_files', message: "Searching files: pattern='" + pattern + "' in '" + folderPath + "'" };
   try {
-    var target = _safePath(workspace, folderPath);
+    _safePath(workspace, folderPath);
     var matches = [];
     var searchError = null;
 

@@ -21,7 +21,11 @@ function parseTokenFromCookie(cookieStr) {
     try {
       var rawState = stateMatch[1].trim();
       if (rawState.indexOf('%') !== -1) {
-        try { rawState = decodeURIComponent(rawState); } catch (_) { void 0; }
+        try {
+          rawState = decodeURIComponent(rawState);
+        } catch (decodeErr) {
+          console.debug('[CODERUN UI] Non-fatal state URI decode fallback:', decodeErr ? decodeErr.message : decodeErr);
+        }
       }
       var stateObj = JSON.parse(rawState);
       if (stateObj && typeof stateObj === 'object' && stateObj.token && typeof stateObj.token === 'string' && stateObj.token.length > 20) {
@@ -139,7 +143,9 @@ function renderQwenSettingsCard(container, hasKey, cookie) {
       try {
         var expDate = new Date(payload.exp * 1000);
         expInfo = ' (Expires ' + expDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ')';
-      } catch (_) { void 0; }
+      } catch (dateErr) {
+        console.debug('[CODERUN UI] Non-fatal expiry time format error:', dateErr ? dateErr.message : dateErr);
+      }
     }
     authActionHtml =
       '<div class="cr-qwen-signed-badge" id="qwenSignedInBadge">' +
@@ -156,7 +162,9 @@ function renderQwenSettingsCard(container, hasKey, cookie) {
     if (payload && payload.exp) {
       try {
         expiredDateStr = new Date(payload.exp * 1000).toLocaleString();
-      } catch (_) { void 0; }
+      } catch (expFormatErr) {
+        console.debug('[CODERUN UI] Non-fatal expired timestamp format error:', expFormatErr ? expFormatErr.message : expFormatErr);
+      }
     }
     authActionHtml =
       '<div style="font-size: 11.5px; color: #ef4444; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; line-height: 1.4;">' +
@@ -186,7 +194,9 @@ function renderQwenSettingsCard(container, hasKey, cookie) {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem('coderun_qwen_cookie');
       }
-    } catch (_) { void 0; }
+    } catch (storageErr) {
+      console.debug('[CODERUN UI] Non-fatal cookie storage removal error:', storageErr ? storageErr.message : storageErr);
+    }
     if (typeof window !== 'undefined') {
       window.activeQwenCookie = '';
     }

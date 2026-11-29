@@ -14,8 +14,7 @@ function initializeDashboard() {
     openrouter: "https://openrouter.ai/api/v1",
     xai: "https://api.x.ai/v1",
     groq: "https://api.groq.com/openai/v1",
-    compatible: "",
-    qwen: "https://chat.qwen.ai"
+    compatible: ""
   };
   var STORAGE_KEY = "coderun_conversations";
   var SETTINGS_KEY = "coderun_settings";
@@ -320,10 +319,6 @@ function initializeDashboard() {
         '<option value="xai">xAI (Grok)</option>' +
         '<option value="groq">Groq</option>';
 
-      if (currentProvider === 'qwen') {
-        html += '<option value="qwen" hidden>Qwen Browser API</option>';
-      }
-      
       // Add custom compatible options
       var hasCurrentAsCustom = false;
       for (var i = 0; i < keys.length; i++) {
@@ -381,45 +376,17 @@ function initializeDashboard() {
     // Check if the current selected provider has a saved key, otherwise show empty
     var configs = state.savedProviderConfigs || {};
     var hasApiKeyForCurrent = false;
-    if (currentProvider === 'qwen') {
-      var cookieVal = state.qwenCookie || (typeof localStorage !== 'undefined' ? localStorage.getItem('coderun_qwen_cookie') : '') || (window.activeQwenCookie || '') || '';
-      var isValidQwen = typeof window.hasValidQwenToken === 'function' ? window.hasValidQwenToken(cookieVal) : false;
-      hasApiKeyForCurrent = isValidQwen;
-    } else if (configs[currentProvider] && configs[currentProvider].apiKey) {
+    if (configs[currentProvider] && configs[currentProvider].apiKey) {
       hasApiKeyForCurrent = true;
     } else if (currentProvider === state.settings.provider && state.hasApiKey) {
       hasApiKeyForCurrent = true;
     }
     if (apiKeyEl) apiKeyEl.value = hasApiKeyForCurrent ? "••••••••" : "";
 
-    var qwenContainer = document.getElementById("qwenSettingsCardContainer");
     var apiKeyGroup = apiKeyEl ? apiKeyEl.closest('.cr-input-group') : null;
     var baseUrlGroup = baseUrlEl ? baseUrlEl.closest('.cr-input-group') : null;
-    if (currentProvider === 'qwen') {
-      if (qwenContainer) {
-        qwenContainer.style.display = 'block';
-        if (typeof window.renderQwenSettingsCard === 'function') {
-          var cookieToShow = state.qwenCookie || (typeof localStorage !== 'undefined' ? localStorage.getItem('coderun_qwen_cookie') : '') || (window.activeQwenCookie || '') || '';
-          var isTokExp = typeof window.isQwenTokenExpired === 'function' ? window.isQwenTokenExpired(cookieToShow) : false;
-          if (isTokExp) {
-            cookieToShow = '';
-            state.qwenCookie = '';
-            try { localStorage.removeItem('coderun_qwen_cookie'); } catch (_) { void 0; }
-            if (typeof window !== 'undefined') window.activeQwenCookie = '';
-          }
-          var isTokValid = typeof window.hasValidQwenToken === 'function' ? window.hasValidQwenToken(cookieToShow) : false;
-          window.renderQwenSettingsCard(qwenContainer, hasApiKeyForCurrent && isTokValid, cookieToShow);
-        }
-      }
-      if (apiKeyGroup) apiKeyGroup.style.display = 'none';
-      if (baseUrlGroup) baseUrlGroup.style.display = 'none';
-    } else {
-      if (qwenContainer) {
-        qwenContainer.style.display = 'none';
-      }
-      if (apiKeyGroup) apiKeyGroup.style.display = 'flex';
-      if (baseUrlGroup) baseUrlGroup.style.display = 'flex';
-    }
+    if (apiKeyGroup) apiKeyGroup.style.display = 'flex';
+    if (baseUrlGroup) baseUrlGroup.style.display = 'flex';
 
     var modelVal = state.settings.model || '';
     if (!modelVal && configs[currentProvider] && configs[currentProvider].model) {
@@ -538,17 +505,6 @@ function initializeDashboard() {
       state.selectedProvider = provider;
       updateModelBadge();
       updateModelSelectValue();
-    }
-
-    if (provider === 'qwen') {
-      var savedLocalCookie = (typeof localStorage !== 'undefined') ? localStorage.getItem('coderun_qwen_cookie') : '';
-      if (savedLocalCookie) {
-        state.qwenCookie = savedLocalCookie;
-        state.hasApiKey = true;
-      }
-      if (window.VSCODE_API && typeof window.VSCODE_API.postMessage === 'function') {
-        window.VSCODE_API.postMessage({ type: 'getQwenCookie' });
-      }
     }
 
     updateSettingsUI();
@@ -692,7 +648,6 @@ function initializeDashboard() {
             '<section id="panel-settings" class="cr-panel">' +
               '<div class="cr-settings">' +
                 '<div class="cr-input-group"><label>Provider</label><select id="cfgProvider"><option value="ollama">Ollama</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="openrouter">OpenRouter</option><option value="xai">xAI (Grok)</option><option value="groq">Groq</option><option value="compatible">OpenAI Compatible</option></select></div>' +
-                '<div id="qwenSettingsCardContainer" style="display:none; margin-bottom: 12px;"></div>' +
                 '<div class="cr-input-group" id="cfgCompatibleNameGroup" style="display:none"><label>Custom Provider Name</label><input type="text" id="cfgCompatibleName" placeholder="e.g. Bynara, LM Studio"></div>' +
                 '<div class="cr-input-group" id="cfgCompatibleApiTypeGroup" style="display:none"><label>API Type</label><select id="cfgCompatibleApiType"><option value="openai">OpenAI Compatible</option><option value="anthropic">Anthropic Compatible</option><option value="gemini">Google Gemini Compatible</option></select></div>' +
                 '<div class="cr-input-group"><label>Base URL</label><input type="text" id="cfgBaseUrl" value="' + esc(state.baseUrl) + '" placeholder="e.g., https://api.example.com/v1"></div>' +
@@ -1829,11 +1784,7 @@ function initializeDashboard() {
       return;
     }
 
-    traces.sort(function(a, b) {
-      var ta = a.startedAt || 0;
-      var tb = b.startedAt || 0;
-      return ta - tb;
-    });
+    traces.sort(compareByStartedAt);
 
     var cardsHtml = '';
     for (var o = 0; o < traces.length; o++) {
@@ -1872,6 +1823,12 @@ function initializeDashboard() {
     for (var k = 0; k < cardCopyBtns.length; k++) {
       cardCopyBtns[k].onclick = handleCopyTraceCardClick;
     }
+  }
+
+  function compareByStartedAt(a, b) {
+    var ta = (a && a.startedAt) || 0;
+    var tb = (b && b.startedAt) || 0;
+    return ta - tb;
   }
 
   function truncateStr(str, maxLen) {
@@ -2364,146 +2321,15 @@ function initializeDashboard() {
     );
   }
 
-  function buildSubagentExecutionChatHtml(subagent) {
-    if (!subagent) return '';
-    var agentId = subagent.agentId || subagent.id || 'subagent';
-    var role = formatSubagentRole(subagent.role);
-    var status = formatSubagentStatus(subagent.status);
-    var task = subagent.task || 'Autonomous Task';
-    var trace = subagent.trace || null;
-    var steps = (trace && Array.isArray(trace.steps)) ? trace.steps : [];
-    var botAvatarSrc = window.CODERUN_BOT_AVATAR || 'bot-avatar.jpg';
-
-    var innerItemsHtml = '';
-    var totalTokens = (trace && trace.metrics && trace.metrics.totalTokens) ? trace.metrics.totalTokens : { input: 0, output: 0, total: 0 };
-    var finalResponseText = '';
-
-    if (trace && trace.finalResponse && (trace.finalResponse.content || trace.finalResponse.text)) {
-      finalResponseText = trace.finalResponse.content || trace.finalResponse.text;
-    } else if (subagent.result && subagent.result.content) {
-      finalResponseText = subagent.result.content;
-    }
-
-    var err = subagent.error || (trace && (trace.error || (trace.status === 'failed' && trace.finalResponse && trace.finalResponse.text))) || (subagent.result && subagent.result.failure && subagent.result.failure.message) || null;
-    if (!err && (status === 'FAILED' || (trace && trace.status === 'failed'))) {
-      err = (trace && trace.finalResponse && trace.finalResponse.text) ? trace.finalResponse.text : 'Connection or execution error.';
-    }
-
-    var errorBannerHtml = '';
-    if (err) {
-      errorBannerHtml = (
-        '<div class="cr-subagent-error-banner" style="background:#2d1515;border:1px solid #7f1d1d;border-radius:8px;padding:12px 14px;margin:8px 0;">' +
-          '<div style="display:flex;align-items:center;gap:8px;font-weight:600;color:#f87171;margin-bottom:6px;">' +
-            '<span>⚠️</span>' +
-            '<span>Error Response</span>' +
-          '</div>' +
-          '<div style="font-size:12px;color:#fca5a5;line-height:1.4;">' + esc(typeof err === 'string' ? err : (err.message || JSON.stringify(err))) + '</div>' +
-        '</div>'
-      );
-    }
-
-    if (steps.length > 0) {
-      for (var s = 0; s < steps.length; s++) {
-        var step = steps[s];
-
-        if (step.llmCall && step.llmCall.thinking) {
-          innerItemsHtml += (
-            '<details class="cr-thinking-block cr-subagent-thinking" open>' +
-              '<summary class="cr-thinking-header">' +
-                '<span class="cr-thinking-icon">🕒</span>' +
-                '<span class="cr-thinking-label">Thought process</span>' +
-                '<span class="cr-think-chevron cr-thinking-chevron"></span>' +
-              '</summary>' +
-              '<div class="cr-thinking-body">' + esc(step.llmCall.thinking) + '</div>' +
-            '</details>'
-          );
-        }
-
-        var toolList = step.toolCalls || step.tools || [];
-        if (toolList && toolList.length > 0) {
-          for (var t = 0; t < toolList.length; t++) {
-            var tc = toolList[t];
-            innerItemsHtml += buildSubagentToolCardHtml(tc);
-          }
-        }
-      }
-      var diffList = (subagent && subagent.diffs) || (trace && trace.diffs) || [];
-      if (diffList && diffList.length > 0) {
-        innerItemsHtml += '<div class="cr-subagent-diffs-section">';
-        innerItemsHtml += '<div class="cr-subagent-block-label" style="font-size:11px;font-weight:600;color:var(--vscode-descriptionForeground,#888);margin:8px 0 4px;">File Changes &amp; Diffs (' + diffList.length + ')</div>';
-        for (var df = 0; df < diffList.length; df++) {
-          innerItemsHtml += buildSubagentDiffCardHtml(diffList[df]);
-        }
-        innerItemsHtml += '</div>';
-      }
-      if (err) {
-        innerItemsHtml += errorBannerHtml;
-      }
-    } else if (err) {
-      innerItemsHtml = errorBannerHtml;
-    } else if (status === 'STOPPED') {
-      innerItemsHtml = (
-        '<div class="cr-subagent-timeline-empty" style="color:#94a3b8;">' +
-          '<span style="font-size:14px;margin-right:6px;">⏹</span>' +
-          '<span>Subagent execution was stopped.</span>' +
-        '</div>'
-      );
-    } else if (status === 'FAILED') {
-      innerItemsHtml = (
-        '<div class="cr-subagent-timeline-empty" style="color:#f87171;">' +
-          '<span style="font-size:14px;margin-right:6px;">❌</span>' +
-          '<span>Subagent execution failed.</span>' +
-        '</div>'
-      );
-    } else {
-      innerItemsHtml = (
-        '<div class="cr-subagent-timeline-empty">' +
-          '<span class="cr-subagent-empty-dot"></span>' +
-          '<span>Initializing subagent agentLoop and workspace context...</span>' +
-        '</div>'
-      );
-    }
-
-    var finalResponseHtml = '';
-    if (finalResponseText) {
-      var renderedContent = formatSubagentMarkdown(finalResponseText);
-      finalResponseHtml = '<div class="cr-subagent-markdown-output md-content cr-content-block">' + renderedContent + '</div>';
-    }
-
-    var tokenGaugeHtml = '';
-    if (totalTokens && (totalTokens.total > 0 || totalTokens.input > 0)) {
-      tokenGaugeHtml = (
-        '<div class="cr-subagent-token-row">' +
-          '<span class="cr-subagent-token-item"><span class="cr-token-icon-label">📊 Tokens:</span> <strong>' + (totalTokens.total || (totalTokens.input + totalTokens.output)) + '</strong></span> ' +
-          '<span class="cr-subagent-token-sub">(In: ' + (totalTokens.input || 0) + ' • Out: ' + (totalTokens.output || 0) + ')</span>' +
-        '</div>'
-      );
-    }
-
-    return (
-      '<div class="cr-subagent-chat-stream">' +
-        '<div class="cr-row cr-row--user">' +
-          '<div class="cr-user-bubble">' + esc(task) + '</div>' +
-        '</div>' +
-        '<div class="cr-row cr-row--bot">' +
-          '<div class="cr-bot-avatar">' +
-            '<img class="cr-bot-avatar-img" src="' + botAvatarSrc + '" alt="Bot" onerror="this.outerHTML=\'<svg class=\\\'cr-icon\\\' viewBox=\\\'0 0 24 24\\\' fill=\\\'currentColor\\\'><path d=\\\'M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7H4a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2zM7 14v2a1 1 0 1 0 2 0v-2H7zm8 0v2a1 1 0 1 0 2 0v-2h-2zM5 20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1H5v1z\\\'/></svg>\'"/>' +
-          '</div>' +
-          '<div class="cr-bot-body">' +
-            innerItemsHtml +
-            finalResponseHtml +
-            tokenGaugeHtml +
-            '<div class="cr-subagent-card-footer" style="margin-top:14px;padding-top:10px;border-top:1px solid #1e293b;">' +
-              '<button type="button" class="cr-subagent-view-trace-link" data-subagent-id="' + esc(agentId) + '">View Subagent Traces ↗</button>' +
-            '</div>' +
-          '</div>' +
-        '</div>' +
-      '</div>'
-    );
-  }
-
   function renderSubagentsView(container, targetSubagentId) {
     if (!container) return;
+    if (typeof window !== 'undefined' && window.SubagentPanel && typeof window.SubagentPanel.renderSubagentsView === 'function') {
+      if (targetSubagentId) {
+        state.activeSubagentId = targetSubagentId;
+      }
+      window.SubagentPanel.renderSubagentsView(container, targetSubagentId, state.activeConversationId);
+      return;
+    }
     var activeId = state.activeConversationId;
     var subagents = getSubagentsForCurrentSession(activeId);
 
@@ -2531,11 +2357,7 @@ function initializeDashboard() {
       return;
     }
 
-    subagents.sort(function(a, b) {
-      var ta = a.startedAt || 0;
-      var tb = b.startedAt || 0;
-      return ta - tb;
-    });
+    subagents.sort(compareByStartedAt);
 
     var existingOpen = container.querySelector ? container.querySelector('.cr-subagent-card[open]') : null;
     var openId = targetSubagentId || (existingOpen ? (existingOpen.getAttribute('data-subagent-id') || existingOpen.getAttribute('data-agent-id')) : state.activeSubagentId);
@@ -2680,13 +2502,6 @@ function initializeDashboard() {
       }
       undoBtns[u].onclick = onSubUndoClick;
     }
-  }
-
-  function handleSubagentDropdownSelectChange() {
-    var selId = this.value;
-    state.activeSubagentId = selId;
-    var container = document.getElementById("subagents-area-container");
-    if (container) renderSubagentsView(container, selId);
   }
 
   function handleSubagentResumeClick(event) {
@@ -3843,11 +3658,6 @@ function initializeDashboard() {
     applyMcpTemplateFields(currentMcpTemplate, currentMcpRuntime);
   }
 
-  function handleMcpTransportChange() {
-    var radioStdio = document.getElementById("mcpRadioStdio");
-    setMcpTransportType(radioStdio && radioStdio.checked ? "stdio" : "sse");
-  }
-
   function openAddMcpModal() {
     var overlay = document.getElementById("mcpModalOverlay");
     var errEl = document.getElementById("mcpModalError");
@@ -4830,21 +4640,10 @@ function initializeDashboard() {
       var keyMap = state.providerHasKeyMap || {};
       var hasExistingKey = keyMap[newProvider];
 
-      if (newProvider === 'qwen') {
-        var manualCookieEl = document.getElementById("qwenManualCookieInput");
-        var manualCookieVal = manualCookieEl ? manualCookieEl.value.trim() : "";
-        var activeCookie = manualCookieVal || state.qwenCookie || (typeof localStorage !== "undefined" ? localStorage.getItem("coderun_qwen_cookie") : "") || (window.activeQwenCookie || "") || "";
-        if (activeCookie) {
-          apiKeyToSend = activeCookie;
-        } else if (hasExistingKey) {
-          apiKeyToSend = "••••••••";
-        }
-      } else {
-        if (hasExistingKey && newApiKey === "") {
-          apiKeyToSend = "";
-        } else if (hasExistingKey && newApiKey === "••••••••") {
-          apiKeyToSend = "••••••••";
-        }
+      if (hasExistingKey && newApiKey === "") {
+        apiKeyToSend = "";
+      } else if (hasExistingKey && newApiKey === "••••••••") {
+        apiKeyToSend = "••••••••";
       }
 
       window.VSCODE_API.postMessage({
@@ -4862,12 +4661,10 @@ function initializeDashboard() {
         apiKey: apiKeyToSend
       });
 
-      if (newProvider !== 'qwen') {
-        if (newApiKey && newApiKey !== "••••••••") {
-          window.VSCODE_API.postMessage({ type: "saveApiKey", apiKey: newApiKey, provider: newProvider });
-        } else if (newApiKey === "" && hasExistingKey) {
-          window.VSCODE_API.postMessage({ type: "saveApiKey", apiKey: "", provider: newProvider });
-        }
+      if (newApiKey && newApiKey !== "••••••••") {
+        window.VSCODE_API.postMessage({ type: "saveApiKey", apiKey: newApiKey, provider: newProvider });
+      } else if (newApiKey === "" && hasExistingKey) {
+        window.VSCODE_API.postMessage({ type: "saveApiKey", apiKey: "", provider: newProvider });
       }
     } else {
       try {
@@ -5012,9 +4809,6 @@ function initializeDashboard() {
   }
 
   function getProviderLabel(providerName) {
-    if (providerName === 'qwen') {
-      return 'Qwen Browser API';
-    }
     var displayLabel = providerName;
     if (providerName.startsWith('compatible:')) {
       var name = providerName.substring(11);
@@ -5231,7 +5025,6 @@ function initializeDashboard() {
         itemsContainer.appendChild(errItem);
       }
 
-      var pinnedList = (state.pinnedModels && state.pinnedModels[providerName]) || [];
       var pinnedModels = [];
       var otherModels = [];
 
@@ -5318,14 +5111,6 @@ function initializeDashboard() {
     }
   }
 
-  function modelExists(value) {
-    if (!state.models) return false;
-    for (var i = 0; i < state.models.length; i++) {
-      if (state.models[i] === value) return true;
-    }
-    return false;
-  }
-
   function updateModelSelectValue() {
     var modelInput = document.getElementById("modelInput");
     if (modelInput) {
@@ -5362,14 +5147,8 @@ function initializeDashboard() {
     var badge = document.getElementById("headerModelBadge");
     if (!badge) return;
     var modelName = state.selectedModel || state.settings.model || "No model";
-    var provider = state.selectedProvider || state.settings.provider || "";
-    if (provider === "qwen") {
-      badge.innerHTML = '<span style="display:inline-flex;align-items:center;gap:5px;"><span style="font-size:12px;">🌐</span> ' + esc(modelName) + '</span>';
-      badge.title = "Qwen Browser Session (Native Web Search & Vision)";
-    } else {
-      badge.textContent = modelName;
-      badge.title = "";
-    }
+    badge.textContent = modelName;
+    badge.title = "";
   }
 
   function handleThreadItemClick(event) {
@@ -5481,22 +5260,11 @@ function initializeDashboard() {
         var subCountBadge = (subList && subList.length > 0)
           ? '<span class="cr-thread-subagent-badge" title="' + subList.length + ' subagent(s)">👥 ' + subList.length + '</span>'
           : '';
-        var isQwenThread = conversation.provider === 'qwen';
-        if (!isQwenThread && conversation.messages) {
-          for (var mi = 0; mi < conversation.messages.length; mi++) {
-            if (conversation.messages[mi].provider === 'qwen') {
-              isQwenThread = true;
-              break;
-            }
-          }
-        }
-        var qwenBadge = isQwenThread ? (typeof window.renderThreadBrowserTag === 'function' ? window.renderThreadBrowserTag() : '<span class="cr-browser-thread-tag">🌐 Qwen</span>') : '';
         item.innerHTML =
           '<span class="cr-thread-icon">💬</span>' +
           '<div class="cr-thread-content">' +
             '<div class="cr-thread-top-row">' +
               '<span class="cr-thread-title">' + esc(conversation.title || "New chat") + '</span>' +
-              qwenBadge +
               subCountBadge +
               (timeStr ? '<span class="cr-thread-time">' + esc(timeStr) + '</span>' : '') +
             '</div>' +
@@ -5803,18 +5571,10 @@ function initializeDashboard() {
   }
 
   function deleteConversation(id) {
-    var conv = null;
-    for (var i = 0; i < state.conversations.length; i++) {
-      if (state.conversations[i].id === id) {
-        conv = state.conversations[i];
-        break;
-      }
-    }
     if (state.isVsCode && window.VSCODE_API) {
       window.VSCODE_API.postMessage({
         type: "confirmDelete",
-        id: id,
-        qwenChatId: (conv && (conv.qwenChatId || conv.id)) || id
+        id: id
       });
       return;
     }
@@ -5881,17 +5641,9 @@ function initializeDashboard() {
   function getDashboardWorkspace() { return state.workspaceFolder; }
   function getDashboardBaseUrl() { return state.baseUrl; }
   function getDashboardAlwaysDecisions() { return state.alwaysDecisions || {}; }
-  function setDashboardQwenCookie(cookie) {
-    if (cookie) {
-      state.qwenCookie = cookie;
-      state.hasApiKey = true;
-      if (state.providerHasKeyMap) state.providerHasKeyMap['qwen'] = true;
-    }
-  }
 
   window.getDashboardModel = getDashboardModel;
   window.getDashboardProvider = getDashboardProvider;
-  window.setDashboardQwenCookie = setDashboardQwenCookie;
   window.getDashboardWorkspace = getDashboardWorkspace;
   window.getDashboardBaseUrl = getDashboardBaseUrl;
   window.getDashboardAlwaysDecisions = getDashboardAlwaysDecisions;
@@ -6115,19 +5867,6 @@ function initializeDashboard() {
 
   function handleWindowMessage(event) {
     var message = event.data || {};
-    if (typeof window.handleBrowserAuthMessage === 'function') {
-      window.handleBrowserAuthMessage(message);
-    }
-    if (message.type === 'qwenAuthState' && message.authenticated) {
-      state.hasApiKey = true;
-      if (state.providerHasKeyMap) {
-        state.providerHasKeyMap.qwen = true;
-      }
-      if (state.savedProviderConfigs && state.savedProviderConfigs.qwen) {
-        state.savedProviderConfigs.qwen.apiKey = 'browser_session_active';
-      }
-      updateSettingsUI();
-    }
     if (message.type === "loadConversations") {
       window.loadConversationsFromExtension(message.conversations, message.selectedModel, message.selectedProvider);
     }
@@ -6152,52 +5891,7 @@ function initializeDashboard() {
     if (message.type === "newChat") {
       createNewChat();
     }
-    if (message.type === "qwenCookieResult") {
-      var isTokValid = (message.cookie && typeof window.hasValidQwenToken === 'function') ? window.hasValidQwenToken(message.cookie) : false;
-      state.qwenCookie = isTokValid ? message.cookie : '';
-      try {
-        if (isTokValid) {
-          localStorage.setItem('coderun_qwen_cookie', message.cookie);
-        } else {
-          localStorage.removeItem('coderun_qwen_cookie');
-        }
-      } catch (_) { void 0; }
-      state.hasApiKey = isTokValid;
-      if (state.providerHasKeyMap) state.providerHasKeyMap['qwen'] = isTokValid;
-      var qwenContainer = document.getElementById("qwenSettingsCardContainer");
-      if (qwenContainer && (state.provider === 'qwen' || (state.settings && state.settings.provider === 'qwen'))) {
-        if (typeof window.renderQwenSettingsCard === 'function') {
-          window.renderQwenSettingsCard(qwenContainer, isTokValid, isTokValid ? message.cookie : '');
-        }
-      }
-    }
-    if (message.type === "qwenAuthState") {
-      if (message.cookie) {
-        var isAuthTokValid = typeof window.hasValidQwenToken === 'function' ? window.hasValidQwenToken(message.cookie) : false;
-        state.qwenCookie = isAuthTokValid ? message.cookie : '';
-        try {
-          if (isAuthTokValid) {
-            localStorage.setItem('coderun_qwen_cookie', message.cookie);
-          } else {
-            localStorage.removeItem('coderun_qwen_cookie');
-          }
-        } catch (_) { void 0; }
-        state.hasApiKey = isAuthTokValid;
-        if (state.providerHasKeyMap) state.providerHasKeyMap['qwen'] = isAuthTokValid;
-      }
-      if (typeof window.handleBrowserAuthMessage === 'function') {
-        window.handleBrowserAuthMessage(message);
-      }
-    }
     if (message.type === "currentSettings") {
-      if (message.qwenCookie) {
-        state.qwenCookie = message.qwenCookie;
-        try {
-          localStorage.setItem('coderun_qwen_cookie', message.qwenCookie);
-        } catch (_) { void 0; }
-        state.hasApiKey = true;
-        if (state.providerHasKeyMap) state.providerHasKeyMap['qwen'] = true;
-      }
       if (message.providerHasKeyMap) {
         state.providerHasKeyMap = message.providerHasKeyMap;
       }
@@ -6642,7 +6336,14 @@ function initializeDashboard() {
       }
     }
   }
-  window.addEventListener("message", handleWindowMessage);
+  function onHostDashboardMessage(message) {
+    handleWindowMessage({ data: message });
+  }
+  if (typeof window.subscribeToHostMessages === "function") {
+    window.subscribeToHostMessages(onHostDashboardMessage);
+  } else {
+    window.addEventListener("message", handleWindowMessage);
+  }
 
   var pendingMediaImages = [];
   function requestMediaData(imgEl, rawSrc) {

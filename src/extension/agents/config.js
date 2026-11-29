@@ -2,11 +2,8 @@
 // All provider config (URL, model name) is read from VS Code settings and globalState.
 // API keys are stored exclusively in VS Code encrypted secrets store.
 
-import fs from 'fs';
-import path from 'path';
 import * as vscode from 'vscode';
 import { PROVIDER_DEFAULTS, STORAGE_KEYS } from './constants.js';
-import { hasValidQwenToken, isQwenTokenExpired } from '../browser/providerQwen.js';
 
 var _cached = null;
 
@@ -65,13 +62,6 @@ export async function getProviderConfigWithKey(context) {
   var cfg = getProviderConfig();
   if (needsApiKey(cfg.provider)) {
     cfg.apiKey = await getApiKey(context, cfg.provider) || await getApiKey(context) || '';
-    if ((!cfg.apiKey || !hasValidQwenToken(cfg.apiKey)) && cfg.provider === 'qwen') {
-      try {
-        var providerQwen = await import('../browser/providerQwen.js');
-        var lastC = providerQwen.getLastCookie() || '';
-        if (hasValidQwenToken(lastC)) cfg.apiKey = lastC;
-      } catch (_) { void 0; }
-    }
   } else {
     cfg.apiKey = '';
   }
@@ -81,55 +71,7 @@ export async function getProviderConfigWithKey(context) {
 // Get API key from VS Code secrets storage (encrypted).
 export async function getApiKey(context, provider) {
   if (provider) {
-    var key = await context.secrets.get('coderun.apiKey.' + provider);
-    if (provider === 'qwen') {
-      if (key) {
-        if (isQwenTokenExpired(key)) {
-          try { await context.secrets.delete('coderun.apiKey.qwen'); } catch (_) { void 0; }
-          key = '';
-        } else if (hasValidQwenToken(key)) {
-          return key;
-        }
-      }
-      var fb = (context && context.globalState && (context.globalState.get('coderun.qwenFallbackCookie') || context.globalState.get('qwen-coderun.fallbackCookie'))) || '';
-      if (fb) {
-        if (isQwenTokenExpired(fb)) {
-          try { await context.globalState.update('coderun.qwenFallbackCookie', undefined); } catch (_) { void 0; }
-          fb = '';
-        } else if (hasValidQwenToken(fb)) {
-          try { await context.secrets.store('coderun.apiKey.qwen', fb); } catch (_) { void 0; }
-          return fb;
-        }
-      }
-      try {
-        var appData = process.env.APPDATA || '';
-        var candidatePaths = [
-          path.join(appData, 'Code', 'User', 'globalStorage', 'qwen_extracted_cookie.txt'),
-          path.join(appData, 'Code - Insiders', 'User', 'globalStorage', 'qwen_extracted_cookie.txt'),
-          path.join(appData, 'VSCodium', 'User', 'globalStorage', 'qwen_extracted_cookie.txt')
-        ];
-        for (var i = 0; i < candidatePaths.length; i++) {
-          if (fs.existsSync(candidatePaths[i])) {
-            var fileCookie = fs.readFileSync(candidatePaths[i], 'utf8').trim();
-            if (isQwenTokenExpired(fileCookie)) {
-              try { fs.unlinkSync(candidatePaths[i]); } catch (_) { void 0; }
-            } else if (hasValidQwenToken(fileCookie)) {
-              try { await context.secrets.store('coderun.apiKey.qwen', fileCookie); } catch (_) { void 0; }
-              if (context && context.globalState) {
-                try { context.globalState.update('coderun.qwenFallbackCookie', fileCookie); } catch (_) { void 0; }
-              }
-              return fileCookie;
-            }
-          }
-        }
-      } catch (_) { void 0; }
-      if (typeof globalThis.qwenGetActiveCookie === 'function') {
-        var actCookie = globalThis.qwenGetActiveCookie();
-        if (hasValidQwenToken(actCookie)) return actCookie;
-      }
-      return '';
-    }
-    return key;
+    return await context.secrets.get('coderun.apiKey.' + provider);
   }
   return await context.secrets.get('coderun.apiKey');
 }
@@ -138,14 +80,6 @@ export async function getApiKey(context, provider) {
 export async function setApiKey(context, key, provider) {
   if (provider) {
     await context.secrets.store('coderun.apiKey.' + provider, key);
-    if (provider === 'qwen' && context && context.globalState && key && hasValidQwenToken(key)) {
-      await context.globalState.update('coderun.qwenFallbackCookie', key);
-      try {
-        var appData = process.env.APPDATA || '';
-        var extCookiePath = path.join(appData, 'Code', 'User', 'globalStorage', 'qwen_extracted_cookie.txt');
-        fs.writeFileSync(extCookiePath, key, 'utf8');
-      } catch (_) { void 0; }
-    }
   } else {
     await context.secrets.store('coderun.apiKey', key);
   }
@@ -155,16 +89,6 @@ export async function setApiKey(context, key, provider) {
 export async function deleteApiKey(context, provider) {
   if (provider) {
     await context.secrets.delete('coderun.apiKey.' + provider);
-    if (provider === 'qwen' && context && context.globalState) {
-      await context.globalState.update('coderun.qwenFallbackCookie', undefined);
-      try {
-        var appDataDel = process.env.APPDATA || '';
-        var extCookieDelPath = path.join(appDataDel, 'Code', 'User', 'globalStorage', 'qwen_extracted_cookie.txt');
-        if (fs.existsSync(extCookieDelPath)) {
-          fs.unlinkSync(extCookieDelPath);
-        }
-      } catch (_) { void 0; }
-    }
   } else {
     await context.secrets.delete('coderun.apiKey');
   }
@@ -222,7 +146,6 @@ export function needsApiKey(provider) {
     openrouter: true,
     xai: true,
     groq: true,
-    qwen: true,
     compatible: true
   };
   return needs[provider] || false;
@@ -294,13 +217,6 @@ export async function getProviderConfigByName(context, providerName) {
   var apiKey = '';
   if (needsApiKey(providerName)) {
     apiKey = await getApiKey(context, providerName) || await getApiKey(context) || '';
-    if ((!apiKey || !hasValidQwenToken(apiKey)) && providerName === 'qwen') {
-      try {
-        var providerQwen2 = await import('../browser/providerQwen.js');
-        var lastC2 = providerQwen2.getLastCookie() || '';
-        if (hasValidQwenToken(lastC2)) apiKey = lastC2;
-      } catch (_) { void 0; }
-    }
   }
 
   return {

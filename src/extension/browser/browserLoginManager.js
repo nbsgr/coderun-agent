@@ -78,13 +78,17 @@ function cleanupActiveSession() {
   if (activeWs) {
     try {
       activeWs.close();
-    } catch (_) { void 0; }
+    } catch (wsErr) {
+      console.debug('[BROWSER LOGIN] Non-fatal WebSocket close error:', wsErr ? wsErr.message : wsErr);
+    }
     activeWs = null;
   }
   if (activeBrowserProc) {
     try {
       activeBrowserProc.kill();
-    } catch (_) { void 0; }
+    } catch (procErr) {
+      console.debug('[BROWSER LOGIN] Non-fatal browser kill error:', procErr ? procErr.message : procErr);
+    }
     activeBrowserProc = null;
   }
   if (activeTempDir) {
@@ -93,7 +97,9 @@ function cleanupActiveSession() {
     function cleanupDelayed() {
       try {
         fs.rmSync(dirToRemove, { recursive: true, force: true });
-      } catch (_) { void 0; }
+      } catch (rmErr) {
+        console.debug('[BROWSER LOGIN] Non-fatal temp dir cleanup error:', rmErr ? rmErr.message : rmErr);
+      }
     }
     setTimeout(cleanupDelayed, 1500);
   }
@@ -170,7 +176,9 @@ export async function startBrowserLogin(options, onSuccess, onError, onCancel) {
           }
         }
       }
-    } catch (_) { void 0; }
+    } catch (jsonErr) {
+      console.debug('[BROWSER LOGIN] Non-fatal target poll error:', jsonErr ? jsonErr.message : jsonErr);
+    }
     if (!wsUrl) {
       try {
         var verRes = await fetch('http://127.0.0.1:' + port + '/json/version');
@@ -180,7 +188,9 @@ export async function startBrowserLogin(options, onSuccess, onError, onCancel) {
             wsUrl = verData.webSocketDebuggerUrl;
           }
         }
-      } catch (_) { void 0; }
+      } catch (verErr) {
+        console.debug('[BROWSER LOGIN] Non-fatal version poll error:', verErr ? verErr.message : verErr);
+      }
     }
     if (wsUrl) break;
   }
@@ -360,7 +370,9 @@ export async function startBrowserLogin(options, onSuccess, onError, onCancel) {
           }
         }
       }
-    } catch (_) { void 0; }
+    } catch (wsMsgErr) {
+      console.debug('[BROWSER LOGIN] Non-fatal CDP message parse error:', wsMsgErr ? wsMsgErr.message : wsMsgErr);
+    }
   }
 
   ws.onmessage = handleWsMessage;
@@ -439,7 +451,9 @@ export async function startCaptchaVerification(options, onSuccess, onError, onCa
           break;
         }
       }
-    } catch (_) { void 0; }
+    } catch (wsMsgErr) {
+      console.debug('[BROWSER LOGIN] Non-fatal CDP message parse error:', wsMsgErr ? wsMsgErr.message : wsMsgErr);
+    }
   }
 
   if (!pageWsUrl) {
@@ -545,7 +559,9 @@ export async function startCaptchaVerification(options, onSuccess, onError, onCa
           }
         }
       }
-    } catch (_) { void 0; }
+    } catch (wsMsgErr) {
+      console.debug('[BROWSER LOGIN] Non-fatal CDP message parse error:', wsMsgErr ? wsMsgErr.message : wsMsgErr);
+    }
   }
 
   ws.onmessage = handleCaptchaWsMessage;

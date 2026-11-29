@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { handleApiResponseError, safeReadJson } from '../agents/utils.js';
+import { safeReadJson } from '../agents/utils.js';
 import { extractModelModality, getProviderTimeout } from './modelClassifier.js';
 
 function createClient(config) {

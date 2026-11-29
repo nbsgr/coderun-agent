@@ -15,7 +15,6 @@ import * as subagentManager from '../agents/subagentManager.js';
 import * as executionTrace from '../execution/executionTrace.js';
 import * as mcpManager from '../mcp/mcpManager.js';
 import { buildCompactCheckpoint } from '../context/compactionManager.js';
-import * as providerQwen from '../browser/providerQwen.js';
 import { handleAskPermission } from '../permission-manager/permission-store.js';
 import { convertMediaPathsToWebviewUris, convertStoredConversationsToWebviewUris } from './mediahandler.js';
 import { sendCurrentSettings } from './settingshandler.js';
@@ -79,18 +78,7 @@ export async function handleWebviewReady(webview, extensionContext, statusBarIte
   }
 }
 
-var savedExtensionContext = null;
-
-function isQwenProvider(p) {
-  if (!p) return false;
-  var s = String(p).trim().toLowerCase();
-  return s === 'qwen' || s === 'qwen browser api';
-}
-
 export async function handleStartChat(message, webview, extensionContext) {
-  if (extensionContext) {
-    savedExtensionContext = extensionContext;
-  }
   var userPrompt = message.message;
   var userImage = message.image || null;
   var history = message.history;
@@ -105,10 +93,6 @@ export async function handleStartChat(message, webview, extensionContext) {
   var providerName = message.provider || '';
   var frontendModel = message.model || '';
 
-  if (isQwenProvider(providerName)) {
-    providerName = 'qwen';
-  }
-
   var providerConfig;
   if (providerName && (PROVIDER_DEFAULTS[providerName] || providerName.startsWith('compatible:'))) {
     providerConfig = await config.getProviderConfigByName(extensionContext, providerName);
@@ -120,14 +104,7 @@ export async function handleStartChat(message, webview, extensionContext) {
     providerConfig.model = frontendModel.trim();
   }
 
-  if (isQwenProvider(providerName) || isQwenProvider(providerConfig.provider)) {
-    var storedQwenChatId = null;
-    if (extensionContext && extensionContext.globalState) {
-      var qwenSessions = extensionContext.globalState.get('qwen_chat_sessions') || {};
-      storedQwenChatId = qwenSessions[convSessionId] || null;
-    }
-    providerConfig.chatId = message.qwenChatId || message.chatId || storedQwenChatId || undefined;
-  } else if (message.chatId) {
+  if (message.chatId) {
     providerConfig.chatId = message.chatId;
   }
 
@@ -137,14 +114,6 @@ export async function handleStartChat(message, webview, extensionContext) {
       event: { type: 'stream_error', error: 'No model configured. Please select a model in the CodeRun model dropdown.' }
     });
     return;
-  }
-
-  if (config.needsApiKey(providerConfig.provider) && !providerConfig.apiKey) {
-    if (isQwenProvider(providerConfig.provider)) {
-      try {
-        providerConfig.apiKey = providerQwen.getLastCookie() || '';
-      } catch (_) { void 0; }
-    }
   }
 
   if (config.needsApiKey(providerConfig.provider) && !providerConfig.apiKey) {
@@ -189,17 +158,6 @@ export async function handleStartChat(message, webview, extensionContext) {
     providerConfig.conversationId = convSessionId;
     await runAgent(userPrompt, providerConfig.model, workspaceFolder, history, providerConfig, onAgentEvent, onAskPermission, { signal: abortCtrl, image: userImage, sessionId: convSessionId, isContinuation: Boolean(message.isContinuation) });
     console.log('[EXTENSION] runAgent completed');
-    var qwenChatIdToPersist = null;
-    if (isQwenProvider(providerConfig.provider)) {
-      try {
-        qwenChatIdToPersist = providerQwen.getChatIdForSession(convSessionId) || providerConfig.chatId || null;
-        if (qwenChatIdToPersist && extensionContext && extensionContext.globalState) {
-          var qMap = extensionContext.globalState.get('qwen_chat_sessions') || {};
-          qMap[convSessionId] = qwenChatIdToPersist;
-          await extensionContext.globalState.update('qwen_chat_sessions', qMap);
-        }
-      } catch (_) { void 0; }
-    }
     if (extensionContext && extensionContext.globalStorageUri) {
       try {
         await executionTrace.saveTraceToDisk(extensionContext.globalStorageUri.fsPath, convSessionId);
@@ -211,8 +169,7 @@ export async function handleStartChat(message, webview, extensionContext) {
       type: 'agentEvent',
       event: {
         type: 'stream_end',
-        stopped: abortCtrl.stopped,
-        qwenChatId: qwenChatIdToPersist || undefined
+        stopped: abortCtrl.stopped
       }
     });
   } catch (err) {
@@ -264,9 +221,6 @@ export function handleStopChat(message) {
     var stopTarget = (message && message.target) || 'foreground';
     terminalManager.stopTerminal(stopSessionId, stopTarget);
     subagentManager.stopSubagents(stopSessionId, 'Parent agent stopped');
-    try {
-      providerQwen.stopChat();
-    } catch (_) { void 0; }
   } else {
     for (var sidKey in abortControllers) {
       if (abortControllers[sidKey]) {
@@ -344,25 +298,9 @@ export function handleRequestConversations(webview, extensionContext) {
   }
 }
 
-export function handleConfirmDelete(message, webview, extensionContext) {
-  var ctx = extensionContext || savedExtensionContext;
+export function handleConfirmDelete(message, webview) {
   function onConfirmDelete(res) {
     if (res === 'Delete' && webview && typeof webview.postMessage === 'function') {
-      var convId = message && (message.id || message.conversationId);
-      if (message && (message.qwenChatId || convId)) {
-        try {
-          providerQwen.deleteChat(null, message.qwenChatId || convId);
-        } catch (_) { void 0; }
-        if (ctx && ctx.globalState && convId) {
-          try {
-            var qSessions = ctx.globalState.get('qwen_chat_sessions') || {};
-            if (qSessions[convId]) {
-              delete qSessions[convId];
-              ctx.globalState.update('qwen_chat_sessions', qSessions);
-            }
-          } catch (_) { void 0; }
-        }
-      }
       webview.postMessage({ type: 'deleteConversationConfirmed', id: message.id });
     }
   }
@@ -373,18 +311,9 @@ export function handleConfirmDelete(message, webview, extensionContext) {
   ).then(onConfirmDelete);
 }
 
-export function handleConfirmClearAll(webview, extensionContext) {
-  var ctx = extensionContext || savedExtensionContext;
+export function handleConfirmClearAll(webview) {
   function onConfirmClearAll(res) {
     if (res === 'Delete All' && webview && typeof webview.postMessage === 'function') {
-      try {
-        providerQwen.clearAllSessions(null);
-      } catch (_) { void 0; }
-      if (ctx && ctx.globalState) {
-        try {
-          ctx.globalState.update('qwen_chat_sessions', {});
-        } catch (_) { void 0; }
-      }
       webview.postMessage({ type: 'clearAllConversationsConfirmed' });
     }
   }

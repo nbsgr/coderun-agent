@@ -29,7 +29,9 @@ export function getWebviewLocalResourceRoots(extensionUri, ctx) {
       if (globalStorageParent) {
         roots.push(vscode.Uri.file(globalStorageParent));
       }
-    } catch (_) { void 0; }
+    } catch (parentErr) {
+      console.debug('[EXTENSION] Could not resolve globalStorage parent directory:', parentErr ? parentErr.message : parentErr);
+    }
   }
   var defStorage = mediaManager.getDefaultMediaStoragePath();
   if (defStorage) {
@@ -57,16 +59,18 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
   var dashboardCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'dashboard', 'dashboard.css'))).toString() + '?cb=' + cb;
   var chatSpaceCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'chat.css'))).toString() + '?cb=' + cb;
   var subagentPanelCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'SubagentPanel.css'))).toString() + '?cb=' + cb;
+  var settingsCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'settings', 'settings.css'))).toString() + '?cb=' + cb;
   var markdownJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'MarkdownRenderer.js'))).toString() + '?cb=' + cb;
   var webviewSharedJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'webview-shared.js'))).toString() + '?cb=' + cb;
   var dashboardJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'dashboard', 'dashboard.js'))).toString() + '?cb=' + cb;
   var dictationManagerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'chats-dictation-manager.js'))).toString() + '?cb=' + cb;
   var chatSpaceJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'chats.js'))).toString() + '?cb=' + cb;
+  var hostControllerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'controller', 'host-controller.js'))).toString() + '?cb=' + cb;
   var subagentPanelJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'SubagentPanel.js'))).toString() + '?cb=' + cb;
-  var browserCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'browser', 'browser.css'))).toString() + '?cb=' + cb;
-  var browserBadgeJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'browser', 'browser-badge.js'))).toString() + '?cb=' + cb;
-  var browserCardsJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'browser', 'browser-cards.js'))).toString() + '?cb=' + cb;
-  var browserAuthManagerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'browser', 'browser-auth-manager.js'))).toString() + '?cb=' + cb;
+  var settingsModuleJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'settings', 'settings.js'))).toString() + '?cb=' + cb;
+  var toolsHandlerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'controller', 'tools-handler.js'))).toString() + '?cb=' + cb;
+  var permissionCardJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'permission-manager', 'permission-card.js'))).toString() + '?cb=' + cb;
+  var logoManagerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'dashboard', 'logo-manager.js'))).toString() + '?cb=' + cb;
   var botAvatarUri = webview.asWebviewUri(vscode.Uri.file(path.join(iconsPath, 'bot-avatar.jpg'))).toString();
   var logoUri = webview.asWebviewUri(vscode.Uri.file(path.join(iconsPath, 'logo.png'))).toString();
   var userAvatarUri = webview.asWebviewUri(vscode.Uri.file(path.join(iconsPath, 'user-avatar.svg'))).toString();
@@ -110,7 +114,7 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
   <link rel="stylesheet" href="${dashboardCss}">
   <link rel="stylesheet" href="${chatSpaceCss}">
   <link rel="stylesheet" href="${subagentPanelCss}">
-  <link rel="stylesheet" href="${browserCss}">
+  <link rel="stylesheet" href="${settingsCss}">
 </head>
 <body>
   <div id="app"></div>
@@ -125,30 +129,71 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
     window.CODERUN_MEDIA_ROOT_URI = ${JSON.stringify(mediaRootUri)};
     window.VSCODE = true;
     try {
-      const vscode = acquireVsCodeApi();
+      var vscode = acquireVsCodeApi();
       window.VSCODE_API = vscode;
+      window.vscode = vscode;
       console.log("[CODERUN WEBVIEW] VS Code API acquired");
     } catch(e) {
       console.error("[CODERUN WEBVIEW] Failed to acquire VS Code API:", e);
     }
   </script>
 
-  <script nonce="${nonce}" src="${markdownJs}"></script>
-  <script nonce="${nonce}" src="${webviewSharedJs}"></script>
-  <script nonce="${nonce}" src="${browserBadgeJs}"></script>
-  <script nonce="${nonce}" src="${browserCardsJs}"></script>
-  <script nonce="${nonce}" src="${browserAuthManagerJs}"></script>
-  <script nonce="${nonce}" src="${dashboardJs}"></script>
-  <script nonce="${nonce}" src="${dictationManagerJs}"></script>
-  <script nonce="${nonce}" src="${chatSpaceJs}"></script>
+  <script nonce="${nonce}" type="module">
+    import { registerresponses, subscribeToHostMessages } from "${hostControllerJs}";
+    import * as SubagentPanel from "${subagentPanelJs}";
+    import * as SettingsModule from "${settingsModuleJs}";
+    import * as ToolsHandler from "${toolsHandlerJs}";
+    import * as PermissionCard from "${permissionCardJs}";
+    import * as LogoManager from "${logoManagerJs}";
 
-  <script nonce="${nonce}">
-    console.log("[CODERUN WEBVIEW] Scripts loaded, calling renderDashboard...");
-    if (typeof renderDashboard === 'function') {
-      renderDashboard(document.getElementById('app'));
-    } else {
-      document.getElementById('app').innerHTML = '<div style="color:red;padding:20px;">Error: renderDashboard not found</div>';
+    function loadClassicScript(src) {
+      return new Promise(function onScriptLoadPromise(resolve, reject) {
+        var el = document.createElement('script');
+        el.setAttribute('nonce', '${nonce}');
+        el.async = false;
+        el.src = src;
+        el.onload = function onScriptLoaded() { resolve(); };
+        el.onerror = function onScriptError() { reject(new Error('Failed to load UI script: ' + src)); };
+        document.body.appendChild(el);
+      });
     }
+
+    function loadClassicScripts(urls, index) {
+      if (index >= urls.length) {
+        console.log("[CODERUN WEBVIEW] Scripts loaded, calling renderDashboard...");
+        if (typeof renderDashboard === 'function') {
+          renderDashboard(document.getElementById('app'));
+        } else {
+          document.getElementById('app').innerHTML = '<div style="color:red;padding:20px;">Error: renderDashboard not found</div>';
+        }
+        return;
+      }
+      loadClassicScript(urls[index]).then(function onNextScript() {
+        loadClassicScripts(urls, index + 1);
+      }).catch(function onScriptLoadFail(err) {
+        console.error("[CODERUN WEBVIEW] UI bootstrap error:", err);
+        document.getElementById('app').innerHTML = '<div style="color:red;padding:20px;">Error loading UI scripts</div>';
+      });
+    }
+
+    registerresponses();
+    window.SubagentPanel = SubagentPanel;
+    window.CODERUN_UI_MODULES = {
+      subscribeToHostMessages: subscribeToHostMessages,
+      SubagentPanel: SubagentPanel,
+      SettingsModule: SettingsModule,
+      ToolsHandler: ToolsHandler,
+      PermissionCard: PermissionCard,
+      LogoManager: LogoManager
+    };
+
+    loadClassicScripts([
+      "${markdownJs}",
+      "${webviewSharedJs}",
+      "${dashboardJs}",
+      "${dictationManagerJs}",
+      "${chatSpaceJs}"
+    ], 0);
   </script>
 </body>
 </html>`;

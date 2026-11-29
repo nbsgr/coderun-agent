@@ -2,8 +2,6 @@
 // Supports per-call Allow/Deny AND chat-scoped "Always Allow" / "Always Deny"
 // decisions isolated per session.
 
-import { DANGEROUS_TOOLS } from '../agents/constants.js';
-
 var pendingPermissions = {}; // id -> { resolve, timer, sessionId, toolName }
 var chatDecisions = {}; // { [sessionId]: { [toolName]: 'allow' | 'deny' } }
 var PERMISSION_TIMEOUT_MS = 300000; // 5 minutes (300s) timeout to allow ample time for user review

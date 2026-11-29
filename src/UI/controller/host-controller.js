@@ -11,6 +11,10 @@ var listeners = [];
 
 export function registerresponses() {
   console.log('[CODERUN UI] host-controller initialized');
+  if (typeof window !== 'undefined') {
+    window.CODERUN_HOST_CONTROLLER_ACTIVE = true;
+    window.subscribeToHostMessages = subscribeToHostMessages;
+  }
   window.addEventListener('message', receivemessage);
 }
 

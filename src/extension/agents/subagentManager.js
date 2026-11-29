@@ -280,7 +280,6 @@ export function spawnSubagent(options, parentContext) {
   // Check unique subagent ID within parent
   var subKey = parentSessionId + ':' + agentId;
   if (_subagents[subKey]) {
-    var existingStatus = agentState.getState(_subagents[subKey].sessionId);
     if (!agentState.isTerminal(_subagents[subKey].sessionId)) {
       throw new Error("Subagent with id '" + agentId + "' is already running or active in this session.");
     }

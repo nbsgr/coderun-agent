@@ -24,11 +24,24 @@ export function registerVscodeBrowserTools(reg) {
     'runPlaywrightCode': runPlaywrightCode
   };
 
+  // Group snake_case / short aliases onto their canonical tool descriptor so
+  // toolRegistry.execute() resolves and validates them without hitting the hidden-tool guard.
+  var aliases = getVscodeBrowserToolAliases();
+  var canonicalAliasLists = {};
+  for (var alias in aliases) {
+    var canonical = aliases[alias];
+    if (!canonicalAliasLists[canonical]) {
+      canonicalAliasLists[canonical] = [];
+    }
+    canonicalAliasLists[canonical].push(alias);
+  }
+
   for (var i = 0; i < defs.length; i++) {
     var def = defs[i];
     var fn = handlers[def.name];
     if (fn) {
       reg(def.name, fn, {
+        aliases: canonicalAliasLists[def.name] || [],
         category: def.category || 'browser',
         dangerous: def.dangerous || false,
         needsPermission: def.dangerous || false,
@@ -36,22 +49,6 @@ export function registerVscodeBrowserTools(reg) {
         description: def.description,
         parameters: def.parameters,
         required: def.required
-      });
-    }
-  }
-
-  // Register user-friendly aliases
-  var aliases = getVscodeBrowserToolAliases();
-  for (var alias in aliases) {
-    var canonical = aliases[alias];
-    var targetFn = handlers[canonical];
-    if (targetFn) {
-      reg(alias, targetFn, {
-        category: 'browser',
-        hidden: true,
-        description: 'Alias for ' + canonical,
-        parameters: {},
-        required: []
       });
     }
   }

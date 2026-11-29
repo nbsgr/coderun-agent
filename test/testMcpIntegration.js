@@ -5,11 +5,11 @@ import * as assert from 'assert';
 import * as fs from 'fs/promises';
 import { existsSync, mkdirSync } from 'fs';
 import * as path from 'path';
-import * as toolRegistry from '../src/tools/toolRegistry.js';
-import * as approvalSystem from '../src/tools/approvalSystem.js';
-import { createMcpClient } from '../src/mcp/mcpClient.js';
-import * as mcpManager from '../src/mcp/mcpManager.js';
-import { registerAllTools } from '../src/tools/tools.js';
+import * as toolRegistry from '../src/extension/tools/toolRegistry.js';
+import * as approvalSystem from '../src/extension/tools/approvalSystem.js';
+import { createMcpClient } from '../src/extension/mcp/mcpClient.js';
+import * as mcpManager from '../src/extension/mcp/mcpManager.js';
+import { registerAllTools } from '../src/extension/tools/tools.js';
 
 var SCRATCH_DIR = path.resolve('test/scratch/mcp_test');
 var DUMMY_SERVER_PATH = path.join(SCRATCH_DIR, 'mockMcpServer.cjs');

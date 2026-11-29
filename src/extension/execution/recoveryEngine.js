@@ -5,7 +5,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as memoryManager from '../context/memoryManager.js';
-import * as runtime from '../agents/runtime.js';
 
 var MAX_RETRIES = 1;
 

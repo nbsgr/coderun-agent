@@ -92,6 +92,9 @@ async function testGeminiUsage() {
 
 async function main() {
   await testOllamaUsage();
+  if (process.env.TEST_OPENCODE_API_KEY) {
+    await testOpenCodeUsage();
+  }
   await testGeminiUsage();
 }
 

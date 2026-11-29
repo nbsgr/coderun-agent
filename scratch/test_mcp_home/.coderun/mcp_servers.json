@@ -1,0 +1,49 @@
+{
+  "servers": {
+    "web-fetch": {
+      "id": "web-fetch",
+      "name": "Web Fetcher",
+      "description": "Fetch web pages, convert HTML to markdown, and extract content",
+      "transport": "stdio",
+      "command": "node",
+      "args": [
+        "./src/extension/mcp/builtinServers/fetchServer.cjs"
+      ],
+      "enabled": false,
+      "builtin": true,
+      "alwaysAllow": false,
+      "disabledTools": []
+    },
+    "memory": {
+      "id": "memory",
+      "name": "Memory Graph",
+      "description": "Persistent knowledge graph memory across sessions and conversations",
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-memory"
+      ],
+      "enabled": false,
+      "builtin": true,
+      "alwaysAllow": false,
+      "disabledTools": []
+    },
+    "puppeteer": {
+      "id": "puppeteer",
+      "name": "Puppeteer Browser",
+      "description": "Headless browser automation, website navigation, and screenshots",
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-puppeteer"
+      ],
+      "enabled": false,
+      "builtin": true,
+      "alwaysAllow": false,
+      "disabledTools": []
+    }
+  },
+  "disabledBuiltinTools": []
+}

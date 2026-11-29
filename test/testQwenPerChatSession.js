@@ -25,7 +25,9 @@ async function runTest() {
   console.log('=== ALL PER-CHAT SESSION ISOLATION CHECKS PASSED ===');
 }
 
-runTest().catch(function(err) {
+function handlePerChatTestError(err) {
   console.error('Test failed:', err);
   process.exit(1);
-});
+}
+
+runTest().catch(handlePerChatTestError);

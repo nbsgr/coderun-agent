@@ -20,7 +20,9 @@ export function handleStartQwenBrowserLogin(webview, extensionContext, statusBar
     console.log('[QWEN AUTH] Browser login succeeded! Saving cookie & storage...');
     try {
       providerQwen.setLastCookie(fullCookieStr);
-    } catch (_) { void 0; }
+    } catch (cookieErr) {
+      console.debug('[QWEN AUTH] Non-fatal cookie cache error:', cookieErr ? cookieErr.message : cookieErr);
+    }
 
     config.setApiKey(extensionContext, fullCookieStr, 'qwen').then(function afterSaveKey() {
       var existingCfg = config.getSavedProviderConfig(extensionContext, 'qwen') || {};

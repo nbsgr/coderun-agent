@@ -4,7 +4,7 @@
 
 function renderBrowserBadge(modelName) {
   var label = modelName ? ('🌐 Qwen Browser • ' + modelName) : '🌐 Qwen Browser API';
-  return '<div class="cr-browser-badge" title="Reverse-engineered Qwen Browser Session with native Web Search & Vision">' +
+  return '<div class="cr-browser-badge" title="' + label + '">' +
     '<span class="cr-browser-badge-icon">🌐</span>' +
     '<span>' + (modelName || 'Qwen Browser') + '</span>' +
   '</div>';

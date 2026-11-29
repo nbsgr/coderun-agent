@@ -5,7 +5,6 @@
 import * as mediaManager from '../media/mediaManager.js';
 import * as executionTrace from '../execution/executionTrace.js';
 import * as agentState from './agentState.js';
-import * as events from './events.js';
 import { EVENT_TYPES } from './constants.js';
 
 /**
@@ -34,10 +33,6 @@ export async function handleDirectGeneration(
     provider, config, effectivePrompt,
     sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate
   );
-}
-
-function buildAgentId(agentIdentity) {
-  return agentIdentity ? agentIdentity.agentId : 'root';
 }
 
 async function handleImageGeneration(

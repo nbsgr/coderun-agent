@@ -3,7 +3,6 @@
 // and streams output live to the chat UI via shell integration events.
 
 import * as vscode from 'vscode';
-import * as os from 'os';
 import * as path from 'path';
 import { execFile } from 'child_process';
 import * as pathSecurity from './pathSecurity.js';
@@ -1652,7 +1651,6 @@ export async function getTerminalState(sessionId, options) {
       var mainOut = (lastMain && lastMain.stdout) || sess.lastSessionOutput || '';
       var mainCode = lastMain ? lastMain.exitCode : null;
       var mainZero = mainCode === 0;
-      var mainStat = lastMain ? lastMain.status : 'completed';
 
       bgCommand = mainCmd ? (mainCmd + ' (ran in Main Terminal)') : '';
       bgStdout = mainOut;
@@ -1731,7 +1729,6 @@ export async function getTerminalState(sessionId, options) {
     var bgOut = (lastBg && lastBg.stdout) || sess.lastBackgroundOutput || '';
     var bgCode = lastBg ? lastBg.exitCode : null;
     var bgZero = bgCode === 0;
-    var bgStat = lastBg ? lastBg.status : 'completed';
 
     mainCommand = bgCmd ? (bgCmd + ' (ran in Background Terminal)') : '';
     mainOutput = bgOut;

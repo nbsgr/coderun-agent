@@ -2,7 +2,6 @@
 // Main message router between UI webview and Extension Backend
 // Pure functions, traditional function declarations only. Zero business logic.
 
-import * as vscode from 'vscode';
 import {
   handleWebviewReady,
   handleStartChat,
@@ -18,7 +17,6 @@ import {
   sendCurrentSettings,
   handleSaveSettings,
   handleSaveApiKey,
-  handleGetQwenCookie,
   handleRemoveProviderConfig,
   handleSaveSelectedModel,
   handleSavePinnedModels
@@ -88,14 +86,9 @@ import {
   handleRunInTerminal,
   handleOpenFile,
   handleShowAlert,
+  handleOpenExternal,
   handleRequestWorkspaceFolder
 } from '../manager/terminalhandler.js';
-
-import {
-  handleStartQwenBrowserLogin,
-  handleCancelQwenBrowserLogin,
-  handleSolveQwenCaptcha
-} from '../browser/qwenAuthHandler.js';
 
 import {
   handleStartDictation,
@@ -216,14 +209,6 @@ function handlemessage(message, webview, context, statusBarItem) {
     handleToggleAllBuiltinTools(message, webview);
   } else if (msgType === 'refreshMcpServer') {
     handleRefreshMcpServer(message, webview);
-  } else if (msgType === 'startQwenBrowserLogin') {
-    handleStartQwenBrowserLogin(webview, context, statusBarItem);
-  } else if (msgType === 'cancelQwenBrowserLogin') {
-    handleCancelQwenBrowserLogin(webview);
-  } else if (msgType === 'solveQwenCaptcha') {
-    handleSolveQwenCaptcha(message, webview, context);
-  } else if (msgType === 'getQwenCookie') {
-    handleGetQwenCookie(webview, context);
   } else if (msgType === 'openVscodeBrowser') {
     handleOpenBrowser(message, function postMsg(data) { webview.postMessage(data); });
   } else if (msgType === 'getVscodeBrowserState') {
@@ -233,13 +218,7 @@ function handlemessage(message, webview, context, statusBarItem) {
   } else if (msgType === 'stopDictation') {
     handleStopDictation(webview);
   } else if (msgType === 'openExternal') {
-    if (message.url) {
-      try {
-        vscode.env.openExternal(vscode.Uri.parse(message.url));
-      } catch (openErr) {
-        console.warn('[CODERUN] Could not open external URL:', openErr ? openErr.message : openErr);
-      }
-    }
+    handleOpenExternal(message);
   } else {
     console.log('[CODERUN] Unknown message type:', msgType);
   }

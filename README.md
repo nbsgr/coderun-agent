@@ -113,7 +113,7 @@ The repository enforces strict physical and logical separation between the Backe
    * Located in `src/extension/manager/*handler.js` (backend) and `src/UI/chats/chats-*-manager.js` (frontend).
    * Validate incoming payloads, coordinate domain managers, and return formatted responses via IPC.
 4. **Manager Tier (Business Logic & Core Engines):**
-   * `src/extension/tools/tools.js` (36 tool implementations), `agentLoop.js` (orchestration), `projectKnowledge.js` (SQLite AST indexer via `SQL.js`), `checkpointManager.js` (snapshots & rollbacks), `diffManager.js` (staged diffs), `terminalManager.js` (dual terminal lifecycle).
+   * `src/extension/tools/tools.js` & `vscodeBrowserTools.js` (46 registered tool implementations across 10 categories), `agentLoop.js` (orchestration), `projectKnowledge.js` (SQLite AST indexer via `SQL.js`), `checkpointManager.js` (snapshots & rollbacks), `diffManager.js` (staged diffs), `terminalManager.js` (dual terminal lifecycle).
 5. **Anti-Collision Namespacing:**
    * Isolate command names (`coderun.*`), view container IDs, terminal session names (`CodeRun(main)` and `CodeRun(BG)`), and storage under `context.globalStorageUri`.
 
@@ -299,16 +299,16 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 *   **Explicit alternative backend:** Set `coderun.browserBackend` to `cdp` to use CodeRun's separate Chromium automation session. The `coderun.browserHeadless` setting only affects that CDP session; showing its window does not connect it to the integrated browser. A VS Code preview opened for a CDP page is not the page being automated.
 *   **Browser tool setup:** On first activation, CodeRun enables `workbench.browser.enableChatTools` only when unset; it does not change VS Code's global tool-approval policy. `chat.tools.global.autoApprove` is a boolean affecting ordinary tool approvals across all workspaces. Enabling it does not bypass the explicit **Share with Agent** consent for user-owned tabs or organization policy. CodeRun's own dangerous-action permissions continue to apply.
 *   **10 Integrated Browser Tools:**
-    *   `open_browser_page` (`openBrowserPage`): Open a URL or tab in the integrated browser with reuse support.
-    *   `read_page` (`readPage`): Read rendered DOM content, visible text, form inputs, button states, and console logs.
-    *   `click_element` (`clickElement`): Click buttons, links, dropdowns, and form targets using numeric element references (`ref`) or CSS selectors.
-    *   `type_in_page` (`typeInPage`): Type strings into input fields or textareas with optional auto-submission (`submit: true`).
-    *   `navigate_page` (`navigatePage`): Navigate the browser tab directly to new URLs or routes within an active session.
-    *   `screenshot_page` (`screenshotPage`): Capture visual PNG screenshots of the current integrated browser tab.
-    *   `hover_element` (`hoverElement`): Hover over elements to trigger CSS hover effects, tooltips, and flyout submenus.
-    *   `drag_element` (`dragElement`): Drag elements from a source coordinate/ref to a target coordinate/ref.
-    *   `handle_dialog` (`handleDialog`): Accept or dismiss native alert, confirm, or prompt JavaScript popups.
-    *   `run_playwright_code` (`runPlaywrightCode`): Execute multi-step Playwright automation scripts against the shared tab (`page.goto`, `page.click`, `page.fill`, `page.evaluate`).
+    *   `openBrowserPage` (`open_browser_page`, `open_browser`): Open a URL or tab in the integrated browser with reuse support.
+    *   `readPage` (`read_page`, `read_browser`): Read rendered DOM content, visible text, form inputs, button states, and console logs.
+    *   `clickElement` (`click_element`, `browser_click`): Click buttons, links, dropdowns, and form targets using numeric element references (`ref`) or CSS selectors.
+    *   `typeInPage` (`type_in_page`, `browser_type`): Type strings into input fields or textareas with optional auto-submission (`submit: true`).
+    *   `navigatePage` (`navigate_page`, `browser_navigate`): Navigate the browser tab directly to new URLs or routes within an active session.
+    *   `screenshotPage` (`screenshot_page`, `browser_screenshot`): Capture visual PNG screenshots of the current integrated browser tab.
+    *   `hoverElement` (`hover_element`): Hover over elements to trigger CSS hover effects, tooltips, and flyout submenus.
+    *   `dragElement` (`drag_element`): Drag elements from a source coordinate/ref to a target coordinate/ref.
+    *   `handleDialog` (`handle_dialog`): Accept or dismiss native alert, confirm, or prompt JavaScript popups.
+    *   `runPlaywrightCode` (`run_playwright_code`, `playwright_code`): Execute multi-step Playwright automation scripts against the shared tab (`page.goto`, `page.click`, `page.fill`, `page.evaluate`).
 *   **Dual-Engine Coexistence:** The Integrated Browser works side-by-side with the built-in **Puppeteer MCP** server. Use the Integrated Browser for interactive, authenticated visual tab sharing and user-in-the-loop workflows, and Puppeteer MCP for background, headless scraping, or autonomous testing.
 
 ### 🎭 On-Install Browser Setup & Zero-Config Puppeteer MCP
@@ -318,7 +318,7 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 
 ### 🔌 Model Context Protocol (MCP) & Extensibility
 *   **Full MCP Client Integration:** Seamless stdio-based Model Context Protocol client with capability negotiation, automated tool schema extraction, and dynamic registration into the agent loop.
-*   **Built-in Server Catalog:** Pre-configured support for Web Fetcher (`web-fetch`), Memory Graph (`memory`), GitHub (`github`), and Puppeteer (`puppeteer`).
+*   **Built-in Server Catalog:** Pre-configured support for Web Fetcher (`web-fetch` via `src/extension/mcp/builtinServers/fetchServer.cjs`), Memory Graph (`memory` via `@modelcontextprotocol/server-memory`), and Puppeteer (`puppeteer` via `@modelcontextprotocol/server-puppeteer`), plus custom stdio/HTTP servers (e.g. GitHub, databases).
 *   **Multi-Runtime Execution (Node.js & Python):** First-class support for both Node.js (`npx` / `node`) and Python (`uvx` / `python`) MCP servers. Runtimes are treated as execution environments, enabling servers like GitHub, MySQL, PostgreSQL, or custom tools to run seamlessly in either Node or Python with real-time argument adaptation.
 *   **Environment Isolation & Unbuffered Stdio:** Python MCP servers run in an isolated environment with automatic `PYTHONUNBUFFERED=1` and `PYTHONIOENCODING=utf-8` injection, preventing stdio buffer stalls on Windows, macOS, and Linux.
 *   **Actionable Missing Module Guidance:** If a Python module is not installed, CodeRun intercepts stderr and surfaces an immediate, actionable tip (e.g. `pip install <package>`, `uvx <package>`, or path to local script) right in the UI.
@@ -383,7 +383,7 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **100% Free & Local (Ollama)** | Native Ollama streaming adapter with model context length discovery | ✅ **Native** streaming, vision & context autodiscovery |
 | **Transparent User Sandbox** | Dedicated user sandbox directory (`~/.coderun/sandbox/`) with automatic CWD sync | ✅ **Native** isolated execution without polluting workspace git repo |
 | **On-Install Browser & Puppeteer MCP** | Embedded browser discovery in `src/extension/mcp/mcpManager.js` + Puppeteer MCP server | ✅ **Auto-detects Chrome/Edge/Brave** or installs Chromium with screenshot capture |
-| **Persistent Memory Graph MCP** | Built-in stdio-based knowledge graph server (`src/extension/mcp/builtinServers/memoryGraphServer.cjs`) | ✅ **Pre-configured built-in catalog** for cross-session entity & relation tracking |
+| **Persistent Memory Graph MCP** | Built-in `memory` preset launching `@modelcontextprotocol/server-memory` (`src/extension/mcp/mcpManager.js`) | ✅ **Pre-configured built-in catalog** for cross-session entity & relation tracking |
 | **Media Model Routing & Persistence** | Dual-strategy classifier in `src/extension/providers/modelClassifier.js` + `src/extension/media/mediaManager.js` | ✅ **Automatic routing** to `/v1/images/generations` and `/v1/videos` with persistent disk storage in VS Code `globalStorage` |
 | **Deterministic Context Compaction** | Local 0ms checkpoint generator (`src/extension/context/compactionManager.js`) | ✅ **0ms Instant Local Checkpoints** with zero external API calls or token cost |
 | **Historical Tool Compaction** | Wire-protocol optimizer in `src/extension/context/contextManager.js` | ✅ **Automatic** reduction of old tool turns by up to 90% while retaining full active outputs & failure diffs |
@@ -402,7 +402,7 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 
 ## 🧰 Complete Tool Matrix (46 Core & Integrated Browser Tools)
 
-CodeRun exposes a curated set of **46 active core & browser tools** organized across 10 operational categories. The LLM receives standard function calling schemas for these tools, while heavy index operations (such as SQLite indexing) run deterministically in the background.
+CodeRun exposes **46 registered tools** organized across **10 operational categories** (`query_project_db` is internal/hidden, and `generate_image`/`generate_video` are filtered out for chat-only models, leaving 43 default chat definitions). Heavy index operations (such as SQLite indexing) run deterministically in the background.
 
 | Category | Tool | Description | Dangerous / Permissions |
 | :--- | :--- | :--- | :--- |
@@ -425,16 +425,16 @@ CodeRun exposes a curated set of **46 active core & browser tools** organized ac
 | | `terminal_input` | Send input to an active interactive terminal session / REPL | ⚠️ Yes |
 | | `stop_terminal` | Send `Ctrl+C` interrupt to abort a running command (`target: 'foreground' \| 'background' \| 'all'`) | No |
 | | `check_terminal_state` | Inspect command execution state, exit code (`exit_code_zero`), output, and working directory of main or background terminal | No |
-| **🌐 VS Code Integrated Browser** | `open_browser_page` | Open a URL in VS Code's integrated browser, or connect to a tab explicitly shared with the agent | No |
-| | `read_page` | Read rendered page text, DOM elements, and console errors/warnings | No |
-| | `click_element` | Click an element by numeric element ref or CSS selector | ⚠️ Yes |
-| | `type_in_page` | Type text into an input field or textarea with optional `submit` | ⚠️ Yes |
-| | `navigate_page` | Navigate active browser tab directly to a new URL | ⚠️ Yes |
-| | `screenshot_page` | Capture a visual PNG screenshot of the current browser tab | No |
-| | `hover_element` | Hover over an element to reveal tooltips or flyout submenus | No |
-| | `drag_element` | Drag an element from source to target coordinates or refs | ⚠️ Yes |
-| | `handle_dialog` | Accept or dismiss JavaScript alert/confirm/prompt dialogs | ⚠️ Yes |
-| | `run_playwright_code` | Execute multi-step Playwright automation scripts on the shared tab | ⚠️ Yes |
+| **🌐 VS Code Integrated Browser** | `openBrowserPage` (`open_browser_page`) | Open a URL in VS Code's integrated browser, or connect to a tab explicitly shared with the agent | No |
+| | `readPage` (`read_page`) | Read rendered page text, DOM elements, and console errors/warnings | No |
+| | `clickElement` (`click_element`) | Click an element by numeric element ref or CSS selector | ⚠️ Yes |
+| | `typeInPage` (`type_in_page`) | Type text into an input field or textarea with optional `submit` | ⚠️ Yes |
+| | `navigatePage` (`navigate_page`) | Navigate active browser tab directly to a new URL | ⚠️ Yes |
+| | `screenshotPage` (`screenshot_page`) | Capture a visual PNG screenshot of the current browser tab | No |
+| | `hoverElement` (`hover_element`) | Hover over an element to reveal tooltips or flyout submenus | No |
+| | `dragElement` (`drag_element`) | Drag an element from source to target coordinates or refs | ⚠️ Yes |
+| | `handleDialog` (`handle_dialog`) | Accept or dismiss JavaScript alert/confirm/prompt dialogs | ⚠️ Yes |
+| | `runPlaywrightCode` (`run_playwright_code`) | Execute multi-step Playwright automation scripts on the shared tab | ⚠️ Yes |
 | **💬 Interaction** | `ask_question` | Ask user clarification questions with clickable choice chips or custom write-in | No |
 | **📋 Planning & Progress** | `create_plan` | Initialize a structured task checklist | No |
 | | `update_plan` | Update task statuses (`[ ]` pending, `[/]` in progress, `[x]` done) | No |
@@ -458,11 +458,10 @@ When MCP servers are enabled in Settings, their tools dynamically register into 
 
 | MCP Server | Dynamically Registered Tools | Capabilities |
 | :--- | :--- | :--- |
-| **🌐 Web Fetcher** (`web-fetch`) | `mcp__web-fetch__fetch_web_content`, `mcp__web-fetch__http_get` | Headless page fetching, HTML-to-markdown conversion, web extraction |
-| **🧠 Memory Graph** (`memory`) | `mcp__memory__create_entities`, `mcp__memory__create_relations`, `mcp__memory__read_graph`, `mcp__memory__search_nodes`, `mcp__memory__open_nodes` | Persistent knowledge graph storing facts, entities, and observations across sessions |
-| **🐙 GitHub** (`github`) | `mcp__github__create_or_update_file`, `mcp__github__search_repositories`, `mcp__github__get_issue`, `mcp__github__create_pull_request`, ... | Full GitHub API repository, issue, commit, and pull request manipulation |
-| **🎭 Puppeteer** (`puppeteer`) | `mcp__puppeteer__puppeteer_navigate`, `mcp__puppeteer__puppeteer_screenshot`, `mcp__puppeteer__puppeteer_click`, `mcp__puppeteer__puppeteer_fill`, `mcp__puppeteer__puppeteer_select`, `mcp__puppeteer__puppeteer_hover`, `mcp__puppeteer__puppeteer_evaluate` (aliases: `puppeteer_*`) | Full browser automation using local Chrome/Edge/Brave or auto-installed Chromium in `~/.coderun/browser/` with screenshot capture |
-| **⚙️ Custom MCP Servers** | Custom tool names dynamically imported | Any stdio-based MCP server configured in Settings |
+| **🌐 Web Fetcher** (`web-fetch`, built-in) | `mcp__web-fetch__fetch_web_content`, `mcp__web-fetch__http_get` | Headless page fetching, HTML-to-markdown conversion, web extraction |
+| **🧠 Memory Graph** (`memory`, built-in) | `mcp__memory__create_entities`, `mcp__memory__create_relations`, `mcp__memory__read_graph`, `mcp__memory__search_nodes`, `mcp__memory__open_nodes` | Persistent knowledge graph storing facts, entities, and observations across sessions |
+| **🎭 Puppeteer** (`puppeteer`, built-in) | `mcp__puppeteer__puppeteer_navigate`, `mcp__puppeteer__puppeteer_screenshot`, `mcp__puppeteer__puppeteer_click`, `mcp__puppeteer__puppeteer_fill`, `mcp__puppeteer__puppeteer_select`, `mcp__puppeteer__puppeteer_hover`, `mcp__puppeteer__puppeteer_evaluate` (aliases: `puppeteer_*`) | Full browser automation using local Chrome/Edge/Brave or auto-installed Chromium in `~/.coderun/browser/` with screenshot capture |
+| **⚙️ Custom MCP Servers** (e.g. GitHub, SQL) | Custom tool names dynamically imported | Any stdio or HTTP MCP server configured in Settings |
 
 ---
 
@@ -519,7 +518,7 @@ node test/runAllTests.js
 
 ## 🧪 Adversarial Test Suite
 
-CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **89 adversarial test groups** with 0 external dependencies:
+CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **91 adversarial test groups** with 0 external dependencies:
 * Session isolation across terminal instances and permission choices.
 * Concurrency protection via SHA-256 optimistic locking and hierarchical file locks.
 * SSRF protection blocking all private and loopback subnets.
@@ -555,7 +554,9 @@ CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering *
 * check_terminal_state tool contract, main vs background introspection & exit code zero verification (Vector 86).
 * Agent loop active input box animation (Copilot blue border flow) contract & state synchronization (Vector 87).
 * Prompt builder orphan tool call sanitization, executionTrace path binding & message sequence integrity (Vector 88).
-* VS Code integrated browser tools contract, schemas, alias mapping & Puppeteer coexistence (Vector 89).
+* VS Code integrated browser tools contract, schemas, alias execution & Puppeteer coexistence (Vector 89).
+* Question timeout lifecycle, abort cleanup, diff timer cleanup & `msgList` tool-call safety (Vector 90).
+* Single-layer browser permissions, CDP backend routing & first-install settings setup (Vector 91).
 
 Run all tests anytime:
 ```bash
@@ -587,31 +588,47 @@ cline-ollama/
 │   │   ├── controller/               ← Pure extension message routing
 │   │   │   └── UI-controller.js      ← Routes webview onDidReceiveMessage to domain handlers
 │   │   │
-│   │   ├── manager/                  ← Domain request handlers (coordinators)
+│   │   ├── manager/                  ← Domain request handlers & runtime managers
+│   │   │   ├── browserSettingsSetup.js ← First-install workbench.browser.enableChatTools setup
+│   │   │   ├── cdpBrowserManager.js  ← Dedicated CDP Chromium automation session manager
 │   │   │   ├── chatshandler.js       ← Chat messages, prompts, abort, and model streaming
+│   │   │   ├── dictationhandler.js   ← Voice dictation start/stop IPC handler
+│   │   │   ├── dictationManager.js   ← Audio capture & Foundry Local Nemotron ASR runtime
 │   │   │   ├── diffshandler.js       ← Diff acceptance, rejection, and subagent diff status sync
 │   │   │   ├── mcphandler.js         ← MCP server discovery, restart, and tool invocation
 │   │   │   ├── mediahandler.js       ← Media resolution, base64 extraction & workspace saving
+│   │   │   ├── melSpectrogram.js     ← Audio feature extraction for local ASR pipeline
 │   │   │   ├── modelshandler.js      ← Dynamic model retrieval, classification & health checks
+│   │   │   ├── qwenCleanup.js        ← One-time purge of retired Qwen credentials & profiles
 │   │   │   ├── ruleshandler.js       ← User rules loading, saving & directory watching
 │   │   │   ├── settingshandler.js    ← Provider configs, API keys & user settings sync
 │   │   │   ├── subagentshandler.js   ← Subagent status queries & lifecycle operations
 │   │   │   ├── terminalhandler.js    ← Terminal executions, shell input, and interrupts
-│   │   │   └── traceshandler.js      ← Execution traces querying & disk exports
+│   │   │   ├── traceshandler.js      ← Execution traces querying & disk exports
+│   │   │   ├── vscodebrowserhandler.js ← Integrated browser state & open-page IPC handler
+│   │   │   └── vscodeBrowserToolsManager.js ← Dual-backend (VS Code LM / CDP) browser bridge
 │   │   │
 │   │   ├── permission-manager/       ← Unified permission storage
 │   │   │   └── permission-store.js   ← Session-isolated async permission resolution callbacks
 │   │   │
-│   │   ├── agents/                   ← Core agent orchestration engine
+│   │   ├── agents/                   ← Core agent orchestration & decomposed engines
 │   │   │   ├── agent.js              ← Public agent wrapper API
 │   │   │   ├── agentLoop.js          ← Core agentic loop (Think → Plan → Act → Verify)
 │   │   │   ├── agentState.js         ← Formal finite state machine for the agent loop
-│   │   │   ├── subagentManager.js    ← Autonomous subagent lifecycle manager (spawn, pause, resume, stop)
-│   │   │   ├── subagentTypes.js      ← Subagent role constants, normalization & state validators
+│   │   │   ├── config.js             ← VS Code settings & encrypted secrets resolution
+│   │   │   ├── constants.js          ← Event types, provider defaults & system prompts
+│   │   │   ├── contextEngine.js      ← Context assembly engine for agentLoop
+│   │   │   ├── decisionEngine.js     ← Response/tool decision evaluator
+│   │   │   ├── delegationEngine.js   ← Subagent delegation & result harvesting engine
+│   │   │   ├── events.js             ← Internal pub/sub event bus
+│   │   │   ├── mediaRuntime.js       ← Direct image/video generation dispatch
 │   │   │   ├── promptBuilder.js      ← Assembles system prompt with workspace, plan & memory contexts
 │   │   │   ├── runtime.js            ← Execution session runtime, goals & plan counts
-│   │   │   ├── events.js             ← Internal pub/sub event bus
-│   │   │   └── constants.js          ← Event types, constants & default prompt
+│   │   │   ├── subagentLifecycle.js  ← Subagent transition rules & state validation
+│   │   │   ├── subagentManager.js    ← Autonomous subagent lifecycle manager (spawn, pause, resume, stop)
+│   │   │   ├── subagentTypes.js      ← Subagent role constants, normalization & state validators
+│   │   │   ├── toolContextBuilder.js ← Tool execution context, hygiene & loop failure checks
+│   │   │   └── utils.js              ← Shared formatting & HTTP error helpers
 │   │   │
 │   │   ├── context/                  ← Context extraction and knowledge systems
 │   │   │   ├── contextManager.js     ← Intent detection, active editor state & wire compaction
@@ -644,7 +661,7 @@ cline-ollama/
 │   │   │   ├── mcpManager.js         ← Server catalog, lifecycle & browser detection (Chrome/Edge/Brave)
 │   │   │   ├── pythonMcpManager.js   ← Python virtualenv isolation, unbuffered stdio & error tips
 │   │   │   ├── pythonMcpTemplate.js  ← Multi-runtime template definitions across Node.js & Python
-│   │   │   └── builtinServers/       ← Built-in zero-config servers (web-fetch, memory graph, puppeteer)
+│   │   │   └── builtinServers/       ← Built-in zero-config server (`fetchServer.cjs` for web-fetch)
 │   │   │
 │   │   ├── media/                    ← Media processing and persistence
 │   │   │   └── mediaManager.js       ← Image/video extraction, disk persistence & workspace copying
@@ -661,7 +678,9 @@ cline-ollama/
 │   │   │   └── providerCompatible.js ← Custom OpenAI/Anthropic/Gemini compatible endpoints
 │   │   │
 │   │   └── tools/                    ← Core tool implementations and security
-│   │       ├── tools.js              ← 36 active async generators across 9 core categories
+│   │       ├── tools.js              ← 36 core async tool generators across 9 core categories
+│   │       ├── vscodeBrowserTools.js ← 10 integrated browser tools (46 registered tools across 10 categories)
+│   │       ├── vscodeBrowserToolsDefinitions.js ← Browser tool schemas and snake_case/camelCase aliases
 │   │       ├── toolDefinitions.js    ← Declares JSON schemas (functions, parameters) sent to the LLM
 │   │       ├── toolExecutor.js       ← Argument parsing, execution reporting & result formatting
 │   │       ├── toolRegistry.js       ← Unified tool registry with alias mapping & MCP registration
@@ -693,6 +712,7 @@ cline-ollama/
 │       │   ├── chats.js              ← Primary chat view container coordinating chat managers
 │       │   ├── chat.css              ← Chat bubbles, cards, terminal cards & timeline styles
 │       │   ├── chats-checkpoint-manager.js ← Undo buttons and checkpoint rollback cards
+│       │   ├── chats-dictation-manager.js ← Voice dictation mic controls & live transcript input
 │       │   ├── chats-diff-manager.js ← Staged diff cards, side-by-side previews & approvals
 │       │   ├── chats-media-manager.js ← Image/video card rendering, scrubber & export actions
 │       │   ├── chats-message-manager.js ← User/bot bubble layout, history & typing indicators

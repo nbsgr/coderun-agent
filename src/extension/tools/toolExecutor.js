@@ -512,7 +512,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
               output: lastResult ? (lastResult.content || lastResult.message || '') : '',
               error: lastResult && lastResult.success === false ? (lastResult.message || lastResult.error || 'failed') : null
             };
-            var retryVerification = await verificationManager.verifyStep(retryStepResult, stepArgs, workspace);
+            await verificationManager.verifyStep(retryStepResult, stepArgs, workspace);
             var retryObs = observationEngine.generateObservation(toolName, args, lastResult, Date.now() - startTime, sessionId);
             executionTrace.recordObservation(sessionId, retryObs);
           } catch (retryErr) {

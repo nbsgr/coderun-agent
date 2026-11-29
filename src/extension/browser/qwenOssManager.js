@@ -23,13 +23,17 @@ export function getFileBuffer(fileInput) {
     if (/^[A-Za-z0-9+/=]+$/.test(fileInput.trim()) && fileInput.length > 50) {
       try {
         return Buffer.from(fileInput.trim(), 'base64');
-      } catch (_) { void 0; }
+      } catch (b64Err) {
+        console.debug('[QWEN OSS] Non-fatal base64 decode fallback:', b64Err ? b64Err.message : b64Err);
+      }
     }
     try {
       if (fs.existsSync(fileInput)) {
         return fs.readFileSync(fileInput);
       }
-    } catch (_) { void 0; }
+    } catch (fsErr) {
+      console.debug('[QWEN OSS] Non-fatal file read fallback:', fsErr ? fsErr.message : fsErr);
+    }
   }
   if (fileInput && fileInput.data) {
     return getFileBuffer(fileInput.data);

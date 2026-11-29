@@ -45,13 +45,6 @@ function initializeChatSpace() {
   function defaultTruncate(s, n) { return s.length > n ? s.substring(0, n) + '\u2026' : s; }
   var truncate = window.sharedTruncate || defaultTruncate;
 
-  function defaultFlatStr(v) {
-    if (v == null) return '';
-    if (typeof v === 'string') return v;
-    try { return JSON.stringify(v); } catch (_) { return String(v); }
-  }
-  var flatStr = window.sharedFlatStr || defaultFlatStr;
-
   function defaultFormatTime(ts) {
     if (!ts) return '';
     var d = new Date(ts);
@@ -87,10 +80,6 @@ function initializeChatSpace() {
     var el = document.createElement(tag);
     if (cls) el.className = cls;
     return el;
-  }
-
-  function fmtActionLabel(action, args) {
-    return 'Executing action <span class="cr-action-name">' + esc(action) + '</span>';
   }
 
   function scrollBottom(el) {
@@ -347,10 +336,6 @@ function initializeChatSpace() {
       return '🐙';
     }
     return '🛠️';
-  }
-
-  function toUpperCaseChar(c) {
-    return c.toUpperCase();
   }
 
   function noop() {}
@@ -875,36 +860,6 @@ function initializeChatSpace() {
       controlsPanel.style.display = 'none';
       controlsPanel.innerHTML = '';
     }
-  }
-
-  function handleAllowAllClick(chatCtx) {
-    if (chatCtx.permissionQueue && chatCtx.permissionQueue.length) {
-      while (chatCtx.permissionQueue.length > 0) {
-        var item = chatCtx.permissionQueue[0];
-        resolvePermissionItem(chatCtx, item.id, 'allow');
-      }
-    } else if (chatCtx.msgList) {
-      var allowBtns = chatCtx.msgList.querySelectorAll('.cr-permission-actions button[data-action="allow"]');
-      for (var i = 0; i < allowBtns.length; i++) {
-        allowBtns[i].click();
-      }
-    }
-    updateAgentControlsPanel(chatCtx);
-  }
-
-  function handleDenyAllClick(chatCtx) {
-    if (chatCtx.permissionQueue && chatCtx.permissionQueue.length) {
-      while (chatCtx.permissionQueue.length > 0) {
-        var item = chatCtx.permissionQueue[0];
-        resolvePermissionItem(chatCtx, item.id, 'deny');
-      }
-    } else if (chatCtx.msgList) {
-      var denyBtns = chatCtx.msgList.querySelectorAll('.cr-permission-actions button[data-action="deny"]');
-      for (var i = 0; i < denyBtns.length; i++) {
-        denyBtns[i].click();
-      }
-    }
-    updateAgentControlsPanel(chatCtx);
   }
 
   function handleAcceptAllDiffsClick(chatCtx) {
@@ -1699,25 +1654,15 @@ function initializeChatSpace() {
     var S = chatCtx.S;
     removeTyping(S.botBody);
     var errMsg = err && err.message ? err.message : String(err || 'Unknown error');
-    var isCaptcha = !!(ev && ev.isCaptcha) || !!(err && err.isCaptcha);
-    var isAuthError = !!(ev && ev.isAuthError) || !!(err && err.isAuthError);
-
-    if (isCaptcha && typeof window.renderCaptchaCard === 'function' && S && S.botBody) {
-      var captchaUrl = (ev && ev.captchaUrl) || (err && err.captchaUrl) || 'https://chat.qwen.ai';
-      window.renderCaptchaCard(S.botBody, captchaUrl);
-    } else if (isAuthError && typeof window.renderAuthErrorCard === 'function' && S && S.botBody) {
-      window.renderAuthErrorCard(S.botBody);
+    var cleanMsg = formatErrorMessage(errMsg);
+    var existingErr = S.botBody ? S.botBody.querySelector('.cr-error-line') : null;
+    var errorHtml = '<span class="cr-error-icon">' + I.err + '</span><span class="cr-error-text">' + esc(cleanMsg) + '</span>';
+    if (existingErr) {
+      existingErr.innerHTML = errorHtml;
     } else {
-      var cleanMsg = formatErrorMessage(errMsg);
-      var existingErr = S.botBody ? S.botBody.querySelector('.cr-error-line') : null;
-      var errorHtml = '<span class="cr-error-icon">' + I.err + '</span><span class="cr-error-text">' + esc(cleanMsg) + '</span>';
-      if (existingErr) {
-        existingErr.innerHTML = errorHtml;
-      } else {
-        var errorLine = mk('div', 'cr-error-line');
-        errorLine.innerHTML = errorHtml;
-        if (S.botBody) S.botBody.appendChild(errorLine);
-      }
+      var errorLine = mk('div', 'cr-error-line');
+      errorLine.innerHTML = errorHtml;
+      if (S.botBody) S.botBody.appendChild(errorLine);
     }
     if (S && S.botBody) {
       appendBotCopyButton(S.botBody, S.fullResponse || errMsg, Date.now());
@@ -1794,12 +1739,6 @@ function initializeChatSpace() {
     }
     if (ev.type === 'stream_end') {
       var wasStopped = Boolean(ev.stopped || (chatCtx && chatCtx.isUserStopped));
-      if (ev.qwenChatId && chatCtx && chatCtx.conversation) {
-        chatCtx.conversation.qwenChatId = ev.qwenChatId;
-        if (typeof window.saveDashboardConversations === 'function') {
-          window.saveDashboardConversations();
-        }
-      }
       finishStream(chatCtx, S, wasStopped);
       setStreaming(chatCtx, false);
       chatCtx.onStreamEnd();
@@ -2030,11 +1969,6 @@ function initializeChatSpace() {
           plan: conversation.plan || null,
           workspaceFolder: currentWorkspace
         };
-        var curProvStr = String(currentProvider || '').trim().toLowerCase();
-        var isQwen = curProvStr === 'qwen' || curProvStr === 'qwen browser api';
-        if (isQwen && conversation && conversation.qwenChatId) {
-          startPayload.qwenChatId = conversation.qwenChatId;
-        }
 
         window.VSCODE_API.postMessage(startPayload);
         return;
@@ -2149,11 +2083,6 @@ function initializeChatSpace() {
           plan: conversation.plan || null,
           workspaceFolder: currentWorkspace
         };
-        var contProvStr = String(currentProvider || '').trim().toLowerCase();
-        var isContQwen = contProvStr === 'qwen' || contProvStr === 'qwen browser api';
-        if (isContQwen && conversation && conversation.qwenChatId) {
-          continuePayload.qwenChatId = conversation.qwenChatId;
-        }
 
         window.VSCODE_API.postMessage(continuePayload);
         return;
@@ -3463,29 +3392,6 @@ function initializeChatSpace() {
     return '🔧';
   }
 
-  function setupCpCollapsible(headEl, boxEl, chevronEl) {
-    if (!headEl || !boxEl) return;
-    headEl.style.cursor = 'pointer';
-    function handleHeadClick(evt) {
-      evt.stopPropagation();
-      var isHidden = boxEl.style.display === 'none' || boxEl.classList.contains('cr-cp-box--closed');
-      if (isHidden) {
-        boxEl.style.display = '';
-        boxEl.classList.remove('cr-cp-box--closed');
-        if (chevronEl) {
-          chevronEl.classList.remove('cr-cp-chevron--closed');
-        }
-      } else {
-        boxEl.style.display = 'none';
-        boxEl.classList.add('cr-cp-box--closed');
-        if (chevronEl) {
-          chevronEl.classList.add('cr-cp-chevron--closed');
-        }
-      }
-    }
-    headEl.addEventListener('click', handleHeadClick);
-  }
-
   function appendCompactCheckpoint(msgList, checkpoint) {
     try {
       if (!msgList || !checkpoint) return null;
@@ -3966,13 +3872,6 @@ function initializeChatSpace() {
     return body;
   }
 
-  function appendTyping(body) {
-    if (!body || body.querySelector('.cr-typing')) return;
-    var d = mk('div', 'cr-typing');
-    d.innerHTML = '<span></span><span></span><span></span>';
-    body.appendChild(d);
-  }
-
   function removeTyping(body) {
     if (!body) return;
     var t = body.querySelector('.cr-typing');
@@ -4262,101 +4161,6 @@ function initializeChatSpace() {
       };
     }
     resolvePermissionItem(effectiveChatCtx, id, act, tool);
-  }
-
-  function appendToolResultBlock(body, tool, ev) {
-    if (!body) return null;
-    var d = mk('div', 'cr-tool-result-block');
-    var success = ev.success !== false;
-    var statusColor = success ? '#4ec9b0' : '#f85149';
-    d.innerHTML =
-      '<div class="cr-tool-result-head" style="color: ' + statusColor + '; border-bottom: 1px solid #2a2a2a; border-left: 3px solid ' + statusColor + ';">' +
-        I.bot +
-        '<span class="cr-tool-name" style="margin-left: 6px;">' + esc(tool || 'tool') + ' Result</span>' +
-        '<span class="cr-tool-id" style="color: ' + statusColor + '; margin-left: auto;">' + (success ? 'Success' : 'Failed') + '</span>' +
-      '</div>';
-    var bodyPre = mk('pre', 'cr-tool-result-body');
-    var text = '';
-    if (ev.content != null) text = ev.content;
-    else if (ev.output != null) text = ev.output;
-    else if (ev.message != null) text = ev.message;
-    else if (ev.entries) {
-      var entryList = [];
-      for (var ei = 0; ei < ev.entries.length; ei++) {
-        var entry = ev.entries[ei];
-        entryList.push('- [' + entry.type.toUpperCase() + '] ' + entry.name);
-      }
-      text = entryList.join('\n');
-    }
-    else if (ev.matches) {
-      var matchList = [];
-      for (var mi = 0; mi < ev.matches.length; mi++) {
-        matchList.push('- ' + ev.matches[mi]);
-      }
-      text = matchList.join('\n');
-    }
-    else if (ev.info) {
-      try {
-        text = JSON.stringify(ev.info, null, 2);
-      } catch (_) {
-        // Intentionally fall back to string representation on parsing error
-        text = String(ev.info);
-      }
-    }
-    else if (ev.datetime) text = 'Datetime: ' + ev.datetime;
-    else {
-      try {
-        text = JSON.stringify(ev, null, 2);
-      } catch (_) {
-        // Intentionally fall back to string representation on parsing error
-        text = String(ev);
-      }
-    }
-    bodyPre.textContent = text;
-    d.appendChild(bodyPre);
-    body.appendChild(d);
-    return d;
-  }
-
-  function appendActionList(body) {
-    if (!body) return null;
-    var d = mk('div', 'cr-action-list');
-    body.appendChild(d);
-    return d;
-  }
-
-  function appendActionItem(list, action, args, status, iteration, result, timeMs, success) {
-    if (!list) return null;
-    var item = mk('div', 'cr-action-item cr-action-item--' + status);
-    var statusIcon = status === 'completed' ? (success === false ? I.err : I.check) : I.spin;
-    var iterText = iteration != null ? '<span class="cr-action-iter"># ' + iteration + '</span>' : '';
-    item.innerHTML =
-      '<span class="cr-action-status-icon">' + statusIcon + '</span>' +
-      iterText +
-      '<span class="cr-action-label">' + fmtActionLabel(action, args) + '</span>' +
-      (timeMs != null ? '<span class="cr-action-time">' + timeMs + 'ms</span>' : '') +
-      (status === 'completed' && result != null ? '<span class="cr-action-result">' + esc(truncate(flatStr(result), 120)) + '</span>' : '');
-    list.appendChild(item);
-    return item;
-  }
-
-  function completeActionItem(item, result, timeMs, success) {
-    if (!item) return;
-    item.classList.remove('cr-action-item--started');
-    item.classList.add('cr-action-item--completed');
-    if (success === false) item.classList.add('cr-action-item--error');
-    var ico = item.querySelector('.cr-action-status-icon');
-    if (ico) ico.innerHTML = success === false ? I.err : I.check;
-    if (timeMs != null) {
-      var t = item.querySelector('.cr-action-time') || mk('span', 'cr-action-time');
-      t.textContent = timeMs + 'ms';
-      if (!t.parentNode) item.appendChild(t);
-    }
-    if (result != null) {
-      var r = item.querySelector('.cr-action-result') || mk('span', 'cr-action-result');
-      r.textContent = truncate(flatStr(result), 120);
-      if (!r.parentNode) item.appendChild(r);
-    }
   }
 
   function handleSourceChipClick(src, e) {
@@ -5417,77 +5221,6 @@ function initializeChatSpace() {
     return cardElement;
   }
 
-  function findAnyCardByToolName(S, toolName) {
-    for (var cardKey in S.toolCards) {
-      var card = S.toolCards[cardKey];
-      if (card && card.dataset && card.dataset.toolName === toolName) {
-        return card;
-      }
-    }
-    return null;
-  }
-
-  function findAndFinalizeCard(S, toolName, status, result) {
-    for (var i = S._toolQueue.length - 1; i >= 0; i--) {
-      var entry = S._toolQueue[i];
-      if (entry.toolName === toolName) {
-        var card = S.toolCards[entry.key];
-        if (card) {
-          updateToolCard(chatCtx, card, status, result);
-          return card;
-        }
-      }
-    }
-    for (var cardKey in S.toolCards) {
-      var aCard = S.toolCards[cardKey];
-      if (aCard && aCard.dataset && aCard.dataset.toolName === toolName &&
-          aCard.dataset.status !== 'success' && aCard.dataset.status !== 'error') {
-        updateToolCard(chatCtx, aCard, status, result);
-        return aCard;
-      }
-    }
-    return null;
-  }
-
-  function calculateDiffStats(toolName, args, result) {
-    if (toolName === 'write_file') {
-      var content = (args && args.content) || '';
-      var linesRaw = content.split('\n');
-      var lines = [];
-      for (var li = 0; li < linesRaw.length; li++) {
-        if (linesRaw[li].length > 0) lines.push(linesRaw[li]);
-      }
-      var lineCount = linesRaw.length;
-      return {
-        added: lineCount,
-        removed: 0,
-        isNewFile: true,
-        summary: lineCount + ' lines'
-      };
-    }
-    if (toolName === 'edit_file') {
-      var oldStr = (args && args.old_string) || '';
-      var newStr = (args && args.new_string) || '';
-      var oldLinesRaw = oldStr.split('\n');
-      var oldLines = [];
-      for (var li = 0; li < oldLinesRaw.length; li++) {
-        if (oldLinesRaw[li].length > 0) oldLines.push(oldLinesRaw[li]);
-      }
-      var newLinesRaw = newStr.split('\n');
-      var newLines = [];
-      for (var li = 0; li < newLinesRaw.length; li++) {
-        if (newLinesRaw[li].length > 0) newLines.push(newLinesRaw[li]);
-      }
-      return {
-        added: newLines.length,
-        removed: oldLines.length,
-        isNewFile: false,
-        summary: '+' + newLines.length + ' -' + oldLines.length
-      };
-    }
-    return null;
-  }
-
   function formatToolResultText(toolName, result) {
     if (!result) return '';
     if (toolName === 'create_plan' || toolName === 'update_plan') {
@@ -5790,18 +5523,8 @@ function initializeChatSpace() {
     return card;
   }
 
-  function handleFileElClick(fileEl, e) {
-    e.preventDefault();
-    e.stopPropagation();
-    var fp = fileEl.dataset.filePath;
-    if (fp && window.VSCODE_API) {
-      window.VSCODE_API.postMessage({ type: 'openFile', path: fp });
-    }
-  }
-
   function updateToolCard(chatCtx, card, status, result) {
     if (!card) return;
-    var oldStatus = card.dataset.status;
     var isComplete = status === 'success' || status === 'completed';
     var isFailed = status === 'error' || status === 'failed';
     var normStatus = isComplete ? 'completed' : isFailed ? 'failed' : 'pending';
@@ -5952,27 +5675,6 @@ function initializeChatSpace() {
     line.innerHTML = '<span style="color:' + color + ';margin-right:6px;">' + icon + '</span>' + esc(message || action);
     actionsContainer.appendChild(line);
     scrollBottom(chatCtx.msgList);
-  }
-
-  function appendToolCallBlock(body, tool, args, id) {
-    if (!body) return;
-    var d = mk('div', 'cr-tool-call');
-    var argsStr = '';
-    try {
-      argsStr = JSON.stringify(args, null, 2);
-    } catch (_) {
-      // Intentionally fall back to string conversion if serialization fails
-      argsStr = String(args || '');
-    }
-    d.innerHTML =
-      '<div class="cr-tool-call-head">' +
-        I.tool +
-        '<span class="cr-tool-name">' + esc(tool || 'tool') + '</span>' +
-        (id ? '<span class="cr-tool-id">#' + esc(String(id).substring(0, 8)) + '</span>' : '') +
-      '</div>' +
-      (argsStr ? '<pre class="cr-tool-args"><code>' + esc(argsStr) + '</code></pre>' : '');
-    body.appendChild(d);
-    return d;
   }
 
   function getModelContextLimit(modelName) {
@@ -6541,10 +6243,12 @@ function initializeChatSpace() {
     }
 
     if (
-      message.type === 'dictationStatus' ||
-      message.type === 'dictationPartial' ||
-      message.type === 'dictationFinal' ||
-      message.type === 'dictationError'
+      !window.CODERUN_HOST_CONTROLLER_ACTIVE && (
+        message.type === 'dictationStatus' ||
+        message.type === 'dictationPartial' ||
+        message.type === 'dictationFinal' ||
+        message.type === 'dictationError'
+      )
     ) {
       if (typeof window.handleDictationMessage === 'function') {
         window.handleDictationMessage(message);
@@ -6689,7 +6393,14 @@ function initializeChatSpace() {
   }
   window.requestMediaData = requestChatMediaData;
 
-  window.addEventListener("message", handleWindowMessage);
+  function onHostChatMessage(message) {
+    handleWindowMessage({ data: message });
+  }
+  if (typeof window.subscribeToHostMessages === 'function') {
+    window.subscribeToHostMessages(onHostChatMessage);
+  } else {
+    window.addEventListener("message", handleWindowMessage);
+  }
 
   if (typeof window.getDashboardActiveConversationId === "function") {
     var activeId = window.getDashboardActiveConversationId();

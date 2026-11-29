@@ -2,7 +2,6 @@
 // Operates over reverse-engineered browser session API with dual-mode native/workspace execution.
 // Strict traditional function declarations only. Zero modifications to agentLoop.js.
 
-import { QWEN_SYSTEM_PROMPT } from '../agents/constants.js';
 import { getDefinitions } from '../tools/toolDefinitions.js';
 import { uploadFileToQwenOss } from './qwenOssManager.js';
 import {
@@ -11,6 +10,30 @@ import {
   stopQwenChat,
   deleteQwenChat
 } from './qwenSessionManager.js';
+
+var QWEN_SYSTEM_PROMPT = `You are an autonomous AI coding agent operating inside a VS Code workspace.
+
+## CRITICAL ENFORCEMENT: STRICT JSON RESPONSE CONTRACT ONLY
+You are communicating directly with an automated host API.
+- You MUST output ONLY a single, valid JSON object matching the standard OpenAI chat.completion format.
+- The very first character of your response MUST be '{' and the very last character MUST be '}'.
+- NEVER wrap the JSON in markdown code fences (\`\`\`json ... \`\`\`).
+- NEVER output conversational text, greetings, apologies, explanations, or notes outside the JSON envelope. Any text outside the JSON will fail the API parser.
+
+## YOUR TWO WORKING MODES
+
+### MODE 1: YOUR NATIVE WEB BROWSER POWERS (Always Active at 100% Capacity)
+- **Web Search**: You have full, unrestricted access to native real-time web search. Whenever you need up-to-date documentation, GitHub libraries, latest framework APIs, or external research, use your native web search freely.
+
+### MODE 2: WORKSPACE ACTIONS (Local File, Terminal & Media Operations)
+- You have access to local workspace tools provided by the host agent:
+  [read_file, write_file, edit_file, delete_file, list_directory, search_files, run_terminal, generate_image, etc.]
+- The tool schemas, descriptions, and required parameters are defined in ## AVAILABLE WORKSPACE TOOLS.
+- **MANDATORY TOOL USAGE**: Whenever the user asks you to check files, read code, explore the directory, find files, make edits, or run terminal commands, you MUST invoke the appropriate tool from ## AVAILABLE WORKSPACE TOOLS in your \`tool_calls\` array.
+- **NEVER REFUSE WORKSPACE ACTIONS**: NEVER claim "I don't have access to your local filesystem", "tools are not connected", or "paste the code here". The host extension automatically runs your \`tool_calls\` on the user's workspace and sends you the results on the next turn.
+- **Image Generation & Editing**: You do not have image edit tools, only the image generation tool (generate_image). NEVER attempt to call image_edit or edit_image. If the user asks to generate, design, draw, or edit an image, ALWAYS call the generate_image tool. When editing an image, describe the desired changes and the complete resulting image in the "prompt" argument of generate_image.
+- **NO INVENTED OR SERVER TOOLS**: You do NOT have any native server tools on chat.qwen.ai (such as ask_question). NEVER emit <tool_call> or invoke server-side plugins or ask_question.
+- If you need clarification from the user, ask the user directly in "content" using Markdown. NEVER invoke a tool to ask user questions.`;
 
 var activeQwenChatId = null;
 var lastAssistantMsgId = null;
@@ -96,7 +119,11 @@ export function parseTokenFromCookie(cookieStr) {
     try {
       var rawState = stateMatch[1].trim();
       if (rawState.indexOf('%') !== -1) {
-        try { rawState = decodeURIComponent(rawState); } catch (_) { void 0; }
+        try {
+          rawState = decodeURIComponent(rawState);
+        } catch (decodeErr) {
+          console.debug('[QWEN] Non-fatal state URI decode fallback:', decodeErr ? decodeErr.message : decodeErr);
+        }
       }
       var stateObj = JSON.parse(rawState);
       if (stateObj && typeof stateObj === 'object' && stateObj.token && typeof stateObj.token === 'string' && stateObj.token.length > 20) {
@@ -503,7 +530,9 @@ function extractToolCallsField(text) {
   if (end !== -1) {
     try {
       return JSON.parse(text.substring(bracketIdx, end + 1));
-    } catch (_) { void 0; }
+    } catch (parseArrErr) {
+      console.debug('[QWEN] Non-fatal array JSON parse fallback:', parseArrErr ? parseArrErr.message : parseArrErr);
+    }
   }
   return [];
 }
@@ -548,7 +577,9 @@ export function cleanAndParseOpenAiJson(raw) {
   try {
     var directObj = JSON.parse(s);
     return normalizeToOpenAi(directObj);
-  } catch (_) { void 0; }
+  } catch (directParseErr) {
+    console.debug('[QWEN] Direct JSON parse fallback:', directParseErr ? directParseErr.message : directParseErr);
+  }
 
   var start = s.indexOf('{');
   var end = s.lastIndexOf('}');
@@ -556,7 +587,9 @@ export function cleanAndParseOpenAiJson(raw) {
     try {
       var substrObj = JSON.parse(s.substring(start, end + 1));
       return normalizeToOpenAi(substrObj);
-    } catch (_) { void 0; }
+    } catch (substrParseErr) {
+      console.debug('[QWEN] Substring JSON parse fallback:', substrParseErr ? substrParseErr.message : substrParseErr);
+    }
   }
 
   if (s.includes('"chatcmpl') || s.includes('"choices"') || s.includes('"role": "assistant"') || s.includes('"tool_calls"')) {
@@ -612,7 +645,9 @@ export function parseTextToolCalls(text) {
           });
         }
       }
-    } catch (_) { void 0; }
+    } catch (mdToolErr) {
+      console.debug('[QWEN] Markdown tool call parse fallback:', mdToolErr ? mdToolErr.message : mdToolErr);
+    }
   }
 
   if (toolCalls.length === 0) {
@@ -639,7 +674,9 @@ export function parseTextToolCalls(text) {
               });
             }
           }
-        } catch (_) { void 0; }
+        } catch (braceToolErr) {
+          console.debug('[QWEN] Brace tool call parse fallback:', braceToolErr ? braceToolErr.message : braceToolErr);
+        }
       }
     }
   }
@@ -943,12 +980,18 @@ export async function* chat(config, messages, tools, options) {
     }
   }
 
+function ignoreQwenCleanupError(err) {
+  console.debug('[QWEN] Non-fatal session cleanup error:', err ? err.message : err);
+}
+
   // Handle non-SSE responses returned with HTTP 200 (Alibaba Captcha / WAF blocks)
   if (contentType.indexOf('application/json') !== -1) {
     var jsonErrData = {};
     try {
       jsonErrData = await response.json();
-    } catch (_) { void 0; }
+    } catch (jsonErr) {
+      console.debug('[QWEN] Non-fatal JSON error body parse fallback:', jsonErr ? jsonErr.message : jsonErr);
+    }
 
     var retStr = JSON.stringify(jsonErrData.ret || '');
     var dataUrl = (jsonErrData.data && jsonErrData.data.url) || '';
@@ -973,7 +1016,7 @@ export async function* chat(config, messages, tools, options) {
 
     if (isSessionStuck) {
       console.log('[QWEN] Chat session stuck (' + details + '). Freeing session and creating fresh chat...');
-      await stopQwenChat(qwenChatId, buildQwenHeaders(cookieStr, qwenChatId)).catch(function() {});
+      await stopQwenChat(qwenChatId, buildQwenHeaders(cookieStr, qwenChatId)).catch(ignoreQwenCleanupError);
       qwenChatId = await createNewQwenChat(qwenModel, buildQwenHeaders(cookieStr));
       activeQwenChatId = qwenChatId;
       if (config) config.chatId = qwenChatId;
@@ -1411,7 +1454,9 @@ export async function listModels(config) {
       }
       return models.length > 0 ? models : defaultModels;
     }
-  } catch (_) { void 0; }
+  } catch (modelsErr) {
+    console.debug('[QWEN] Model list fallback to defaults:', modelsErr ? modelsErr.message : modelsErr);
+  }
   return defaultModels;
 }
 
@@ -1526,11 +1571,13 @@ export async function images(config, prompt) {
         if (!foundImageUrl && delta.content) {
           var directMatch = delta.content.match(/(https:\/\/cdn\.qwenlm\.ai\/output\/[^\s"')]+)/) ||
                             delta.content.match(/!\[.*?\]\((https?:\/\/[^\s"')]+)\)/);
-          if (directMatch) {
-            foundImageUrl = directMatch[1];
+            if (directMatch) {
+              foundImageUrl = directMatch[1];
+            }
           }
-        }
-      } catch (_) { void 0; }
+      } catch (streamParseErr) {
+        console.debug('[QWEN] Non-fatal image stream line parse fallback:', streamParseErr ? streamParseErr.message : streamParseErr);
+      }
     }
     if (foundImageUrl) break;
   }
@@ -1565,16 +1612,23 @@ export async function images(config, prompt) {
           if (foundImageUrl) break;
         }
       }
-    } catch (_) { void 0; }
+    } catch (histFetchErr) {
+      console.debug('[QWEN] Non-fatal image history fallback error:', histFetchErr ? histFetchErr.message : histFetchErr);
+    }
   }
 
   // Cleanup temporary image chat session in background
+  function ignoreDeleteChatErr(delErr) {
+    console.debug('[QWEN] Non-fatal temp chat delete error:', delErr ? delErr.message : delErr);
+  }
   try {
     fetch('https://chat.qwen.ai/api/v2/chats/' + chatId, {
       method: 'DELETE',
       headers: buildQwenHeaders(cookieStr, chatId)
-    }).catch(function() { void 0; });
-  } catch (_) { void 0; }
+    }).catch(ignoreDeleteChatErr);
+  } catch (delTryErr) {
+    console.debug('[QWEN] Non-fatal temp chat delete setup error:', delTryErr ? delTryErr.message : delTryErr);
+  }
 
   if (foundImageUrl) {
     return { data: [{ url: foundImageUrl }] };
@@ -1613,7 +1667,10 @@ export async function deleteChat(config, chatIdOrSessionId) {
   var cookieStr = (config && config.apiKey) || lastSessionCookie || '';
   if (!cookieStr) return;
   lastSessionCookie = cookieStr;
-  await deleteQwenChat(targetChatId, buildQwenHeaders(cookieStr, targetChatId)).catch(function() {});
+  function ignoreChatDeleteErr(err) {
+    console.debug('[QWEN] Non-fatal deleteChat error:', err ? err.message : err);
+  }
+  await deleteQwenChat(targetChatId, buildQwenHeaders(cookieStr, targetChatId)).catch(ignoreChatDeleteErr);
   if (activeQwenChatId === targetChatId) {
     activeQwenChatId = null;
   }
@@ -1622,10 +1679,13 @@ export async function deleteChat(config, chatIdOrSessionId) {
 export async function clearAllSessions(config) {
   var cookieStr = (config && config.apiKey) || lastSessionCookie || '';
   var headers = cookieStr ? buildQwenHeaders(cookieStr) : null;
+  function ignoreClearSessionErr(err) {
+    console.debug('[QWEN] Non-fatal clearAllSessions error:', err ? err.message : err);
+  }
   for (var sKey in sessionChatMap) {
     var entry = sessionChatMap[sKey];
     if (entry && entry.chatId && headers) {
-      deleteQwenChat(entry.chatId, headers).catch(function() {});
+      deleteQwenChat(entry.chatId, headers).catch(ignoreClearSessionErr);
     }
   }
   sessionChatMap = {};

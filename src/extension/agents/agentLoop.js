@@ -5,19 +5,12 @@ import { MAX_ITERATIONS, EVENT_TYPES } from './constants.js';
 import { buildMessages } from './promptBuilder.js';
 import { createProvider } from '../providers/providerManager.js';
 import { getDefinitions } from '../tools/toolDefinitions.js';
-import * as toolRegistry from '../tools/toolRegistry.js';
-import { formatToolResult, formatExecutionReport, executeSingleToolCall, robustParseToolArguments } from '../tools/toolExecutor.js';
+import { formatExecutionReport, executeSingleToolCall, robustParseToolArguments } from '../tools/toolExecutor.js';
 import { requestPermission } from '../tools/permissions.js';
-import * as verificationManager from '../execution/verificationManager.js';
-import * as learningManager from '../context/learningManager.js';
-import * as checkpointManager from '../tools/checkpointManager.js';
 import * as terminalManager from '../tools/terminalManager.js';
 import * as events from './events.js';
 import * as agentState from './agentState.js';
 import * as runtime from './runtime.js';
-import * as observationEngine from '../execution/observationEngine.js';
-import * as approvalSystem from '../tools/approvalSystem.js';
-import * as recoveryEngine from '../execution/recoveryEngine.js';
 import * as reviewEngine from '../execution/reviewEngine.js';
 import * as executionTrace from '../execution/executionTrace.js';
 import * as memoryManager from '../context/memoryManager.js';
@@ -31,9 +24,7 @@ import * as mediaRuntime from './mediaRuntime.js';
 import * as delegationEngine from './delegationEngine.js';
 import * as decisionEngine from './decisionEngine.js';
 import {
-  buildToolContext,
   isReadOnlyTool,
-  isMutationTool,
   cleanToolArgs,
   normalizeToolOutput,
   checkLoopHygiene,

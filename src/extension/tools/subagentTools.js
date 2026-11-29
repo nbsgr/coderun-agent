@@ -55,7 +55,7 @@ export async function* spawn_subagent(args, context) {
       images: context ? context.images : []
     };
 
-    var rec = subagentManager.spawnSubagent({
+    subagentManager.spawnSubagent({
       id: id,
       agentId: id,
       subagent_id: id,

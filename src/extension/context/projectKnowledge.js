@@ -939,28 +939,6 @@ async function indexWorkspace() {
   }
 }
 
-async function computeFullFileHash(fullPath) {
-  var fd = null;
-  try {
-    fd = await fs.open(fullPath, 'r');
-    var hash = crypto.createHash('sha256');
-    var buf = Buffer.alloc(65536);
-    var bytesRead = 0;
-    while ((bytesRead = (await fd.read(buf, 0, 65536, null)).bytesRead) > 0) {
-      hash.update(buf.subarray(0, bytesRead));
-    }
-    return hash.digest('hex');
-  } catch (_) {
-    return '';
-  } finally {
-    if (fd) {
-      try {
-        await fd.close();
-      } catch (catchErr) { console.debug('[KNOWLEDGE] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
-    }
-  }
-}
-
 async function walkAndIndex(rootDir, dirPath) {
   var indexed = 0;
   var unchanged = 0;
@@ -1266,17 +1244,6 @@ function langFromExt(ext) {
     '.env': 'dotenv', '.gitignore': 'ignore', '.eslintrc': 'json'
   };
   return map[ext] || 'text';
-}
-
-function simpleHash(text) {
-  var hash = 0;
-  if (!text || !text.length) return String(hash);
-  var len = Math.min(text.length, 10000);
-  for (var i = 0; i < len; i++) {
-    hash = ((hash << 5) - hash) + text.charCodeAt(i);
-    hash |= 0;
-  }
-  return String(Math.abs(hash));
 }
 
 export function queryProjectDb(sqlQuery, params) {

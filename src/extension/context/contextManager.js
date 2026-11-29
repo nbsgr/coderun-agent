@@ -16,9 +16,7 @@
 //   - Learning-based relevance scoring
 
 import * as vscode from 'vscode';
-import * as path from 'path';
 import * as projectKnowledge from './projectKnowledge.js';
-import * as searchManager from './searchManager.js';
 import * as planningManager from './planningManager.js';
 import * as learningManager from './learningManager.js';
 import * as timelineManager from '../execution/timelineManager.js';

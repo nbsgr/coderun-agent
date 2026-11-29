@@ -43,6 +43,15 @@ export function handleShowAlert(message) {
   }
 }
 
+export function handleOpenExternal(message) {
+  if (!message || !message.url) return;
+  try {
+    vscode.env.openExternal(vscode.Uri.parse(message.url));
+  } catch (openErr) {
+    console.warn('[TERMINAL] Could not open external URL:', openErr ? openErr.message : openErr);
+  }
+}
+
 export function handleRequestWorkspaceFolder(webview) {
   if (webview && typeof webview.postMessage === 'function') {
     webview.postMessage({ type: 'workspaceFolder', path: getWorkspaceFolder() });
