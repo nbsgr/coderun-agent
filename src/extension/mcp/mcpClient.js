@@ -13,9 +13,52 @@ import { URL } from 'url';
 function parseJsonSafe(str) {
   try {
     return JSON.parse(str);
-  } catch (_) {
+  } catch (parseErr) {
+    console.debug('[MCP CLIENT] Ignored non-JSON stdout line:', parseErr ? parseErr.message : parseErr);
     return null;
   }
+}
+
+export function quoteWindowsShellToken(value) {
+  var str = String(value === undefined || value === null ? '' : value);
+  if (str.length === 0) return '""';
+  if (!/[\s"&|<>()^%!]/.test(str)) return str;
+  return '"' + str.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1') + '"';
+}
+
+export function resolveStdioSpawnSpec(cmd, args, mergedEnv, spawnCwd, useShell, platformOverride) {
+  var platformName = platformOverride || process.platform;
+  var safeArgs = Array.isArray(args) ? args.slice() : [String(args)];
+  var spawnOpts = {
+    env: mergedEnv,
+    shell: false,
+    windowsHide: true
+  };
+  if (spawnCwd) {
+    spawnOpts.cwd = spawnCwd;
+  }
+
+  if (useShell && platformName === 'win32') {
+    var tokens = [quoteWindowsShellToken(cmd)];
+    for (var i = 0; i < safeArgs.length; i++) {
+      tokens.push(quoteWindowsShellToken(safeArgs[i]));
+    }
+    spawnOpts.windowsVerbatimArguments = true;
+    return {
+      command: process.env.ComSpec || 'cmd.exe',
+      args: ['/d', '/s', '/c', '"' + tokens.join(' ') + '"'],
+      options: spawnOpts
+    };
+  }
+
+  if (useShell) {
+    spawnOpts.shell = true;
+  }
+  return {
+    command: cmd,
+    args: safeArgs,
+    options: spawnOpts
+  };
 }
 
 export function createMcpClient(serverConfig) {
@@ -271,16 +314,8 @@ export function createMcpClient(serverConfig) {
           if (pySpawn.useShell) useShell = true;
         }
 
-        var spawnOpts = {
-          env: mergedEnv,
-          shell: useShell,
-          windowsHide: true
-        };
-        if (spawnCwd) {
-          spawnOpts.cwd = spawnCwd;
-        }
-
-        proc = child_process.spawn(cmd, args, spawnOpts);
+        var spawnSpec = resolveStdioSpawnSpec(cmd, args, mergedEnv, spawnCwd, useShell);
+        proc = child_process.spawn(spawnSpec.command, spawnSpec.args, spawnSpec.options);
 
         proc.stderr.on('data', recordStderr);
         proc.on('error', handleProcessError);

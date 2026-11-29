@@ -4,6 +4,7 @@
 
 import * as path from 'node:path';
 import {
+  DICTATION_INSTALL_INIT_KEY,
   startDictationSession,
   stopDictationSession,
   isDictationActive
@@ -27,6 +28,15 @@ export async function handleStartDictation(message, webview, context) {
     if (status === 'listening' && !readyLogged) {
       readyLogged = true;
       console.log('[DICTATION] Capture ready after ' + (Date.now() - startupStartedAt) + 'ms.');
+      if (context && context.globalState && typeof context.globalState.get === 'function' && !context.globalState.get(DICTATION_INSTALL_INIT_KEY, false)) {
+        try {
+          Promise.resolve(context.globalState.update(DICTATION_INSTALL_INIT_KEY, true)).catch(function onFlagErr(flagErr) {
+            console.debug('[DICTATION] Could not persist install flag:', flagErr ? flagErr.message : flagErr);
+          });
+        } catch (syncFlagErr) {
+          console.debug('[DICTATION] Could not persist install flag:', syncFlagErr ? syncFlagErr.message : syncFlagErr);
+        }
+      }
     }
     sendDictationMessage(webview, {
       type: 'dictationStatus',

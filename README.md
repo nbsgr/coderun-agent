@@ -122,7 +122,7 @@ The repository enforces strict physical and logical separation between the Backe
 * **Quality Gates:** Every commit must pass:
   1. `node --check <file>`: Strict JavaScript syntax verification.
   2. `npm run lint`: ESLint with custom AST rules enforcing **0 errors**.
-  3. `npm test`: Full adversarial regression suite with **all 93 test groups passing cleanly**.
+  3. `npm test`: Full adversarial regression suite with **all 94 test groups passing cleanly**.
 
 ---
 
@@ -153,7 +153,7 @@ The repository enforces strict physical and logical separation between the Backe
 ### 🎙️ On-Device Voice Dictation
 *   **Live English Transcription:** Use the microphone button beside the chat composer to dictate in English (`en-US`). Interim transcript updates are inserted into the input as the local recognizer produces them; click the button again to stop and finalize.
 *   **Local Streaming Runtime:** Audio is captured by the extension host and streamed to Foundry Local using the Nemotron 3.5 ASR Streaming 0.6B generic CPU model. Dictation does not use a cloud transcription API or the webview's browser microphone APIs. The Foundry Local SDK requires a Node.js 20+ extension-host runtime.
-*   **First-Run Model Setup:** If the Nemotron model is not already available locally, Foundry Local may download it on first use. Later inference runs on-device; recognition speed depends on the computer and model load time.
+*   **First-Install Setup & Startup RAM Preload:** On first extension installation (`coderun.dictationModelInitialized`), CodeRun checks `coderun.dictationModelPath`, the local cache, and Foundry storage, automatically installing the model if missing. On normal startups (`coderun.preloadDictationModel: true`), the cached model is preloaded into RAM at activation without activating the microphone; between clicks it stays warm with the mic off, and `deactivate()` cleanly unloads it from RAM when closing VS Code.
 *   **Storage Isolation:** Foundry's model cache and application data are stored under VS Code's extension `globalStorageUri` in the `dictation-models/` directory, not in the open workspace.
 *   **Optional Existing Model Assets:** Set `coderun.dictationModelPath` to a directory containing the predownloaded Nemotron model assets to register those assets with Foundry Local instead of using its catalog download path.
 *   **CPU Runtime:** The configured Nemotron variant is the generic CPU model; this implementation does not use Intel Xe integrated GPU acceleration.
@@ -395,7 +395,7 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **Native VS Code LSP & Diagnostics** | Language Server Protocol integration in `src/extension/tools/tools.js` & `src/extension/execution/reviewEngine.js` | ✅ **Native LSP** (`get_definition`, `find_references`, `document_symbols`) + live compiler diagnostic self-healing |
 | **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/chats/chats.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation across agent loops |
 | **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
-| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **93 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools, line-ranged reads & customizable shortcuts |
+| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **94 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools, line-ranged reads, shortcuts & speech model lifecycle |
 
 
 ---
@@ -519,7 +519,7 @@ node test/runAllTests.js
 
 ## 🧪 Adversarial Test Suite
 
-CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **93 adversarial test groups** with 0 external dependencies:
+CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **94 adversarial test groups** with 0 external dependencies:
 * Session isolation across terminal instances and permission choices.
 * Concurrency protection via SHA-256 optimistic locking and hierarchical file locks.
 * SSRF protection blocking all private and loopback subnets.
@@ -560,6 +560,7 @@ CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering *
 * Single-layer browser permissions, CDP backend routing & first-install settings setup (Vector 91).
 * `read_file_lines` line slicing, bounds & window caps, permission parity, compaction & UI card formatting (Vector 92).
 * Customizable keyboard shortcuts manager, conflict detection, DOM action dispatch, `#rail-shortcuts` panel & persistence (Vector 93).
+* On-device speech recognition first-install check, background RAM preload at startup, concurrent mic STT & shutdown offload (Vector 94).
 
 Run all tests anytime:
 ```bash

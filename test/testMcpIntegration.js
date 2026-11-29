@@ -7,7 +7,7 @@ import { existsSync, mkdirSync } from 'fs';
 import * as path from 'path';
 import * as toolRegistry from '../src/extension/tools/toolRegistry.js';
 import * as approvalSystem from '../src/extension/tools/approvalSystem.js';
-import { createMcpClient } from '../src/extension/mcp/mcpClient.js';
+import { createMcpClient, quoteWindowsShellToken, resolveStdioSpawnSpec } from '../src/extension/mcp/mcpClient.js';
 import * as mcpManager from '../src/extension/mcp/mcpManager.js';
 import { registerAllTools } from '../src/extension/tools/tools.js';
 
@@ -306,12 +306,32 @@ async function runBuiltinAgentToolsTest() {
   }
 }
 
+function runSpawnSpecTest() {
+  console.log('--- TEST: Windows Stdio Spawn Spec (DEP0190 Free) ---');
+  assert.strictEqual(quoteWindowsShellToken('plain-arg'), 'plain-arg');
+  assert.strictEqual(quoteWindowsShellToken('hello world&test'), '"hello world&test"');
+
+  var winSpec = resolveStdioSpawnSpec('npx', ['-y', '@modelcontextprotocol/server-puppeteer', 'a b'], { PATH: 'x' }, 'D:\\tmp', true, 'win32');
+  assert.strictEqual(winSpec.options.shell, false, 'Windows cmd.exe wrapper avoids shell:true DEP0190 warning');
+  assert.strictEqual(winSpec.options.windowsVerbatimArguments, true, 'Windows wrapper enables windowsVerbatimArguments');
+  assert.strictEqual(winSpec.args[0], '/d');
+  assert.strictEqual(winSpec.args[1], '/s');
+  assert.strictEqual(winSpec.args[2], '/c');
+  assert.ok(winSpec.args[3].indexOf('npx -y @modelcontextprotocol/server-puppeteer "a b"') !== -1, 'Windows wrapper safely quotes command and spaced args');
+
+  var directSpec = resolveStdioSpawnSpec('node', ['server.cjs'], {}, undefined, false, 'win32');
+  assert.strictEqual(directSpec.command, 'node');
+  assert.strictEqual(directSpec.options.shell, false);
+  console.log('✓ Windows Stdio Spawn Spec test passed.');
+}
+
 async function runAllMcpTests() {
   console.log('================================================================');
   console.log('=== STARTING MCP INTEGRATION TEST SUITE ===');
   console.log('================================================================\n');
 
   try {
+    runSpawnSpecTest();
     await createMockMcpServer();
     await runMcpClientDirectTest();
     await runMcpManagerAndToolRegistryTest();

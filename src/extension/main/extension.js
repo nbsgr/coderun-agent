@@ -5,7 +5,10 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as config from '../agents/config.js';
-import { disposeDictationRuntime } from '../manager/dictationManager.js';
+import {
+  initializeDictationOnStartup,
+  disposeDictationRuntime
+} from '../manager/dictationManager.js';
 import { purgeRetiredQwenData } from '../manager/qwenCleanup.js';
 import { runAgent } from '../agents/agent.js';
 import { runAgentLoop } from '../agents/agentLoop.js';
@@ -131,6 +134,16 @@ export async function activate(context) {
     console.warn('[CODERUN] Background browser check error:', bErr ? bErr.message : bErr);
   });
 
+  initializeDictationOnStartup(context).then(function onDictationPreload(res) {
+    if (res && res.loaded) {
+      console.log('[CODERUN] Speech recognition model preloaded into RAM (firstInstall=' + Boolean(res.firstInstall) + ').');
+    } else if (res && res.skipped) {
+      console.debug('[CODERUN] Speech recognition preload skipped:', res.reason);
+    }
+  }).catch(function onDictationPreloadErr(dErr) {
+    console.warn('[CODERUN] Background speech model setup skipped:', dErr ? dErr.message : dErr);
+  });
+
   var wsFolder = getWorkspaceFolder();
   if (wsFolder) {
     workspaceIntelligence.scan(wsFolder).catch(function onScanErr(scanErr) {
@@ -202,6 +215,11 @@ export async function activate(context) {
           sendCurrentSettings(actWv, context);
         }
         checkProviderHealth(actWv, null, context, statusBarItem);
+        if (e.affectsConfiguration('coderun.dictationModelPath') || e.affectsConfiguration('coderun.preloadDictationModel')) {
+          initializeDictationOnStartup(context).catch(function onDictationReloadErr(dErr) {
+            console.warn('[CODERUN] Speech model reload skipped:', dErr ? dErr.message : dErr);
+          });
+        }
       }
     })
   );

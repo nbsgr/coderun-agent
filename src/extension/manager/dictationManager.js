@@ -14,6 +14,8 @@ var MODEL_TASK = 'automatic-speech-recognition';
 var DEFAULT_SAMPLE_RATE = 16000;
 var MAX_PENDING_AUDIO_BYTES = 64 * 1024 * 1024;
 var MODEL_APP_NAME = 'CodeRunAgent';
+var DICTATION_INSTALL_INIT_KEY = 'coderun.dictationModelInitialized';
+export { DICTATION_INSTALL_INIT_KEY };
 
 var foundryManager = null;
 var foundryModel = null;
@@ -22,6 +24,8 @@ var foundryCacheDir = '';
 var foundryModelPromise = null;
 var activeSession = null;
 var startingSession = null;
+
+function quietStatusNoop() {}
 
 export function createTranscriptState() {
   return {
@@ -154,8 +158,13 @@ function selectCachedModelVariant(model) {
   }
 }
 
-async function loadFoundryModel(cacheDir, modelPath, onStatus) {
-  var sdk = await import('foundry-local-sdk');
+async function loadFoundryModel(cacheDir, modelPath, onStatus, options) {
+  options = options || {};
+  var allowDownload = options.allowDownload !== false;
+  var sdk = typeof options.sdkLoader === 'function'
+    ? await options.sdkLoader()
+    : await import('foundry-local-sdk');
+
   if (foundryManager && foundryCacheDir !== cacheDir) {
     throw new Error('Foundry Local is already initialized with a different model cache directory.');
   }
@@ -178,6 +187,9 @@ async function loadFoundryModel(cacheDir, modelPath, onStatus) {
     model = await foundryManager.catalog.getModel(MODEL_ALIAS);
     selectCachedModelVariant(model);
     if (!model.isCached) {
+      if (!allowDownload) {
+        return null;
+      }
       onStatus('loading');
       await model.download();
     }
@@ -190,12 +202,30 @@ async function loadFoundryModel(cacheDir, modelPath, onStatus) {
   return model;
 }
 
-async function ensureFoundryModel(cacheDir, modelPath, onStatus) {
+async function ensureFoundryModel(cacheDir, modelPath, onStatus, options) {
+  options = options || {};
   if (foundryModel && foundryCacheDir === cacheDir && foundryModelPath === modelPath) {
-    return foundryModel;
+    var stillLoaded = false;
+    try {
+      stillLoaded = Boolean(await foundryModel.isLoaded());
+    } catch (checkErr) {
+      console.warn('[DICTATION] Model liveness check failed; reloading:', checkErr ? checkErr.message : checkErr);
+      stillLoaded = false;
+    }
+    if (stillLoaded) {
+      return foundryModel;
+    }
+    foundryModel = null;
+    foundryModelPath = '';
   }
+
   if (foundryModelPromise) {
-    return foundryModelPromise;
+    var inFlightModel = await foundryModelPromise;
+    if (inFlightModel || options.allowDownload === false) {
+      if (!inFlightModel || (foundryCacheDir === cacheDir && foundryModelPath === modelPath)) {
+        return inFlightModel;
+      }
+    }
   }
 
   if (foundryModel) {
@@ -207,7 +237,7 @@ async function ensureFoundryModel(cacheDir, modelPath, onStatus) {
     foundryModelPath = '';
   }
 
-  foundryModelPromise = loadFoundryModel(cacheDir, modelPath, onStatus);
+  foundryModelPromise = loadFoundryModel(cacheDir, modelPath, onStatus, options);
   var modelPromise = foundryModelPromise;
   try {
     return await modelPromise;
@@ -369,9 +399,15 @@ function appendPendingAudio(state, session) {
 }
 
 async function openTranscriptionSession(state) {
-  var model = await ensureFoundryModel(state.cacheDir, state.modelPath, state.onStatus);
+  var model = await ensureFoundryModel(state.cacheDir, state.modelPath, state.onStatus, {
+    allowDownload: true,
+    sdkLoader: state.sdkLoader
+  });
   if (state.failure || (state.captureStopped && state.pendingChunks.length === 0)) {
     return;
+  }
+  if (!model) {
+    throw new Error('Nemotron speech recognition model could not be loaded.');
   }
 
   var audioClient = model.createAudioClient();
@@ -438,12 +474,14 @@ async function finishSession(state) {
 }
 
 async function beginDictationSession(options) {
-  var audioCapture = require('@kstonekuan/audio-capture');
-  var recorder = new audioCapture.Recorder();
+  var recorder = options.recorderFactory
+    ? options.recorderFactory()
+    : new (require('@kstonekuan/audio-capture')).Recorder();
   var state = {
     recorder: recorder,
     cacheDir: options.cacheDir,
-    modelPath: getConfiguredModelPath(),
+    modelPath: options.modelPath !== undefined ? String(options.modelPath || '') : getConfiguredModelPath(),
+    sdkLoader: options.sdkLoader || null,
     language: String(options.langTag || 'en-US').replace(/^</, '').replace(/>$/, ''),
     onStatus: options.onStatus,
     onPartial: options.onPartial,
@@ -514,6 +552,9 @@ export async function startDictationSession(options) {
 
   var startPromise = beginDictationSession({
     cacheDir: cacheDir,
+    modelPath: options.modelPath,
+    sdkLoader: options.sdkLoader,
+    recorderFactory: options.recorderFactory,
     langTag: options.langTag,
     onStatus: onStatus,
     onPartial: onPartial,
@@ -555,8 +596,91 @@ export function isDictationActive() {
   return Boolean(activeSession || startingSession);
 }
 
+export function isDictationModelLoaded() {
+  return Boolean(foundryModel);
+}
+
+export async function initializeDictationOnStartup(context, options) {
+  options = options || {};
+  var vscodeApi = options.vscodeApi || vscode;
+  var cfg = (vscodeApi && vscodeApi.workspace && typeof vscodeApi.workspace.getConfiguration === 'function')
+    ? vscodeApi.workspace.getConfiguration('coderun')
+    : null;
+  var preloadEnabled = options.forcePreload === true || !cfg || typeof cfg.get !== 'function'
+    ? true
+    : cfg.get('preloadDictationModel', true) !== false;
+
+  if (!preloadEnabled) {
+    return { loaded: false, skipped: true, reason: 'preload_disabled' };
+  }
+
+  var rawCacheDir = options.cacheDir || (
+    context && context.globalStorageUri && context.globalStorageUri.fsPath
+      ? path.join(context.globalStorageUri.fsPath, 'dictation-models')
+      : ''
+  );
+  if (!rawCacheDir) {
+    return { loaded: false, skipped: true, reason: 'no_storage_uri' };
+  }
+  var cacheDir = path.resolve(String(rawCacheDir));
+
+  var modelPath = '';
+  try {
+    modelPath = options.modelPath !== undefined ? String(options.modelPath || '') : getConfiguredModelPath();
+  } catch (pathErr) {
+    console.warn('[DICTATION] Skipping startup preload due to invalid model path:', pathErr ? pathErr.message : pathErr);
+    return { loaded: false, skipped: true, reason: 'invalid_configured_path', error: pathErr ? pathErr.message : String(pathErr) };
+  }
+
+  var hasInitFlag = Boolean(
+    context && context.globalState && typeof context.globalState.get === 'function' &&
+    context.globalState.get(DICTATION_INSTALL_INIT_KEY, false)
+  );
+  var isFirstInstall = !hasInitFlag;
+  var onStatus = typeof options.onStatus === 'function' ? options.onStatus : quietStatusNoop;
+
+  var model = await ensureFoundryModel(cacheDir, modelPath, onStatus, {
+    allowDownload: isFirstInstall,
+    sdkLoader: options.sdkLoader
+  });
+
+  if (!model) {
+    return {
+      loaded: false,
+      skipped: true,
+      firstInstall: isFirstInstall,
+      reason: 'model_not_cached'
+    };
+  }
+
+  if (isFirstInstall && context && context.globalState && typeof context.globalState.update === 'function') {
+    try {
+      await context.globalState.update(DICTATION_INSTALL_INIT_KEY, true);
+    } catch (stateErr) {
+      console.warn('[DICTATION] Could not persist initialization flag:', stateErr ? stateErr.message : stateErr);
+    }
+  }
+
+  return {
+    loaded: true,
+    skipped: false,
+    firstInstall: isFirstInstall,
+    fromPath: Boolean(modelPath)
+  };
+}
+
 export async function disposeDictationRuntime() {
   await stopDictationSession();
+
+  if (foundryModelPromise) {
+    var pendingLoad = foundryModelPromise;
+    foundryModelPromise = null;
+    try {
+      await pendingLoad;
+    } catch (pendingErr) {
+      console.debug('[DICTATION] Settled in-flight model load during dispose:', pendingErr ? pendingErr.message : pendingErr);
+    }
+  }
 
   var model = foundryModel;
   var manager = foundryManager;

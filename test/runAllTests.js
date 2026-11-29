@@ -35,8 +35,14 @@ import * as reviewEngine from '../src/extension/execution/reviewEngine.js';
 import * as toolContextBuilder from '../src/extension/agents/toolContextBuilder.js';
 import { DANGEROUS_TOOLS } from '../src/extension/agents/constants.js';
 import {
+  DICTATION_INSTALL_INIT_KEY,
   applyTranscriptionResult,
-  createTranscriptState
+  createTranscriptState,
+  initializeDictationOnStartup,
+  startDictationSession,
+  stopDictationSession,
+  isDictationModelLoaded,
+  disposeDictationRuntime
 } from '../src/extension/manager/dictationManager.js';
 import * as keybindingsManager from '../src/extension/manager/keybindingsManager.js';
 import * as keybindingsHandler from '../src/extension/manager/keybindingshandler.js';
@@ -4576,6 +4582,193 @@ assert.ok(Array.isArray(pkgJson93.contributes && pkgJson93.contributes.keybindin
 
 console.log('✓ Vector 93 Passed: Customizable keyboard shortcuts manager, handler, conflict checks, rail UI & persistence verified.');
 
+// --- TEST 94: Dictation Startup Preload, First-Install Check, Live ASR/STT & Shutdown Offload ---
+console.log('\n--- TEST 94: Dictation Startup Preload, First-Install Check, Live ASR/STT & Shutdown Offload ---');
+
+var dictStorageDir94 = path.join(testDir, 'dictation_94_cache');
+fs.mkdirSync(dictStorageDir94, { recursive: true });
+
+function createMockDictationSdk94(opts) {
+  opts = opts || {};
+  var counters = { downloads: 0, loads: 0, unloads: 0, managerDisposes: 0, appendedBytes: 0, sessionStarts: 0, sessionStops: 0 };
+  var loadedFlag = false;
+  var mockModel = {
+    variants: [{ id: 'nemotron-3.5-asr-streaming-0.6b-generic-cpu:3', isCached: Boolean(opts.isCached) }],
+    isCached: Boolean(opts.isCached),
+    selectVariant: function selVar94(v) {
+      mockModel.isCached = Boolean(v && v.isCached);
+    },
+    download: async function dl94() {
+      counters.downloads++;
+      mockModel.isCached = true;
+    },
+    load: async function load94() {
+      counters.loads++;
+      if (typeof opts.loadHook === 'function') {
+        await opts.loadHook();
+      }
+      loadedFlag = true;
+    },
+    isLoaded: async function isLoaded94() {
+      if (typeof opts.isLoadedOverride === 'function') {
+        return opts.isLoadedOverride(loadedFlag);
+      }
+      return loadedFlag;
+    },
+    unload: async function unload94() {
+      counters.unloads++;
+      loadedFlag = false;
+    },
+    createAudioClient: function createAudio94() {
+      return {
+        settings: {},
+        dispose: function dispAudio94() {},
+        createLiveTranscriptionSession: function createSess94() {
+          return {
+            settings: {},
+            start: async function sessStart94() { counters.sessionStarts++; },
+            append: async function sessAppend94(chunk) {
+              counters.appendedBytes += chunk ? chunk.byteLength : 0;
+            },
+            stop: async function sessStop94() { counters.sessionStops++; },
+            dispose: async function sessDispose94() {},
+            getStream: async function* stream94() {
+              yield { content: [{ text: 'hello' }], is_final: false };
+              yield { content: [{ text: 'hello world' }], is_final: true };
+            }
+          };
+        }
+      };
+    }
+  };
+  var mockSdk = {
+    FoundryLocalManager: {
+      createAsync: async function createMgr94() {
+        return {
+          catalog: {
+            getModel: async function getMod94() { return mockModel; }
+          },
+          dispose: function dispMgr94() { counters.managerDisposes++; }
+        };
+      }
+    }
+  };
+  return {
+    counters: counters,
+    setLoadedFlag: function setLoadedFlag94(v) { loadedFlag = v; },
+    sdkLoader: async function loadSdk94() { return mockSdk; }
+  };
+}
+
+// 1. First install with missing cache downloads + loads into RAM and sets install flag
+await disposeDictationRuntime();
+var dictState94 = {};
+var dictCtx94 = {
+  globalStorageUri: { fsPath: dictStorageDir94 },
+  globalState: {
+    get: function getD94(k, d) { return dictState94[k] !== undefined ? dictState94[k] : d; },
+    update: async function updD94(k, v) { dictState94[k] = v; }
+  }
+};
+var harnessA94 = createMockDictationSdk94({ isCached: false });
+var firstRes94 = await initializeDictationOnStartup(dictCtx94, {
+  modelPath: '',
+  forcePreload: true,
+  sdkLoader: harnessA94.sdkLoader
+});
+assert.strictEqual(firstRes94.loaded, true, 'First install loads model into RAM');
+assert.strictEqual(firstRes94.firstInstall, true, 'Detects first install cleanly');
+assert.strictEqual(harnessA94.counters.downloads, 1, 'Downloads model once when uncached on first install');
+assert.strictEqual(harnessA94.counters.loads, 1, 'Loads model into RAM at startup');
+assert.strictEqual(dictState94[DICTATION_INSTALL_INIT_KEY], true, 'Persists initialization flag after install+load');
+assert.strictEqual(isDictationModelLoaded(), true, 'Model remains cached in RAM ready for mic click');
+await disposeDictationRuntime();
+assert.strictEqual(harnessA94.counters.unloads, 1, 'disposeDictationRuntime unloads model on extension close');
+assert.strictEqual(harnessA94.counters.managerDisposes, 1, 'disposeDictationRuntime disposes Foundry manager');
+assert.strictEqual(isDictationModelLoaded(), false, 'Model cleared after extension close');
+
+// 2. Normal startup for existing user (already cached & initialized) skips download + handles concurrent mic click
+var loadGate94 = {};
+function loadGateExecutor94(resolve) { loadGate94.resolve = resolve; }
+var loadGatePromise94 = new Promise(loadGateExecutor94);
+var externalForceUnloaded94 = false;
+var harnessB94 = createMockDictationSdk94({
+  isCached: true,
+  loadHook: function awaitGate94() { return loadGatePromise94; },
+  isLoadedOverride: function checkLiveness94(actual) { return externalForceUnloaded94 ? false : actual; }
+});
+
+var recStarts94 = 0;
+var recStops94 = 0;
+var recAudioCb94 = null;
+function mockRecorderFactory94() {
+  return {
+    start: function startRec94(cb) { recStarts94++; recAudioCb94 = cb; },
+    stop: function stopRec94() { recStops94++; }
+  };
+}
+
+var warmupPromise94 = initializeDictationOnStartup(dictCtx94, {
+  modelPath: '',
+  forcePreload: true,
+  sdkLoader: harnessB94.sdkLoader
+});
+var statusEvents94 = [];
+var partialEvents94 = [];
+var finalTexts94 = [];
+var micPromise94 = startDictationSession({
+  cacheDir: path.join(dictStorageDir94, 'dictation-models'),
+  modelPath: '',
+  sdkLoader: harnessB94.sdkLoader,
+  recorderFactory: mockRecorderFactory94,
+  onStatus: function onSt94(s) { statusEvents94.push(s); },
+  onPartial: function onPt94(t) { partialEvents94.push(t); },
+  onFinal: function onFn94(t) { finalTexts94.push(t); }
+});
+await micPromise94;
+assert.strictEqual(recStarts94, 1, 'Mic capture starts immediately while startup warmup finishes');
+// Push sample PCM audio chunk while model is still warming up
+recAudioCb94(null, new Int16Array([100, -100, 200, -200]));
+// Release startup warmup load gate
+loadGate94.resolve();
+var warmRes94 = await warmupPromise94;
+assert.strictEqual(warmRes94.loaded, true);
+assert.strictEqual(harnessB94.counters.downloads, 0, 'Existing cached user skips redundant download');
+assert.strictEqual(harnessB94.counters.loads, 1, 'Concurrent startup warmup + mic click shares single load()');
+await stopDictationSession();
+assert.strictEqual(recStops94, 1, 'Stopping dictation stops mic capture');
+assert.ok(harnessB94.counters.appendedBytes >= 8, 'Buffered audio flushed into transcription session');
+assert.ok(finalTexts94.length === 1 && finalTexts94[0].indexOf('hello world') !== -1, 'Final transcript finalized cleanly');
+assert.strictEqual(harnessB94.counters.unloads, 0, 'Stopping dictation keeps model warm in RAM');
+
+// 3. Stale/external unload recovery reloads automatically on next request, then unloads on deactivate
+externalForceUnloaded94 = true;
+harnessB94.setLoadedFlag(false);
+await startDictationSession({
+  cacheDir: path.join(dictStorageDir94, 'dictation-models'),
+  modelPath: '',
+  sdkLoader: function resetFlagAndReturnSdk94() {
+    externalForceUnloaded94 = false;
+    return harnessB94.sdkLoader();
+  },
+  recorderFactory: mockRecorderFactory94,
+  onStatus: function onSt2_94() {},
+  onPartial: function onPt2_94() {},
+  onFinal: function onFn2_94() {}
+});
+await stopDictationSession();
+assert.strictEqual(harnessB94.counters.loads, 2, 'Reloads automatically if Foundry unloaded model externally');
+await disposeDictationRuntime();
+assert.strictEqual(harnessB94.counters.unloads, 1, 'Deactivate offloads speech model from RAM cleanly');
+
+// 4. Extension & manifest wiring invariants
+var extSrc94 = fs.readFileSync(path.resolve('src/extension/main/extension.js'), 'utf-8');
+assert.ok(extSrc94.includes('initializeDictationOnStartup(context).then('), 'extension.js launches dictation preload non-blocking on activation');
+assert.ok(extSrc94.includes('await disposeDictationRuntime()'), 'extension.js offloads dictation model on deactivate');
+assert.strictEqual(pkgJson93.contributes.configuration.properties['coderun.preloadDictationModel'].default, true, 'package.json enables preloadDictationModel by default');
+
+console.log('✓ Vector 94 Passed: Startup speech model preload, first-install setup, concurrent mic STT & shutdown offload verified.');
+
 // Teardown
 try {
   terminalManager.dispose();
@@ -4588,7 +4781,7 @@ try {
 } catch (_) {}
 
 console.log('\n================================================================');
-console.log('=== ALL 93 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
+console.log('=== ALL 94 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
 console.log('================================================================\n');
 
 process.exit(0);
