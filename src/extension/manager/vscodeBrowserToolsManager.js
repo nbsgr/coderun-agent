@@ -9,9 +9,12 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as http from 'http';
 import * as https from 'https';
 import * as cdpBrowserManager from './cdpBrowserManager.js';
+import * as mediaManager from '../media/mediaManager.js';
 
 // ==========================================
 // STATE
@@ -85,12 +88,50 @@ export async function dispose() {
 // HELPER FUNCTIONS & TEXT EXTRACTION
 // ==========================================
 
+function parseSharedBrowserListEntry(text) {
+  if (!text || typeof text !== 'string') return null;
+  var lines = text.split(/\r?\n/);
+  var candidates = [];
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i];
+    var m = line.match(/^\s*(?:[-*]|\d+\.)\s+\[([a-zA-Z0-9_\-\.:]+)\]\s+(.+)$/);
+    if (!m) continue;
+    var entryId = m[1].trim();
+    var rest = m[2].trim();
+    var isActive = /\(active\)\s*$/i.test(rest);
+    var isVisible = /\(visible\)\s*$/i.test(rest);
+    var cleaned = rest.replace(/\s*\((?:active|visible|not visible)\)\s*$/i, '').trim();
+    var urlMatch = cleaned.match(/\((https?:\/\/[^\s)]+|file:\/\/[^\s)]+|about:blank)\)\s*$/i);
+    var entryUrl = urlMatch ? urlMatch[1].trim() : '';
+    var entryTitle = urlMatch ? cleaned.slice(0, urlMatch.index).trim() : cleaned;
+    if (entryId && (entryUrl || isActive || isVisible || /\b(?:not visible|browser|shared|already open)\b/i.test(text))) {
+      candidates.push({
+        id: entryId,
+        title: entryTitle,
+        url: entryUrl,
+        isActive: isActive,
+        isVisible: isVisible
+      });
+    }
+  }
+  if (!candidates.length) return null;
+  for (var a = 0; a < candidates.length; a++) {
+    if (candidates[a].isActive) return candidates[a];
+  }
+  for (var v = 0; v < candidates.length; v++) {
+    if (candidates[v].isVisible) return candidates[v];
+  }
+  return candidates[0];
+}
+
 function extractPageId(text) {
   if (!text || typeof text !== 'string') return null;
   var m1 = text.match(/Page\s*ID\s*:\s*([^\s\r\n]+)/i);
   if (m1 && m1[1]) return m1[1].trim();
   var m2 = text.match(/page_?id["':\s]+([a-zA-Z0-9_\-\.]+)/i);
   if (m2 && m2[1]) return m2[1].trim();
+  var listEntry = parseSharedBrowserListEntry(text);
+  if (listEntry && listEntry.id) return listEntry.id;
   return null;
 }
 
@@ -100,13 +141,168 @@ function extractSummaryField(text, field) {
   return match && match[1] ? match[1].trim() : '';
 }
 
+function normalizeBrowserUrlForComparison(url) {
+  var value = String(url || '').trim();
+  if (!value) return '';
+  try {
+    return new URL(value).href;
+  } catch (urlErr) {
+    return value;
+  }
+}
+
+var MAX_BROWSER_SNAPSHOT_CHARS = 32000;
+
+function extractNativeRefValue(selector, ref) {
+  var refValue = String(ref || '').trim();
+  refValue = refValue.replace(/^ref\s*=\s*/i, '').trim();
+  if (refValue) {
+    return refValue.replace(/^aria-ref=/i, '').trim();
+  }
+
+  var selectorStr = String(selector || '').trim();
+  if (!selectorStr) {
+    return '';
+  }
+
+  var refSelector = selectorStr.match(/^\s*[^[]*\[ref=["']?([^\]'"]+)["']?\]\s*$/i);
+  if (refSelector) {
+    return refSelector[1].trim();
+  }
+
+  var explicitRefSelector = selectorStr.match(/^\s*(?:aria-)?ref\s*=\s*["']?([^"']+?)["']?\s*$/i);
+  if (explicitRefSelector) {
+    return explicitRefSelector[1].trim();
+  }
+
+  if (/^\s*e\d+\s*$/i.test(selectorStr)) {
+    return selectorStr;
+  }
+
+  return '';
+}
+
+export function normalizeNativeElementSelector(selector, ref) {
+  var refValue = extractNativeRefValue(selector, ref);
+  if (refValue) {
+    if (refValue.indexOf('aria-ref=') === 0) {
+      return refValue;
+    }
+    return 'aria-ref=' + refValue;
+  }
+  return String(selector || '').trim();
+}
+
+function resolveNativeTargetOptions(selector, ref) {
+  var extractedRef = extractNativeRefValue(selector, ref);
+  return {
+    selector: normalizeNativeElementSelector(selector, ref),
+    ref: extractedRef
+  };
+}
+
+export function throwOnNativeLocatorFailure(result) {
+  var resultText = String(result || '').trim();
+  if (/^(?:locator\.(?:click|dblclick|fill|type|press|hover|dragTo|drag_to)|page\.(?:click|fill|hover)):\s*(?:Timeout|Error)\b/i.test(resultText) ||
+      (/\bTimeout\s+\d+ms\s+exceeded\b/i.test(resultText) && /\bwaiting for locator\(/i.test(resultText))) {
+    throw new Error(resultText);
+  }
+}
+
+function hasPageSummaryContent(text) {
+  if (!text) return false;
+  var str = String(text);
+  return Boolean(
+    extractSummaryField(str, 'URL') ||
+    extractSummaryField(str, 'Page Title') ||
+    extractSummaryField(str, 'Title') ||
+    /\bSnapshot\s*:/i.test(str)
+  );
+}
+
+function normalizeReadPageError(err) {
+  var msg = err ? (err.message || String(err)) : String(err);
+  if (/Cannot read properties of undefined \(reading 'toString'\)/i.test(msg)) {
+    return 'VS Code integrated browser did not expose an active shared page ID yet (internal read_page error). Provide a URL to openBrowserPage or click "Share with Agent" on the active browser tab.';
+  }
+  return msg;
+}
+
+export function capBrowserSnapshotText(text, maxChars) {
+  var str = String(text || '');
+  var limit = (typeof maxChars === 'number' && maxChars > 0) ? maxChars : MAX_BROWSER_SNAPSHOT_CHARS;
+  if (str.length <= limit) {
+    return str;
+  }
+
+  var snapshotMatch = str.match(/(^|\n)Snapshot\s*:\s*/i);
+  var omitted = str.length - limit;
+  var notice = '\n\n[... Snapshot truncated (' + str.length.toLocaleString() + ' total chars; omitted ~' + omitted.toLocaleString() + ' trailing chars to stay within context budget). Use targeted queries or read specific regions if needed. ...]';
+  var budget = Math.max(512, limit - notice.length);
+
+  if (snapshotMatch && typeof snapshotMatch.index === 'number') {
+    var headerEnd = snapshotMatch.index + snapshotMatch[0].length;
+    if (headerEnd < budget) {
+      return str.slice(0, budget) + notice;
+    }
+  }
+
+  return str.slice(0, budget) + notice;
+}
+
+function parseSerializedToolPart(value) {
+  if (typeof value !== 'string' || value.trim().charAt(0) !== '{') return null;
+  try {
+    return JSON.parse(value);
+  } catch (parseErr) {
+    return null;
+  }
+}
+
+function getImageToolPart(item) {
+  var candidates = [];
+  if (item && typeof item === 'object') {
+    candidates.push(item);
+    if (item.value && typeof item.value === 'object') {
+      candidates.push(item.value);
+    }
+    var parsedValue = parseSerializedToolPart(item.value);
+    if (parsedValue) candidates.push(parsedValue);
+    var parsedText = parseSerializedToolPart(item.text);
+    if (parsedText) candidates.push(parsedText);
+  } else {
+    var parsedItem = parseSerializedToolPart(item);
+    if (parsedItem) candidates.push(parsedItem);
+  }
+
+  for (var i = 0; i < candidates.length; i++) {
+    var candidate = candidates[i];
+    var mimeType = String(candidate.mimeType || candidate.mime_type || '').toLowerCase();
+    var isBufferJson = candidate.type === 'Buffer' && Array.isArray(candidate.data);
+    if ((mimeType.indexOf('image/') === 0 || candidate.type === 'image' || isBufferJson) &&
+        candidate.data !== undefined && candidate.data !== null) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function isImageToolPart(item) {
+  return Boolean(getImageToolPart(item));
+}
+
 function extractTextFromToolResult(toolResult) {
   if (!toolResult) return '';
-  if (typeof toolResult === 'string') return toolResult;
+  if (typeof toolResult === 'string') {
+    return isImageToolPart(toolResult) ? '' : toolResult;
+  }
   var text = '';
   if (Array.isArray(toolResult.content)) {
     for (var i = 0; i < toolResult.content.length; i++) {
       var item = toolResult.content[i];
+      if (isImageToolPart(item)) {
+        continue;
+      }
       if (item && typeof item.value === 'string') {
         text += item.value;
       } else if (item && typeof item.text === 'string') {
@@ -122,13 +318,90 @@ function extractTextFromToolResult(toolResult) {
       }
     }
   } else if (toolResult.value) {
-    text = String(toolResult.value);
+    text = isImageToolPart(toolResult.value) ? '' : String(toolResult.value);
   }
   return text;
 }
 
+function getToolResultImageData(toolResult) {
+  if (!toolResult) return null;
+  var parts = typeof toolResult === 'object' && Array.isArray(toolResult.content)
+    ? toolResult.content
+    : [toolResult];
+  for (var i = 0; i < parts.length; i++) {
+    var item = getImageToolPart(parts[i]);
+    if (!item) continue;
+
+    var mimeType = String(item.mimeType || item.mime_type || '').toLowerCase();
+    var dataUri;
+    if (typeof item.data === 'string') {
+      mimeType = mimeType || (item.data.match(/^data:(image\/[^;]+)/i) || [])[1] || 'image/png';
+      dataUri = item.data.indexOf('data:image/') === 0
+        ? item.data
+        : 'data:' + mimeType + ';base64,' + item.data;
+    } else {
+      var rawImageData = item.data;
+      if (rawImageData && rawImageData.type === 'Buffer' && Array.isArray(rawImageData.data)) {
+        rawImageData = Buffer.from(rawImageData.data);
+      }
+      var imageBuffer = Buffer.isBuffer(rawImageData)
+        ? rawImageData
+        : (item.type === 'Buffer' && Array.isArray(rawImageData)
+          ? Buffer.from(rawImageData)
+          : (ArrayBuffer.isView(rawImageData)
+            ? Buffer.from(rawImageData.buffer, rawImageData.byteOffset, rawImageData.byteLength)
+            : (rawImageData instanceof ArrayBuffer ? Buffer.from(rawImageData) : null)));
+      if (!imageBuffer || !imageBuffer.length) {
+        throw new Error('VS Code screenshot returned an unsupported image data format.');
+      }
+      if (!mimeType) {
+        mimeType = imageBuffer[0] === 0xff && imageBuffer[1] === 0xd8
+          ? 'image/jpeg'
+          : (imageBuffer[0] === 0x47 && imageBuffer[1] === 0x49 && imageBuffer[2] === 0x46
+            ? 'image/gif'
+            : (imageBuffer[0] === 0x52 && imageBuffer[1] === 0x49 && imageBuffer[2] === 0x46 && imageBuffer[3] === 0x46
+              ? 'image/webp'
+              : 'image/png'));
+      }
+      dataUri = 'data:' + mimeType + ';base64,' + imageBuffer.toString('base64');
+    }
+
+    if (!dataUri || dataUri === 'data:' + mimeType + ';base64,') {
+      throw new Error('VS Code screenshot returned empty image data.');
+    }
+    var extension = mimeType.indexOf('image/jpeg') === 0 || mimeType.indexOf('image/jpg') === 0
+      ? 'jpg'
+      : (mimeType.indexOf('image/webp') === 0
+        ? 'webp'
+        : (mimeType.indexOf('image/gif') === 0 ? 'gif' : 'png'));
+    return { dataUri: dataUri, extension: extension };
+  }
+  return null;
+}
+
+function getScreenshotFilePath(resultText) {
+  if (!resultText) return '';
+  var text = String(resultText);
+  var candidates = [];
+  var labeledPath = text.match(/^\s*(?:File|Path)\s*:\s*(.+?)\s*$/im);
+  if (labeledPath) candidates.push(labeledPath[1]);
+  var pathPattern = /(?:[a-z]:[\\/]|\\\\[^\\/\r\n]+[\\/][^\\/\r\n]+[\\/]|\/)[^\r\n"'<>]*?\.(?:png|jpe?g|webp|gif)\b/ig;
+  var pathMatch;
+  while ((pathMatch = pathPattern.exec(text)) !== null) {
+    candidates.push(pathMatch[0]);
+  }
+  for (var i = 0; i < candidates.length; i++) {
+    var candidatePath = candidates[i].trim().replace(/^["']|["']$/g, '').replace(/[),.;]+$/, '');
+    if (/\.(png|jpe?g|webp|gif)$/i.test(candidatePath) && fs.existsSync(candidatePath)) {
+      return candidatePath;
+    }
+  }
+  return '';
+}
+
 function getCandidateToolNames(canonicalName) {
   var map = {
+    'listBrowserPages': ['list_browser_pages', 'browser/listBrowserPages', 'listBrowserPages', 'browser_listBrowserPages'],
     'openBrowserPage': ['open_browser_page', 'browser/openBrowserPage', 'openBrowserPage', 'browser_openBrowserPage'],
     'readPage': ['read_page', 'browser/readPage', 'readPage', 'browser_readPage'],
     'screenshotPage': ['screenshot_page', 'browser/screenshotPage', 'screenshotPage', 'browser_screenshotPage'],
@@ -204,7 +477,7 @@ function resolveNativeLmTool(canonicalName) {
   return null;
 }
 
-async function invokeNativeLmTool(resolvedToolName, parameters) {
+async function invokeNativeLmToolResult(resolvedToolName, parameters) {
   if (!vscode || !vscode.lm || typeof vscode.lm.invokeTool !== 'function') {
     throw new Error('vscode.lm.invokeTool is not available');
   }
@@ -221,11 +494,16 @@ async function invokeNativeLmTool(resolvedToolName, parameters) {
 
     var toolResult = await vscode.lm.invokeTool(resolvedToolName, invokeOptions, cancelSource.token);
     clearTimeout(timeoutTimer);
-    return extractTextFromToolResult(toolResult);
+    return toolResult;
   } catch (err) {
     clearTimeout(timeoutTimer);
     throw err;
   }
+}
+
+async function invokeNativeLmTool(resolvedToolName, parameters) {
+  var toolResult = await invokeNativeLmToolResult(resolvedToolName, parameters);
+  return extractTextFromToolResult(toolResult);
 }
 
 function createNativeToolUnavailableError(toolName) {
@@ -265,9 +543,49 @@ function findActiveSharedBrowserTab() {
   return null;
 }
 
+async function discoverActiveSharedBrowserEntry() {
+  var nativeList = resolveNativeLmTool('listBrowserPages');
+  if (!nativeList) {
+    return null;
+  }
+
+  console.log('[CODERUN BROWSER] Listing shared VS Code browser pages via', nativeList);
+  var listOutput = await invokeNativeLmTool(nativeList, {});
+  var entry = parseSharedBrowserListEntry(listOutput);
+  if (entry && entry.id) {
+    return entry;
+  }
+
+  var trimmed = String(listOutput || '').trim();
+  if (/no browser pages are currently open/i.test(trimmed)) {
+    throw new Error('No VS Code integrated browser tabs are currently open. Provide a URL to openBrowserPage to open one.');
+  }
+  if (/no browser pages are currently shared/i.test(trimmed) || /open but not shared/i.test(trimmed)) {
+    throw new Error('No VS Code browser tab is currently shared with the agent. Click "Share with Agent" on the browser tab toolbar (or provide a URL to openBrowserPage).');
+  }
+  throw new Error('VS Code did not list any shared browser page IDs. Provide a URL to openBrowserPage or share the tab with Agent.');
+}
+
 async function ensureActivePageId(targetUrl) {
   if (activePageId) {
     return activePageId;
+  }
+
+  var nativeList = resolveNativeLmTool('listBrowserPages');
+  if (nativeList) {
+    try {
+      var discovered = await discoverActiveSharedBrowserEntry();
+      if (discovered && discovered.id) {
+        activePageId = discovered.id;
+        currentUrl = discovered.url || targetUrl || currentUrl;
+        currentPageTitle = discovered.title || ('Integrated Browser (' + discovered.id + ')');
+        isPageLoaded = true;
+        console.log('[CODERUN BROWSER] Resolved shared VS Code browser page via list_browser_pages:', activePageId);
+        return activePageId;
+      }
+    } catch (listErr) {
+      throw new Error('Could not access the VS Code browser page: ' + normalizeReadPageError(listErr));
+    }
   }
 
   var nativeTool = resolveNativeLmTool('readPage');
@@ -291,7 +609,7 @@ async function ensureActivePageId(targetUrl) {
     console.log('[CODERUN BROWSER] Resolved VS Code browser page:', activePageId);
     return activePageId;
   } catch (err) {
-    throw new Error('Could not access the VS Code browser page: ' + (err ? err.message : String(err)));
+    throw new Error('Could not access the VS Code browser page: ' + normalizeReadPageError(err));
   }
 }
 
@@ -372,7 +690,8 @@ export async function openPage(url, forceNew, options) {
     return cdpRes;
   }
 
-  if (!shouldForceNew && activePageId && (!requestedUrl || requestedUrl === currentUrl)) {
+  if (!shouldForceNew && activePageId &&
+      (!requestedUrl || normalizeBrowserUrlForComparison(requestedUrl) === normalizeBrowserUrlForComparison(currentUrl))) {
     return {
       status: 200,
       url: currentUrl,
@@ -385,25 +704,69 @@ export async function openPage(url, forceNew, options) {
 
   if (!requestedUrl) {
     var nativeRead = resolveNativeLmTool('readPage');
+    var nativeList = resolveNativeLmTool('listBrowserPages');
+
+    if (nativeList) {
+      var sharedEntry;
+      try {
+        sharedEntry = await discoverActiveSharedBrowserEntry();
+      } catch (listConnectErr) {
+        throw new Error('Could not connect to the active VS Code browser tab. ' + normalizeReadPageError(listConnectErr));
+      }
+
+      if (sharedEntry && sharedEntry.id) {
+        activePageId = sharedEntry.id;
+        currentUrl = sharedEntry.url || currentUrl;
+        currentPageTitle = sharedEntry.title || 'Shared VS Code browser tab';
+        isPageLoaded = true;
+
+        var discoveredSummary = '';
+        if (nativeRead) {
+          try {
+            discoveredSummary = await invokeNativeLmTool(nativeRead, { pageId: activePageId });
+          } catch (readDiscoveredErr) {
+            console.warn('[CODERUN BROWSER] Connected to shared tab but initial read_page failed:', normalizeReadPageError(readDiscoveredErr));
+          }
+        }
+        if (discoveredSummary && discoveredSummary.trim()) {
+          currentUrl = extractSummaryField(discoveredSummary, 'URL') || currentUrl;
+          currentPageTitle = extractSummaryField(discoveredSummary, 'Page Title') || currentPageTitle;
+        } else {
+          discoveredSummary = 'Page Title: ' + currentPageTitle + '\nURL: ' + (currentUrl || 'about:blank') + '\nPage ID: ' + activePageId;
+        }
+
+        return {
+          status: 200,
+          url: currentUrl || 'about:blank',
+          title: currentPageTitle,
+          pageId: activePageId,
+          backend: 'vscodeLm',
+          summary: capBrowserSnapshotText(discoveredSummary, MAX_BROWSER_SNAPSHOT_CHARS),
+          message: 'Connected to the existing VS Code browser tab.'
+        };
+      }
+    }
+
     if (!nativeRead) {
       throw createNativeToolUnavailableError('readPage');
     }
 
-    activePageId = null;
     var activeSummary;
     try {
       activeSummary = await invokeNativeLmTool(nativeRead, {});
     } catch (readErr) {
-      throw new Error('Could not connect to the active VS Code browser tab. Share it with the agent and confirm the prompt, or provide a URL to open. Details: ' + (readErr ? readErr.message : String(readErr)));
+      throw new Error('Could not connect to the active VS Code browser tab. Share it with the agent and confirm the prompt, or provide a URL to open. Details: ' + normalizeReadPageError(readErr));
     }
     if (!activeSummary || !activeSummary.trim()) {
       throw new Error('VS Code did not return a shared browser page. Share the tab using "Share with Agent", or provide a URL to open.');
     }
 
-    activePageId = extractPageId(activeSummary);
-    if (!activePageId) {
+    var extractedActiveId = extractPageId(activeSummary);
+    if (!extractedActiveId && !hasPageSummaryContent(activeSummary)) {
       throw new Error('VS Code did not return a page ID for the active tab. Verify that the tab is shared with the agent.');
     }
+    activePageId = extractedActiveId || null;
+    var cappedActiveSummary = capBrowserSnapshotText(activeSummary, MAX_BROWSER_SNAPSHOT_CHARS);
     currentUrl = extractSummaryField(activeSummary, 'URL') || currentUrl;
     currentPageTitle = extractSummaryField(activeSummary, 'Page Title') || 'Shared VS Code browser tab';
     isPageLoaded = true;
@@ -413,7 +776,7 @@ export async function openPage(url, forceNew, options) {
       title: currentPageTitle,
       pageId: activePageId,
       backend: 'vscodeLm',
-      summary: activeSummary,
+      summary: cappedActiveSummary,
       message: 'Connected to the existing VS Code browser tab.'
     };
   }
@@ -423,10 +786,6 @@ export async function openPage(url, forceNew, options) {
     throw createNativeToolUnavailableError('openBrowserPage');
   }
 
-  if (shouldForceNew || requestedUrl !== currentUrl) {
-    activePageId = null;
-  }
-
   try {
     var lmRes = await invokeNativeLmTool(nativeOpen, {
       url: requestedUrl,
@@ -434,14 +793,31 @@ export async function openPage(url, forceNew, options) {
     });
 
     var parsedId = extractPageId(lmRes);
-    if (!lmRes || !lmRes.trim() || !parsedId) {
+    var listMatch = parseSharedBrowserListEntry(lmRes);
+    if (!lmRes || !lmRes.trim() || (!parsedId && !hasPageSummaryContent(lmRes))) {
       throw new Error('VS Code did not return a page ID for the opened browser page.');
     }
-    activePageId = parsedId;
+    activePageId = parsedId || null;
 
+    var finalOpenSummary = lmRes;
+    if (listMatch && parsedId) {
+      var readAfterOpen = resolveNativeLmTool('readPage');
+      if (readAfterOpen) {
+        try {
+          var liveOpenSnapshot = await invokeNativeLmTool(readAfterOpen, { pageId: parsedId });
+          if (liveOpenSnapshot && liveOpenSnapshot.trim()) {
+            finalOpenSummary = liveOpenSnapshot;
+          }
+        } catch (attachReadErr) {
+          console.debug('[CODERUN BROWSER] Reused open page snapshot fallback:', normalizeReadPageError(attachReadErr));
+        }
+      }
+    }
+
+    var cappedSummary = capBrowserSnapshotText(finalOpenSummary, MAX_BROWSER_SNAPSHOT_CHARS);
     isPageLoaded = true;
-    currentPageTitle = extractSummaryField(lmRes, 'Page Title') || requestedUrl;
-    currentUrl = extractSummaryField(lmRes, 'URL') || requestedUrl;
+    currentPageTitle = extractSummaryField(finalOpenSummary, 'Page Title') || (listMatch && listMatch.title) || requestedUrl;
+    currentUrl = extractSummaryField(finalOpenSummary, 'URL') || (listMatch && listMatch.url) || requestedUrl;
 
     return {
       status: 200,
@@ -449,11 +825,10 @@ export async function openPage(url, forceNew, options) {
       title: currentPageTitle,
       pageId: activePageId,
       backend: 'vscodeLm',
-      summary: lmRes,
+      summary: cappedSummary,
       message: 'Connected to VS Code integrated browser page via native tool (' + nativeOpen + ').'
     };
   } catch (e) {
-    activePageId = null;
     throw new Error('Failed to connect to the VS Code integrated browser: ' + (e ? e.message : e));
   }
 }
@@ -477,6 +852,16 @@ export async function navigate(url, options) {
   if (nativeNav) {
     try {
       var pId = options.pageId || activePageId;
+      if (!pId && resolveNativeLmTool('listBrowserPages')) {
+        try {
+          pId = await ensureActivePageId(url);
+        } catch (navDiscoverErr) {
+          if ((!options.type || options.type === 'url') && url) {
+            return await openPage(url, false, options);
+          }
+          throw navDiscoverErr;
+        }
+      }
 
       var params = {
         type: options.type || 'url',
@@ -486,9 +871,40 @@ export async function navigate(url, options) {
         params.pageId = pId;
       }
 
-      var res = await invokeNativeLmTool(nativeNav, params);
-      currentUrl = url;
-      return { status: 200, url: url, result: res, backend: 'vscodeLm' };
+      var res = await invokeNativeLmToolResult(nativeNav, params);
+      var resultText = extractTextFromToolResult(res);
+      var resultObject = res && typeof res === 'object' ? res : {};
+      var parsedId = extractPageId(resultText) || resultObject.pageId || resultObject.page_id || null;
+      if (parsedId) {
+        activePageId = String(parsedId);
+      } else if (pId) {
+        activePageId = pId;
+      }
+      currentUrl = resultObject.url || extractSummaryField(resultText, 'URL') || url;
+      currentPageTitle = resultObject.title || resultObject.pageTitle ||
+        extractSummaryField(resultText, 'Page Title') ||
+        extractSummaryField(resultText, 'Title') ||
+        currentPageTitle;
+      isPageLoaded = true;
+      var summary = resultText;
+      if (!summary) {
+        summary = resultObject.summary || resultObject.snapshot || resultObject.bodyText || resultObject.text || '';
+        if (!summary && (currentPageTitle || currentUrl || activePageId)) {
+          summary = 'Page Title: ' + (currentPageTitle || 'Unknown') +
+            '\nURL: ' + (currentUrl || 'Unknown') +
+            (activePageId ? '\nPage ID: ' + activePageId : '');
+        }
+      }
+      summary = capBrowserSnapshotText(summary, MAX_BROWSER_SNAPSHOT_CHARS);
+      return {
+        status: 200,
+        url: currentUrl,
+        title: currentPageTitle,
+        pageId: activePageId,
+        result: summary,
+        summary: summary,
+        backend: 'vscodeLm'
+      };
     } catch (e) {
       throw new Error('Failed to navigate the VS Code browser page: ' + (e ? e.message : String(e)));
     }
@@ -534,20 +950,27 @@ export async function readPageContent(pageId, includeConsole, maxElements, optio
       throw createNativeToolUnavailableError('readPage');
     }
 
-    var nativeParams = {};
-    if (pageId || activePageId) {
-      nativeParams.pageId = pageId || activePageId;
+    var requestedPageId = pageId || activePageId || '';
+    if (!requestedPageId && resolveNativeLmTool('listBrowserPages')) {
+      requestedPageId = await ensureActivePageId(currentUrl);
     }
-    var nativeOutput = await invokeNativeLmTool(nativeRead, nativeParams);
+    var nativeParams = requestedPageId ? { pageId: requestedPageId } : {};
+    var nativeOutput;
+    try {
+      nativeOutput = await invokeNativeLmTool(nativeRead, nativeParams);
+    } catch (readErr) {
+      throw new Error('Failed to read VS Code browser page: ' + normalizeReadPageError(readErr));
+    }
     if (!nativeOutput || !nativeOutput.trim()) {
       throw new Error('VS Code browser read returned no page content; verify that the tab is shared with the agent.');
     }
 
     var parsedId = extractPageId(nativeOutput);
-    if (!parsedId) {
-      throw new Error('VS Code did not return a page ID for the shared browser page.');
+    if (parsedId) {
+      activePageId = parsedId;
+    } else if (pageId || activePageId) {
+      activePageId = pageId || activePageId;
     }
-    activePageId = parsedId;
     currentUrl = extractSummaryField(nativeOutput, 'URL') || currentUrl;
     currentPageTitle = extractSummaryField(nativeOutput, 'Page Title') || currentPageTitle || 'Integrated Browser';
     isPageLoaded = true;
@@ -555,9 +978,9 @@ export async function readPageContent(pageId, includeConsole, maxElements, optio
     return {
       title: currentPageTitle,
       url: currentUrl || 'about:blank',
-      pageId: activePageId,
+      pageId: activePageId || pageId || null,
       elements: [],
-      bodyText: nativeOutput,
+      bodyText: capBrowserSnapshotText(nativeOutput, MAX_BROWSER_SNAPSHOT_CHARS),
       backend: 'vscodeLm',
       consoleLogs: recentConsoleLogs.slice(-20)
     };
@@ -632,13 +1055,16 @@ export async function click(selector, options) {
       var pId = options.pageId || activePageId;
       if (!pId) pId = await ensureActivePageId(currentUrl);
 
+      var target = resolveNativeTargetOptions(selector, options.ref);
       var params = {
-        pageId: pId || '',
-        element: options.element || ('Click ' + selector),
-        selector: selector
+        element: options.element || ('Click ' + target.selector),
+        selector: target.selector
       };
-      if (options.ref) {
-        params.ref = String(options.ref);
+      if (pId) {
+        params.pageId = pId;
+      }
+      if (target.ref) {
+        params.ref = target.ref;
       }
       if (options.dblClick) {
         params.dblClick = true;
@@ -648,7 +1074,9 @@ export async function click(selector, options) {
       }
 
       var res = await invokeNativeLmTool(nativeClick, params);
-      return { message: res || ('Clicked ' + selector) };
+      throwOnNativeLocatorFailure(res);
+      var cappedClickMsg = res ? capBrowserSnapshotText(res, MAX_BROWSER_SNAPSHOT_CHARS) : ('Clicked ' + selector);
+      return { message: cappedClickMsg };
     } catch (e) {
       console.warn('[CODERUN BROWSER] Native click notice:', e ? e.message : e);
       throw e;
@@ -672,20 +1100,25 @@ export async function typeText(selector, text, options) {
       var pId = options.pageId || activePageId;
       if (!pId) pId = await ensureActivePageId(currentUrl);
 
+      var target = resolveNativeTargetOptions(selector, options.ref);
       var params = {
-        pageId: pId || '',
-        selector: selector,
+        selector: target.selector,
         text: text || ''
       };
-      if (options.ref) {
-        params.ref = String(options.ref);
+      if (pId) {
+        params.pageId = pId;
+      }
+      if (target.ref) {
+        params.ref = target.ref;
       }
       if (options.submit) {
         params.submit = true;
       }
 
       var res = await invokeNativeLmTool(nativeType, params);
-      return { message: res || ('Typed into ' + selector) };
+      throwOnNativeLocatorFailure(res);
+      var cappedTypeMsg = res ? capBrowserSnapshotText(res, MAX_BROWSER_SNAPSHOT_CHARS) : ('Typed into ' + selector);
+      return { message: cappedTypeMsg };
     } catch (e) {
       console.warn('[CODERUN BROWSER] Native type notice:', e ? e.message : e);
       throw e;
@@ -706,16 +1139,22 @@ export async function hover(selector, options) {
       var pId = options.pageId || activePageId;
       if (!pId) pId = await ensureActivePageId(currentUrl);
 
+      var target = resolveNativeTargetOptions(selector, options.ref);
       var params = {
-        pageId: pId || '',
-        selector: selector
+        element: options.element || ('Hover ' + target.selector),
+        selector: target.selector
       };
-      if (options.ref) {
-        params.ref = String(options.ref);
+      if (pId) {
+        params.pageId = pId;
+      }
+      if (target.ref) {
+        params.ref = target.ref;
       }
 
       var res = await invokeNativeLmTool(nativeHover, params);
-      return { message: res || ('Hovered over ' + selector) };
+      throwOnNativeLocatorFailure(res);
+      var cappedHoverMsg = res ? capBrowserSnapshotText(res, MAX_BROWSER_SNAPSHOT_CHARS) : ('Hovered over ' + selector);
+      return { message: cappedHoverMsg };
     } catch (e) {
       console.warn('[CODERUN BROWSER] Native hover notice:', e ? e.message : e);
       throw e;
@@ -726,6 +1165,7 @@ export async function hover(selector, options) {
 
 export async function drag(sourceSelector, targetSelector, pageId, options) {
   if (!sourceSelector || !targetSelector) throw new Error('sourceSelector and targetSelector are required');
+  options = options || {};
   if (!shouldUseVscodeLmBackend(options)) {
     return await cdpBrowserManager.drag(sourceSelector, targetSelector, pageId);
   }
@@ -735,12 +1175,28 @@ export async function drag(sourceSelector, targetSelector, pageId, options) {
       var pId = pageId || activePageId;
       if (!pId) pId = await ensureActivePageId(currentUrl);
 
-      var res = await invokeNativeLmTool(nativeDrag, {
-        pageId: pId || '',
-        fromSelector: sourceSelector,
-        toSelector: targetSelector
-      });
-      return { message: res || ('Dragged to ' + targetSelector) };
+      var fromTarget = resolveNativeTargetOptions(sourceSelector, options.fromRef);
+      var toTarget = resolveNativeTargetOptions(targetSelector, options.toRef);
+      var dragParams = {
+        fromElement: options.fromElement || ('Drag ' + fromTarget.selector),
+        toElement: options.toElement || ('Drop onto ' + toTarget.selector),
+        fromSelector: fromTarget.selector,
+        toSelector: toTarget.selector
+      };
+      if (pId) {
+        dragParams.pageId = pId;
+      }
+      if (fromTarget.ref) {
+        dragParams.fromRef = fromTarget.ref;
+      }
+      if (toTarget.ref) {
+        dragParams.toRef = toTarget.ref;
+      }
+
+      var res = await invokeNativeLmTool(nativeDrag, dragParams);
+      throwOnNativeLocatorFailure(res);
+      var cappedDragMsg = res ? capBrowserSnapshotText(res, MAX_BROWSER_SNAPSHOT_CHARS) : ('Dragged to ' + targetSelector);
+      return { message: cappedDragMsg };
     } catch (e) {
       console.warn('[CODERUN BROWSER] Native drag notice:', e ? e.message : e);
       throw e;
@@ -807,21 +1263,53 @@ export async function captureScreenshot(fullPage, pageId, sessionId, options) {
       var pId = pageId || activePageId;
       if (!pId) pId = await ensureActivePageId(currentUrl);
 
-      var res = await invokeNativeLmTool(nativeShot, {
+      var nativeResult = await invokeNativeLmToolResult(nativeShot, {
         pageId: pId || '',
         fullPage: Boolean(fullPage)
       });
-      if (res && typeof res === 'string') {
-        var filePathMatch = res.match(/([a-zA-Z]:\\[^\s\r\n]+\.png|\/[^\s\r\n]+\.png)/);
-        var resolvedPath = filePathMatch ? filePathMatch[1] : res;
+      var imageData = getToolResultImageData(nativeResult);
+      if (imageData) {
+        var savedImage = await mediaManager.saveMediaFromDataOrUrl(
+          null,
+          sessionId || 'browser',
+          imageData.dataUri,
+          imageData.extension
+        );
+        if (!savedImage || !savedImage.filePath) {
+          var fallbackStoragePath = path.join(os.tmpdir(), 'coderun-agent', 'media');
+          if (!mediaManager.getDefaultMediaStoragePath()) {
+            mediaManager.setDefaultMediaStoragePath(fallbackStoragePath);
+          }
+          savedImage = await mediaManager.saveMediaFromDataOrUrl(
+            fallbackStoragePath,
+            sessionId || 'browser',
+            imageData.dataUri,
+            imageData.extension
+          );
+        }
+        if (!savedImage || !savedImage.filePath) {
+          throw new Error('Could not save the image returned by the VS Code browser screenshot tool.');
+        }
         return {
           status: 200,
-          filePath: resolvedPath,
-          filename: path.basename(resolvedPath),
+          filePath: savedImage.filePath,
+          filename: savedImage.filename,
           url: currentUrl,
-          message: 'Screenshot captured via native VS Code browser: ' + resolvedPath
+          message: 'Screenshot captured via native VS Code browser: ' + savedImage.filePath
         };
       }
+      var resultText = extractTextFromToolResult(nativeResult);
+      var screenshotPath = getScreenshotFilePath(resultText);
+      if (screenshotPath) {
+        return {
+          status: 200,
+          filePath: screenshotPath,
+          filename: path.basename(screenshotPath),
+          url: currentUrl,
+          message: 'Screenshot captured via native VS Code browser: ' + screenshotPath
+        };
+      }
+      throw new Error('VS Code screenshot returned neither image data nor a valid image file path.');
     } catch (e) {
       console.warn('[CODERUN BROWSER] Native screenshot notice:', e ? e.message : e);
       throw e;

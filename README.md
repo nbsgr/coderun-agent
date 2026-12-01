@@ -122,7 +122,7 @@ The repository enforces strict physical and logical separation between the Backe
 * **Quality Gates:** Every commit must pass:
   1. `node --check <file>`: Strict JavaScript syntax verification.
   2. `npm run lint`: ESLint with custom AST rules enforcing **0 errors**.
-  3. `npm test`: Full adversarial regression suite with **all 98 test groups passing cleanly**.
+  3. `npm test`: Full adversarial regression suite with **all 99 test groups passing cleanly**.
 
 ---
 
@@ -396,7 +396,7 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **Native VS Code LSP & Diagnostics** | Language Server Protocol integration in `src/extension/tools/tools.js` & `src/extension/execution/reviewEngine.js` | ✅ **Native LSP** (`get_definition`, `find_references`, `document_symbols`) + live compiler diagnostic self-healing |
 | **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/chats/chats.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation + automatic startup model preload |
 | **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
-| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **98 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools, line-ranged reads, shortcuts, speech download consent & RAM lifecycle, health-check caching, OS TTS `speak`, atomic trace saving & compatible provider `/models` sync |
+| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **99 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools, line-ranged reads, shortcuts, speech download consent & RAM lifecycle, health-check caching, OS TTS `speak`, atomic trace saving, compatible provider `/models` sync & token/context accuracy |
 
 
 ---
@@ -521,7 +521,7 @@ node test/runAllTests.js
 
 ## 🧪 Adversarial Test Suite
 
-CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **98 adversarial test groups** with 0 external dependencies:
+CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **99 adversarial test groups** with 0 external dependencies:
 * Session isolation across terminal instances and permission choices.
 * Concurrency protection via SHA-256 optimistic locking and hierarchical file locks.
 * SSRF protection blocking all private and loopback subnets.
@@ -567,6 +567,7 @@ CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering *
 * Selective OS built-in TTS (`speak` tool), sequential queue, `enableTts` prompt/tool filtering & top-of-input `AGENT SPEAKING` Mute/Stop UI (Vector 96).
 * Atomic serialized `saveTraceToDisk` concurrency queue, Windows rename lock fallback, disk history preservation & `.corrupt-<timestamp>` backup (Vector 97).
 * Top-level array `/models` endpoint support (`providerCompatible.js`) & saved compatible provider dashboard activation and dropdown reflection (Vector 98).
+* VS Code browser resilience (omitting empty `pageId`, aria-ref propagation, locator error surfacing, snapshot budget capping) & accurate context-window limits, token estimation, pre-flight trimming, and real API request tracking (Vectors 91 & 99).
 
 Run all tests anytime:
 ```bash

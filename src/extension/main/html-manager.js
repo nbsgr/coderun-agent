@@ -5,6 +5,7 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
+import * as os from 'os';
 import * as crypto from 'crypto';
 import { getWorkspaceFolder } from '../context/workspaceContext.js';
 import * as config from '../agents/config.js';
@@ -38,6 +39,7 @@ export function getWebviewLocalResourceRoots(extensionUri, ctx) {
     roots.push(vscode.Uri.file(defStorage));
     roots.push(vscode.Uri.file(path.join(defStorage, 'media')));
   }
+  roots.push(vscode.Uri.file(path.join(os.tmpdir(), 'coderun-agent', 'media')));
   var ws = getWorkspaceFolder();
   if (ws) {
     roots.push(vscode.Uri.file(ws));

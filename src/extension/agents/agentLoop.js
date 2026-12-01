@@ -54,16 +54,154 @@ function getEffectiveSessionUsage(sessionUsage, activeTrace) {
   var inT = (sessionUsage && sessionUsage.prompt_tokens) || 0;
   var outT = (sessionUsage && sessionUsage.completion_tokens) || 0;
   var totT = (sessionUsage && sessionUsage.total_tokens) || (inT + outT);
+  var reqCount = (sessionUsage && sessionUsage.requests) || 0;
   if (totT === 0 && activeTrace && activeTrace.metrics && activeTrace.metrics.totalTokens) {
     inT = activeTrace.metrics.totalTokens.input || 0;
     outT = activeTrace.metrics.totalTokens.output || 0;
     totT = activeTrace.metrics.totalTokens.total || (inT + outT);
   }
-  var res = { prompt_tokens: inT, completion_tokens: outT, total_tokens: totT, input: inT, output: outT, total: totT };
+  var res = {
+    prompt_tokens: inT,
+    completion_tokens: outT,
+    total_tokens: totT,
+    requests: reqCount,
+    input: inT,
+    output: outT,
+    total: totT
+  };
   if (sessionUsage && sessionUsage.reasoning_tokens) {
     res.reasoning_tokens = sessionUsage.reasoning_tokens;
   }
   return res;
+}
+
+function estimatePromptTokens(messages, toolDefinitions) {
+  var payload = {
+    messages: messages || [],
+    tools: toolDefinitions || []
+  };
+  // Use a conservative 2.6 chars/token divisor because ARIA snapshots, URLs, and JSON tokenize denser than English prose.
+  return Math.ceil(JSON.stringify(payload).length / 2.6);
+}
+
+function parseContextLimitErrorTokens(rawMsg) {
+  var text = String(rawMsg || '');
+  var result = { actualTokens: 0, limitTokens: 0 };
+  if (!text) return result;
+
+  var actualPatterns = [
+    /your messages resulted in (\d[\d,]*) tokens/i,
+    /input token count[^\d]*(\d[\d,]*)/i,
+    /prompt contains (\d[\d,]*) tokens/i,
+    /requested (\d[\d,]*) tokens/i
+  ];
+  for (var ai = 0; ai < actualPatterns.length; ai++) {
+    var actualMatch = text.match(actualPatterns[ai]);
+    if (actualMatch && actualMatch[1]) {
+      result.actualTokens = parseInt(actualMatch[1].replace(/,/g, ''), 10) || 0;
+      break;
+    }
+  }
+
+  var limitPatterns = [
+    /limit of (\d[\d,]*) tokens/i,
+    /maximum context length is (\d[\d,]*) tokens/i,
+    /max(?:imum)?(?: input)? tokens[^\d]*(\d[\d,]*)/i
+  ];
+  for (var li = 0; li < limitPatterns.length; li++) {
+    var limitMatch = text.match(limitPatterns[li]);
+    if (limitMatch && limitMatch[1]) {
+      result.limitTokens = parseInt(limitMatch[1].replace(/,/g, ''), 10) || 0;
+      break;
+    }
+  }
+
+  return result;
+}
+
+function getExtensionModelInputLimit(modelName, config) {
+  var configured = config && (config.contextLength || config.num_ctx || config.maxInputTokens);
+  if (configured && Number(configured) > 0) {
+    return Number(configured);
+  }
+  var lower = String(modelName || '').toLowerCase();
+  if (!lower) return 131072;
+  if (lower.indexOf('gpt-5') !== -1) return 272000;
+  if (lower.indexOf('gpt-4.1') !== -1) return 1047576;
+  if (lower.indexOf('o4-mini') !== -1 || lower.indexOf('o3') !== -1 || lower.indexOf('o1') !== -1) return 200000;
+  if (lower.indexOf('gpt-4o') !== -1 || lower.indexOf('gpt-4-turbo') !== -1 || lower.indexOf('chatgpt-4o') !== -1) return 128000;
+  if (lower.indexOf('claude-4') !== -1 || lower.indexOf('claude-3-7') !== -1 || lower.indexOf('claude-3.7') !== -1 ||
+      lower.indexOf('claude-3-5') !== -1 || lower.indexOf('claude-3.5') !== -1 || lower.indexOf('claude-3') !== -1) {
+    return 200000;
+  }
+  if (lower.indexOf('gemini-2.5') !== -1 || lower.indexOf('gemini-2.0') !== -1 || lower.indexOf('gemini-1.5') !== -1) {
+    return 1000000;
+  }
+  if (lower.indexOf('deepseek') !== -1 || lower.indexOf('qwen3') !== -1 || lower.indexOf('qwen2.5') !== -1) {
+    return 131072;
+  }
+  return 131072;
+}
+
+function trimOversizedMessageContent(msg, limitTokens) {
+  if (!msg || typeof msg.content !== 'string' || msg.content.length <= 4000) {
+    return false;
+  }
+  var origLen = msg.content.length;
+  var preview = msg.content.slice(0, 1600);
+  msg.content = preview + '\n\n[... Tool output trimmed pre-flight (' + origLen.toLocaleString() + ' chars) to stay within model context window (' + limitTokens.toLocaleString() + ' tokens) ...]';
+  return true;
+}
+
+function autoTrimMessagesForContextLimit(messages, activeToolDefinitions, limitTokens) {
+  var list = messages || [];
+  var effectiveLimit = (typeof limitTokens === 'number' && limitTokens > 0) ? limitTokens : 131072;
+  var threshold = Math.floor(effectiveLimit * 0.85);
+  var estimate = estimatePromptTokens(list, activeToolDefinitions);
+  var truncatedCount = 0;
+
+  if (list.length === 0 || estimate < threshold) {
+    return { trimmed: false, estimatedTokens: estimate, truncatedCount: 0 };
+  }
+
+  // Pass 1: Trim older oversized tool messages before touching recent turns
+  var recentBoundary = Math.max(1, list.length - 2);
+  for (var i = 0; i < recentBoundary && estimate >= threshold; i++) {
+    if (list[i] && list[i].role === 'tool' && trimOversizedMessageContent(list[i], effectiveLimit)) {
+      truncatedCount += 1;
+      estimate = estimatePromptTokens(list, activeToolDefinitions);
+    }
+  }
+
+  // Pass 2: If still over 85% budget, also cap oversized latest tool payloads
+  for (var j = recentBoundary; j < list.length && estimate >= threshold; j++) {
+    if (list[j] && list[j].role === 'tool' && trimOversizedMessageContent(list[j], effectiveLimit)) {
+      truncatedCount += 1;
+      estimate = estimatePromptTokens(list, activeToolDefinitions);
+    }
+  }
+
+  // Pass 3: Drop oldest middle non-system messages if conversation itself is still near limit
+  var removedMiddle = 0;
+  while (estimate >= threshold && list.length > 3) {
+    list.splice(1, 1);
+    removedMiddle += 1;
+    truncatedCount += 1;
+    estimate = estimatePromptTokens(list, activeToolDefinitions);
+  }
+  if (removedMiddle > 0 && list.length > 1) {
+    list.splice(1, 0, {
+      role: 'system',
+      content: '[Pre-flight Context Guard: Dropped ' + removedMiddle + ' older history message(s) to keep request under ' + effectiveLimit.toLocaleString() + ' token limit.]'
+    });
+    estimate = estimatePromptTokens(list, activeToolDefinitions);
+  }
+
+  return {
+    trimmed: truncatedCount > 0,
+    estimatedTokens: estimate,
+    truncatedCount: truncatedCount
+  };
 }
 
 function hasPriorThinkingInTurn(msgList) {
@@ -89,7 +227,18 @@ function formatAgentApiError(err, config, currentTokens, iteration) {
   var errDetails = (err && err.error && (err.error.message || err.error.code)) || '';
 
   var modelName = (config && config.model) || 'Model';
-  var tokenInfo = currentTokens ? (' (~' + (typeof currentTokens === 'number' ? (currentTokens > 1000 ? Math.round(currentTokens / 1000) + 'K' : currentTokens) : currentTokens) + ' tokens in context)') : '';
+  var parsedErrInfo = parseContextLimitErrorTokens(rawMsg || errDetails || '');
+  var reportedTokens = parsedErrInfo.actualTokens > 0 ? parsedErrInfo.actualTokens : currentTokens;
+  var tokenInfo = '';
+  if (reportedTokens) {
+    var formattedTok = typeof reportedTokens === 'number'
+      ? (reportedTokens > 1000 ? Math.round(reportedTokens / 1000) + 'K' : reportedTokens)
+      : reportedTokens;
+    var limitSuffix = parsedErrInfo.limitTokens > 0
+      ? (' / ' + (parsedErrInfo.limitTokens > 1000 ? Math.round(parsedErrInfo.limitTokens / 1000) + 'K limit' : parsedErrInfo.limitTokens + ' limit'))
+      : '';
+    tokenInfo = ' (~' + formattedTok + ' tokens in context' + limitSuffix + ')';
+  }
 
   var isTerminated = rawMsg.toLowerCase().indexOf('terminated') !== -1 || 
                      causeMsg.toLowerCase().indexOf('terminated') !== -1 || 
@@ -571,7 +720,7 @@ export async function runAgentLoop(userPrompt, config, options) {
   var loopExitReason = 'max_iterations';
   var fullThinking = '';
   var fullContent = '';
-  var sessionUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  var sessionUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
   var pendingSyncSubagents = [];
 
   var selectedModality = extractModelModality(config.model);
@@ -650,6 +799,7 @@ export async function runAgentLoop(userPrompt, config, options) {
       var isBufferingPotentialToolCall = false;
 
       var iterationThinkingKey = null;
+      var currentPromptEstimate = 0;
 
       // Stream from provider
       try {
@@ -662,6 +812,21 @@ export async function runAgentLoop(userPrompt, config, options) {
           config.ttsVoice = (iterCfg && iterCfg.ttsVoice !== undefined) ? iterCfg.ttsVoice : (config.ttsVoice || '');
         }
         var activeToolDefinitions = (config && config.enableTools === false) ? [] : getDefinitions({ agentType: (agentIdentity ? agentIdentity.agentType : 'root'), modelModality: extractModelModality(config && config.model), enableTts: Boolean(iterEnableTts) });
+        var modelInputLimit = getExtensionModelInputLimit(config && config.model, config);
+        var preflightTrim = autoTrimMessagesForContextLimit(messages, activeToolDefinitions, modelInputLimit);
+        if (preflightTrim.trimmed) {
+          dbg('[AGENT LOOP] Pre-flight trimmed ' + preflightTrim.truncatedCount + ' oversized payload(s) to ~' + preflightTrim.estimatedTokens + ' tokens');
+          sendHistoryUpdate();
+        }
+        currentPromptEstimate = preflightTrim.estimatedTokens;
+        sessionUsage.requests = (sessionUsage.requests || 0) + 1;
+        sendEvent({
+          type: 'context_estimate',
+          context_tokens: currentPromptEstimate,
+          context_limit: modelInputLimit,
+          requests: sessionUsage.requests,
+          model: (config && config.model) || ''
+        });
         var stream = provider.chat(config, messages, activeToolDefinitions, { signal: chatSignal });
         for await (var chunk of stream) {
           if (signal && (signal.stopped || signal.aborted)) {
@@ -834,8 +999,20 @@ export async function runAgentLoop(userPrompt, config, options) {
           return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
         }
 
-        var estimatedTokens = (sessionUsage && sessionUsage.total_tokens) || Math.round(JSON.stringify(messages).length / 3.8);
-        var transparentErrMsg = formatAgentApiError(err, config, estimatedTokens, iteration);
+        var estimatedTokens = currentPromptEstimate || estimatePromptTokens(messages, []);
+        var parsedStreamLimit = parseContextLimitErrorTokens(err && err.message ? err.message : '');
+        var effectiveErrorTokens = parsedStreamLimit.actualTokens > 0 ? parsedStreamLimit.actualTokens : estimatedTokens;
+        var effectiveErrorLimit = parsedStreamLimit.limitTokens > 0 ? parsedStreamLimit.limitTokens : getExtensionModelInputLimit(config && config.model, config);
+        if (effectiveErrorTokens > 0 || (sessionUsage && sessionUsage.requests > 0)) {
+          sendEvent({
+            type: 'context_estimate',
+            context_tokens: effectiveErrorTokens,
+            context_limit: effectiveErrorLimit,
+            requests: (sessionUsage && sessionUsage.requests) || 0,
+            model: (config && config.model) || ''
+          });
+        }
+        var transparentErrMsg = formatAgentApiError(err, config, effectiveErrorTokens, iteration);
 
         agentState.transitionWithTrace('failed', sessionId, executionTrace);
         events.emit('state_changed', { state: 'failed', sessionId: sessionId });
@@ -1466,5 +1643,15 @@ function processThinkTags(text, inThinkTag, buffer) {
   return { content: contentPart, thinking: thinkingPart, inThinkTag: inThinkTag, buffer: buffer };
 }
 
-export { checkLoopHygiene, normalizeToolOutput, cleanToolArgs };
+export {
+  checkLoopHygiene,
+  normalizeToolOutput,
+  cleanToolArgs,
+  estimatePromptTokens,
+  parseContextLimitErrorTokens,
+  formatAgentApiError,
+  getExtensionModelInputLimit,
+  autoTrimMessagesForContextLimit,
+  getEffectiveSessionUsage
+};
 

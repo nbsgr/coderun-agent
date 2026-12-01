@@ -5,6 +5,12 @@
 import * as browserManager from '../manager/vscodeBrowserToolsManager.js';
 import { getVscodeBrowserToolDefinitions, getVscodeBrowserToolAliases } from './vscodeBrowserToolsDefinitions.js';
 
+var MAX_BROWSER_TOOL_OUTPUT_CHARS = 35000;
+
+function capFormattedBrowserResult(text) {
+  return browserManager.capBrowserSnapshotText(String(text || ''), MAX_BROWSER_TOOL_OUTPUT_CHARS);
+}
+
 // ==========================================
 // REGISTRATION HELPER
 // ==========================================
@@ -81,7 +87,7 @@ export async function* openBrowserPage(args, context) {
     }
     yield {
       type: 'result',
-      result: summaryText
+      result: capFormattedBrowserResult(summaryText)
     };
   } catch (err) {
     yield { type: 'error', error: 'Failed to open browser page: ' + err.message };
@@ -112,9 +118,12 @@ export async function* navigatePage(args, context) {
     } else if (result.backend === 'cdp' && result.previewOpened === false) {
       navMsg += ' (VS Code preview unavailable)';
     }
+    if (result.backend === 'vscodeLm' && result.summary) {
+      navMsg += '\n\nBrowser response:\n' + result.summary;
+    }
     yield {
       type: 'result',
-      result: navMsg
+      result: capFormattedBrowserResult(navMsg)
     };
   } catch (err) {
     yield { type: 'error', error: 'Failed to navigate page: ' + err.message };
@@ -162,7 +171,7 @@ export async function* readPage(args, context) {
 
     yield {
       type: 'result',
-      result: summary.trim()
+      result: capFormattedBrowserResult(summary.trim())
     };
   } catch (err) {
     yield { type: 'error', error: 'Failed to read page content: ' + err.message };
@@ -220,7 +229,7 @@ export async function* clickElement(args, context) {
     });
     yield {
       type: 'result',
-      result: result.message
+      result: capFormattedBrowserResult(result.message)
     };
   } catch (err) {
     yield { type: 'error', error: 'Failed to click element: ' + err.message };
@@ -250,7 +259,7 @@ export async function* typeInPage(args, context) {
     });
     yield {
       type: 'result',
-      result: result.message
+      result: capFormattedBrowserResult(result.message)
     };
   } catch (err) {
     yield { type: 'error', error: 'Failed to type in page: ' + err.message };
@@ -277,7 +286,7 @@ export async function* hoverElement(args, context) {
     });
     yield {
       type: 'result',
-      result: result.message
+      result: capFormattedBrowserResult(result.message)
     };
   } catch (err) {
     yield { type: 'error', error: 'Failed to hover element: ' + err.message };
@@ -299,10 +308,13 @@ export async function* dragElement(args, context) {
   yield { type: 'action', action: 'Dragging element: ' + sourceSelector + ' to ' + targetSelector };
 
   try {
-    var result = await browserManager.drag(sourceSelector, targetSelector, args && args.pageId);
+    var result = await browserManager.drag(sourceSelector, targetSelector, args && args.pageId, {
+      fromRef: args && args.fromRef,
+      toRef: args && args.toRef
+    });
     yield {
       type: 'result',
-      result: result.message
+      result: capFormattedBrowserResult(result.message)
     };
   } catch (err) {
     yield { type: 'error', error: 'Failed to drag element: ' + err.message };
@@ -346,9 +358,10 @@ export async function* runPlaywrightCode(args, context) {
   try {
     var sessionId = (context && context.sessionId) ? context.sessionId : 'browser';
     var result = await browserManager.evaluateCode(code, args && args.pageId, sessionId);
+    var evalText = typeof result.evalResult === 'string' ? result.evalResult : JSON.stringify(result.evalResult, null, 2);
     yield {
       type: 'result',
-      result: typeof result.evalResult === 'string' ? result.evalResult : JSON.stringify(result.evalResult, null, 2)
+      result: capFormattedBrowserResult(evalText)
     };
   } catch (err) {
     yield { type: 'error', error: 'Failed to execute Playwright code: ' + err.message };

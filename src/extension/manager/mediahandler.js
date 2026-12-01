@@ -61,6 +61,9 @@ export function convertMediaPathsToWebviewUris(webview, obj) {
     if (typeof obj.full_content === 'string') {
       obj.full_content = rewriteMarkdownMediaPaths(webview, obj.full_content);
     }
+    if (typeof obj.output === 'string') {
+      obj.output = rewriteMarkdownMediaPaths(webview, obj.output);
+    }
   } catch (err) {
     console.debug('[MEDIA] convertMediaPathsToWebviewUris error:', err ? err.message : err);
   }

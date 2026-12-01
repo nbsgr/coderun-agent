@@ -2939,6 +2939,18 @@ console.log('\n--- TEST 74: Webview Media Display, Dynamic URI Rewriting & Chat 
 var htmlManagerCode74 = fs.readFileSync(path.resolve('src/extension/main/html-manager.js'), 'utf-8');
 assert.ok(htmlManagerCode74.includes('function getWebviewLocalResourceRoots('), 'html-manager.js exports getWebviewLocalResourceRoots');
 assert.ok(htmlManagerCode74.includes('ctx.globalStorageUri'), 'getWebviewLocalResourceRoots includes globalStorageUri');
+var htmlManagerModule74 = await import('../src/extension/main/html-manager.js');
+var osModule74 = await import('os');
+var htmlRoots74 = htmlManagerModule74.getWebviewLocalResourceRoots({ fsPath: process.cwd() }, null);
+var fallbackMediaRoot74 = path.join(osModule74.tmpdir(), 'coderun-agent', 'media');
+var hasFallbackMediaRoot74 = false;
+for (var rootIndex74 = 0; rootIndex74 < htmlRoots74.length; rootIndex74++) {
+  if (htmlRoots74[rootIndex74].fsPath === fallbackMediaRoot74) {
+    hasFallbackMediaRoot74 = true;
+    break;
+  }
+}
+assert.ok(hasFallbackMediaRoot74, 'Webview permits the screenshot temporary-media fallback directory');
 assert.ok(htmlManagerCode74.includes('media-src ${webview.cspSource}'), 'html-manager.js includes media-src in Content Security Policy');
 assert.ok(htmlManagerCode74.includes('window.CODERUN_MEDIA_DIR_PATH'), 'html-manager.js injects CODERUN_MEDIA_DIR_PATH into webview');
 assert.ok(htmlManagerCode74.includes('window.CODERUN_MEDIA_ROOT_URI'), 'html-manager.js injects CODERUN_MEDIA_ROOT_URI into webview');
@@ -4023,6 +4035,15 @@ var originalLmTools91 = vscode91.lm.tools;
 var originalInvokeLmTool91 = vscode91.lm.invokeTool;
 var originalBrowserCommand91 = vscode91.commands.executeCommand;
 var browserCommandCalls91 = [];
+var screenshotBytes91 = Buffer.from('mock native jpeg screenshot');
+var screenshotBase64_91 = screenshotBytes91.toString('base64');
+var screenshotResult91 = {
+  content: [
+    { mimeType: 'image/jpeg', data: screenshotBase64_91 }
+  ]
+};
+var omitReadPageId91 = false;
+var navigationResult91 = 'Page Title: Updated Browser Page\nURL: http://localhost:8899/updated\nPage ID: native-updated-91\nSnapshot: Updated page content.';
 function recordBrowserCommand91(name, argument) {
   browserCommandCalls91.push({ name: name, argument: argument });
   return Promise.resolve();
@@ -4031,22 +4052,51 @@ vscode91.commands.executeCommand = recordBrowserCommand91;
 vscode91.lm.tools = [
   { name: 'open_browser_page' },
   { name: 'read_page' },
+  { name: 'screenshot_page' },
   { name: 'navigate_page' },
-  { name: 'click_element' }
+  { name: 'click_element' },
+  { name: 'type_in_page' },
+  { name: 'hover_element' },
+  { name: 'drag_element' }
 ];
 async function invokeBrowserTool91(name, options) {
   nativeCalls91.push({ name: name, options: options });
   if (name === 'open_browser_page') {
+    if (options && options.input && options.input.url === 'https://fail.example.test/') {
+      throw new Error('Failed to open tab');
+    }
     return 'Page Title: Browser Tool Demo\nURL: http://localhost:8899/\nPage ID: native-demo-91';
   }
   if (name === 'read_page') {
-    return 'Page Title: Browser Tool Demo\nURL: http://localhost:8899/\nPage ID: native-demo-91\nClicks: 0';
+    var readPageResult = 'Page Title: Browser Tool Demo\nURL: http://localhost:8899/\nClicks: 0';
+    if (omitReadPageId91 || (options && options.input && options.input.pageId)) {
+      return readPageResult;
+    }
+    return readPageResult + '\nPage ID: native-demo-91';
+  }
+  if (name === 'screenshot_page') {
+    return screenshotResult91;
   }
   if (name === 'navigate_page') {
-    return 'Navigated to requested URL.';
+    return navigationResult91;
   }
   if (name === 'click_element') {
+    if (options && options.input && options.input.selector === '#missing') {
+      return 'locator.click: Timeout 10000ms exceeded';
+    }
     return 'Clicked the requested element.';
+  }
+  if (name === 'type_in_page') {
+    if (options && options.input && options.input.selector === '#missing-input') {
+      return 'locator.fill: Timeout 10000ms exceeded';
+    }
+    return 'Typed into the requested element.';
+  }
+  if (name === 'hover_element') {
+    return 'Hovered the requested element.';
+  }
+  if (name === 'drag_element') {
+    return 'Dragged to target element.';
   }
   throw new Error('Unexpected mocked browser tool: ' + name);
 }
@@ -4060,31 +4110,237 @@ assert.strictEqual(nativeCalls91[0].name, 'open_browser_page', 'Default backend 
 assert.strictEqual(nativeCalls91[0].options.input.url, 'http://localhost:8899/', 'Native open receives the requested URL');
 assert.strictEqual(browserCommandCalls91.length, 0, 'Native backend must not open a separate preview tab');
 
+var nativePageRepeat91 = await vscodeBrowserMgr.openPage('http://localhost:8899', false);
+assert.strictEqual(nativePageRepeat91.pageId, 'native-demo-91', 'Trailing-slash variants reuse the active page');
+assert.strictEqual(nativeCalls91.length, 1, 'Equivalent URL open does not discard the page ID or reopen the page');
+
 var nativeRead91 = await vscodeBrowserMgr.readPageContent(null, true, 10);
 assert.strictEqual(nativeRead91.backend, 'vscodeLm', 'Page reads report the integrated VS Code backend');
 assert.ok(nativeRead91.bodyText.includes('Clicks: 0'), 'Native read returns the live page content');
 assert.strictEqual(nativeCalls91[1].name, 'read_page', 'Read uses the VS Code browser tool');
+assert.strictEqual(nativeRead91.pageId, 'native-demo-91', 'Read reuses the known page ID when the response omits it');
+
+var nativeReadWithId91 = await vscodeBrowserMgr.readPageContent('native-demo-91', true, 10);
+assert.strictEqual(nativeReadWithId91.pageId, 'native-demo-91', 'Read retains an explicitly requested page ID when omitted by VS Code');
+
+var screenshot91 = await vscodeBrowserMgr.captureScreenshot(true, 'native-demo-91', 'native_screenshot_91');
+assert.ok(fs.existsSync(screenshot91.filePath), 'Native screenshot image data is saved as a local media file');
+assert.strictEqual(path.extname(screenshot91.filePath), '.jpg', 'Native JPEG screenshot uses a JPEG file extension');
+assert.deepStrictEqual(fs.readFileSync(screenshot91.filePath), screenshotBytes91, 'Native screenshot bytes are preserved');
+assert.ok(screenshot91.message.indexOf(screenshotBase64_91) === -1, 'Screenshot result does not expose base64 image data');
+fs.unlinkSync(screenshot91.filePath);
+
+var screenshotVariants91 = [
+  { content: [{ value: { mimeType: 'image/jpeg', data: screenshotBase64_91 } }] },
+  { content: [{ text: JSON.stringify({ '$mid': 24, mimeType: 'image/jpeg', data: screenshotBase64_91 }) }] },
+  { content: [{ mimeType: 'image/png', data: { type: 'Buffer', data: Array.from(screenshotBytes91) } }] }
+];
+for (var screenshotVariantIndex91 = 0; screenshotVariantIndex91 < screenshotVariants91.length; screenshotVariantIndex91++) {
+  screenshotResult91 = screenshotVariants91[screenshotVariantIndex91];
+  var variantScreenshot91 = await vscodeBrowserMgr.captureScreenshot(true, 'native_screenshot_variant_91');
+  assert.ok(fs.existsSync(variantScreenshot91.filePath), 'Wrapped and serialized screenshot image payloads are saved');
+  assert.ok(variantScreenshot91.message.indexOf(screenshotBase64_91) === -1, 'Serialized image data is not returned as model text');
+  fs.unlinkSync(variantScreenshot91.filePath);
+}
+
+var inlineScreenshotPath91 = path.resolve('scratch', 'test_adv_suite', 'native screenshot path 91.jpg');
+fs.mkdirSync(path.dirname(inlineScreenshotPath91), { recursive: true });
+fs.writeFileSync(inlineScreenshotPath91, screenshotBytes91);
+screenshotResult91 = 'Screenshot saved successfully to ' + inlineScreenshotPath91;
+var inlineScreenshot91 = await vscodeBrowserMgr.captureScreenshot(true, 'native_inline_path_91');
+assert.strictEqual(inlineScreenshot91.filePath, inlineScreenshotPath91, 'Inline prose file paths with spaces are extracted');
+fs.unlinkSync(inlineScreenshotPath91);
+screenshotResult91 = {
+  content: [
+    { mimeType: 'image/jpeg', data: screenshotBase64_91 }
+  ]
+};
+
+var mediaHandler91 = await import('../src/extension/manager/mediahandler.js');
+var outputMedia91 = { output: 'Screenshot: ![Browser](C:\\mock\\browser screenshot 91.jpg)' };
+var outputWebview91 = {
+  asWebviewUri: function asWebviewUri91(uri) {
+    return {
+      toString: function toString91() {
+        return 'vscode-webview:' + uri.fsPath;
+      }
+    };
+  }
+};
+mediaHandler91.convertMediaPathsToWebviewUris(outputWebview91, outputMedia91);
+assert.ok(outputMedia91.output.includes('vscode-webview:'), 'Markdown media paths in output fields are rewritten for the webview');
+
+var refClick91 = await vscodeBrowserMgr.click('a[ref=e13]', { ref: 'e13', pageId: 'native-demo-91' });
+assert.strictEqual(nativeCalls91[nativeCalls91.length - 1].options.input.selector, 'aria-ref=e13', 'Element references are converted to the integrated browser ref selector');
+assert.strictEqual(refClick91.message, 'Clicked the requested element.', 'Element reference click succeeds');
+
+await vscodeBrowserMgr.click('ref=e14', { pageId: 'native-demo-91' });
+assert.strictEqual(nativeCalls91[nativeCalls91.length - 1].options.input.selector, 'aria-ref=e14', 'Ref-only selectors are normalized');
+
+async function clickMissingElement91() {
+  await vscodeBrowserMgr.click('#missing', { pageId: 'native-demo-91' });
+}
+await assert.rejects(clickMissingElement91, /locator\.click: Timeout/, 'Native click timeout is surfaced as failure');
 
 await vscodeBrowserMgr.dispose();
 nativeCalls91.length = 0;
 var nativeNavigation91 = await vscodeBrowserMgr.navigate('http://localhost:8899/', { type: 'url' });
 assert.strictEqual(nativeNavigation91.backend, 'vscodeLm', 'Navigation reports the native VS Code backend');
+assert.strictEqual(nativeNavigation91.pageId, 'native-updated-91', 'Navigation refreshes the active page ID from the native response');
+assert.strictEqual(nativeNavigation91.title, 'Updated Browser Page', 'Navigation refreshes the page title from the native response');
+assert.strictEqual(nativeNavigation91.url, 'http://localhost:8899/updated', 'Navigation refreshes the URL from the native response');
+assert.ok(nativeNavigation91.summary.includes('Updated page content.'), 'Navigation returns the page summary for the tool result');
 assert.strictEqual(nativeCalls91.length, 1, 'Navigation must not make a separate open-browser request first');
 assert.strictEqual(nativeCalls91[0].name, 'navigate_page', 'Navigation uses the VS Code browser tool directly');
 assert.strictEqual(nativeCalls91[0].options.input.pageId, undefined, 'VS Code resolves its active browser page when no page ID is known');
 assert.strictEqual(browserCommandCalls91.length, 0, 'Native navigation must not create a separate preview tab');
 
+var browserTools91 = await import('../src/extension/tools/vscodeBrowserTools.js');
+var navigationToolOutput91 = '';
+for await (var navigationToolEvent91 of browserTools91.navigatePage({ url: 'http://localhost:8899/updated' }, {})) {
+  if (navigationToolEvent91.type === 'result') {
+    navigationToolOutput91 = navigationToolEvent91.result;
+  }
+}
+assert.ok(navigationToolOutput91.includes('Updated page content.'), 'Navigate tool result includes the native browser summary');
+
+await vscodeBrowserMgr.dispose();
+nativeCalls91.length = 0;
+omitReadPageId91 = true;
+var firstSharedRead91 = await vscodeBrowserMgr.readPageContent(false, 10);
+assert.ok(firstSharedRead91.bodyText.includes('Clicks: 0'), 'First shared-tab read preserves content when VS Code omits the page ID');
+assert.strictEqual(firstSharedRead91.pageId, null, 'First shared-tab read permits a missing page ID');
+omitReadPageId91 = false;
+
+await vscodeBrowserMgr.dispose();
+nativeCalls91.length = 0;
 await vscodeBrowserMgr.click('#click-me');
-assert.strictEqual(nativeCalls91[1].name, 'read_page', 'Click resolves the active shared tab when necessary');
-assert.strictEqual(nativeCalls91[2].name, 'click_element', 'Click uses the VS Code browser tool');
+assert.strictEqual(nativeCalls91[0].name, 'read_page', 'Click resolves the active shared tab when necessary');
+assert.strictEqual(nativeCalls91[0].options.input.pageId, undefined, 'Active page lookup omits empty pageId so VS Code read_page does not crash on toString');
+assert.strictEqual(nativeCalls91[1].name, 'click_element', 'Click uses the VS Code browser tool');
+
+// Type, hover, and drag forward normalized aria-ref selectors/refs and surface locator timeouts
+await vscodeBrowserMgr.typeText('input[ref=e22]', 'Virat Kohli', { pageId: 'native-demo-91' });
+var lastTypeCall91 = nativeCalls91[nativeCalls91.length - 1];
+assert.strictEqual(lastTypeCall91.name, 'type_in_page', 'typeText invokes native type_in_page');
+assert.strictEqual(lastTypeCall91.options.input.selector, 'aria-ref=e22', 'typeText normalizes [ref=...] to aria-ref');
+assert.strictEqual(lastTypeCall91.options.input.ref, 'e22', 'typeText extracts and forwards params.ref');
+
+async function typeMissingElement91() {
+  await vscodeBrowserMgr.typeText('#missing-input', 'test', { pageId: 'native-demo-91' });
+}
+await assert.rejects(typeMissingElement91, /locator\.fill: Timeout/, 'Native fill timeout is surfaced as failure');
+
+await vscodeBrowserMgr.hover('button[ref=e31]', { pageId: 'native-demo-91' });
+var lastHoverCall91 = nativeCalls91[nativeCalls91.length - 1];
+assert.strictEqual(lastHoverCall91.options.input.selector, 'aria-ref=e31', 'hover normalizes [ref=...] to aria-ref');
+assert.strictEqual(lastHoverCall91.options.input.ref, 'e31', 'hover extracts and forwards params.ref');
+
+await vscodeBrowserMgr.drag('div[ref=e41]', 'div[ref=e42]', 'native-demo-91');
+var lastDragCall91 = nativeCalls91[nativeCalls91.length - 1];
+assert.strictEqual(lastDragCall91.options.input.fromSelector, 'aria-ref=e41', 'drag normalizes source selector');
+assert.strictEqual(lastDragCall91.options.input.toSelector, 'aria-ref=e42', 'drag normalizes target selector');
+assert.strictEqual(lastDragCall91.options.input.fromRef, 'e41', 'drag extracts source ref');
+assert.strictEqual(lastDragCall91.options.input.toRef, 'e42', 'drag extracts target ref');
+
+// Failed openPage retains prior working activePageId rather than breaking subsequent actions
+await assert.rejects(function failOpen91() { return vscodeBrowserMgr.openPage('https://fail.example.test/', true); }, /Failed to open tab/);
+assert.strictEqual(vscodeBrowserMgr.getActivePageId(), 'native-demo-91', 'Failed openPage retains prior valid activePageId');
+
+// Oversized 1.2MB snapshot payloads are capped cleanly while keeping headers
+var hugeSnapshot91 = 'Page Title: Virat Kohli - Wikipedia\nURL: https://en.wikipedia.org/wiki/Virat_Kohli\nPage ID: wiki-91\nSnapshot:\n' + 'A'.repeat(1200000);
+var cappedSnapshot91 = vscodeBrowserMgr.capBrowserSnapshotText(hugeSnapshot91);
+assert.ok(cappedSnapshot91.length <= 32500, 'Oversized accessibility snapshots are capped around 32KB budget');
+assert.ok(cappedSnapshot91.includes('Page Title: Virat Kohli - Wikipedia') && cappedSnapshot91.includes('Page ID: wiki-91'), 'Capped snapshot preserves header metadata');
+
+await vscodeBrowserMgr.dispose();
+nativeCalls91.length = 0;
+omitReadPageId91 = true;
+var sharedNoIdTab91 = await vscodeBrowserMgr.openPage('', false);
+assert.strictEqual(sharedNoIdTab91.url, 'http://localhost:8899/', 'openPage("") succeeds when read_page returns URL/Title summary without Page ID');
+omitReadPageId91 = false;
 
 await vscodeBrowserMgr.dispose();
 nativeCalls91.length = 0;
 var sharedTab91 = await vscodeBrowserMgr.openPage('', false);
 assert.strictEqual(nativeCalls91[0].name, 'read_page', 'Opening without a URL reads the already shared tab');
-assert.deepStrictEqual(nativeCalls91[0].options.input, {}, 'Connecting to the shared tab does not open about:blank');
+assert.deepStrictEqual(nativeCalls91[0].options.input, {}, 'Shared-tab discovery omits empty pageId');
 assert.strictEqual(sharedTab91.pageId, 'native-demo-91', 'Existing shared-tab page ID is retained');
 assert.strictEqual(browserCommandCalls91.length, 0, 'Shared-tab access must not create another browser tab');
+
+// VS Code internal toString crash on read_page produces an actionable error
+await vscodeBrowserMgr.dispose();
+vscode91.lm.invokeTool = async function toStringCrash91() {
+  throw new TypeError("Cannot read properties of undefined (reading 'toString')");
+};
+await assert.rejects(
+  function readCrash91() { return vscodeBrowserMgr.readPageContent(false, 10); },
+  /Share with Agent/i,
+  'VS Code read_page toString crash is translated into actionable guidance'
+);
+vscode91.lm.invokeTool = invokeBrowserTool91;
+
+// Native list_browser_pages discovers already-shared tabs without triggering read_page(undefined) crash
+await vscodeBrowserMgr.dispose();
+var listCalls91 = [];
+vscode91.lm.tools = [
+  { name: 'list_browser_pages' },
+  { name: 'open_browser_page' },
+  { name: 'read_page' },
+  { name: 'navigate_page' },
+  { name: 'click_element' }
+];
+var listResponse91 = 'The following browser pages are currently shared with you and can be interacted with using the browser tools:\n- [shared-wiki-91] Artificial intelligence - Wikipedia (https://en.wikipedia.org/wiki/Artificial_intelligence) (active)';
+vscode91.lm.invokeTool = async function listAwareInvoke91(name, options) {
+  listCalls91.push({ name: name, input: (options && options.input) || {} });
+  if (name === 'list_browser_pages') {
+    return listResponse91;
+  }
+  if (name === 'read_page') {
+    if (!options || !options.input || !options.input.pageId) {
+      throw new TypeError("Cannot read properties of undefined (reading 'toString')");
+    }
+    return 'Page Title: Artificial intelligence - Wikipedia\nURL: https://en.wikipedia.org/wiki/Artificial_intelligence\nPage ID: ' + options.input.pageId + '\nSnapshot:\nAI article body';
+  }
+  if (name === 'open_browser_page') {
+    return 'At least one similar page is already open:\n  - [shared-wiki-91] Artificial intelligence - Wikipedia (https://en.wikipedia.org/wiki/Artificial_intelligence) (active)\n\nUse an existing page or pass `forceNew: true` to open a new one.';
+  }
+  if (name === 'navigate_page') {
+    if (!options || !options.input || !options.input.pageId) {
+      throw new TypeError("Cannot read properties of undefined (reading 'toString')");
+    }
+    return 'Page Title: Navigated AI\nURL: https://en.wikipedia.org/wiki/AI\nPage ID: ' + options.input.pageId;
+  }
+  return 'OK';
+};
+
+var listDiscovered91 = await vscodeBrowserMgr.openPage('', false);
+assert.strictEqual(listCalls91[0].name, 'list_browser_pages', 'openPage("") uses list_browser_pages when available');
+assert.strictEqual(listCalls91[1].name, 'read_page', 'openPage("") follows up with read_page using discovered pageId');
+assert.strictEqual(listCalls91[1].input.pageId, 'shared-wiki-91', 'read_page receives exact pageId from list_browser_pages');
+assert.strictEqual(listDiscovered91.pageId, 'shared-wiki-91', 'Discovered shared tab ID is stored');
+assert.ok(listDiscovered91.summary.includes('AI article body'), 'openPage("") returns live snapshot after attaching');
+
+await vscodeBrowserMgr.dispose();
+listCalls91.length = 0;
+var attachedOpen91 = await vscodeBrowserMgr.openPage('https://en.wikipedia.org/wiki/Artificial_intelligence', false);
+assert.strictEqual(attachedOpen91.pageId, 'shared-wiki-91', 'openPage(url) extracts pageId from VS Code similar-page list response');
+assert.ok(attachedOpen91.summary.includes('AI article body'), 'openPage(url) reads snapshot of already-open shared tab');
+
+await vscodeBrowserMgr.dispose();
+listCalls91.length = 0;
+var readWithList91 = await vscodeBrowserMgr.readPageContent(false, 10);
+assert.strictEqual(listCalls91[0].name, 'list_browser_pages', 'readPageContent resolves pageId via list_browser_pages before calling read_page');
+assert.strictEqual(readWithList91.pageId, 'shared-wiki-91', 'readPageContent stores discovered pageId');
+
+await vscodeBrowserMgr.dispose();
+listResponse91 = 'No browser pages are currently shared with you.\n\n1 page is open but not shared.\nUse the open_browser_page tool to open a new page.';
+await assert.rejects(
+  function unsharedList91() { return vscodeBrowserMgr.openPage('', false); },
+  /Share with Agent/i,
+  'Unshared browser list state reports clear Share with Agent instruction'
+);
+vscode91.lm.invokeTool = invokeBrowserTool91;
 
 await vscodeBrowserMgr.dispose();
 vscode91.lm.tools = [];
@@ -5303,6 +5559,54 @@ try {
 
 console.log('✓ Vector 98 Passed: Top-level array /models support & saved compatible provider dashboard reflection verified.');
 
+// 99. Current request context estimates, error token parsing, model limits, pre-flight trimming & real request counter
+console.log('\n--- TEST 99: Context Window Estimate and Failed Request Accuracy ---');
+var agentLoopMod99 = await import('../src/extension/agents/agentLoop.js');
+var agentLoopCode99 = fs.readFileSync(path.resolve('src/extension/agents/agentLoop.js'), 'utf-8');
+var chatSpaceCode99 = fs.readFileSync(path.resolve('src/UI/chats/chats.js'), 'utf-8');
+var contextEstimateIndex99 = agentLoopCode99.indexOf("type: 'context_estimate'");
+var providerCallIndex99 = agentLoopCode99.indexOf('var stream = provider.chat(config, messages, activeToolDefinitions');
+assert.ok(contextEstimateIndex99 !== -1 && contextEstimateIndex99 < providerCallIndex99, 'Agent loop emits current request estimate before calling the provider');
+assert.ok(agentLoopCode99.includes('var estimatedTokens = currentPromptEstimate || estimatePromptTokens(messages, []);'), 'Context errors use current request estimate instead of cumulative token usage');
+assert.ok(agentLoopCode99.includes('sessionUsage.requests = (sessionUsage.requests || 0) + 1;'), 'Agent loop counts real API request attempts including failed calls');
+
+var sampleDenseEstimate99 = agentLoopMod99.estimatePromptTokens([{ role: 'tool', content: 'x'.repeat(26000) }], []);
+assert.ok(sampleDenseEstimate99 >= 10000, 'Dense payload estimate uses conservative <= 2.6 char/token ratio');
+
+var parsedErr99 = agentLoopMod99.parseContextLimitErrorTokens('400 Input tokens exceed the configured limit of 272000 tokens. Your messages resulted in 649774 tokens.');
+assert.strictEqual(parsedErr99.actualTokens, 649774, 'Parses exact actual input token count from provider 400 error');
+assert.strictEqual(parsedErr99.limitTokens, 272000, 'Parses exact model input limit from provider 400 error');
+
+var formattedErr99 = agentLoopMod99.formatAgentApiError(
+  { status: 400, message: '400 Input tokens exceed the configured limit of 272000 tokens. Your messages resulted in 649774 tokens.' },
+  { model: 'gpt-5-nano' },
+  63000,
+  5
+);
+assert.ok(formattedErr99.includes('~650K tokens in context'), 'Formatted API error uses actual overflow count instead of stale ~63K estimate');
+assert.ok(formattedErr99.includes('272K limit'), 'Formatted API error surfaces parsed provider token limit');
+
+assert.strictEqual(agentLoopMod99.getExtensionModelInputLimit('gpt-5-nano'), 272000, 'Extension model input limit recognizes gpt-5-nano (272K)');
+assert.strictEqual(agentLoopMod99.getExtensionModelInputLimit('gpt-4.1'), 1047576, 'Extension model input limit recognizes gpt-4.1 (1M)');
+
+var trimMsgs99 = [
+  { role: 'system', content: 'System instructions' },
+  { role: 'user', content: 'Read page' },
+  { role: 'tool', content: 'S'.repeat(650000) },
+  { role: 'user', content: 'Follow up' }
+];
+var trimRes99 = agentLoopMod99.autoTrimMessagesForContextLimit(trimMsgs99, [], 272000);
+assert.strictEqual(trimRes99.trimmed, true, 'Pre-flight guard automatically trims oversized historical tool messages above 85% budget');
+assert.ok(trimRes99.estimatedTokens < 272000 * 0.85, 'Pre-flight trimmed prompt stays cleanly under 85% limit threshold');
+
+assert.ok(chatSpaceCode99.includes("case 'context_estimate':"), 'Chat UI handles pre-request context estimates');
+assert.ok(chatSpaceCode99.includes('estimatedUsage.requests') || chatSpaceCode99.includes('prevEstUsage.requests'), 'Chat UI persists real API request count across context estimates');
+assert.ok(chatSpaceCode99.includes('syncErrorContextAndUsage'), 'Chat UI synchronizes Context Window stats from 400 token-limit errors');
+assert.ok(chatSpaceCode99.includes("m.indexOf('gpt-5') !== -1"), 'Chat UI maps gpt-5 family to 272K context limit');
+assert.ok(chatSpaceCode99.includes("m.indexOf('gpt-4.1') !== -1"), 'Chat UI maps gpt-4.1 to 1M context limit');
+assert.ok(chatSpaceCode99.includes("(usage.context_tokens_estimated ? '~' : '')"), 'Chat UI visibly marks approximate context counts');
+console.log('✓ Vector 99 Passed: Token estimation, context error reporting, gpt-5/4.1 limits, pre-flight trimming & real request tracking verified.');
+
 // Teardown
 try {
   terminalManager.dispose();
@@ -5315,7 +5619,7 @@ try {
 } catch (_) {}
 
 console.log('\n================================================================');
-console.log('=== ALL 98 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
+console.log('=== ALL 99 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
 console.log('================================================================\n');
 
 process.exit(0);
