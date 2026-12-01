@@ -1799,19 +1799,39 @@ body.vscode-light .cr-tts-action-btn--mute {
   border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 
+.cr-tool-undo-bar {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 4px 0 6px;
+  box-sizing: border-box;
+}
+
 .cr-action-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
   padding: 4px 10px;
   border-radius: 4px;
   font-size: 11px;
   font-weight: 500;
+  text-align: left;
+  overflow: hidden;
+  box-sizing: border-box;
   cursor: pointer;
   border: 1px solid #3e3e3e;
   background: transparent;
   color: #c5c5c5;
   transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+
+.cr-action-undo-prefix {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .cr-action-btn:hover:not(:disabled) {
@@ -1826,7 +1846,13 @@ body.vscode-light .cr-tts-action-btn--mute {
 }
 
 .cr-action-btn .cr-action-label {
-  color: #888;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  color: #94a3b8;
   font-weight: 400;
   margin-left: 2px;
 }
@@ -2340,6 +2366,10 @@ body.vscode-light .cr-tts-action-btn--mute {
    ════════════════════════════════════════════════════ */
 
 .cr-tool-card {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   border: 1px solid var(--cr-card-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.18)));
   border-radius: 10px;
   background: var(--cr-card-bg, var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06)));
@@ -2364,8 +2394,10 @@ body.vscode-light .cr-tts-action-btn--mute {
 .cr-tool-card-head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
+  gap: 8px;
+  padding: 8px 10px;
+  min-width: 0;
+  overflow: hidden;
   background: var(--cr-card-head-bg, var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.08)));
   cursor: pointer;
   user-select: none;
@@ -2408,6 +2440,14 @@ body.vscode-light .cr-tts-action-btn--mute {
   min-width: 0;
 }
 
+.cr-tool-card-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
 .cr-tool-card-title {
   font-size: 12px;
   font-weight: 600;
@@ -2418,6 +2458,35 @@ body.vscode-light .cr-tts-action-btn--mute {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.cr-tool-card-title-row > .cr-tool-card-title {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.cr-term-badge-tag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 10px;
+  line-height: 1.25;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.cr-term-badge-tag--main {
+  background: rgba(59, 130, 246, 0.16);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+
+.cr-term-badge-tag--bg {
+  background: rgba(99, 102, 241, 0.18);
+  color: #818cf8;
+  border: 1px solid rgba(99, 102, 241, 0.35);
 }
 
 .cr-tool-card-subtitle {
@@ -2434,6 +2503,8 @@ body.vscode-light .cr-tts-action-btn--mute {
   border-radius: 10px;
   font-weight: 600;
   letter-spacing: 0.02em;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .cr-tool-card-status--running,
@@ -2690,6 +2761,7 @@ body.vscode-light .cr-tts-action-btn--mute {
 
 .cr-diff-header-file {
   flex: 1;
+  min-width: 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--vscode-foreground, #d4d4d4);
@@ -4218,10 +4290,26 @@ body.vscode-light .cr-action-btn {
   color: #24292f;
 }
 
+body.vscode-light .cr-action-btn .cr-action-label {
+  color: #57606a;
+}
+
 body.vscode-light .cr-action-btn:hover:not(:disabled) {
   background: rgba(46, 160, 67, 0.1);
   border-color: #2da44e;
   color: #1a7f37;
+}
+
+body.vscode-light .cr-term-badge-tag--main {
+  background: rgba(9, 105, 218, 0.1);
+  color: #0969da;
+  border-color: rgba(9, 105, 218, 0.3);
+}
+
+body.vscode-light .cr-term-badge-tag--bg {
+  background: rgba(130, 80, 223, 0.1);
+  color: #6639ba;
+  border-color: rgba(130, 80, 223, 0.3);
 }
 
 /* Diff lines in light theme */

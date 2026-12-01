@@ -19,6 +19,7 @@ export async function runAgent(message, model, workspace, history, config, sendE
   return await runAgentLoop(message, providerConfig, {
     workspace: wsStr,
     history: history,
+    compactCheckpoint: options.compactCheckpoint || null,
     sendEvent: sendEvent,
     askPermission: askPermission,
     signal: signal,

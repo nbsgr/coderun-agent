@@ -4,6 +4,15 @@
 
 import { COMPACT_TURN_THRESHOLD } from '../agents/constants.js';
 
+function truncateTextMiddle(str, maxChars) {
+  var text = String(str || '');
+  if (!maxChars || text.length <= maxChars) return text;
+  if (maxChars < 80) return text.slice(0, maxChars);
+  var headLen = Math.floor(maxChars * 0.65);
+  var tailLen = Math.max(0, maxChars - headLen - 24);
+  return text.slice(0, headLen) + '\n... [trimmed ' + (text.length - headLen - tailLen) + ' chars] ...\n' + text.slice(text.length - tailLen);
+}
+
 // Helper to extract text from string or multimodal/structured content
 function getMessageText(content) {
   if (typeof content === 'string') return content;
@@ -86,7 +95,7 @@ function compactToolResult(toolName, toolMsg) {
       if (success) {
         return "✅ Command '" + (command || 'command') + "' executed successfully (exit code " + (exitCode !== undefined ? exitCode : 0) + ")";
       }
-      var errorOutput = String(result.stderr || result.output || result.message || '');
+      var errorOutput = truncateTextMiddle(String(result.stderr || result.output || result.message || ''), 600);
       return "❌ Command '" + (command || 'command') + "' failed with exit code " + (exitCode !== undefined ? exitCode : '?') + ": " + errorOutput;
 
     case 'terminal_input':
@@ -192,15 +201,19 @@ function extractAssistantContent(messages) {
     }
 
     if (content) {
-      assistantResponses.push(content);
-      // The final non-empty assistant output from the model is preserved as the conclusive response
+      assistantResponses.push(truncateTextMiddle(content, 1200));
+      // The final non-empty assistant output from the model is preserved as the conclusive response (bounded to avoid huge code-block bloat)
       finalAssistantResponse = content;
     }
   }
 
-  var thinkingSummary = thinkingParts.length ? thinkingParts.join('\n---\n') : 'No thinking content recorded.';
-  // The final output from the model is the Response Summary (never abruptly truncated)
-  var responseSummary = finalAssistantResponse || (assistantResponses.length ? assistantResponses[assistantResponses.length - 1] : 'Completed requested actions.');
+  var thinkingSummary = thinkingParts.length ? truncateTextMiddle(thinkingParts.join('\n---\n'), 1200) : 'No thinking content recorded.';
+  // The final output from the model is the Response Summary (bounded cleanly above 4000 chars)
+  var rawResponseSummary = finalAssistantResponse || (assistantResponses.length ? assistantResponses[assistantResponses.length - 1] : 'Completed requested actions.');
+  var responseSummary = truncateTextMiddle(rawResponseSummary, 4000);
+  if (assistantResponses.length > 8) {
+    assistantResponses = assistantResponses.slice(-8);
+  }
 
   return {
     thinkingSummary: thinkingSummary,
@@ -310,6 +323,9 @@ function formatCheckpointContent(checkpoint) {
   }
   lines.push('');
   lines.push('### Assistant Summary & Reasoning');
+  if (checkpoint.thinkingSummary && checkpoint.thinkingSummary !== 'No thinking content recorded.') {
+    lines.push('- Key Reasoning: ' + truncateTextMiddle(checkpoint.thinkingSummary, 800));
+  }
   if (checkpoint.responseSummary) {
     lines.push('- ' + checkpoint.responseSummary);
   } else if (checkpoint.assistantResponses && checkpoint.assistantResponses.length) {
@@ -321,8 +337,14 @@ function formatCheckpointContent(checkpoint) {
   }
   lines.push('');
   lines.push('### Tool Executions Log');
-  for (var j = 0; j < checkpoint.toolLog.length; j++) {
-    lines.push('- ' + checkpoint.toolLog[j]);
+  var logList = checkpoint.toolLog || [];
+  var logStart = 0;
+  if (logList.length > 40) {
+    lines.push('- ... (' + (logList.length - 40) + ' earlier tool executions omitted)');
+    logStart = logList.length - 40;
+  }
+  for (var j = logStart; j < logList.length; j++) {
+    lines.push('- ' + logList[j]);
   }
   return lines.join('\n');
 }
@@ -349,8 +371,11 @@ function shouldAutoCompact(messages, checkpoint) {
 
   if (checkpoint && checkpoint.compactedUpTo >= 0) {
     for (var i = 0; i <= checkpoint.compactedUpTo && i < messages.length; i++) {
-      if (messages[i].role === 'user') {
-        compactedTurns++;
+      if (messages[i] && messages[i].role === 'user') {
+        var rawCompacted = getMessageText(messages[i].content);
+        if (!String(rawCompacted || '').startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+          compactedTurns++;
+        }
       }
     }
   }
@@ -359,29 +384,80 @@ function shouldAutoCompact(messages, checkpoint) {
   return uncompactedTurns > COMPACT_TURN_THRESHOLD;
 }
 
+function mergeIncrementalPromptList(prevPrompts, newPrompts) {
+  var base = Array.isArray(prevPrompts) ? prevPrompts.slice() : [];
+  var nextIndex = base.length;
+  var added = Array.isArray(newPrompts) ? newPrompts : [];
+  for (var i = 0; i < added.length; i++) {
+    nextIndex++;
+    var item = String(added[i] || '').replace(/^Prompt\s+\d+\s*:\s*/i, '');
+    base.push('Prompt ' + nextIndex + ': ' + item);
+  }
+  if (base.length > 20) {
+    base = base.slice(-20);
+  }
+  return base;
+}
+
 // Build compact checkpoint 100% locally from original messages (0ms)
-function buildCompactCheckpoint(messages, checkpointNumber) {
+function buildCompactCheckpoint(messages, checkpointNumber, previousCheckpoint) {
   messages = messages || [];
   checkpointNumber = checkpointNumber || 1;
 
-  var userPrompts = extractUserPrompts(messages);
-  var assistantData = extractAssistantContent(messages);
-  var toolLog = extractToolLog(messages);
+  var prevCp = (previousCheckpoint &&
+    typeof previousCheckpoint.compactedUpTo === 'number' &&
+    previousCheckpoint.compactedUpTo >= 0 &&
+    previousCheckpoint.compactedUpTo < messages.length - 1)
+    ? previousCheckpoint
+    : null;
+
+  var targetMessages = prevCp ? messages.slice(prevCp.compactedUpTo + 1) : messages;
+  var newPrompts = extractUserPrompts(targetMessages);
+  var userPrompts = prevCp ? mergeIncrementalPromptList(prevCp.userPrompts, newPrompts) : newPrompts;
+  var assistantData = extractAssistantContent(targetMessages);
+  var newToolLog = extractToolLog(targetMessages);
+  var toolLog = prevCp ? (Array.isArray(prevCp.toolLog) ? prevCp.toolLog.concat(newToolLog) : newToolLog) : newToolLog;
+  if (toolLog.length > 60) {
+    toolLog = toolLog.slice(-60);
+  }
+
+  var mergedThinking = assistantData.thinkingSummary;
+  if (prevCp && prevCp.thinkingSummary && prevCp.thinkingSummary !== 'No thinking content recorded.') {
+    if (mergedThinking === 'No thinking content recorded.') {
+      mergedThinking = prevCp.thinkingSummary;
+    } else {
+      mergedThinking = truncateTextMiddle(prevCp.thinkingSummary + '\n---\n' + mergedThinking, 1200);
+    }
+  }
+
+  var mergedResponses = assistantData.assistantResponses || [];
+  if (prevCp && Array.isArray(prevCp.assistantResponses) && prevCp.assistantResponses.length) {
+    mergedResponses = prevCp.assistantResponses.concat(mergedResponses);
+    if (mergedResponses.length > 8) {
+      mergedResponses = mergedResponses.slice(-8);
+    }
+  }
 
   var firstTurn = 1;
   var lastTurn = countUserTurns(messages);
+  if (prevCp && userPrompts.length > lastTurn) {
+    lastTurn = userPrompts.length;
+  }
   var turnRange = 'Turns ' + firstTurn + ' - ' + (lastTurn || 1);
 
-  var assistantSummary = assistantData.responseSummary || 'Completed conversation turns.';
+  var assistantSummary = assistantData.responseSummary || (prevCp && prevCp.assistantSummary) || 'Completed conversation turns.';
+  if (assistantData.responseSummary === 'Completed requested actions.' && prevCp && prevCp.responseSummary) {
+    assistantSummary = prevCp.responseSummary;
+  }
 
   var checkpoint = {
     id: 'cp' + checkpointNumber,
     turnRange: turnRange,
     userPrompts: userPrompts,
-    thinkingSummary: assistantData.thinkingSummary,
-    responseSummary: assistantData.responseSummary,
+    thinkingSummary: mergedThinking,
+    responseSummary: assistantSummary,
     assistantSummary: assistantSummary,
-    assistantResponses: assistantData.assistantResponses || [],
+    assistantResponses: mergedResponses,
     toolLog: toolLog,
     compactedUpTo: messages.length - 1,
     content: '',

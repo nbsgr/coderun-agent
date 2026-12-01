@@ -4777,7 +4777,7 @@ function initializeDashboard() {
     if (window.CODERUN_SHORTCUTS && typeof window.CODERUN_SHORTCUTS.handleGlobalKeyDown === "function") {
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") {
+    if ((event.ctrlKey || event.metaKey) && event.altKey && event.key && event.key.toLowerCase() === "n") {
       event.preventDefault();
       createNewChat();
     }
@@ -4797,11 +4797,20 @@ function initializeDashboard() {
   }
 
   function toggleSidebar() {
-    state.sidebarOpen = !state.sidebarOpen;
+    var chatPanel = document.getElementById("panel-chat");
+    var wasOnChat = chatPanel ? chatPanel.classList.contains("active") : true;
+    if (!wasOnChat) {
+      switchPanel("panel-chat", document.getElementById("rail-chat"));
+      state.sidebarOpen = true;
+    } else {
+      state.sidebarOpen = !state.sidebarOpen;
+    }
     saveStateToVscode();
     var sidebar = document.getElementById("cr-chat-sidebar");
-    sidebar.classList.toggle("open", state.sidebarOpen);
-    sidebar.classList.toggle("closed", !state.sidebarOpen);
+    if (sidebar) {
+      sidebar.classList.toggle("open", state.sidebarOpen);
+      sidebar.classList.toggle("closed", !state.sidebarOpen);
+    }
   }
 
   function handleHealthCheckResponse(response) {
@@ -5618,6 +5627,13 @@ function initializeDashboard() {
   }
 
   function createNewChat() {
+    var chatPanel = document.getElementById("panel-chat");
+    if (chatPanel && !chatPanel.classList.contains("active")) {
+      switchPanel("panel-chat", document.getElementById("rail-chat"));
+    }
+    if (typeof window.switchDashboardSubView === "function") {
+      window.switchDashboardSubView("chats");
+    }
     var conversation = {
       id: sharedGenId(),
       title: "New chat",

@@ -5,6 +5,7 @@
 import * as shortcutsManager from './shortcuts-manager.js';
 
 var _listenerAttached = false;
+var _listenerTarget = null;
 var _recordingPaused = false;
 
 export function setRecordingPaused(paused) {
@@ -24,23 +25,39 @@ export function handleKeybindingsMessage(message) {
 }
 
 export function registerShortcutListener() {
-  if (typeof document === 'undefined' || _listenerAttached) return;
+  if (_listenerAttached) return;
+  var target = (typeof window !== 'undefined' && typeof window.addEventListener === 'function')
+    ? window
+    : (typeof document !== 'undefined' && typeof document.addEventListener === 'function' ? document : null);
+  if (!target) return;
   _listenerAttached = true;
-  document.addEventListener('keydown', handleGlobalKeyDown);
+  _listenerTarget = target;
+  target.addEventListener('keydown', handleGlobalKeyDown, true);
 }
 
 export function unregisterShortcutListener() {
-  if (typeof document === 'undefined' || !_listenerAttached) return;
+  if (!_listenerAttached || !_listenerTarget) return;
+  if (typeof _listenerTarget.removeEventListener === 'function') {
+    _listenerTarget.removeEventListener('keydown', handleGlobalKeyDown, true);
+  }
   _listenerAttached = false;
-  document.removeEventListener('keydown', handleGlobalKeyDown);
+  _listenerTarget = null;
 }
 
 function isVisibleEl(el) {
   if (!el) return false;
-  if (el.style && el.style.display === 'none') return false;
-  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
-    var cs = window.getComputedStyle(el);
-    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+  var cur = el;
+  while (cur) {
+    if (cur.style && cur.style.display === 'none') return false;
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      try {
+        var cs = window.getComputedStyle(cur);
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+      } catch (_) {
+        /* ignore non-DOM mock elements */
+      }
+    }
+    cur = cur.parentElement;
   }
   return true;
 }
@@ -94,11 +111,14 @@ function closeOpenOverlaysOnEscape() {
     return true;
   }
 
-  var usageCard = document.querySelector('.cr-usage-card.open');
-  if (usageCard) {
+  var usageCard = document.querySelector('.cr-usage-card.cr-usage-card--open, .cr-usage-card.open');
+  if (usageCard && isVisibleEl(usageCard)) {
     var closeUsage = document.querySelector('.cr-usage-close-btn');
     if (closeUsage) closeUsage.click();
-    else usageCard.classList.remove('open');
+    if (usageCard.classList) {
+      usageCard.classList.remove('cr-usage-card--open');
+      usageCard.classList.remove('open');
+    }
     return true;
   }
 
@@ -230,7 +250,9 @@ function executeShortcutAction(actionId, evt) {
   if (actionId === 'chat.stopStream') {
     if (closeOpenOverlaysOnEscape()) return true;
     if (clickFirstVisible(['.cr-stop-btn'])) return true;
-    if (evt && evt.target && evt.target.classList && evt.target.classList.contains('cr-question-custom-input')) {
+    if (evt && evt.target && evt.target.classList &&
+        (evt.target.classList.contains('cr-question-custom-input') || evt.target.classList.contains('cr-textarea')) &&
+        typeof evt.target.blur === 'function') {
       evt.target.blur();
       return true;
     }
@@ -240,7 +262,16 @@ function executeShortcutAction(actionId, evt) {
   if (actionId === 'chat.attachImage') return clickFirstVisible(['.cr-attach-btn']);
   if (actionId === 'chat.clearAttachment') return clickFirstVisible(['.cr-clear-img-btn']);
   if (actionId === 'chat.toggleUsageInfo') return clickFirstVisible(['.cr-usage-badge']);
-  if (actionId === 'chat.compact') return clickFirstVisible(['#cr-compact-btn']);
+  if (actionId === 'chat.compact') {
+    var chatPanel = document.getElementById('panel-chat');
+    if (chatPanel && !isVisibleEl(chatPanel)) return false;
+    var compactBtn = document.querySelector('#cr-compact-btn');
+    if (compactBtn && !compactBtn.disabled) {
+      compactBtn.click();
+      return true;
+    }
+    return false;
+  }
   if (actionId === 'chat.focusInput') {
     clickFirstVisible(['#rail-chat']);
     clickFirstVisible(['#viewNavChatsBtn']);
@@ -304,7 +335,8 @@ export function handleGlobalKeyDown(evt) {
   if (banner) {
     var qAction = findMatchingActionForScope(evt, snap, ['question'], isTyping);
     if (qAction && executeShortcutAction(qAction, evt)) {
-      evt.preventDefault();
+      if (typeof evt.preventDefault === 'function') evt.preventDefault();
+      if (typeof evt.stopPropagation === 'function') evt.stopPropagation();
       return true;
     }
   }
@@ -313,7 +345,8 @@ export function handleGlobalKeyDown(evt) {
   if (hasPendingPermissionsOrDiffs()) {
     var permAction = findMatchingActionForScope(evt, snap, ['permission', 'diff'], isTyping);
     if (permAction && executeShortcutAction(permAction, evt)) {
-      evt.preventDefault();
+      if (typeof evt.preventDefault === 'function') evt.preventDefault();
+      if (typeof evt.stopPropagation === 'function') evt.stopPropagation();
       return true;
     }
   }
@@ -321,7 +354,8 @@ export function handleGlobalKeyDown(evt) {
   // 4. Global Composer & Navigation shortcuts
   var globalAction = findMatchingActionForScope(evt, snap, ['global'], isTyping);
   if (globalAction && executeShortcutAction(globalAction, evt)) {
-    evt.preventDefault();
+    if (typeof evt.preventDefault === 'function') evt.preventDefault();
+    if (typeof evt.stopPropagation === 'function') evt.stopPropagation();
     return true;
   }
 

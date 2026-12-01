@@ -327,7 +327,7 @@ export async function buildMessages(userPrompt, options) {
 
   if (compactCheckpoint && compactCheckpoint.content && compactCheckpoint.compactedUpTo >= 0) {
     messages.push({ role: 'user', content: compactCheckpoint.content });
-    historyStartIndex = compactCheckpoint.compactedUpTo + 1;
+    historyStartIndex = resolveSafeHistoryStartIndex(history, compactCheckpoint.compactedUpTo);
   }
 
   // 3. History (skip system messages, start after checkpoint boundary)
@@ -474,5 +474,20 @@ export async function buildSubagentMessages(task, subContext, workspace, agentId
   ];
 }
 
-export { optimizeHistoricalToolMessage };
+function resolveSafeHistoryStartIndex(history, rawCompactedUpTo) {
+  if (!Array.isArray(history) || typeof rawCompactedUpTo !== 'number' || rawCompactedUpTo < 0) {
+    return 0;
+  }
+  var startIdx = rawCompactedUpTo + 1;
+  if (startIdx >= history.length) {
+    return history.length;
+  }
+  // Never start post-checkpoint history in the middle of tool responses whose assistant(tool_calls) was before the boundary
+  while (startIdx < history.length && history[startIdx] && history[startIdx].role === 'tool') {
+    startIdx++;
+  }
+  return startIdx;
+}
+
+export { optimizeHistoricalToolMessage, sanitizeMessageSequence, resolveSafeHistoryStartIndex };
 

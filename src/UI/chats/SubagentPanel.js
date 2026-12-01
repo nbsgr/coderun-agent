@@ -1050,6 +1050,10 @@ export function renderSubagentsView(container, targetSubagentId, customSessionId
       undoBtns[u].onclick = onSubPanelUndoClick;
     }
   }
+
+  if (typeof window !== 'undefined' && window.CODERUN_SHORTCUTS && typeof window.CODERUN_SHORTCUTS.applyShortcutHints === 'function') {
+    window.CODERUN_SHORTCUTS.applyShortcutHints(container);
+  }
 }
 
 function handleResumeClick(event) {

@@ -2,7 +2,8 @@
 // User Request → Prompt Builder → Provider → Model → Tool Calls? → Execute → Loop
 
 import { MAX_ITERATIONS, EVENT_TYPES } from './constants.js';
-import { buildMessages } from './promptBuilder.js';
+import { buildMessages, sanitizeMessageSequence } from './promptBuilder.js';
+import { buildCompactCheckpoint, shouldAutoCompact } from '../context/compactionManager.js';
 import { createProvider } from '../providers/providerManager.js';
 import { getDefinitions } from '../tools/toolDefinitions.js';
 import { formatExecutionReport, executeSingleToolCall, robustParseToolArguments } from '../tools/toolExecutor.js';
@@ -217,6 +218,116 @@ function trimOversizedMessageContent(msg, limitTokens) {
   return true;
 }
 
+function tryAutoCompactInLoop(messages, activeToolDefinitions, limitTokens, sendEvent, sessionCtx, sessionId) {
+  var list = messages || [];
+  var effectiveLimit = (typeof limitTokens === 'number' && limitTokens > 0) ? limitTokens : 131072;
+  var preEst = estimatePromptTokens(list, activeToolDefinitions);
+  var prevCp = (sessionCtx && sessionCtx.compactCheckpoint) || null;
+  var overTokenThreshold = preEst >= Math.floor(effectiveLimit * 0.78);
+  var overTurnThreshold = shouldAutoCompact(list, prevCp);
+
+  if ((!overTokenThreshold && !overTurnThreshold) || list.length < 4) {
+    return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
+  }
+
+  // Keep messages[0] (system) and preserve the most recent turn(s) cleanly without splitting tool_calls/tool pairs
+  var keepTurns = overTokenThreshold ? 1 : 2;
+  var seenUsers = 0;
+  var splitEnd = list.length - 1;
+  for (var i = list.length - 1; i >= 1; i--) {
+    var msg = list[i];
+    if (msg && msg.role === 'user') {
+      seenUsers++;
+      if (seenUsers >= keepTurns) {
+        splitEnd = i;
+        break;
+      }
+    }
+    if (i === 1) {
+      splitEnd = Math.max(2, list.length - 4);
+    }
+  }
+
+  // Ensure splitEnd never lands directly on a tool result whose assistant(tool_calls) was before splitEnd
+  while (splitEnd > 1 && list[splitEnd] && list[splitEnd].role === 'tool') {
+    splitEnd--;
+  }
+  if (splitEnd <= 2) {
+    return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
+  }
+
+  var sliceToCompact = list.slice(1, splitEnd);
+  if (sliceToCompact.length < 2) {
+    return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
+  }
+
+  var nextNum = 1;
+  if (prevCp && prevCp.id) {
+    var parsedNum = parseInt(String(prevCp.id).replace('cp', ''), 10);
+    if (!isNaN(parsedNum) && parsedNum > 0) nextNum = parsedNum + 1;
+  }
+
+  var checkpoint = buildCompactCheckpoint(sliceToCompact, nextNum, null);
+  if (!checkpoint || !checkpoint.content) {
+    return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
+  }
+
+  var tailMessages = list.slice(splitEnd);
+  var rebuilt = [list[0], { role: 'user', content: checkpoint.content }].concat(tailMessages);
+  var cleanRebuilt = sanitizeMessageSequence(rebuilt);
+  list.length = 0;
+  for (var r = 0; r < cleanRebuilt.length; r++) {
+    list.push(cleanRebuilt[r]);
+  }
+
+  var keptTailCount = tailMessages.length;
+  var postEst = estimatePromptTokens(list, activeToolDefinitions);
+  if (sessionCtx) {
+    sessionCtx.compactCheckpoint = checkpoint;
+  }
+  if (typeof sendEvent === 'function') {
+    sendEvent({
+      type: 'compactCheckpoint',
+      conversationId: sessionId || '',
+      checkpoint: checkpoint,
+      keptTailCount: keptTailCount,
+      estimatedTokens: postEst,
+      auto: true
+    });
+  }
+
+  return {
+    compacted: true,
+    checkpoint: checkpoint,
+    keptTailCount: keptTailCount,
+    estimatedTokens: postEst
+  };
+}
+
+function evictOldestTurnOrToolGroup(list, startIndex) {
+  if (!Array.isArray(list) || startIndex < 1 || startIndex >= list.length) {
+    return 0;
+  }
+  var item = list[startIndex];
+  var endIndex = startIndex + 1;
+  if (item && item.role === 'assistant' && Array.isArray(item.tool_calls) && item.tool_calls.length > 0) {
+    while (endIndex < list.length && list[endIndex] && list[endIndex].role === 'tool') {
+      endIndex++;
+    }
+  } else if (item && item.role === 'tool') {
+    while (endIndex < list.length && list[endIndex] && list[endIndex].role === 'tool') {
+      endIndex++;
+    }
+  }
+  // Avoid wiping the active trailing tool turn if only a handful of messages remain
+  if (endIndex >= list.length && list.length - (endIndex - startIndex) <= 1) {
+    return 0;
+  }
+  var removedCount = endIndex - startIndex;
+  list.splice(startIndex, removedCount);
+  return removedCount;
+}
+
 function autoTrimMessagesForContextLimit(messages, activeToolDefinitions, limitTokens) {
   var list = messages || [];
   var effectiveLimit = (typeof limitTokens === 'number' && limitTokens > 0) ? limitTokens : 131072;
@@ -245,19 +356,28 @@ function autoTrimMessagesForContextLimit(messages, activeToolDefinitions, limitT
     }
   }
 
-  // Pass 3: Drop oldest middle non-system messages if conversation itself is still near limit
+  // Pass 3: Evict oldest complete turn/tool groups (preserving assistant tool_calls <-> tool pairing)
   var removedMiddle = 0;
-  while (estimate >= threshold && list.length > 3) {
-    list.splice(1, 1);
-    removedMiddle += 1;
-    truncatedCount += 1;
+  var minTailKeep = 3;
+  while (estimate >= threshold && list.length > minTailKeep) {
+    var removedNow = evictOldestTurnOrToolGroup(list, 1);
+    if (!removedNow) break;
+    removedMiddle += removedNow;
+    truncatedCount += removedNow;
     estimate = estimatePromptTokens(list, activeToolDefinitions);
   }
-  if (removedMiddle > 0 && list.length > 1) {
-    list.splice(1, 0, {
-      role: 'system',
-      content: '[Pre-flight Context Guard: Dropped ' + removedMiddle + ' older history message(s) to keep request under ' + effectiveLimit.toLocaleString() + ' token limit.]'
-    });
+  if (removedMiddle > 0) {
+    var cleaned = sanitizeMessageSequence(list);
+    list.length = 0;
+    for (var ci = 0; ci < cleaned.length; ci++) {
+      list.push(cleaned[ci]);
+    }
+    if (list.length > 1) {
+      list.splice(1, 0, {
+        role: 'system',
+        content: '[Pre-flight Context Guard: Dropped ' + removedMiddle + ' older history message(s) to keep request under ' + effectiveLimit.toLocaleString() + ' token limit.]'
+      });
+    }
     estimate = estimatePromptTokens(list, activeToolDefinitions);
   }
 
@@ -768,6 +888,7 @@ export async function runAgentLoop(userPrompt, config, options) {
   var initialLength = messages.length;
   var sessionCtx = {
     plan: currentPlan,
+    compactCheckpoint: options.compactCheckpoint || null,
     config: config,
     agentIdentity: agentIdentity,
     agentRunner: options.agentRunner || null,
@@ -877,6 +998,11 @@ export async function runAgentLoop(userPrompt, config, options) {
         }
         var activeToolDefinitions = (config && config.enableTools === false) ? [] : getDefinitions({ agentType: (agentIdentity ? agentIdentity.agentType : 'root'), modelModality: extractModelModality(config && config.model), enableTts: Boolean(iterEnableTts) });
         var modelInputLimit = getExtensionModelInputLimit(config && config.model, config);
+        var autoCompactRes = tryAutoCompactInLoop(messages, activeToolDefinitions, modelInputLimit, sendEvent, sessionCtx, sessionId);
+        if (autoCompactRes.compacted) {
+          dbg('[AGENT LOOP] Auto-compacted older context (' + autoCompactRes.checkpoint.id + ') to ~' + autoCompactRes.estimatedTokens + ' tokens');
+          sendHistoryUpdate();
+        }
         var preflightTrim = autoTrimMessagesForContextLimit(messages, activeToolDefinitions, modelInputLimit);
         if (preflightTrim.trimmed) {
           dbg('[AGENT LOOP] Pre-flight trimmed ' + preflightTrim.truncatedCount + ' oversized payload(s) to ~' + preflightTrim.estimatedTokens + ' tokens');
@@ -1724,6 +1850,8 @@ export {
   parseContextLimitErrorTokens,
   formatAgentApiError,
   getExtensionModelInputLimit,
+  tryAutoCompactInLoop,
+  evictOldestTurnOrToolGroup,
   autoTrimMessagesForContextLimit,
   getEffectiveSessionUsage
 };

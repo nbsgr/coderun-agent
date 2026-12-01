@@ -4825,10 +4825,111 @@ try {
   });
   assert.strictEqual(stopClicked93, 1, 'Second Escape triggers .cr-stop-btn when streaming');
   assert.ok(prevDefCalls93 >= 4, 'preventDefault invoked on handled shortcuts');
+
+  // Escape closes .cr-usage-card--open before falling through to .cr-stop-btn
+  mockDropdown93.style.display = 'none';
+  var usageClosedByEsc93 = false;
+  var mockUsageCard93 = {
+    style: { display: 'block' },
+    classList: {
+      remove: function remUsageCls(cls) {
+        if (cls === 'cr-usage-card--open') usageClosedByEsc93 = true;
+      }
+    }
+  };
+  var origQS93 = globalThis.document.querySelector;
+  globalThis.document.querySelector = function mockQSelUsage93(sel) {
+    if (sel.indexOf('.cr-usage-card--open') !== -1) return mockUsageCard93;
+    return origQS93(sel);
+  };
+  var escUsageHandled93 = shortcutsHandler.handleGlobalKeyDown({
+    key: 'Escape',
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    target: { tagName: 'BODY' },
+    preventDefault: preventDef93
+  });
+  assert.strictEqual(escUsageHandled93, true, 'Escape closes Session Info popover');
+  assert.strictEqual(usageClosedByEsc93, true, 'Escape removes cr-usage-card--open class');
+  assert.strictEqual(stopClicked93, 1, 'Escape closing Session Info does not stop active stream');
+
+  // Ancestor visibility guard ignores child clear-image button when preview parent is hidden
+  var clearImgClicked93 = 0;
+  var hiddenPreviewParent93 = { style: { display: 'none' }, parentElement: null };
+  var mockClearBtn93 = { style: { display: 'inline-flex' }, disabled: false, parentElement: hiddenPreviewParent93, click: function clickClear() { clearImgClicked93++; } };
+  var compactClicked93 = 0;
+  var mockCompactBtn93 = { style: { display: 'block' }, disabled: false, click: function clickCompact() { compactClicked93++; } };
+  var origQSAll93 = globalThis.document.querySelectorAll;
+  globalThis.document.querySelector = function mockQSelHidden93(sel) {
+    if (sel === '#cr-compact-btn') return mockCompactBtn93;
+    return null;
+  };
+  globalThis.document.querySelectorAll = function mockQSelAllHidden93(sel) {
+    if (sel === '.cr-clear-img-btn') return [mockClearBtn93];
+    if (sel === '.cr-stop-btn') return [];
+    return origQSAll93(sel);
+  };
+  var altXHiddenRes93 = shortcutsHandler.handleGlobalKeyDown({
+    key: 'x',
+    code: 'KeyX',
+    ctrlKey: false,
+    altKey: true,
+    shiftKey: false,
+    metaKey: false,
+    target: { tagName: 'BODY' },
+    preventDefault: preventDef93
+  });
+  assert.strictEqual(altXHiddenRes93, false, 'Alt+X does not fire on .cr-clear-img-btn when preview container is hidden');
+  assert.strictEqual(clearImgClicked93, 0);
+
+  // Alt+K still triggers #cr-compact-btn while Session Info card is closed
+  var altKRes93 = shortcutsHandler.handleGlobalKeyDown({
+    key: 'k',
+    code: 'KeyK',
+    ctrlKey: false,
+    altKey: true,
+    shiftKey: false,
+    metaKey: false,
+    target: { tagName: 'BODY' },
+    preventDefault: preventDef93
+  });
+  assert.strictEqual(altKRes93, true, 'Alt+K compacts conversation directly from chat composer');
+  assert.strictEqual(compactClicked93, 1);
+
+  // Escape blurs active .cr-textarea when idle
+  var textareaBlurred93 = false;
+  var escBlurRes93 = shortcutsHandler.handleGlobalKeyDown({
+    key: 'Escape',
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    target: {
+      tagName: 'TEXTAREA',
+      readOnly: false,
+      disabled: false,
+      classList: { contains: function hasTaCls(c) { return c === 'cr-textarea'; } },
+      blur: function onTaBlur() { textareaBlurred93 = true; }
+    },
+    preventDefault: preventDef93
+  });
+  assert.strictEqual(escBlurRes93, true, 'Idle Escape blurs .cr-textarea so single-key approvals work');
+  assert.strictEqual(textareaBlurred93, true);
 } finally {
   globalThis.document = origDoc93;
   globalThis.window = origWin93;
 }
+
+// macOS Option Unicode/Dead key code recovery & panel/subagent hints parity
+assert.strictEqual(shortcutsManager.comboMatchesEvent({ key: 'π', code: 'KeyP', altKey: true, ctrlKey: false, shiftKey: false, metaKey: false }, 'Alt+P'), true, 'Recovers letter from KeyP when Alt+Option produces Unicode');
+assert.strictEqual(shortcutsManager.comboMatchesEvent({ key: 'Dead', code: 'KeyN', altKey: true, ctrlKey: false, shiftKey: false, metaKey: false }, 'Alt+N'), true, 'Recovers letter from KeyN when Alt+Option produces Dead key');
+assert.strictEqual(shortcutsManager.comboMatchesEvent({ key: '“', code: 'BracketLeft', altKey: true, ctrlKey: false, shiftKey: false, metaKey: false }, 'Alt+['), true, 'Recovers bracket from BracketLeft when Alt+Option produces smart quote');
+var subPanelSrc93 = fs.readFileSync(path.resolve('src/UI/chats/SubagentPanel.js'), 'utf-8');
+assert.ok(subPanelSrc93.includes('applyShortcutHints(container)'), 'SubagentPanel applies shortcut badges to diff action buttons');
+var shortcutsPanelSrc93 = fs.readFileSync(path.resolve('src/UI/shortcuts/shortcuts-panel.js'), 'utf-8');
+assert.ok(shortcutsPanelSrc93.includes("combo: 'Mod+Alt+C'"), 'Global commands table displays platform-aware Mod+Alt combos');
 
 // 4. Mount check for shortcuts-panel & UI/manifest integration invariants
 var mountedPanelEl93 = {
@@ -4850,6 +4951,105 @@ var htmlMgrSrc93 = fs.readFileSync(path.resolve('src/extension/main/html-manager
 assert.ok(htmlMgrSrc93.includes('shortcuts.css') && htmlMgrSrc93.includes('shortcuts-panel.js'), 'html-manager.js loads shortcuts styles and modules');
 var pkgJson93 = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8'));
 assert.ok(Array.isArray(pkgJson93.contributes && pkgJson93.contributes.keybindings) && pkgJson93.contributes.keybindings.length >= 4, 'package.json contributes extension keybindings');
+var newChatKb93 = pkgJson93.contributes.keybindings.find(function isNewChatKb(k) { return k.command === 'coderun.newChat'; });
+assert.strictEqual(newChatKb93 && newChatKb93.key, 'ctrl+alt+n', 'coderun.newChat avoids VS Code Ctrl+L clash');
+
+// 5. Legacy v1 -> v2 migration, VS Code conflict checks & capture-phase dispatch
+var legacyPayload93 = {
+  globalState: {
+    get: function getLegacy93() {
+      return {
+        bindings: {
+          'nav.newChat': { chord: 'Mod+L', bare: '' },
+          'nav.toggleSidebar': { chord: 'Alt+S', bare: '' },
+          'nav.panelChat': { chord: 'Alt+Shift+1', bare: '' },
+          'chat.compact': { chord: 'Alt+Shift+K', bare: '' }
+        }
+      };
+    }
+  }
+};
+var migratedPayload93 = keybindingsManager.getKeybindingsPayload(legacyPayload93);
+assert.strictEqual(migratedPayload93.bindings['nav.newChat'].chord, 'Mod+Alt+N', 'Migrates clashing Mod+L default to Mod+Alt+N');
+assert.strictEqual(migratedPayload93.bindings['nav.toggleSidebar'].chord, 'Alt+B', 'Migrates clashing Alt+S menu mnemonic to Alt+B');
+assert.strictEqual(migratedPayload93.bindings['nav.panelChat'].chord, 'Mod+Alt+1', 'Migrates Alt+Shift+1 to Mod+Alt+1');
+assert.strictEqual(migratedPayload93.bindings['chat.compact'].chord, 'Alt+Shift+K', 'Preserves user-customized non-default bindings during migration');
+
+assert.ok(shortcutsManager.findVsCodeConflicts('Alt+S').length > 0, 'Detects Windows/Linux Selection menu mnemonic clash for Alt+S');
+assert.ok(shortcutsManager.findVsCodeConflicts('Mod+L').length > 0, 'Detects VS Code Expand Line Selection clash for Mod+L');
+assert.ok(shortcutsManager.findVsCodeConflicts('Alt+Shift+1').length > 0, 'Detects Windows Alt+Shift+1 layout clash');
+
+shortcutsManager.applyServerState(fullReset93, false);
+for (var catIdx93 = 0; catIdx93 < fullReset93.catalog.length; catIdx93++) {
+  var catItem93 = fullReset93.catalog[catIdx93];
+  var defChord93 = fullReset93.bindings[catItem93.id].chord;
+  if (defChord93) {
+    assert.strictEqual(shortcutsManager.findConflicts(defChord93, catItem93.id, 'chord').length, 0, 'Default chord has zero internal conflicts: ' + catItem93.id);
+    assert.strictEqual(shortcutsManager.findVsCodeConflicts(defChord93).length, 0, 'Default chord has zero VS Code/OS clashes: ' + catItem93.id);
+  }
+}
+
+var origDoc93_2 = globalThis.document;
+var origWin93_2 = globalThis.window;
+var settingsClicked93 = 0;
+var sidebarToggled93 = 0;
+var stopPropCount93 = 0;
+var captureRegistered93 = false;
+globalThis.window = {
+  getComputedStyle: function cs93_2() { return { display: 'flex', visibility: 'visible' }; },
+  addEventListener: function addWinEv(evName, fn, useCapture) {
+    if (evName === 'keydown' && useCapture === true) captureRegistered93 = true;
+  },
+  removeEventListener: function remWinEv() {}
+};
+globalThis.document = {
+  getElementById: function gid93_2() { return null; },
+  querySelector: function qs93_2() { return null; },
+  querySelectorAll: function qsa93_2(sel) {
+    if (sel === '#rail-settings') return [{ disabled: false, style: {}, click: function clickSet() { settingsClicked93++; } }];
+    if (sel === '#rail-toggle') return [{ disabled: false, style: {}, click: function clickTog() { sidebarToggled93++; } }];
+    return [];
+  }
+};
+try {
+  shortcutsHandler.unregisterShortcutListener();
+  shortcutsHandler.registerShortcutListener();
+  assert.strictEqual(captureRegistered93, true, 'Shortcut listener registers in capture phase on window');
+
+  var modAlt2Res93 = shortcutsHandler.handleGlobalKeyDown({
+    key: '™',
+    code: 'Digit2',
+    ctrlKey: true,
+    altKey: true,
+    shiftKey: false,
+    metaKey: false,
+    target: { tagName: 'BODY' },
+    preventDefault: function noopPd() {},
+    stopPropagation: function countSp() { stopPropCount93++; }
+  });
+  assert.strictEqual(modAlt2Res93, true, 'Ctrl+Alt+2 dispatches nav.panelSettings even with non-ASCII Alt char');
+  assert.strictEqual(settingsClicked93, 1);
+
+  var altBRes93 = shortcutsHandler.handleGlobalKeyDown({
+    key: 'b',
+    code: 'KeyB',
+    ctrlKey: false,
+    altKey: true,
+    shiftKey: false,
+    metaKey: false,
+    target: { tagName: 'BODY' },
+    preventDefault: function noopPd() {},
+    stopPropagation: function countSp() { stopPropCount93++; }
+  });
+  assert.strictEqual(altBRes93, true, 'Alt+B dispatches nav.toggleSidebar cleanly');
+  assert.strictEqual(sidebarToggled93, 1);
+  assert.strictEqual(stopPropCount93, 2, 'Handled shortcuts stopPropagation so VS Code does not swallow or double-fire');
+} finally {
+  shortcutsHandler.unregisterShortcutListener();
+  globalThis.document = origDoc93_2;
+  globalThis.window = origWin93_2;
+  shortcutsHandler.registerShortcutListener();
+}
 
 console.log('✓ Vector 93 Passed: Customizable keyboard shortcuts manager, handler, conflict checks, rail UI & persistence verified.');
 
@@ -5634,11 +5834,105 @@ var finishStreamBlock99 = chatSpaceCode99.slice(finishStreamIdx99, finishStreamI
 assert.ok(finishStreamBlock99.includes('requests: S.sessionUsage.requests'), 'finishStream preserves cumulative requests in turnStartUsage');
 assert.ok(finishStreamBlock99.includes('context_limit: S.sessionUsage.context_limit'), 'finishStream preserves context_limit in turnStartUsage');
 assert.ok(chatSpaceCode99.includes('knownLimit >= 200000 && cachedCtx < knownLimit'), 'High-context model families are protected from stale low cached limits');
-var compactIdx99 = chatSpaceCode99.indexOf("message.type === 'compactCheckpoint'");
-var compactBlock99 = chatSpaceCode99.slice(compactIdx99, compactIdx99 + 2600);
-assert.ok(compactBlock99.includes('updateUsageDisplay(window._activeChatCtx, activeS.sessionUsage)'), 'Compaction refreshes active Session Info display and progress bar');
+var applyCompactIdx99 = chatSpaceCode99.indexOf('function applyCompactCheckpointMessage(');
+var applyCompactBlock99 = chatSpaceCode99.slice(applyCompactIdx99, applyCompactIdx99 + 4000);
+assert.ok(applyCompactBlock99.includes('updateUsageDisplay(activeCtx, activeS.sessionUsage)'), 'Compaction refreshes active Session Info display and progress bar');
+assert.ok(chatSpaceCode99.includes("case 'compactCheckpoint':") && chatSpaceCode99.includes('applyCompactCheckpointMessage(ev, chatCtx)'), 'Chat UI handles live mid-loop auto-compaction events');
 
-console.log('✓ Vector 99 Passed: Token estimation, usage dedup, context error reporting, gpt-5/4.1 limits, pre-flight trimming, compaction sync & request tracking verified.');
+// End-to-end compactCheckpoint wiring: chats.js -> chatshandler.js -> agent.js -> promptBuilder.js
+assert.ok(chatSpaceCode99.includes('compactCheckpoint: activeCheckpointForSend') || chatSpaceCode99.includes('compactCheckpoint: (conversation.messages'), 'doSend attaches compactCheckpoint to startChat');
+assert.ok(chatSpaceCode99.includes('compactCheckpoint: conversation.compactCheckpoint || null'), 'doContinue attaches compactCheckpoint to startChat');
+var chatsHandlerCode99 = fs.readFileSync(path.resolve('src/extension/manager/chatshandler.js'), 'utf-8');
+var agentEntryCode99 = fs.readFileSync(path.resolve('src/extension/agents/agent.js'), 'utf-8');
+assert.ok(chatsHandlerCode99.includes('compactCheckpoint: message.compactCheckpoint || null'), 'handleStartChat forwards compactCheckpoint into runAgent');
+assert.ok(agentEntryCode99.includes('compactCheckpoint: options.compactCheckpoint || null'), 'runAgent forwards compactCheckpoint into runAgentLoop');
+
+// Incremental compaction, bounding & shouldAutoCompact consistency
+var compactionMod99 = await import('../src/extension/context/compactionManager.js');
+var promptBuilderMod99 = await import('../src/extension/agents/promptBuilder.js');
+var msgsCp1_99 = [
+  { role: 'user', content: 'Inspect repo' },
+  { role: 'assistant', reasoning_content: 'Need to read package.json first.', content: 'X'.repeat(12000) },
+  { role: 'user', content: 'Run tests' },
+  { role: 'assistant', content: 'Running test command...', tool_calls: [{ id: 'tc_fail_99', type: 'function', function: { name: 'run_terminal', arguments: '{"command":"npm test"}' } }] },
+  { role: 'tool', tool_call_id: 'tc_fail_99', content: 'Success: false', result: { success: false, exit_code: 1, stderr: 'E'.repeat(5000) } },
+  { role: 'assistant', content: 'Tests failed due to missing fixture.' }
+];
+var cp1_99 = compactionMod99.buildCompactCheckpoint(msgsCp1_99, 1);
+assert.ok(cp1_99.content.includes('Key Reasoning: Need to read package.json first.'), 'Checkpoint preserves reasoning summary excerpt');
+assert.ok(cp1_99.content.length < 7000, 'Checkpoint bounds massive responses and command stderr cleanly');
+
+var msgsCp2_99 = msgsCp1_99.concat([
+  { role: 'user', content: 'Fix fixture and re-run' },
+  { role: 'assistant', content: 'Fixture fixed and all tests now pass.' }
+]);
+var cp2_99 = compactionMod99.buildCompactCheckpoint(msgsCp2_99, 2, cp1_99);
+assert.strictEqual(cp2_99.id, 'cp2', 'Incremental compaction increments checkpoint ID');
+assert.ok(cp2_99.userPrompts.length === 3 && cp2_99.userPrompts[0].includes('Inspect repo') && cp2_99.userPrompts[2].includes('Fix fixture'), 'Incremental compaction retains prior prompt history and appends new turns');
+
+// Boundary-safe history slicing skips orphaned tool messages at boundary
+var orphanBoundaryIdx99 = promptBuilderMod99.resolveSafeHistoryStartIndex([
+  { role: 'user', content: 'Turn 1' },
+  { role: 'assistant', content: '', tool_calls: [{ id: 'tc_b1', type: 'function', function: { name: 'read_file', arguments: '{}' } }] },
+  { role: 'tool', tool_call_id: 'tc_b1', content: 'File body' },
+  { role: 'user', content: 'Turn 2' }
+], 1);
+assert.strictEqual(orphanBoundaryIdx99, 3, 'resolveSafeHistoryStartIndex skips orphaned leading tool messages');
+
+// Group-safe pre-flight Pass 3 eviction never leaves orphaned tool_calls / tool messages
+var trimGroupMsgs99 = [
+  { role: 'system', content: 'Sys' },
+  { role: 'user', content: 'Old turn ' + 'A'.repeat(20000) },
+  { role: 'assistant', content: 'Calling read', tool_calls: [{ id: 'tc_g1', type: 'function', function: { name: 'read_file', arguments: '{}' } }] },
+  { role: 'tool', tool_call_id: 'tc_g1', content: 'Small output' },
+  { role: 'user', content: 'Current task' },
+  { role: 'assistant', content: 'Working on current task ' + 'B'.repeat(4000) }
+];
+agentLoopMod99.autoTrimMessagesForContextLimit(trimGroupMsgs99, [], 5000);
+var toolIdSet99 = {};
+var asstTcSet99 = {};
+for (var tgi = 0; tgi < trimGroupMsgs99.length; tgi++) {
+  var tgm = trimGroupMsgs99[tgi];
+  if (tgm.role === 'tool' && tgm.tool_call_id) toolIdSet99[tgm.tool_call_id] = true;
+  if (tgm.role === 'assistant' && Array.isArray(tgm.tool_calls)) {
+    for (var tcj = 0; tcj < tgm.tool_calls.length; tcj++) {
+      asstTcSet99[tgm.tool_calls[tcj].id] = true;
+    }
+  }
+}
+for (var tidKey in toolIdSet99) {
+  assert.ok(asstTcSet99[tidKey], 'Every surviving tool result has a matching assistant tool_call');
+}
+for (var aidKey in asstTcSet99) {
+  assert.ok(toolIdSet99[aidKey], 'Every surviving assistant tool_call has a matching tool result');
+}
+
+// Active auto-compaction triggers inside loop cleanly when turn threshold exceeded
+var autoCompactMsgs99 = [{ role: 'system', content: 'Sys' }];
+for (var aci = 1; aci <= 7; aci++) {
+  autoCompactMsgs99.push({ role: 'user', content: 'Turn ' + aci });
+  autoCompactMsgs99.push({ role: 'assistant', content: 'Done ' + aci });
+}
+var emittedCompactEvs99 = [];
+var autoCompactOut99 = agentLoopMod99.tryAutoCompactInLoop(
+  autoCompactMsgs99,
+  [],
+  131072,
+  function capEv99(ev) { emittedCompactEvs99.push(ev); },
+  { compactCheckpoint: null },
+  'sess_auto_compact_99'
+);
+assert.strictEqual(autoCompactOut99.compacted, true, 'Auto-compaction triggers when uncompacted turn count exceeds threshold');
+assert.ok(autoCompactMsgs99[1].content.includes('COMPACTED CONTEXT CHECKPOINT'), 'Auto-compaction replaces older turns with structured checkpoint');
+assert.ok(emittedCompactEvs99.some(function isCpEv99(e) { return e.type === 'compactCheckpoint' && typeof e.keptTailCount === 'number'; }), 'Auto-compaction emits compactCheckpoint event with keptTailCount for UI sync');
+
+// Narrow-sidebar UI layout regressions: Run Terminal badge row & status casing + Checkpoint Undo ellipsis/bounds
+var chatCssCode99 = fs.readFileSync(path.resolve('src/UI/chats/chat.css'), 'utf-8');
+assert.ok(chatSpaceCode99.includes('cr-tool-card-title-row') && chatCssCode99.includes('.cr-tool-card-title-row > .cr-tool-card-title'), 'Run Terminal header separates title and badge into wrapping title-row so narrow sidebars do not clip badge into an empty square');
+assert.ok(!chatSpaceCode99.includes("'COMPLETED'") && !chatSpaceCode99.includes("'PENDING'") && !chatSpaceCode99.includes("'FAILED'"), 'Run Terminal card status pills use Title Case consistently with other tool cards');
+assert.ok(chatSpaceCode99.includes('cr-action-undo-prefix') && chatCssCode99.includes('.cr-tool-undo-bar') && chatCssCode99.includes('.cr-action-btn .cr-action-label') && chatCssCode99.includes('text-overflow: ellipsis'), 'Checkpoint Undo bar keeps prefix pinned and truncates long file paths cleanly without wrapping or horizontal clipping');
+
+console.log('✓ Vector 99 Passed: Token estimation, usage dedup, context error reporting, gpt-5/4.1 limits, pre-flight trimming, end-to-end compaction & request tracking verified.');
 
 // Teardown
 try {

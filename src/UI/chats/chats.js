@@ -2040,6 +2040,7 @@ function initializeChatSpace() {
           model: currentModel,
           provider: currentProvider,
           history: history,
+          compactCheckpoint: (conversation.messages && conversation.messages.length > 0) ? (conversation.compactCheckpoint || null) : null,
           plan: conversation.plan || null,
           workspaceFolder: currentWorkspace
         };
@@ -2154,6 +2155,7 @@ function initializeChatSpace() {
           model: currentModel,
           provider: currentProvider,
           history: history,
+          compactCheckpoint: conversation.compactCheckpoint || null,
           plan: conversation.plan || null,
           workspaceFolder: currentWorkspace
         };
@@ -2417,7 +2419,7 @@ function initializeChatSpace() {
             var termCard = findPendingCardByToolName(S, 'run_terminal', ev.toolCallId) || findPendingCardByToolName(S, 'run_terminal');
             if (termCard) {
               var statusEl = termCard.querySelector('.cr-tool-card-status');
-              if (statusEl) statusEl.textContent = 'PENDING';
+              if (statusEl) statusEl.textContent = 'Pending';
               if (ev.toolCallId) S.toolCards[ev.toolCallId] = termCard;
             }
             break;
@@ -3237,24 +3239,44 @@ function initializeChatSpace() {
             var isEvBg = !!ev.background;
             termCard.dataset.isBackground = isEvBg ? 'true' : 'false';
             var termBadgeText = isEvBg ? 'CodeRun(BG)' : 'CodeRun(main)';
+            var termBadgeMod = isEvBg ? 'cr-term-badge-tag--bg' : 'cr-term-badge-tag--main';
             var titleGroup = termCard.querySelector('.cr-tool-card-title-group');
-            var termBadgeStyle = isEvBg
-              ? 'margin-left:6px;font-size:10px;padding:2px 6px;background:rgba(99,102,241,0.18);color:#818cf8;border:1px solid rgba(99,102,241,0.35);border-radius:3px;font-weight:600;'
-              : 'margin-left:6px;font-size:10px;padding:2px 6px;background:rgba(59,130,246,0.18);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);border-radius:3px;font-weight:600;';
+            var commandText = ev.command || ev.cmd || ev.commandLine || '';
             if (titleGroup) {
+              var titleRow = titleGroup.querySelector('.cr-tool-card-title-row');
+              if (!titleRow) {
+                var titleSpan = titleGroup.querySelector('.cr-tool-card-title');
+                titleRow = mk('span', 'cr-tool-card-title-row');
+                if (titleSpan) {
+                  titleGroup.insertBefore(titleRow, titleSpan);
+                  titleRow.appendChild(titleSpan);
+                } else {
+                  titleGroup.insertBefore(titleRow, titleGroup.firstChild);
+                }
+              }
               var existingBadge = titleGroup.querySelector('.cr-term-badge-tag');
               if (!existingBadge) {
-                var badgeEl = mk('span', 'cr-tool-badge cr-term-badge-tag');
-                badgeEl.style.cssText = termBadgeStyle;
+                var badgeEl = mk('span', 'cr-tool-badge cr-term-badge-tag ' + termBadgeMod);
                 badgeEl.textContent = termBadgeText;
-                titleGroup.appendChild(badgeEl);
+                badgeEl.title = 'Terminal: ' + termBadgeText;
+                titleRow.appendChild(badgeEl);
               } else {
+                existingBadge.className = 'cr-tool-badge cr-term-badge-tag ' + termBadgeMod;
+                existingBadge.removeAttribute('style');
                 existingBadge.textContent = termBadgeText;
-                existingBadge.style.cssText = termBadgeStyle;
+                existingBadge.title = 'Terminal: ' + termBadgeText;
+                if (existingBadge.parentNode !== titleRow) {
+                  titleRow.appendChild(existingBadge);
+                }
+              }
+              if (commandText && !titleGroup.querySelector('.cr-tool-card-subtitle')) {
+                var subSpan = mk('span', 'cr-tool-card-subtitle');
+                subSpan.textContent = commandText;
+                subSpan.title = commandText;
+                titleGroup.appendChild(subSpan);
               }
             }
             var headerTitle = termCard.querySelector('.cr-terminal-header-title');
-            var commandText = ev.command || ev.cmd || ev.commandLine || '';
             if (headerTitle) {
               if (commandText && !headerTitle.textContent.includes(commandText)) {
                 headerTitle.textContent = '[' + termBadgeText + '] ' + commandText;
@@ -3330,6 +3352,12 @@ function initializeChatSpace() {
         case 'terminal_line': {
           if (window.appendTerminalLine) {
             window.appendTerminalLine(ev.message, ev.outputType);
+          }
+          break;
+        }
+        case 'compactCheckpoint': {
+          if (ev && ev.checkpoint) {
+            applyCompactCheckpointMessage(ev, chatCtx);
           }
           break;
         }
@@ -4341,17 +4369,18 @@ function initializeChatSpace() {
       card.dataset.isBackground = 'false';
     }
     var termTag = isBg ? 'CodeRun(BG)' : 'CodeRun(main)';
-    var termBadgeStyle = isBg
-      ? 'margin-left:6px;font-size:10px;padding:2px 6px;background:rgba(99,102,241,0.18);color:#818cf8;border:1px solid rgba(99,102,241,0.35);border-radius:3px;font-weight:600;'
-      : 'margin-left:6px;font-size:10px;padding:2px 6px;background:rgba(59,130,246,0.18);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);border-radius:3px;font-weight:600;';
-    var termBadgeHtml = '<span class="cr-tool-badge cr-term-badge-tag" style="' + termBadgeStyle + '">' + esc(termTag) + '</span>';
+    var termBadgeMod = isBg ? 'cr-term-badge-tag--bg' : 'cr-term-badge-tag--main';
+    var termBadgeHtml = '<span class="cr-tool-badge cr-term-badge-tag ' + termBadgeMod + '" title="Terminal: ' + esc(termTag) + '">' + esc(termTag) + '</span>';
 
     var head = mk('summary', 'cr-tool-card-head');
     head.innerHTML =
       '<span class="cr-tool-card-icon ' + iconClass + '">' + (status === 'running' ? I.spin : iconHtml) + '</span>' +
       '<span class="cr-tool-card-title-group">' +
-        '<span class="cr-tool-card-title">' + esc(displayName) + termBadgeHtml + '</span>' +
-        (subtitle ? '<span class="cr-tool-card-subtitle">' + esc(subtitle) + '</span>' : '') +
+        '<span class="cr-tool-card-title-row">' +
+          '<span class="cr-tool-card-title">' + esc(displayName) + '</span>' +
+          termBadgeHtml +
+        '</span>' +
+        (subtitle ? '<span class="cr-tool-card-subtitle" title="' + esc(subtitle) + '">' + esc(subtitle) + '</span>' : '') +
       '</span>' +
       '<span class="cr-tool-card-status ' + statusClass + '">' + esc(statusLabel) + '</span>' +
       '<span class="cr-tool-card-chevron">' + I.chevron + '</span>';
@@ -4437,7 +4466,7 @@ function initializeChatSpace() {
       container.className = 'cr-terminal-container cr-terminal-container--' + normStatus;
     }
 
-    var statusLabel = (normStatus === 'running' || normStatus === 'pending' || normStatus === 'waiting') ? 'PENDING' : (normStatus === 'success') ? 'COMPLETED' : 'FAILED';
+    var statusLabel = (normStatus === 'running' || normStatus === 'pending' || normStatus === 'waiting') ? 'Pending' : (normStatus === 'success') ? 'Completed' : 'Failed';
     var statusClass = 'cr-tool-card-status--' + normStatus;
     var iconClass = 'cr-tool-card-icon--' + normStatus;
 
@@ -4540,24 +4569,26 @@ function initializeChatSpace() {
         if (label) {
           var labelEl = existingBtn.querySelector('.cr-action-label');
           if (labelEl) labelEl.textContent = label;
+          existingBtn.title = 'Undo: ' + label;
         }
       }
       return;
     }
 
+    var displayUndoLabel = label || filePath || '';
     var bar = mk('div', 'cr-tool-undo-bar');
     bar.dataset.cpId = cpId || '';
     bar.dataset.filePath = filePath || '';
-    bar.style.marginTop = '4px';
-    bar.style.marginBottom = '6px';
-    bar.style.display = 'flex';
-    bar.style.alignItems = 'center';
 
     var undoBtn = mk('button', 'cr-action-btn cr-action-undo');
+    undoBtn.type = 'button';
     undoBtn.dataset.cpId = cpId || '';
     undoBtn.dataset.filePath = filePath || '';
     if (sessionId) undoBtn.dataset.sessionId = sessionId;
-    undoBtn.innerHTML = '↩ Undo <span class="cr-action-label">' + esc(label || filePath) + '</span>';
+    if (displayUndoLabel) undoBtn.title = 'Undo: ' + displayUndoLabel;
+    undoBtn.innerHTML =
+      '<span class="cr-action-undo-prefix">↩ Undo</span>' +
+      (displayUndoLabel ? '<span class="cr-action-label">' + esc(displayUndoLabel) + '</span>' : '');
     undoBtn.addEventListener('click', handleUndoBtnClick);
 
     bar.appendChild(undoBtn);
@@ -6414,8 +6445,12 @@ function initializeChatSpace() {
               type: 'compactConversation',
               conversationId: chatCtx.conversation.id,
               messages: chatCtx.conversation.messages,
-              checkpointNumber: cpNum
+              checkpointNumber: cpNum,
+              previousCheckpoint: chatCtx.conversation.compactCheckpoint || null
             });
+          } else {
+            compactBtn.disabled = false;
+            compactBtn.textContent = '📦 Compact Conversation';
           }
         }
         compactBtn.addEventListener('click', handleCompactClick);
@@ -6439,6 +6474,97 @@ function initializeChatSpace() {
     }
   }
   window.refreshActiveChatUsage = refreshActiveChatUsage;
+
+  function computePostCompactContextEstimate(cpData, messagesList) {
+    var cpLen = (cpData && cpData.content) ? cpData.content.length : 0;
+    var tailChars = 0;
+    if (Array.isArray(messagesList) && cpData && typeof cpData.compactedUpTo === 'number' && cpData.compactedUpTo >= -1) {
+      var tailMsgs = messagesList.slice(cpData.compactedUpTo + 1);
+      if (tailMsgs.length > 0) {
+        try {
+          tailChars = JSON.stringify(tailMsgs).length;
+        } catch (_) {
+          tailChars = 0;
+        }
+      }
+    }
+    return Math.ceil((cpLen + tailChars) / 2.6) + 6500;
+  }
+
+  function applyCompactCheckpointMessage(message, targetChatCtx) {
+    if (!message || !message.checkpoint) return;
+    var cpData = Object.assign({}, message.checkpoint);
+    var activeCtx = targetChatCtx || window._activeChatCtx || null;
+    var convMsgsForEst = (activeCtx && activeCtx.conversation && Array.isArray(activeCtx.conversation.messages)) ? activeCtx.conversation.messages : [];
+    var updatedCompactUsage = null;
+
+    if (typeof window.getDashboardConversations === 'function') {
+      var convs = window.getDashboardConversations() || [];
+      for (var ci = 0; ci < convs.length; ci++) {
+        if (convs[ci].id === message.conversationId || (window.getDashboardActiveConversationId && convs[ci].id === window.getDashboardActiveConversationId())) {
+          convMsgsForEst = Array.isArray(convs[ci].messages) ? convs[ci].messages : convMsgsForEst;
+          if (typeof message.keptTailCount === 'number' && message.keptTailCount >= 0 && convMsgsForEst.length > 0) {
+            cpData.compactedUpTo = Math.max(-1, convMsgsForEst.length - message.keptTailCount - 1);
+          }
+          convs[ci].compactCheckpoint = cpData;
+          if (!convs[ci].usage) {
+            convs[ci].usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens: 0, requests: 0 };
+          }
+          var estForConv = (typeof message.estimatedTokens === 'number' && message.estimatedTokens > 0)
+            ? message.estimatedTokens
+            : computePostCompactContextEstimate(cpData, convMsgsForEst);
+          convs[ci].usage.context_tokens = estForConv;
+          convs[ci].usage.context_tokens_estimated = true;
+          updatedCompactUsage = convs[ci].usage;
+          break;
+        }
+      }
+      if (typeof window.saveDashboardConversations === 'function') {
+        window.saveDashboardConversations(convs);
+      }
+    }
+
+    if (activeCtx && activeCtx.conversation) {
+      activeCtx.conversation.compactCheckpoint = cpData;
+    }
+
+    var compactEstTokens = (typeof message.estimatedTokens === 'number' && message.estimatedTokens > 0)
+      ? message.estimatedTokens
+      : computePostCompactContextEstimate(cpData, convMsgsForEst);
+
+    var msgListEl = (activeCtx && activeCtx.msgList) || document.querySelector('.cr-msg-list');
+    if (msgListEl) {
+      appendCompactCheckpoint(msgListEl, cpData);
+      msgListEl.scrollTop = msgListEl.scrollHeight;
+    }
+
+    if (activeCtx && activeCtx.S) {
+      var activeS = activeCtx.S;
+      activeS.latestContextTokens = compactEstTokens;
+      activeS.latestContextApproximate = true;
+      if (!activeS.sessionUsage) {
+        activeS.sessionUsage = updatedCompactUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
+      }
+      activeS.sessionUsage.context_tokens = compactEstTokens;
+      activeS.sessionUsage.context_tokens_estimated = true;
+      if (activeS.turnStartUsage) {
+        activeS.turnStartUsage.context_tokens = compactEstTokens;
+      }
+      updateUsageDisplay(activeCtx, activeS.sessionUsage);
+    } else {
+      var valContextEl = document.querySelector('.cr-usage-val-context');
+      if (valContextEl && cpData && cpData.content) {
+        var estDisplay = compactEstTokens >= 1000 ? (compactEstTokens / 1000).toFixed(1) + 'K' : String(compactEstTokens);
+        valContextEl.textContent = '~' + estDisplay + ' (compacted)';
+      }
+    }
+
+    var cBtn = document.querySelector('#cr-compact-btn');
+    if (cBtn) {
+      cBtn.disabled = false;
+      cBtn.textContent = '📦 Compact Conversation';
+    }
+  }
 
   function handleWindowMessage(event) {
     var message = event.data || {};
@@ -6503,57 +6629,7 @@ function initializeChatSpace() {
     }
 
     if (message.type === 'compactCheckpoint' && message.checkpoint) {
-      var cpData = message.checkpoint;
-      var compactEstTokens = Math.ceil(((cpData && cpData.content) ? cpData.content.length : 0) / 2.6) + 7500;
-      var updatedCompactUsage = null;
-      if (typeof window.getDashboardConversations === 'function') {
-        var convs = window.getDashboardConversations() || [];
-        for (var ci = 0; ci < convs.length; ci++) {
-          if (convs[ci].id === message.conversationId || (window.getDashboardActiveConversationId && convs[ci].id === window.getDashboardActiveConversationId())) {
-            convs[ci].compactCheckpoint = cpData;
-            if (!convs[ci].usage) {
-              convs[ci].usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens: 0, requests: 0 };
-            }
-            convs[ci].usage.context_tokens = compactEstTokens;
-            convs[ci].usage.context_tokens_estimated = true;
-            updatedCompactUsage = convs[ci].usage;
-            break;
-          }
-        }
-        if (typeof window.saveDashboardConversations === 'function') {
-          window.saveDashboardConversations(convs);
-        }
-      }
-      var msgListEl = document.querySelector('.cr-msg-list');
-      if (msgListEl) {
-        appendCompactCheckpoint(msgListEl, cpData);
-        msgListEl.scrollTop = msgListEl.scrollHeight;
-      }
-      if (window._activeChatCtx && window._activeChatCtx.S) {
-        var activeS = window._activeChatCtx.S;
-        activeS.latestContextTokens = compactEstTokens;
-        activeS.latestContextApproximate = true;
-        if (!activeS.sessionUsage) {
-          activeS.sessionUsage = updatedCompactUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
-        }
-        activeS.sessionUsage.context_tokens = compactEstTokens;
-        activeS.sessionUsage.context_tokens_estimated = true;
-        if (activeS.turnStartUsage) {
-          activeS.turnStartUsage.context_tokens = compactEstTokens;
-        }
-        updateUsageDisplay(window._activeChatCtx, activeS.sessionUsage);
-      } else {
-        var valContextEl = document.querySelector('.cr-usage-val-context');
-        if (valContextEl && cpData && cpData.content) {
-          var estDisplay = compactEstTokens >= 1000 ? (compactEstTokens / 1000).toFixed(1) + 'K' : String(compactEstTokens);
-          valContextEl.textContent = '~' + estDisplay + ' (compacted)';
-        }
-      }
-      var cBtn = document.querySelector('#cr-compact-btn');
-      if (cBtn) {
-        cBtn.disabled = false;
-        cBtn.textContent = '📦 Compact Conversation';
-      }
+      applyCompactCheckpointMessage(message, window._activeChatCtx);
     }
 
     if (message.type === 'compactError') {

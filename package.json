@@ -94,9 +94,9 @@
       },
       {
         "command": "coderun.newChat",
-        "key": "ctrl+l",
-        "mac": "cmd+l",
-        "when": "focusedView == coderun.chatView"
+        "key": "ctrl+alt+n",
+        "mac": "cmd+alt+n",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel'"
       },
       {
         "command": "coderun.undoLastEdit",

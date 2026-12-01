@@ -20,10 +20,10 @@ var CATEGORY_ORDER = [
 ];
 
 var VSCODE_GLOBAL_COMMANDS = [
-  { id: 'coderun.openSidebar', label: 'CodeRun: Open Sidebar', combo: 'Ctrl+Alt+C' },
-  { id: 'coderun.openPanel', label: 'CodeRun: Open Panel', combo: 'Ctrl+Alt+P' },
-  { id: 'coderun.newChat', label: 'CodeRun: New Chat (when view focused)', combo: 'Mod+L' },
-  { id: 'coderun.undoLastEdit', label: 'CodeRun: Undo Last Edit', combo: 'Ctrl+Alt+Z' }
+  { id: 'coderun.openSidebar', label: 'CodeRun: Open Sidebar', combo: 'Mod+Alt+C' },
+  { id: 'coderun.openPanel', label: 'CodeRun: Open Panel', combo: 'Mod+Alt+P' },
+  { id: 'coderun.newChat', label: 'CodeRun: New Chat (when view focused)', combo: 'Mod+Alt+N' },
+  { id: 'coderun.undoLastEdit', label: 'CodeRun: Undo Last Edit', combo: 'Mod+Alt+Z' }
 ];
 
 function escHtml(str) {
@@ -161,7 +161,7 @@ function isBindingModified(binding, def) {
   return (binding.chord || '') !== (def.chord || '') || (binding.bare || '') !== (def.bare || '');
 }
 
-function renderKeySlot(actionId, slot, value, conflictsExist) {
+function renderKeySlot(actionId, slot, value, conflictsExist, conflictHint) {
   var isRecordingThis = Boolean(_recordingTarget && _recordingTarget.actionId === actionId && _recordingTarget.slot === slot);
   var displayText = isRecordingThis ? 'Press key...' : shortcutsManager.formatComboDisplay(value);
   var cls = 'cr-kbd-pill';
@@ -169,6 +169,7 @@ function renderKeySlot(actionId, slot, value, conflictsExist) {
   else if (!value) cls += ' is-unassigned';
   if (conflictsExist) cls += ' is-conflict';
 
+  var pillTitle = conflictHint ? conflictHint : 'Click to record shortcut (Esc cancels)';
   var slotLabel = slot === 'bare' ? '<span class="cr-kbd-slot-tag">Quick</span>' : '<span class="cr-kbd-slot-tag">Chord</span>';
   var clearBtn = value
     ? '<button type="button" class="cr-shortcut-mini-btn cr-shortcut-clear-btn" data-action-id="' + escHtml(actionId) + '" data-slot="' + escHtml(slot) + '" title="Clear shortcut">✕</button>'
@@ -178,7 +179,7 @@ function renderKeySlot(actionId, slot, value, conflictsExist) {
     '<div class="cr-kbd-slot-wrap">' +
       slotLabel +
       '<div class="cr-kbd-pill-group">' +
-        '<button type="button" class="' + cls + '" data-record-action="' + escHtml(actionId) + '" data-record-slot="' + escHtml(slot) + '" title="Click to record shortcut (Esc cancels)">' +
+        '<button type="button" class="' + cls + '" data-record-action="' + escHtml(actionId) + '" data-record-slot="' + escHtml(slot) + '" title="' + escHtml(pillTitle) + '">' +
           escHtml(displayText) +
         '</button>' +
         clearBtn +
@@ -206,13 +207,23 @@ function renderShortcutsLists() {
       if (!matchesSearch(item, binding, _searchQuery)) continue;
 
       var chordConflicts = binding.chord ? shortcutsManager.findConflicts(binding.chord, item.id, 'chord') : [];
+      var vsConflicts = (binding.chord && typeof shortcutsManager.findVsCodeConflicts === 'function')
+        ? shortcutsManager.findVsCodeConflicts(binding.chord)
+        : [];
+      var chordConflictHint = '';
+      if (chordConflicts.length > 0) {
+        chordConflictHint = 'Conflicts with CodeRun: ' + chordConflicts[0].label;
+      } else if (vsConflicts.length > 0) {
+        chordConflictHint = 'May clash with ' + vsConflicts[0];
+      }
       var bareConflicts = binding.bare ? shortcutsManager.findConflicts(binding.bare, item.id, 'bare') : [];
+      var bareConflictHint = bareConflicts.length > 0 ? ('Conflicts with CodeRun: ' + bareConflicts[0].label) : '';
       var supportsBare = (item.scope === 'permission' || item.scope === 'diff' || item.scope === 'question');
       var isModified = isBindingModified(binding, snap.defaults[item.id]);
 
-      var controlsHtml = renderKeySlot(item.id, 'chord', binding.chord, chordConflicts.length > 0);
+      var controlsHtml = renderKeySlot(item.id, 'chord', binding.chord, chordConflicts.length > 0 || vsConflicts.length > 0, chordConflictHint);
       if (supportsBare) {
-        controlsHtml += renderKeySlot(item.id, 'bare', binding.bare, bareConflicts.length > 0);
+        controlsHtml += renderKeySlot(item.id, 'bare', binding.bare, bareConflicts.length > 0, bareConflictHint);
       }
 
       var rowHeadRight = isModified
@@ -311,8 +322,13 @@ function onCaptureKeyDown(evt) {
   var targetAction = _recordingTarget.actionId;
   var targetSlot = _recordingTarget.slot;
   var conflicts = shortcutsManager.findConflicts(recorded, targetAction, targetSlot);
+  var vsWarnings = (targetSlot !== 'bare' && typeof shortcutsManager.findVsCodeConflicts === 'function')
+    ? shortcutsManager.findVsCodeConflicts(recorded)
+    : [];
   if (conflicts.length > 0) {
     _lastConflictMsg = 'Conflict: "' + shortcutsManager.formatComboDisplay(recorded) + '" is also assigned to "' + conflicts[0].label + '". Both remain active unless cleared.';
+  } else if (vsWarnings.length > 0) {
+    _lastConflictMsg = 'VS Code / OS Warning: "' + shortcutsManager.formatComboDisplay(recorded) + '" clashes with ' + vsWarnings[0] + ' and may be intercepted before CodeRun sees it.';
   } else {
     _lastConflictMsg = '';
   }

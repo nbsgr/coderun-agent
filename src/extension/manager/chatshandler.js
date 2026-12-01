@@ -167,7 +167,13 @@ export async function handleStartChat(message, webview, extensionContext) {
 
     providerConfig.sessionId = convSessionId;
     providerConfig.conversationId = convSessionId;
-    await runAgent(userPrompt, providerConfig.model, workspaceFolder, history, providerConfig, onAgentEvent, onAskPermission, { signal: abortCtrl, image: userImage, sessionId: convSessionId, isContinuation: Boolean(message.isContinuation) });
+    await runAgent(userPrompt, providerConfig.model, workspaceFolder, history, providerConfig, onAgentEvent, onAskPermission, {
+      signal: abortCtrl,
+      image: userImage,
+      sessionId: convSessionId,
+      isContinuation: Boolean(message.isContinuation),
+      compactCheckpoint: message.compactCheckpoint || null
+    });
     console.log('[EXTENSION] runAgent completed');
     if (extensionContext && extensionContext.globalStorageUri) {
       try {
@@ -255,6 +261,7 @@ export function handleCompactConversation(message, webview) {
   var compactMessages = message.messages || [];
   var compactCheckpointNum = message.checkpointNumber || 1;
   var conversationId = message.conversationId || '';
+  var previousCheckpoint = message.previousCheckpoint || null;
 
   if (compactMessages.length < 2) {
     webview.postMessage({
@@ -265,7 +272,7 @@ export function handleCompactConversation(message, webview) {
   }
 
   try {
-    var checkpoint = buildCompactCheckpoint(compactMessages, compactCheckpointNum);
+    var checkpoint = buildCompactCheckpoint(compactMessages, compactCheckpointNum, previousCheckpoint);
     checkpoint.conversationId = conversationId;
 
     console.log('[CODERUN] Compact checkpoint created locally:', checkpoint.id, 'compactedUpTo:', checkpoint.compactedUpTo);
