@@ -76,12 +76,76 @@ function getEffectiveSessionUsage(sessionUsage, activeTrace) {
 }
 
 function estimatePromptTokens(messages, toolDefinitions) {
+  var list = messages || [];
+  var imageTokenEstimate = 0;
+  var sanitizedMessages = [];
+  for (var i = 0; i < list.length; i++) {
+    var msg = list[i];
+    if (!msg || typeof msg !== 'object') {
+      sanitizedMessages.push(msg);
+      continue;
+    }
+    var hasImgs = (Array.isArray(msg.images) && msg.images.length > 0) || Boolean(msg.image);
+    if (!hasImgs) {
+      sanitizedMessages.push(msg);
+      continue;
+    }
+    var cloneMsg = {};
+    for (var mk in msg) {
+      if (mk === 'images' || mk === 'image') continue;
+      cloneMsg[mk] = msg[mk];
+    }
+    var imgCount = Array.isArray(msg.images) ? msg.images.length : (msg.image ? 1 : 0);
+    imageTokenEstimate += imgCount * 1500;
+    sanitizedMessages.push(cloneMsg);
+  }
   var payload = {
-    messages: messages || [],
+    messages: sanitizedMessages,
     tools: toolDefinitions || []
   };
   // Use a conservative 2.6 chars/token divisor because ARIA snapshots, URLs, and JSON tokenize denser than English prose.
-  return Math.ceil(JSON.stringify(payload).length / 2.6);
+  return Math.ceil(JSON.stringify(payload).length / 2.6) + imageTokenEstimate;
+}
+
+function applyIterationUsageChunk(sessionUsage, iterStartUsage, iterUsageState, chunkUsage, modelInputLimit) {
+  var usageObj = chunkUsage || {};
+  var inTok = Number(usageObj.prompt_tokens || usageObj.input_tokens || 0);
+  var outTok = Number(usageObj.completion_tokens || usageObj.output_tokens || 0);
+  var totTok = Number(usageObj.total_tokens || 0);
+  var reasTok = Number(usageObj.reasoning_tokens || 0);
+
+  if (inTok > iterUsageState.prompt_tokens) {
+    iterUsageState.prompt_tokens = inTok;
+  }
+  if (outTok > iterUsageState.completion_tokens) {
+    iterUsageState.completion_tokens = outTok;
+  }
+  if (totTok > iterUsageState.total_tokens) {
+    iterUsageState.total_tokens = totTok;
+  }
+  if (reasTok > iterUsageState.reasoning_tokens) {
+    iterUsageState.reasoning_tokens = reasTok;
+  }
+  if (iterUsageState.total_tokens < (iterUsageState.prompt_tokens + iterUsageState.completion_tokens)) {
+    iterUsageState.total_tokens = iterUsageState.prompt_tokens + iterUsageState.completion_tokens;
+  }
+
+  sessionUsage.prompt_tokens = (iterStartUsage.prompt_tokens || 0) + iterUsageState.prompt_tokens;
+  sessionUsage.completion_tokens = (iterStartUsage.completion_tokens || 0) + iterUsageState.completion_tokens;
+  sessionUsage.total_tokens = (iterStartUsage.total_tokens || 0) + iterUsageState.total_tokens;
+  var totalReason = (iterStartUsage.reasoning_tokens || 0) + iterUsageState.reasoning_tokens;
+  if (totalReason > 0) {
+    sessionUsage.reasoning_tokens = totalReason;
+  }
+  if (modelInputLimit && Number(modelInputLimit) > 0) {
+    sessionUsage.context_limit = Number(modelInputLimit);
+  }
+
+  return {
+    prompt_tokens: iterUsageState.prompt_tokens,
+    completion_tokens: iterUsageState.completion_tokens,
+    total_tokens: iterUsageState.total_tokens
+  };
 }
 
 function parseContextLimitErrorTokens(rawMsg) {
@@ -820,6 +884,19 @@ export async function runAgentLoop(userPrompt, config, options) {
         }
         currentPromptEstimate = preflightTrim.estimatedTokens;
         sessionUsage.requests = (sessionUsage.requests || 0) + 1;
+        sessionUsage.context_limit = modelInputLimit;
+        var iterStartUsage = {
+          prompt_tokens: sessionUsage.prompt_tokens || 0,
+          completion_tokens: sessionUsage.completion_tokens || 0,
+          total_tokens: sessionUsage.total_tokens || 0,
+          reasoning_tokens: sessionUsage.reasoning_tokens || 0
+        };
+        var iterUsageState = {
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          total_tokens: 0,
+          reasoning_tokens: 0
+        };
         sendEvent({
           type: 'context_estimate',
           context_tokens: currentPromptEstimate,
@@ -833,17 +910,12 @@ export async function runAgentLoop(userPrompt, config, options) {
             break;
           }
           dbg('[AGENT LOOP] AGENT RECEIVED =', JSON.stringify(chunk).substring(0, 500));
-          // Handle usage stats
+          // Handle usage stats without double-counting repeated cumulative usage chunks inside a single API request
           if (chunk.usage) {
-            if (chunk.usage.prompt_tokens) sessionUsage.prompt_tokens += chunk.usage.prompt_tokens;
-            if (chunk.usage.completion_tokens) sessionUsage.completion_tokens += chunk.usage.completion_tokens;
-            if (chunk.usage.total_tokens) sessionUsage.total_tokens += chunk.usage.total_tokens;
-            if (chunk.usage.reasoning_tokens) {
-              sessionUsage.reasoning_tokens = (sessionUsage.reasoning_tokens || 0) + chunk.usage.reasoning_tokens;
-            }
+            var normalizedIterUsage = applyIterationUsageChunk(sessionUsage, iterStartUsage, iterUsageState, chunk.usage, modelInputLimit);
             sendEvent({
               type: 'usage',
-              usage: chunk.usage,
+              usage: normalizedIterUsage,
               totalUsage: sessionUsage
             });
           }
@@ -1648,6 +1720,7 @@ export {
   normalizeToolOutput,
   cleanToolArgs,
   estimatePromptTokens,
+  applyIterationUsageChunk,
   parseContextLimitErrorTokens,
   formatAgentApiError,
   getExtensionModelInputLimit,

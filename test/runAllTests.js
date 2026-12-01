@@ -5605,7 +5605,40 @@ assert.ok(chatSpaceCode99.includes('syncErrorContextAndUsage'), 'Chat UI synchro
 assert.ok(chatSpaceCode99.includes("m.indexOf('gpt-5') !== -1"), 'Chat UI maps gpt-5 family to 272K context limit');
 assert.ok(chatSpaceCode99.includes("m.indexOf('gpt-4.1') !== -1"), 'Chat UI maps gpt-4.1 to 1M context limit');
 assert.ok(chatSpaceCode99.includes("(usage.context_tokens_estimated ? '~' : '')"), 'Chat UI visibly marks approximate context counts');
-console.log('✓ Vector 99 Passed: Token estimation, context error reporting, gpt-5/4.1 limits, pre-flight trimming & real request tracking verified.');
+
+// Repeated cumulative usage chunks inside one iteration do not double-count tokens, and input_tokens/output_tokens fallback works
+var sessU99 = { prompt_tokens: 10000, completion_tokens: 500, total_tokens: 10500, requests: 2 };
+var iterStart99 = { prompt_tokens: 10000, completion_tokens: 500, total_tokens: 10500, reasoning_tokens: 0 };
+var iterState99 = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, reasoning_tokens: 0 };
+agentLoopMod99.applyIterationUsageChunk(sessU99, iterStart99, iterState99, { input_tokens: 20000, output_tokens: 100 }, 272000);
+var normU99 = agentLoopMod99.applyIterationUsageChunk(sessU99, iterStart99, iterState99, { input_tokens: 20000, output_tokens: 350 }, 272000);
+assert.strictEqual(sessU99.prompt_tokens, 30000, 'Repeated prompt usage inside same API call does not multiply prompt_tokens');
+assert.strictEqual(sessU99.completion_tokens, 850, 'Repeated completion usage inside same API call tracks peak iteration output tokens');
+assert.strictEqual(sessU99.total_tokens, 30850, 'Cumulative total_tokens equals sum across iterations');
+assert.strictEqual(sessU99.context_limit, 272000, 'Authoritative model context_limit is attached to sessionUsage');
+assert.strictEqual(normU99.prompt_tokens, 20000, 'Normalized usage preserves latest context prompt_tokens even on delta updates');
+
+// Base64 image payloads are not overestimated as raw text characters
+var imgEst99 = agentLoopMod99.estimatePromptTokens([{ role: 'user', content: 'Describe', images: ['data:image/png;base64,' + 'A'.repeat(200000)] }], []);
+assert.ok(imgEst99 < 5000, 'Image attachment uses bounded visual token estimate rather than base64 length');
+
+// Compatible / OpenAI /models parsing does not confuse max_tokens (output cap) with context_window
+var compProvCode99 = fs.readFileSync(path.resolve('src/extension/providers/providerCompatible.js'), 'utf-8');
+var oaiProvCode99 = fs.readFileSync(path.resolve('src/extension/providers/providerOpenAI.js'), 'utf-8');
+assert.strictEqual(compProvCode99.includes('rawM.max_tokens'), false, 'providerCompatible /models does not treat max_tokens as context_window');
+assert.strictEqual(oaiProvCode99.includes('m.max_tokens'), false, 'providerOpenAI /models does not treat max_tokens as context_window');
+
+// Chat UI preserves requests & context_limit on finishStream, prevents stale cache downgrade of >=200K models, and syncs compactCheckpoint
+var finishStreamIdx99 = chatSpaceCode99.indexOf('function finishStream(');
+var finishStreamBlock99 = chatSpaceCode99.slice(finishStreamIdx99, finishStreamIdx99 + 1200);
+assert.ok(finishStreamBlock99.includes('requests: S.sessionUsage.requests'), 'finishStream preserves cumulative requests in turnStartUsage');
+assert.ok(finishStreamBlock99.includes('context_limit: S.sessionUsage.context_limit'), 'finishStream preserves context_limit in turnStartUsage');
+assert.ok(chatSpaceCode99.includes('knownLimit >= 200000 && cachedCtx < knownLimit'), 'High-context model families are protected from stale low cached limits');
+var compactIdx99 = chatSpaceCode99.indexOf("message.type === 'compactCheckpoint'");
+var compactBlock99 = chatSpaceCode99.slice(compactIdx99, compactIdx99 + 2600);
+assert.ok(compactBlock99.includes('updateUsageDisplay(window._activeChatCtx, activeS.sessionUsage)'), 'Compaction refreshes active Session Info display and progress bar');
+
+console.log('✓ Vector 99 Passed: Token estimation, usage dedup, context error reporting, gpt-5/4.1 limits, pre-flight trimming, compaction sync & request tracking verified.');
 
 // Teardown
 try {

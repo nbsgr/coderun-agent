@@ -144,7 +144,7 @@ export async function listModels(config) {
       var m = response.data[i];
       var mId = m.id || m.name;
       if (!mId) continue;
-      var ctx = m.context_window || m.context_length || m.max_tokens || 0;
+      var ctx = m.context_window || m.context_length || m.input_token_limit || m.max_input_tokens || 0;
       var modality = extractModelModality(m);
       models.push({
         id: mId,
@@ -454,10 +454,12 @@ function extractThinkingValue(val) {
 function parseChunk(data) {
   var result = {};
   if (data && data.usage) {
+    var oaiPromptTok = data.usage.prompt_tokens || data.usage.input_tokens || 0;
+    var oaiOutputTok = data.usage.completion_tokens || data.usage.output_tokens || 0;
     result.usage = {
-      prompt_tokens: data.usage.prompt_tokens || 0,
-      completion_tokens: data.usage.completion_tokens || 0,
-      total_tokens: data.usage.total_tokens || 0
+      prompt_tokens: oaiPromptTok,
+      completion_tokens: oaiOutputTok,
+      total_tokens: data.usage.total_tokens || (oaiPromptTok + oaiOutputTok)
     };
     if (data.usage.completion_tokens_details && typeof data.usage.completion_tokens_details.reasoning_tokens === 'number') {
       result.usage.reasoning_tokens = data.usage.completion_tokens_details.reasoning_tokens;

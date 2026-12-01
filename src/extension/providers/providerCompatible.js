@@ -166,7 +166,7 @@ function normalizeCompatibleModelList(rawEntries) {
     modelList.push({
       id: mId,
       modality: extractModelModality(rawM),
-      context_window: rawM.context_window || rawM.context_length || rawM.max_tokens || 0,
+      context_window: rawM.context_window || rawM.context_length || rawM.input_token_limit || rawM.max_input_tokens || 0,
       raw: rawM
     });
   }
@@ -564,10 +564,12 @@ function parseChunk(data) {
     return result;
   }
   if (data && data.usage) {
+    var compPromptTok = data.usage.prompt_tokens || data.usage.input_tokens || 0;
+    var compOutputTok = data.usage.completion_tokens || data.usage.output_tokens || 0;
     result.usage = {
-      prompt_tokens: data.usage.prompt_tokens || 0,
-      completion_tokens: data.usage.completion_tokens || 0,
-      total_tokens: data.usage.total_tokens || 0
+      prompt_tokens: compPromptTok,
+      completion_tokens: compOutputTok,
+      total_tokens: data.usage.total_tokens || (compPromptTok + compOutputTok)
     };
     if (data.usage.completion_tokens_details && typeof data.usage.completion_tokens_details.reasoning_tokens === 'number') {
       result.usage.reasoning_tokens = data.usage.completion_tokens_details.reasoning_tokens;

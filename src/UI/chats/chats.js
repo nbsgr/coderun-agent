@@ -400,12 +400,13 @@ function initializeChatSpace() {
     chatCtx.permissionQueue = [];
     clearQuestionBanner(chatCtx);
 
-    var baseUsage = (chatCtx.conversation && chatCtx.conversation.usage) || S.sessionUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens: 0, requests: 0 };
+    var baseUsage = (chatCtx.conversation && chatCtx.conversation.usage) || S.sessionUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens: 0, context_limit: 0, requests: 0 };
     S.turnStartUsage = {
       prompt_tokens: baseUsage.prompt_tokens || 0,
       completion_tokens: baseUsage.completion_tokens || 0,
       total_tokens: baseUsage.total_tokens || 0,
       context_tokens: baseUsage.context_tokens || 0,
+      context_limit: baseUsage.context_limit || 0,
       requests: baseUsage.requests || 0
     };
     S.currentTurnUsage = {
@@ -3111,7 +3112,7 @@ function initializeChatSpace() {
             total_tokens: Math.max(calcTotal, prevTotal),
             context_tokens: S.latestContextTokens || 0,
             context_tokens_estimated: Boolean(S.latestContextApproximate),
-            context_limit: prevUsage.context_limit || 0,
+            context_limit: (ev.totalUsage && ev.totalUsage.context_limit) || prevUsage.context_limit || 0,
             requests: Math.max(calcRequests, prevRequests)
           };
           S.sessionUsage = cumulative;
@@ -3355,9 +3356,11 @@ function initializeChatSpace() {
         prompt_tokens: S.sessionUsage.prompt_tokens || 0,
         completion_tokens: S.sessionUsage.completion_tokens || 0,
         total_tokens: S.sessionUsage.total_tokens || 0,
-        context_tokens: S.sessionUsage.context_tokens || 0
+        context_tokens: S.sessionUsage.context_tokens || 0,
+        context_limit: S.sessionUsage.context_limit || 0,
+        requests: S.sessionUsage.requests || 0
       };
-      S.currentTurnUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+      S.currentTurnUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
     }
     if (S && S.botBody) {
       var wasAborted = Boolean(isStopped || (chatCtx && chatCtx.isUserStopped));
@@ -5800,26 +5803,8 @@ function initializeChatSpace() {
     scrollBottom(chatCtx.msgList);
   }
 
-  function getModelContextLimit(modelName) {
-    if (!modelName || typeof modelName !== 'string') return 131072;
-    if (typeof window.getModelContextWindow === 'function') {
-      var apiCtx = window.getModelContextWindow(modelName);
-      if (apiCtx && typeof apiCtx === 'number' && apiCtx > 0) return apiCtx;
-    }
-    try {
-      var cachedStr = localStorage.getItem('coderun_model_context_windows');
-      if (cachedStr) {
-        var cachedMap = JSON.parse(cachedStr);
-        if (cachedMap && cachedMap[modelName] && typeof cachedMap[modelName] === 'number') {
-          return cachedMap[modelName];
-        }
-      }
-    } catch (_) { console.debug('[CHATSPACE] Non-fatal error:', _); }
-
-    if (window.CODERUN_DYNAMIC_CONTEXT_LIMITS && typeof window.CODERUN_DYNAMIC_CONTEXT_LIMITS[modelName] === 'number' && window.CODERUN_DYNAMIC_CONTEXT_LIMITS[modelName] > 0) {
-      return window.CODERUN_DYNAMIC_CONTEXT_LIMITS[modelName];
-    }
-
+  function getKnownModelFamilyLimit(modelName) {
+    if (!modelName || typeof modelName !== 'string') return 0;
     var m = modelName.toLowerCase();
     if (m.indexOf('gemini') !== -1) {
       return 1048576;
@@ -5867,7 +5852,41 @@ function initializeChatSpace() {
     if (m.indexOf('gpt-3.5') !== -1) {
       return 16384;
     }
-    return 131072;
+    return 0;
+  }
+
+  function getModelContextLimit(modelName) {
+    if (!modelName || typeof modelName !== 'string') return 131072;
+    var knownLimit = getKnownModelFamilyLimit(modelName);
+    if (window.CODERUN_DYNAMIC_CONTEXT_LIMITS && typeof window.CODERUN_DYNAMIC_CONTEXT_LIMITS[modelName] === 'number' && window.CODERUN_DYNAMIC_CONTEXT_LIMITS[modelName] > 0) {
+      return window.CODERUN_DYNAMIC_CONTEXT_LIMITS[modelName];
+    }
+
+    var cachedCtx = 0;
+    if (typeof window.getModelContextWindow === 'function') {
+      var apiCtx = window.getModelContextWindow(modelName);
+      if (apiCtx && typeof apiCtx === 'number' && apiCtx > 0) cachedCtx = apiCtx;
+    }
+    if (!cachedCtx) {
+      try {
+        var cachedStr = localStorage.getItem('coderun_model_context_windows');
+        if (cachedStr) {
+          var cachedMap = JSON.parse(cachedStr);
+          if (cachedMap && cachedMap[modelName] && typeof cachedMap[modelName] === 'number') {
+            cachedCtx = cachedMap[modelName];
+          }
+        }
+      } catch (_) { console.debug('[CHATSPACE] Non-fatal error:', _); }
+    }
+
+    if (cachedCtx > 0) {
+      if (knownLimit >= 200000 && cachedCtx < knownLimit && cachedCtx <= 131072) {
+        return knownLimit;
+      }
+      return cachedCtx;
+    }
+
+    return knownLimit || 131072;
   }
 
   function updateUsageDisplay(chatCtx, usage) {
@@ -6485,14 +6504,19 @@ function initializeChatSpace() {
 
     if (message.type === 'compactCheckpoint' && message.checkpoint) {
       var cpData = message.checkpoint;
+      var compactEstTokens = Math.ceil(((cpData && cpData.content) ? cpData.content.length : 0) / 2.6) + 7500;
+      var updatedCompactUsage = null;
       if (typeof window.getDashboardConversations === 'function') {
         var convs = window.getDashboardConversations() || [];
         for (var ci = 0; ci < convs.length; ci++) {
           if (convs[ci].id === message.conversationId || (window.getDashboardActiveConversationId && convs[ci].id === window.getDashboardActiveConversationId())) {
             convs[ci].compactCheckpoint = cpData;
-            if (convs[ci].usage) {
-              convs[ci].usage.context_tokens = Math.round(((cpData && cpData.content) ? cpData.content.length : 0) / 4) + 600;
+            if (!convs[ci].usage) {
+              convs[ci].usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens: 0, requests: 0 };
             }
+            convs[ci].usage.context_tokens = compactEstTokens;
+            convs[ci].usage.context_tokens_estimated = true;
+            updatedCompactUsage = convs[ci].usage;
             break;
           }
         }
@@ -6505,11 +6529,25 @@ function initializeChatSpace() {
         appendCompactCheckpoint(msgListEl, cpData);
         msgListEl.scrollTop = msgListEl.scrollHeight;
       }
-      var valContextEl = document.querySelector('.cr-usage-val-context');
-      if (valContextEl && cpData && cpData.content) {
-        var estTokens = Math.round(cpData.content.length / 4) + 600;
-        var estDisplay = estTokens >= 1000 ? (estTokens / 1000).toFixed(1) + 'K' : String(estTokens);
-        valContextEl.textContent = '~' + estDisplay + ' (compacted)';
+      if (window._activeChatCtx && window._activeChatCtx.S) {
+        var activeS = window._activeChatCtx.S;
+        activeS.latestContextTokens = compactEstTokens;
+        activeS.latestContextApproximate = true;
+        if (!activeS.sessionUsage) {
+          activeS.sessionUsage = updatedCompactUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
+        }
+        activeS.sessionUsage.context_tokens = compactEstTokens;
+        activeS.sessionUsage.context_tokens_estimated = true;
+        if (activeS.turnStartUsage) {
+          activeS.turnStartUsage.context_tokens = compactEstTokens;
+        }
+        updateUsageDisplay(window._activeChatCtx, activeS.sessionUsage);
+      } else {
+        var valContextEl = document.querySelector('.cr-usage-val-context');
+        if (valContextEl && cpData && cpData.content) {
+          var estDisplay = compactEstTokens >= 1000 ? (compactEstTokens / 1000).toFixed(1) + 'K' : String(compactEstTokens);
+          valContextEl.textContent = '~' + estDisplay + ' (compacted)';
+        }
       }
       var cBtn = document.querySelector('#cr-compact-btn');
       if (cBtn) {
