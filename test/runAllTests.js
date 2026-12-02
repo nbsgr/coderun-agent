@@ -6465,6 +6465,7 @@ try {
   assert.strictEqual(curSet104.settings.subagentMaxDepth, 0, 'settingshandler preserves subagentMaxDepth: 0');
 } finally {
   vscodeMod104.workspace.getConfiguration = origGetConfig104;
+  subagentManager.configureLimits({ maxDepth: 1 });
 }
 
 // 2. modelshandler does not cache offline failures
@@ -6707,8 +6708,60 @@ try {
 var dashSrc104 = fs.readFileSync(path.join(process.cwd(), 'src', 'UI', 'dashboard', 'dashboard.js'), 'utf-8');
 assert.ok(dashSrc104.includes('readDashboardSubagentStorage') && dashSrc104.includes('writeDashboardSubagentStorage'), 'dashboard.js uses memory-backed subagent storage helpers');
 assert.ok(dashSrc104.includes('message.event.type.indexOf("subagent_") === 0'), 'dashboard.js routes subagent_* lifecycle events wrapped inside agentEvent');
+assert.ok(dashSrc104.includes('prefetchSubagentsAndTraces') && dashSrc104.includes('areConversationMessagesEqual') && dashSrc104.includes('subagentCountsLoaded'), 'dashboard.js prefetches subagents/traces on selection, handles subagentCountsLoaded, and skips redundant chat re-renders');
 var subMgrSrc104 = fs.readFileSync(path.join(process.cwd(), 'src', 'extension', 'agents', 'subagentManager.js'), 'utf-8');
 assert.ok(subMgrSrc104.includes('parentSessionId: sid'), 'subagentManager.listSubagents includes parentSessionId on live entries');
+
+// Verify Phase 1-3 optimizations: getSubagentCountsByParent, getKnownSubagentSessionIds, targeted trace load, isLoading state, chatshandler order & chats DocumentFragment
+var countsBefore104 = subagentManager.getSubagentCountsByParent();
+assert.strictEqual(typeof countsBefore104, 'object', 'getSubagentCountsByParent returns counts map object');
+var knownSubsTestSid104 = 'test_parent_known_104_' + Date.now();
+var spawned104 = subagentManager.spawnSubagent({
+  id: 'sub_known_104',
+  agentId: 'sub_known_104',
+  name: 'Known Lookup Agent',
+  role: 'coder',
+  task: 'Verify known subagent lookup',
+  execution: 'async',
+  limits: { maxDepth: 1 }
+}, { sessionId: knownSubsTestSid104, workspace: process.cwd() });
+assert.strictEqual(subagentManager.getSubagentCountsByParent()[knownSubsTestSid104], 1, 'getSubagentCountsByParent counts spawned subagent by parentSessionId');
+var knownChildIds104 = subagentManager.getKnownSubagentSessionIds(knownSubsTestSid104);
+assert.strictEqual(knownChildIds104.includes(spawned104.sessionId), true, 'getKnownSubagentSessionIds returns spawned subagent sessionId');
+subagentManager.disposeSubagents(knownSubsTestSid104);
+
+var tmpFastTraceDir104 = fs.mkdtempSync(path.join(osMod104.tmpdir(), 'coderun-fasttrace-'));
+try {
+  var fastParent104 = 'fast_parent_104_' + Date.now();
+  var fastChildSess104 = 'fast_child_sess_104_' + Date.now();
+  executionTrace.startRun(fastChildSess104, 'run_fast_104', 'Fast trace load', {
+    parentSessionId: fastParent104,
+    agentId: 'fast_sub_104',
+    agentType: 'subagent'
+  }, 'model-fast', 'ollama');
+  executionTrace.finishRun(fastChildSess104, 'completed');
+  await executionTrace.saveTraceToDisk(tmpFastTraceDir104, fastChildSess104);
+  executionTrace.clearTraces(fastChildSess104);
+  var fastLoadedTraces104 = await executionTrace.loadSubagentTracesFromDisk(tmpFastTraceDir104, fastParent104, [fastChildSess104]);
+  assert.strictEqual(fastLoadedTraces104.length, 1, 'loadSubagentTracesFromDisk resolves targeted knownSubagentSessionIds directly without full directory scan');
+  assert.strictEqual(fastLoadedTraces104[0].id, 'run_fast_104', 'loadSubagentTracesFromDisk returns exact matching subagent trace');
+} finally {
+  fs.rmSync(tmpFastTraceDir104, { recursive: true, force: true });
+}
+
+var loadingPanelMock104 = { innerHTML: '', querySelector: null, querySelectorAll: null };
+subagentPanel.renderSubagentsView(loadingPanelMock104, null, 'nonexistent_loading_chat_104', { isLoading: true });
+assert.ok(loadingPanelMock104.innerHTML.includes('Loading subagents...'), 'SubagentPanel.renderSubagentsView shows loading text while fetch is in flight');
+
+var chHandlerSrc104 = fs.readFileSync(path.join(process.cwd(), 'src', 'extension', 'manager', 'chatshandler.js'), 'utf-8');
+var loadConvPos104 = chHandlerSrc104.indexOf("type: 'loadConversations'");
+var awaitSettingsPos104 = chHandlerSrc104.indexOf('await sendCurrentSettings');
+assert.ok(loadConvPos104 !== -1 && awaitSettingsPos104 !== -1 && loadConvPos104 < awaitSettingsPos104, 'handleWebviewReady sends loadConversations before awaiting sendCurrentSettings');
+assert.ok(chHandlerSrc104.includes("type: 'subagentCountsLoaded'"), 'handleWebviewReady emits subagentCountsLoaded for immediate sidebar badges');
+
+var chatsFastSrc104 = fs.readFileSync(path.join(process.cwd(), 'src', 'UI', 'chats', 'chats.js'), 'utf-8');
+assert.ok(!chatsFastSrc104.includes('[LOAD_HISTORY] ═══ LOADING') && !chatsFastSrc104.includes('[LOAD_HISTORY] ═══ END DUMP'), 'chats.js removes synchronous per-message LOAD_HISTORY console dumps');
+assert.ok(chatsFastSrc104.includes('createDocumentFragment'), 'chats.js batches loadHistory DOM insertion using DocumentFragment');
 
 console.log('✓ Vector 104 Passed: Batch 5-7 handlers, markdown, UI state, shortcuts & manifest integrity verified.');
 

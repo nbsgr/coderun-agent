@@ -182,6 +182,9 @@ export function convertMediaPathsToWebviewUris(webview, obj) {
 
 export function convertStoredConversationsToWebviewUris(webview, storedRaw) {
   if (!storedRaw || !webview || !webview.asWebviewUri) return storedRaw;
+  if (typeof storedRaw === 'string' && storedRaw.indexOf('"filePath"') === -1 && storedRaw.indexOf('![') === -1) {
+    return storedRaw;
+  }
   try {
     var convs = typeof storedRaw === 'string' ? JSON.parse(storedRaw) : storedRaw;
     if (!Array.isArray(convs)) return storedRaw;

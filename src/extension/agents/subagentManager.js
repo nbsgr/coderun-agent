@@ -226,6 +226,60 @@ export function listSubagents(parentSessionId) {
   return result;
 }
 
+export function getSubagentCountsByParent() {
+  var counts = {};
+  var seenByParent = {};
+
+  for (var key in _subagents) {
+    var rec = _subagents[key];
+    if (!rec || !rec.parentSessionId) continue;
+    var pId = rec.parentSessionId;
+    var aId = rec.agentId || (rec.identity && rec.identity.id) || rec.sessionId || key;
+    if (!seenByParent[pId]) seenByParent[pId] = {};
+    if (!seenByParent[pId][aId]) {
+      seenByParent[pId][aId] = true;
+      counts[pId] = (counts[pId] || 0) + 1;
+    }
+  }
+
+  for (var pKey in _persistedSubagents) {
+    var pRec = _persistedSubagents[pKey];
+    if (!pRec || !pRec.parentSessionId) continue;
+    var ppId = pRec.parentSessionId;
+    var paId = pRec.agentId || pRec.id || pRec.sessionId || pKey;
+    if (!seenByParent[ppId]) seenByParent[ppId] = {};
+    if (!seenByParent[ppId][paId]) {
+      seenByParent[ppId][paId] = true;
+      counts[ppId] = (counts[ppId] || 0) + 1;
+    }
+  }
+
+  return counts;
+}
+
+export function getKnownSubagentSessionIds(parentSessionId) {
+  if (!parentSessionId) return [];
+  var sid = parentSessionId;
+  var sessionIds = [];
+  var seen = {};
+  var ids = _subagentsByParent[sid] || [];
+  for (var i = 0; i < ids.length; i++) {
+    var rec = _subagents[sid + ':' + ids[i]];
+    if (rec && rec.sessionId && !seen[rec.sessionId]) {
+      seen[rec.sessionId] = true;
+      sessionIds.push(rec.sessionId);
+    }
+  }
+  for (var pKey in _persistedSubagents) {
+    var pRec = _persistedSubagents[pKey];
+    if (pRec && pRec.parentSessionId === sid && pRec.sessionId && !seen[pRec.sessionId]) {
+      seen[pRec.sessionId] = true;
+      sessionIds.push(pRec.sessionId);
+    }
+  }
+  return sessionIds;
+}
+
 export function getSubagentResult(subagentId, parentSessionId) {
   var rec = getSubagent(subagentId, parentSessionId);
   if (!rec) return null;

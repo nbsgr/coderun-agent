@@ -942,7 +942,7 @@ function compareSubagentsByStartedAt(a, b) {
   return ta - tb;
 }
 
-export function renderSubagentsView(container, targetSubagentId, customSessionId) {
+export function renderSubagentsView(container, targetSubagentId, customSessionId, viewOptions) {
   if (!container) return;
 
   var activeSessionId = customSessionId || null;
@@ -971,6 +971,8 @@ export function renderSubagentsView(container, targetSubagentId, customSessionId
   var subagents = getSubagentListForSession(activeSessionId);
 
   if (!subagents || subagents.length === 0) {
+    var isLoadingSub = Boolean(viewOptions && viewOptions.isLoading);
+    var emptyTitleText = isLoadingSub ? 'Loading subagents...' : 'No subagents are created in this chat';
     var botAvatarSrc = (typeof window !== 'undefined' && window.CODERUN_BOT_AVATAR) ? window.CODERUN_BOT_AVATAR : 'bot-avatar.jpg';
     var botAvatarHtml = '<img class="cr-bot-avatar-img cr-subagent-empty-avatar" src="' + escHtml(botAvatarSrc) + '" alt="Bot" onerror="this.outerHTML=\'<svg class=\\\'cr-icon\\\' viewBox=\\\'0 0 24 24\\\' fill=\\\'currentColor\\\' style=\\\'width:36px;height:36px;color:#58a6ff;\\\'><path d=\\\'M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7H4a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2zM7 14v2a1 1 0 1 0 2 0v-2H7zm8 0v2a1 1 0 1 0 2 0v-2h-2zM5 20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1H5v1z\\\'/></svg>\'"/>';
     container.innerHTML = (
@@ -987,7 +989,7 @@ export function renderSubagentsView(container, targetSubagentId, customSessionId
               botAvatarHtml +
             '</div>' +
           '</div>' +
-          '<div class="cr-subagents-empty-title" data-empty="No subagents created">No subagents are created in this chat</div>' +
+          '<div class="cr-subagents-empty-title" data-empty="No subagents created">' + escHtml(emptyTitleText) + '</div>' +
         '</div>' +
       '</div>'
     );

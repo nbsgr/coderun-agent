@@ -58,6 +58,9 @@ function initializeDashboard() {
     modelSearchFilter: "",
     openProviderGroups: {},
     mcpServers: [],
+    subagentCountsBySession: {},
+    loadingSubagents: {},
+    loadingSubagentTraces: {},
     settings: {
       provider: "ollama",
       baseUrl: DEFAULT_BASE_URL,
@@ -176,7 +179,45 @@ function initializeDashboard() {
     }
   }
 
+  function prefetchSubagentsAndTraces(sessionId) {
+    if (!sessionId || !state.isVsCode || !window.VSCODE_API) return;
+    if (!state.loadingSubagents[sessionId]) {
+      state.loadingSubagents[sessionId] = true;
+      window.VSCODE_API.postMessage({ type: "getSubagents", sessionId: sessionId });
+    }
+    if (!state.loadingSubagentTraces[sessionId]) {
+      state.loadingSubagentTraces[sessionId] = true;
+      window.VSCODE_API.postMessage({ type: "getSubagentTraces", sessionId: sessionId });
+    }
+  }
+
+  function areConversationMessagesEqual(prevConv, nextConv) {
+    if (!prevConv || !nextConv || prevConv.id !== nextConv.id) return false;
+    var prevMsgs = Array.isArray(prevConv.messages) ? prevConv.messages : [];
+    var nextMsgs = Array.isArray(nextConv.messages) ? nextConv.messages : [];
+    if (prevMsgs.length !== nextMsgs.length) return false;
+    try {
+      return JSON.stringify(prevMsgs) === JSON.stringify(nextMsgs) &&
+        JSON.stringify(prevConv.plan || null) === JSON.stringify(nextConv.plan || null) &&
+        JSON.stringify(prevConv.compactCheckpoint || null) === JSON.stringify(nextConv.compactCheckpoint || null);
+    } catch (cmpErr) {
+      console.debug('[DASHBOARD] Conversation equality fallback:', cmpErr ? cmpErr.message : cmpErr);
+      return false;
+    }
+  }
+
   function loadConversationsFromExtension(conversationsJson, selectedModel, selectedProvider) {
+    var prevActiveId = state.activeConversationId;
+    var prevActiveConv = null;
+    if (prevActiveId) {
+      for (var pIdx = 0; pIdx < state.conversations.length; pIdx++) {
+        if (state.conversations[pIdx] && state.conversations[pIdx].id === prevActiveId) {
+          prevActiveConv = state.conversations[pIdx];
+          break;
+        }
+      }
+    }
+
     try {
       var extConvs = typeof conversationsJson === "string" ? JSON.parse(conversationsJson || "[]") : Array.isArray(conversationsJson) ? conversationsJson : [];
       if (extConvs && extConvs.length > 0) {
@@ -198,43 +239,51 @@ function initializeDashboard() {
         saveStateToVscode();
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state.conversations));
-        } catch (_) {
-          // Intentionally ignore if localStorage write access is restricted
+        } catch (lsErr) {
+          console.debug('[DASHBOARD] Ignored localStorage quota/write error on loadConversations:', lsErr ? lsErr.message : lsErr);
         }
       }
-    } catch (_) {
-      // Intentionally ignore errors during extension data load to preserve app flow
+    } catch (loadErr) {
+      console.debug('[DASHBOARD] Ignored extension conversation parse error:', loadErr ? loadErr.message : loadErr);
     }
-    
+
     try {
       if (selectedModel) {
         state.selectedModel = selectedModel;
         saveStateToVscode();
         try {
           localStorage.setItem(MODEL_KEY, state.selectedModel);
-        } catch (_) {
-          // Intentionally ignore if localStorage write access is restricted
+        } catch (modelLsErr) {
+          console.debug('[DASHBOARD] Ignored model localStorage write error:', modelLsErr ? modelLsErr.message : modelLsErr);
         }
       }
       if (selectedProvider) {
         state.selectedProvider = selectedProvider;
       }
-    } catch (_) {
-      // Intentionally ignore errors during model selection persistence to preserve app flow
+    } catch (selErr) {
+      console.debug('[DASHBOARD] Ignored model selection load error:', selErr ? selErr.message : selErr);
     }
     renderSidebar();
 
     var hasActive = false;
+    var nextActiveConv = null;
     if (state.activeConversationId) {
-      for (var i = 0; i < state.conversations.length; i++) {
-        if (state.conversations[i].id === state.activeConversationId) {
+      for (var aIdx = 0; aIdx < state.conversations.length; aIdx++) {
+        if (state.conversations[aIdx].id === state.activeConversationId) {
           hasActive = true;
+          nextActiveConv = state.conversations[aIdx];
           break;
         }
       }
     }
     if (state.activeConversationId && hasActive) {
-      selectConversation(state.activeConversationId);
+      var chatContainer = document.getElementById("chat-area-container");
+      var alreadyRenderedChat = Boolean(chatContainer && chatContainer.children && chatContainer.children.length > 0);
+      if (alreadyRenderedChat && areConversationMessagesEqual(prevActiveConv, nextActiveConv)) {
+        prefetchSubagentsAndTraces(state.activeConversationId);
+      } else {
+        selectConversation(state.activeConversationId);
+      }
     } else if (state.conversations.length) {
       selectConversation(state.conversations[0].id);
     } else {
@@ -1333,10 +1382,11 @@ function initializeDashboard() {
         subagentsArea.style.flex = "1";
         subagentsArea.style.height = "100%";
         subagentsArea.style.minHeight = "0";
-        renderSubagentsView(subagentsArea, targetSubagentId);
-        if (state.activeConversationId && state.isVsCode && window.VSCODE_API) {
+        if (state.activeConversationId && state.isVsCode && window.VSCODE_API && !state.loadingSubagents[state.activeConversationId]) {
+          state.loadingSubagents[state.activeConversationId] = true;
           window.VSCODE_API.postMessage({ type: "getSubagents", sessionId: state.activeConversationId });
         }
+        renderSubagentsView(subagentsArea, targetSubagentId);
       }
     } else if (viewName === "subagentTraces") {
       if (subagentTracesBtn) subagentTracesBtn.classList.add("active");
@@ -1345,10 +1395,11 @@ function initializeDashboard() {
         subagentTracesArea.style.flex = "1";
         subagentTracesArea.style.height = "100%";
         subagentTracesArea.style.minHeight = "0";
-        renderSubagentTracesView(subagentTracesArea, targetSubagentId);
-        if (state.activeConversationId && state.isVsCode && window.VSCODE_API) {
+        if (state.activeConversationId && state.isVsCode && window.VSCODE_API && !state.loadingSubagentTraces[state.activeConversationId]) {
+          state.loadingSubagentTraces[state.activeConversationId] = true;
           window.VSCODE_API.postMessage({ type: "getSubagentTraces", sessionId: state.activeConversationId });
         }
+        renderSubagentTracesView(subagentTracesArea, targetSubagentId);
       }
     } else {
       if (chatsBtn) chatsBtn.classList.add("active");
@@ -1864,6 +1915,15 @@ function initializeDashboard() {
     }
 
     if (!traces.length) {
+      if (activeId && state.loadingSubagentTraces && state.loadingSubagentTraces[activeId]) {
+        container.innerHTML =
+          '<div class="cr-traces-empty">' +
+            '<div class="cr-traces-empty-icon">⏳</div>' +
+            '<div class="cr-traces-empty-title">Loading Subagent Traces...</div>' +
+            '<div class="cr-traces-empty-desc">Fetching recorded subagent execution traces for this conversation.</div>' +
+          '</div>';
+        return;
+      }
       container.innerHTML = 
         '<div class="cr-traces-empty">' +
           '<div class="cr-traces-empty-icon">🪵</div>' +
@@ -2425,19 +2485,21 @@ function initializeDashboard() {
 
   function renderSubagentsView(container, targetSubagentId) {
     if (!container) return;
+    var activeId = state.activeConversationId;
+    var isLoadingSub = Boolean(activeId && state.loadingSubagents && state.loadingSubagents[activeId]);
     if (typeof window !== 'undefined' && window.SubagentPanel && typeof window.SubagentPanel.renderSubagentsView === 'function') {
       if (targetSubagentId) {
         state.activeSubagentId = targetSubagentId;
       }
-      window.SubagentPanel.renderSubagentsView(container, targetSubagentId, state.activeConversationId);
+      window.SubagentPanel.renderSubagentsView(container, targetSubagentId, activeId, { isLoading: isLoadingSub });
       return;
     }
-    var activeId = state.activeConversationId;
     var subagents = getSubagentsForCurrentSession(activeId);
 
     if (!subagents || subagents.length === 0) {
       var botAvatarSrc = window.CODERUN_BOT_AVATAR || 'bot-avatar.jpg';
       var botAvatarHtml = '<img class="cr-bot-avatar-img cr-subagent-empty-avatar" src="' + esc(botAvatarSrc) + '" alt="Bot"/>';
+      var emptyMsgTitle = isLoadingSub ? 'Loading subagents...' : 'No subagents are created in this chat';
       container.innerHTML = (
         '<div class="cr-subagents-panel">' +
           '<div class="cr-subagents-toolbar">' +
@@ -2452,7 +2514,7 @@ function initializeDashboard() {
                 botAvatarHtml +
               '</div>' +
             '</div>' +
-            '<div class="cr-subagents-empty-title" data-empty="No subagents created">No subagents are created in this chat</div>' +
+            '<div class="cr-subagents-empty-title" data-empty="No subagents created">' + emptyMsgTitle + '</div>' +
           '</div>' +
         '</div>'
       );
@@ -2707,6 +2769,14 @@ function initializeDashboard() {
     try {
       writeDashboardSubagentStorage('coderun_subagents_' + sId, JSON.stringify(subagents));
     } catch (storeErr) { console.debug('[DASHBOARD] Non-fatal error:', storeErr); }
+
+    if (state.subagentCountsBySession) {
+      var prevBadgeCount = state.subagentCountsBySession[sId] || 0;
+      if (subagents.length > prevBadgeCount) {
+        state.subagentCountsBySession[sId] = subagents.length;
+        renderSidebar();
+      }
+    }
 
     var subContainer = document.getElementById('subagents-area-container');
     if (subContainer && subContainer.style.display !== 'none' && state.activeConversationId === sId) {
@@ -5417,8 +5487,10 @@ function initializeDashboard() {
         var preview = getConversationPreview(conversation);
         var timeStr = getConversationTime(conversation);
         var subList = getSubagentsForCurrentSession(conversation.id);
-        var subCountBadge = (subList && subList.length > 0)
-          ? '<span class="cr-thread-subagent-badge" title="' + subList.length + ' subagent(s)">👥 ' + subList.length + '</span>'
+        var mappedSubCount = (state.subagentCountsBySession && state.subagentCountsBySession[conversation.id]) || 0;
+        var effectiveSubCount = Math.max(subList ? subList.length : 0, mappedSubCount);
+        var subCountBadge = (effectiveSubCount > 0)
+          ? '<span class="cr-thread-subagent-badge" title="' + effectiveSubCount + ' subagent(s)">👥 ' + effectiveSubCount + '</span>'
           : '';
         item.innerHTML =
           '<span class="cr-thread-icon">💬</span>' +
@@ -5686,6 +5758,8 @@ function initializeDashboard() {
     if (subagentTracesArea && subagentTracesArea.style.display !== "none") {
       renderSubagentTracesView(subagentTracesArea);
     }
+
+    prefetchSubagentsAndTraces(id);
   }
 
   function createNewChat() {
@@ -6034,6 +6108,20 @@ function initializeDashboard() {
     var message = event.data || {};
     if (message.type === "loadConversations") {
       window.loadConversationsFromExtension(message.conversations, message.selectedModel, message.selectedProvider);
+    }
+    if (message.type === "subagentCountsLoaded") {
+      if (message.counts && typeof message.counts === "object") {
+        state.subagentCountsBySession = state.subagentCountsBySession || {};
+        for (var countSid in message.counts) {
+          if (Object.prototype.hasOwnProperty.call(message.counts, countSid)) {
+            var countVal = Number(message.counts[countSid]) || 0;
+            if (countVal > (state.subagentCountsBySession[countSid] || 0)) {
+              state.subagentCountsBySession[countSid] = countVal;
+            }
+          }
+        }
+        renderSidebar();
+      }
     }
     if (message.type === "loadPinnedModels") {
       if (message.pinnedModels && typeof message.pinnedModels === 'object') {

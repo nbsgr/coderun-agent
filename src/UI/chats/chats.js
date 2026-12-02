@@ -1277,30 +1277,6 @@ function initializeChatSpace() {
     var checkpointRendered = false;
     var compactedUpToIndex = (checkpoint && checkpoint.compactedUpTo >= 0) ? checkpoint.compactedUpTo : -1;
 
-    console.log('[LOAD_HISTORY] ═══ LOADING', messages.length, 'MESSAGES ═══, checkpoint compactedUpTo:', compactedUpToIndex);
-    for (var i = 0; i < messages.length; i++) {
-      var m = messages[i];
-      var summary = 'msg[' + i + '] role=' + m.role;
-      if (m.role === 'assistant') {
-        summary += ' content=' + (m.content || '').substring(0, 80) + 
-                   ' thinking=' + (m.thinking ? 'YES(' + m.thinking.length + ' chars)' : 'NO') +
-                   ' tool_calls=' + (m.tool_calls ? m.tool_calls.length : 0);
-        if (m.tool_calls) {
-          for (var j = 0; j < m.tool_calls.length; j++) {
-            var tc = m.tool_calls[j];
-            var name = (tc.function && tc.function.name) || tc.name || '(EMPTY)';
-            console.log('  tool_call[' + j + '] name=' + name + ' id=' + (tc.id || '(none)'));
-          }
-        }
-      } else if (m.role === 'tool') {
-        summary += ' tool_name=' + (m.tool_name || '(none)') + ' tool_call_id=' + (m.tool_call_id || '(none)') + ' content=' + (m.content || '').substring(0, 80);
-      } else if (m.role === 'user') {
-        summary += ' content=' + (m.content || '').substring(0, 80);
-      }
-      console.log('[LOAD_HISTORY] ' + summary);
-    }
-    console.log('[LOAD_HISTORY] ═══ END DUMP ═══');
-
     var turns = [];
     var currentTurn = null;
 
@@ -1322,16 +1298,20 @@ function initializeChatSpace() {
       turns.push(currentTurn);
     }
 
+    var targetListContainer = (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function')
+      ? document.createDocumentFragment()
+      : msgList;
+
     var msgIndexTracker = -1;
     for (var ti = 0; ti < turns.length; ti++) {
       var turn = turns[ti];
       if (turn.user) {
         msgIndexTracker++;
-        appendUserBubble(msgList, turn.user.content, turn.user.image || (turn.user.images ? turn.user.images[0] : null), turn.user.timestamp || turn.user.createdAt || turn.user.time);
+        appendUserBubble(targetListContainer, turn.user.content, turn.user.image || (turn.user.images ? turn.user.images[0] : null), turn.user.timestamp || turn.user.createdAt || turn.user.time);
       }
 
       if (turn.botMessages && turn.botMessages.length) {
-        var body = appendBotWrapper(msgList);
+        var body = appendBotWrapper(targetListContainer);
         var combinedBotResponse = '';
         var matchedToolMsgSet = {};
         for (var mi = 0; mi < turn.botMessages.length; mi++) {
@@ -1364,8 +1344,6 @@ function initializeChatSpace() {
                 }
               }
             }
-            console.log('[LOAD_HISTORY] final thinking resolved:', !!thinking, thinking ? thinking.substring(0, 80) : '(none)');
-
             if ((!m.tool_calls || !m.tool_calls.length) && content && (content.indexOf('"tool_calls"') !== -1 || content.indexOf('"name":') !== -1)) {
               var cleanJson = content.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
               try {
@@ -1469,10 +1447,10 @@ function initializeChatSpace() {
 
                 var cardKey = 'card_' + toolId + '_' + Date.now();
                 if (toolName === 'run_terminal') {
-                  var termCard = appendTerminalCard(chatCtx.S, msgList, body, cardKey, toolName, toolArgs, status, resultObj);
+                  var termCard = appendTerminalCard(chatCtx.S, targetListContainer, body, cardKey, toolName, toolArgs, status, resultObj);
                   if (termCard) termCard.open = false;
                 } else {
-                  var toolCard = appendToolCard(chatCtx.S, msgList, body, cardKey, toolName, toolArgs, status, resultObj);
+                  var toolCard = appendToolCard(chatCtx.S, targetListContainer, body, cardKey, toolName, toolArgs, status, resultObj);
                   if (toolCard) toolCard.open = false;
                 }
               }
@@ -1486,7 +1464,7 @@ function initializeChatSpace() {
               role: standaloneSrRes.role || standaloneSrRes.subagentRole || 'coder'
             };
             var srCardKey = 'card_sr_' + (m.tool_call_id || mi) + '_' + Date.now();
-            var srCard = appendToolCard(chatCtx.S, msgList, body, srCardKey, 'subagent_response', standaloneArgs, standaloneStatus, standaloneSrRes);
+            var srCard = appendToolCard(chatCtx.S, targetListContainer, body, srCardKey, 'subagent_response', standaloneArgs, standaloneStatus, standaloneSrRes);
             if (srCard) srCard.open = false;
           }
         }
@@ -1498,14 +1476,18 @@ function initializeChatSpace() {
       }
 
       if (checkpoint && !checkpointRendered && msgIndexTracker >= compactedUpToIndex) {
-        appendCompactCheckpoint(msgList, checkpoint);
+        appendCompactCheckpoint(targetListContainer, checkpoint);
         checkpointRendered = true;
       }
     }
 
     if (checkpoint && !checkpointRendered) {
-      appendCompactCheckpoint(msgList, checkpoint);
+      appendCompactCheckpoint(targetListContainer, checkpoint);
       checkpointRendered = true;
+    }
+
+    if (targetListContainer !== msgList) {
+      msgList.appendChild(targetListContainer);
     }
 
     var allHistoryDetails = msgList.querySelectorAll('details');

@@ -84,32 +84,38 @@ export function handleAgentEvent(webview, event, extensionContext) {
 
 export async function handleWebviewReady(webview, extensionContext, statusBarItem) {
   var wsFolder = getWorkspaceFolder();
-  webview.postMessage({ type: 'workspaceFolder', path: wsFolder });
-  await sendCurrentSettings(webview, extensionContext);
-  handleLoadKeybindings(webview, extensionContext);
-  sendTtsState(webview);
+  safePostMessage(webview, { type: 'workspaceFolder', path: wsFolder });
   try {
     var stored = extensionContext?.globalState.get('coderun_conversations', '[]') || '[]';
     var selectedModel = extensionContext?.globalState.get('coderun_selected_model', '') || '';
     var selectedProvider = extensionContext?.globalState.get('coderun_selected_provider', '') || '';
     var pinnedModels = extensionContext?.globalState.get('coderun_pinned_models', {}) || {};
     var storedWithWebviewUris = convertStoredConversationsToWebviewUris(webview, stored);
-    webview.postMessage({ type: 'loadConversations', conversations: storedWithWebviewUris, selectedModel: selectedModel, selectedProvider: selectedProvider });
-    webview.postMessage({ type: 'loadPinnedModels', pinnedModels: pinnedModels });
-    webview.postMessage({
+    safePostMessage(webview, { type: 'loadConversations', conversations: storedWithWebviewUris, selectedModel: selectedModel, selectedProvider: selectedProvider });
+    var subCounts = subagentManager.getSubagentCountsByParent ? subagentManager.getSubagentCountsByParent() : {};
+    safePostMessage(webview, { type: 'subagentCountsLoaded', counts: subCounts });
+    safePostMessage(webview, { type: 'loadPinnedModels', pinnedModels: pinnedModels });
+    safePostMessage(webview, {
       type: 'permissionState',
       decisions: permissions.listAlwaysDecisions()
     });
+  } catch (e) {
+    console.error('[CHAT] Failed to send initial conversation state to webview:', e ? e.message : e);
+  }
+  try {
+    await sendCurrentSettings(webview, extensionContext);
+    handleLoadKeybindings(webview, extensionContext);
+    sendTtsState(webview);
     var initialMcpServers = await mcpManager.getServersSummary();
     var initialBuiltinTools = mcpManager.getBuiltinAgentTools();
-    webview.postMessage({
+    safePostMessage(webview, {
       type: 'mcpServersLoaded',
       servers: initialMcpServers,
       builtinAgentTools: initialBuiltinTools
     });
     refreshAllProviderModels(webview, extensionContext, statusBarItem).catch(onInitialModelRefreshError);
   } catch (e) {
-    console.error('[CHAT] Failed to send initial data to webview:', e ? e.message : e);
+    console.error('[CHAT] Failed to send initial settings/MCP data to webview:', e ? e.message : e);
   }
 }
 

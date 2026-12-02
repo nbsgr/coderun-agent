@@ -10,8 +10,11 @@ export async function handleGetSubagents(message, webview, extensionContext) {
   try {
     var subs = subagentManager.listSubagents(message.sessionId);
     var subTracesList = executionTrace.getSubagentTraces(message.sessionId);
+    var knownSubSessionIds = typeof subagentManager.getKnownSubagentSessionIds === 'function'
+      ? subagentManager.getKnownSubagentSessionIds(message.sessionId)
+      : null;
     if (extensionContext && extensionContext.globalStorageUri) {
-      var diskSubTraces = await executionTrace.loadSubagentTracesFromDisk(extensionContext.globalStorageUri.fsPath, message.sessionId);
+      var diskSubTraces = await executionTrace.loadSubagentTracesFromDisk(extensionContext.globalStorageUri.fsPath, message.sessionId, knownSubSessionIds);
       for (var dti = 0; dti < diskSubTraces.length; dti++) {
         var diskTrace = diskSubTraces[dti];
         var alreadyLoaded = false;

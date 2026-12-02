@@ -1,0 +1,50 @@
+[
+  {
+    "id": "run_fast_104",
+    "sessionId": "fast_child_sess_104_1796218927115",
+    "agentId": "fast_sub_104",
+    "name": "",
+    "task": "Fast trace load",
+    "parentAgentId": null,
+    "parentSessionId": "fast_parent_104_1796218927115",
+    "depth": 0,
+    "role": "coder",
+    "agentType": "subagent",
+    "startedAt": 1796218927115,
+    "completedAt": 1796218927115,
+    "durationMs": 0,
+    "status": "completed",
+    "provider": "ollama",
+    "model": "model-fast",
+    "user": {
+      "query": "Fast trace load",
+      "images": [],
+      "context": {
+        "workspaceFolder": "",
+        "openFiles": [],
+        "systemPromptTokens": 0
+      }
+    },
+    "steps": [],
+    "finalResponse": {
+      "text": "",
+      "thinking": "",
+      "durationMs": 0
+    },
+    "metrics": {
+      "totalDurationMs": 0,
+      "totalTokens": {
+        "input": 0,
+        "output": 0,
+        "total": 0
+      },
+      "toolsExecuted": 0,
+      "filesTouched": []
+    },
+    "transitions": [],
+    "events": [],
+    "observations": [],
+    "decisions": [],
+    "asciiTree": "Agent Run [model-fast | COMPLETED | 0.0s]\n│\n├── User Input\n│   └── \"Fast trace load\"\n│\n└── Final Response\n    └── (Completed)"
+  }
+]

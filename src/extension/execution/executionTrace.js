@@ -352,7 +352,7 @@ export function getSubagentTraces(parentSessionId) {
   return result;
 }
 
-export async function loadSubagentTracesFromDisk(globalStoragePath, parentSessionId) {
+export async function loadSubagentTracesFromDisk(globalStoragePath, parentSessionId, knownSubagentSessionIds) {
   if (!parentSessionId) return [];
   var primaryDirs = [];
   if (globalStoragePath) {
@@ -366,44 +366,92 @@ export async function loadSubagentTracesFromDisk(globalStoragePath, parentSessio
   var result = [];
   var seenIdxById = {};
 
+  function addOrUpdateSubagentTrace(item) {
+    if (!item || item.parentSessionId !== parentSessionId) return;
+    if (item.id && seenIdxById[item.id] === undefined) {
+      seenIdxById[item.id] = result.length;
+      result.push(item);
+    } else if (item.id && seenIdxById[item.id] !== undefined) {
+      var prevIdx = seenIdxById[item.id];
+      var prevItem = result[prevIdx];
+      var prevSteps = (prevItem && Array.isArray(prevItem.steps)) ? prevItem.steps.length : 0;
+      var nextSteps = Array.isArray(item.steps) ? item.steps.length : 0;
+      if ((!prevItem.completedAt && item.completedAt) || nextSteps > prevSteps) {
+        result[prevIdx] = item;
+      }
+    }
+  }
+
+  async function readSingleSubagentTraceFile(filePath) {
+    try {
+      if (!existsSync(filePath)) return;
+      var content = await fs.readFile(filePath, 'utf-8');
+      var parsed = JSON.parse(content);
+      if (!Array.isArray(parsed)) return;
+      for (var t = 0; t < parsed.length; t++) {
+        addOrUpdateSubagentTrace(parsed[t]);
+      }
+    } catch (parseErr) {
+      console.debug('[EXECUTION TRACE] Skipping unreadable subagent trace file:', parseErr ? parseErr.message : parseErr);
+    }
+  }
+
+  async function scanTargetFilenamesInDir(targetDir, filenames) {
+    if (!existsSync(targetDir) || !filenames.length) return;
+    var batchSize = 20;
+    for (var start = 0; start < filenames.length; start += batchSize) {
+      var slice = filenames.slice(start, start + batchSize);
+      var readPromises = [];
+      for (var s = 0; s < slice.length; s++) {
+        readPromises.push(readSingleSubagentTraceFile(path.join(targetDir, slice[s])));
+      }
+      await Promise.all(readPromises);
+    }
+  }
+
   async function scanDirForSubagentTraces(targetDir) {
     try {
       if (!existsSync(targetDir)) return;
       var filenames = await fs.readdir(targetDir);
+      var traceFiles = [];
       for (var i = 0; i < filenames.length; i++) {
-        if (!filenames[i].startsWith('trace_') || !filenames[i].endsWith('.json')) continue;
-        try {
-          var content = await fs.readFile(path.join(targetDir, filenames[i]), 'utf-8');
-          var parsed = JSON.parse(content);
-          if (!Array.isArray(parsed)) continue;
-          for (var t = 0; t < parsed.length; t++) {
-            var item = parsed[t];
-            if (item && item.parentSessionId === parentSessionId) {
-              if (item.id && seenIdxById[item.id] === undefined) {
-                seenIdxById[item.id] = result.length;
-                result.push(item);
-              } else if (item.id && seenIdxById[item.id] !== undefined) {
-                var prevIdx = seenIdxById[item.id];
-                var prevItem = result[prevIdx];
-                var prevSteps = (prevItem && Array.isArray(prevItem.steps)) ? prevItem.steps.length : 0;
-                var nextSteps = Array.isArray(item.steps) ? item.steps.length : 0;
-                if ((!prevItem.completedAt && item.completedAt) || nextSteps > prevSteps) {
-                  result[prevIdx] = item;
-                }
-              }
-            }
-          }
-        } catch (_) {
-          // Ignore an individual malformed trace file.
+        if (filenames[i].startsWith('trace_') && filenames[i].endsWith('.json')) {
+          traceFiles.push(filenames[i]);
         }
       }
-    } catch (_) {
-      // Ignore unreadable directory
+      await scanTargetFilenamesInDir(targetDir, traceFiles);
+    } catch (dirErr) {
+      console.debug('[EXECUTION TRACE] Skipping unreadable subagent trace directory:', dirErr ? dirErr.message : dirErr);
     }
   }
 
-  for (var d = 0; d < primaryDirs.length; d++) {
-    await scanDirForSubagentTraces(primaryDirs[d]);
+  var knownFiles = [];
+  if (Array.isArray(knownSubagentSessionIds) && knownSubagentSessionIds.length > 0) {
+    var seenFile = {};
+    for (var k = 0; k < knownSubagentSessionIds.length; k++) {
+      if (!knownSubagentSessionIds[k]) continue;
+      var fname = getSafeTraceFilename(knownSubagentSessionIds[k]);
+      if (!seenFile[fname]) {
+        seenFile[fname] = true;
+        knownFiles.push(fname);
+      }
+    }
+  }
+
+  if (knownFiles.length > 0) {
+    for (var d = 0; d < primaryDirs.length; d++) {
+      await scanTargetFilenamesInDir(primaryDirs[d], knownFiles);
+    }
+    if (result.length === 0 && primaryDirs.indexOf(fallbackHomeDir) === -1) {
+      await scanTargetFilenamesInDir(fallbackHomeDir, knownFiles);
+    }
+    if (result.length > 0) {
+      return result;
+    }
+  }
+
+  for (var pd = 0; pd < primaryDirs.length; pd++) {
+    await scanDirForSubagentTraces(primaryDirs[pd]);
   }
   if (result.length === 0 && primaryDirs.indexOf(fallbackHomeDir) === -1) {
     await scanDirForSubagentTraces(fallbackHomeDir);
