@@ -1,4 +1,5 @@
 import { handleApiResponseError, safeReadJson } from '../agents/utils.js';
+import { createCompositeTimeoutSignal, iterSseJsonEvents } from './providerUtils.js';
 
 export async function* chat(config, messages, tools, reqOpts) {
   var baseUrl = (config.baseUrl || 'https://api.anthropic.com/v1').replace(/\/+$/, '');
@@ -12,11 +13,13 @@ export async function* chat(config, messages, tools, reqOpts) {
     headers['Authorization'] = 'Bearer ' + config.apiKey;
   }
 
-  var systemMsg = null;
+  var systemParts = [];
   var chatMessages = [];
   for (var i = 0; i < messages.length; i++) {
     if (messages[i].role === 'system') {
-      systemMsg = messages[i];
+      if (messages[i].content) {
+        systemParts.push(typeof messages[i].content === 'string' ? messages[i].content : JSON.stringify(messages[i].content));
+      }
     } else {
       chatMessages.push(messages[i]);
     }
@@ -24,30 +27,36 @@ export async function* chat(config, messages, tools, reqOpts) {
 
   var body = {
     model: config.model,
-    max_tokens: 4096,
+    max_tokens: config.maxTokens || 4096,
     messages: convertMessages(chatMessages),
     stream: true
   };
-  if (systemMsg) body.system = systemMsg.content;
+  if (systemParts.length > 0) body.system = systemParts.join('\n\n');
   if (tools && tools.length) {
     var anthropicTools = [];
     for (var ti = 0; ti < tools.length; ti++) {
       var t = tools[ti];
       anthropicTools.push({
-        name: t.function.name,
-        description: t.function.description,
-        input_schema: t.function.parameters
+        name: t.function ? t.function.name : t.name,
+        description: t.function ? t.function.description : t.description,
+        input_schema: t.function ? t.function.parameters : (t.parameters || { type: 'object', properties: {} })
       });
     }
     body.tools = anthropicTools;
   }
 
-  var response = await fetch(url, {
-    method: 'POST',
-    headers: headers,
-    body: JSON.stringify(body),
-    signal: reqOpts && reqOpts.signal
-  });
+  var fetchComposite = createCompositeTimeoutSignal(reqOpts && reqOpts.signal, 30000);
+  var response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: headers,
+      body: JSON.stringify(body),
+      signal: fetchComposite.signal
+    });
+  } finally {
+    fetchComposite.cleanup();
+  }
 
   if (!response.ok) {
     throw await handleApiResponseError(response, 'Anthropic');
@@ -56,56 +65,26 @@ export async function* chat(config, messages, tools, reqOpts) {
   if (!response.body) {
     throw new Error('Anthropic API Error: Response body is empty. The server may have returned an incomplete response.');
   }
-  var reader = response.body.getReader();
-  var decoder = new TextDecoder('utf-8');
-  var buffer = '';
 
   var hasStreamedThinking = false;
-  while (true) {
-    var chunk = await reader.read();
-    if (chunk.done) break;
-    buffer += decoder.decode(chunk.value, { stream: true });
-    var lines = buffer.split('\n');
-    buffer = lines.pop();
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i].trim();
-      if (!line || !line.startsWith('data: ')) continue;
-      try {
-        var data = JSON.parse(line.slice(6));
-        var parsed = parseChunk(data);
-        if (parsed.thinking) {
-          if (parsed._isSummary && hasStreamedThinking) {
-            delete parsed.thinking;
-            delete parsed.thinkingKey;
-          } else {
-            hasStreamedThinking = true;
-          }
-        }
-        if (parsed.content || parsed.thinking || parsed.tool_calls || parsed.usage) {
-          yield parsed;
-        }
-      } catch (e) { console.warn('[Anthropic] Failed to parse SSE chunk:', e.message); }
+  var toolState = { nextToolIndex: 0, toolIndexByBlockIndex: {} };
+  for await (var sseEvent of iterSseJsonEvents(response, 'Anthropic', 60000, reqOpts && reqOpts.signal)) {
+    var data = sseEvent.data;
+    if (sseEvent.eventType === 'error' || (data && data.type === 'error')) {
+      var streamErrMsg = (data && data.error && (data.error.message || data.error.type)) || (data && data.message) || 'Anthropic stream error';
+      throw new Error('Anthropic API Stream Error: ' + streamErrMsg);
     }
-  }
-
-  if (buffer && buffer.trim()) {
-    var remainingLine = buffer.trim();
-    if (remainingLine.startsWith('data: ')) {
-      try {
-        var remainingData = JSON.parse(remainingLine.slice(6));
-        var remainingParsed = parseChunk(remainingData);
-        if (remainingParsed.thinking) {
-          if (remainingParsed._isSummary && hasStreamedThinking) {
-            delete remainingParsed.thinking;
-            delete remainingParsed.thinkingKey;
-          } else {
-            hasStreamedThinking = true;
-          }
-        }
-        if (remainingParsed.content || remainingParsed.thinking || remainingParsed.tool_calls || remainingParsed.usage) {
-          yield remainingParsed;
-        }
-      } catch (e) { console.warn('[Anthropic] Failed to parse final SSE chunk:', e.message); }
+    var parsed = parseChunk(data, toolState);
+    if (parsed.thinking) {
+      if (parsed._isSummary && hasStreamedThinking) {
+        delete parsed.thinking;
+        delete parsed.thinkingKey;
+      } else {
+        hasStreamedThinking = true;
+      }
+    }
+    if (parsed.content || parsed.thinking || parsed.tool_calls || parsed.usage) {
+      yield parsed;
     }
   }
 }
@@ -130,7 +109,7 @@ export async function listModels(config) {
       headers['Authorization'] = 'Bearer ' + config.apiKey;
     }
     try {
-      var res = await fetch(url, { headers: headers });
+      var res = await fetch(url, { headers: headers, signal: AbortSignal.timeout(15000) });
       if (!res.ok) {
         console.warn('[CODERUN] Anthropic-Compatible /models returned ' + res.status + ', using standard Claude model list');
         return defaultModels;
@@ -159,10 +138,14 @@ export async function images(config, prompt) {
   throw new Error('Image generation not supported by Anthropic');
 }
 
+function toAnthropicBlocks(content) {
+  if (Array.isArray(content)) return content;
+  if (content === undefined || content === null || content === '') return [];
+  return [{ type: 'text', text: String(content) }];
+}
+
 function mergeAnthropicContent(existingContent, newContent) {
-  var blocksA = Array.isArray(existingContent) ? existingContent : [{ type: 'text', text: String(existingContent || '') }];
-  var blocksB = Array.isArray(newContent) ? newContent : [{ type: 'text', text: String(newContent || '') }];
-  return blocksA.concat(blocksB);
+  return toAnthropicBlocks(existingContent).concat(toAnthropicBlocks(newContent));
 }
 
 function mergeAlternatingTurns(items) {
@@ -187,60 +170,64 @@ function convertMessages(messages) {
     if (rawImages && !Array.isArray(rawImages)) rawImages = [rawImages];
 
     if (m.role === 'tool') {
+      var toolContentVal = (typeof m.content === 'string' || Array.isArray(m.content))
+        ? m.content
+        : JSON.stringify(m.content !== undefined && m.content !== null ? m.content : '');
       converted.push({
         role: 'user',
-        content: [{ type: 'tool_result', tool_use_id: m.tool_call_id, content: m.content }]
+        content: [{ type: 'tool_result', tool_use_id: m.tool_call_id, content: toolContentVal }]
       });
       continue;
     }
 
-    if (rawImages && rawImages.length) {
-      var contentBlocks = [];
+    var hasToolCalls = m.role === 'assistant' && m.tool_calls && m.tool_calls.length;
+    if ((rawImages && rawImages.length) || hasToolCalls) {
+      var blocks = [];
       if (m.content) {
-        contentBlocks.push({ type: 'text', text: m.content });
+        blocks.push({ type: 'text', text: m.content });
       }
-      for (var imgIdx = 0; imgIdx < rawImages.length; imgIdx++) {
-        var img = rawImages[imgIdx];
-        var cleanB64 = String(img).replace(/^data:[^;]+;base64,/, '');
-        var mediaType = 'image/png';
-        var match = String(img).match(/^data:([^;]+);base64,/);
-        if (match && match[1]) mediaType = match[1];
-        contentBlocks.push({
-          type: 'image',
-          source: {
-            type: 'base64',
-            media_type: mediaType,
-            data: cleanB64
-          }
-        });
-      }
-      converted.push({ role: role, content: contentBlocks });
-      continue;
-    }
-
-    if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length) {
-      var assistantBlocks = [];
-      if (m.content) {
-        assistantBlocks.push({ type: 'text', text: m.content });
-      }
-      for (var tcI = 0; tcI < m.tool_calls.length; tcI++) {
-        var tcItem = m.tool_calls[tcI];
-        var tcName = (tcItem.function && tcItem.function.name) || tcItem.name || '';
-        var rawArgs = (tcItem.function && tcItem.function.arguments) || tcItem.arguments || {};
-        var parsedArgs = {};
-        if (typeof rawArgs === 'string') {
-          try { parsedArgs = JSON.parse(rawArgs); } catch (_) { parsedArgs = { raw: rawArgs }; }
-        } else if (rawArgs && typeof rawArgs === 'object') {
-          parsedArgs = rawArgs;
+      if (rawImages && rawImages.length) {
+        for (var imgIdx = 0; imgIdx < rawImages.length; imgIdx++) {
+          var img = rawImages[imgIdx];
+          var cleanB64 = String(img).replace(/^data:[^;]+;base64,/, '');
+          var mediaType = 'image/png';
+          var match = String(img).match(/^data:([^;]+);base64,/);
+          if (match && match[1]) mediaType = match[1];
+          blocks.push({
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: mediaType,
+              data: cleanB64
+            }
+          });
         }
-        assistantBlocks.push({
-          type: 'tool_use',
-          id: tcItem.id || ('call_' + tcI),
-          name: tcName,
-          input: parsedArgs
-        });
       }
-      converted.push({ role: 'assistant', content: assistantBlocks });
+      if (hasToolCalls) {
+        for (var tcI = 0; tcI < m.tool_calls.length; tcI++) {
+          var tcItem = m.tool_calls[tcI];
+          var tcName = (tcItem.function && tcItem.function.name) || tcItem.name || '';
+          var rawArgs = (tcItem.function && tcItem.function.arguments) || tcItem.arguments || {};
+          var parsedArgs = {};
+          if (typeof rawArgs === 'string') {
+            try {
+              parsedArgs = JSON.parse(rawArgs);
+            } catch (parseArgsErr) {
+              console.debug('[Anthropic] Could not parse tool_use arguments JSON:', parseArgsErr.message);
+              parsedArgs = { raw: rawArgs };
+            }
+          } else if (rawArgs && typeof rawArgs === 'object') {
+            parsedArgs = rawArgs;
+          }
+          blocks.push({
+            type: 'tool_use',
+            id: tcItem.id || ('call_' + tcI),
+            name: tcName,
+            input: parsedArgs
+          });
+        }
+      }
+      converted.push({ role: hasToolCalls ? 'assistant' : role, content: blocks });
       continue;
     }
 
@@ -253,7 +240,7 @@ function convertMessages(messages) {
   return alternating;
 }
 
-function parseChunk(data) {
+function parseChunk(data, toolState) {
   var result = {};
   if (data.type === 'message_start' && data.message && data.message.usage) {
     result.usage = {
@@ -268,26 +255,34 @@ function parseChunk(data) {
       total_tokens: data.usage.output_tokens || 0
     };
   }
-  if (data.type === 'content_block_delta') {
+  if (data.type === 'content_block_delta' && data.delta) {
     if (data.delta.thinking) {
       result.thinking = data.delta.thinking;
       result.thinkingKey = 'thinking';
-    } else if (data.delta.type === 'thinking_delta' && data.delta.thinking) {
-      result.thinking = data.delta.thinking;
+    } else if (data.delta.type === 'thinking_delta' && data.delta.text) {
+      result.thinking = data.delta.text;
       result.thinkingKey = 'thinking';
     }
-    if (data.delta.text) result.content = data.delta.text;
+    if (data.delta.text && data.delta.type !== 'thinking_delta') result.content = data.delta.text;
     if (data.delta.type === 'input_json_delta' && data.delta.partial_json) {
+      var mappedIdx = (toolState && typeof data.index === 'number' && toolState.toolIndexByBlockIndex[data.index] !== undefined)
+        ? toolState.toolIndexByBlockIndex[data.index]
+        : 0;
       result.tool_calls = [{
-        index: data.index,
+        index: mappedIdx,
         function: {
           arguments: data.delta.partial_json
         }
       }];
     }
   }
-  if (data.type === 'content_block_start' && data.content_block?.type === 'tool_use') {
+  if (data.type === 'content_block_start' && data.content_block && data.content_block.type === 'tool_use') {
+    var denseIdx = toolState ? toolState.nextToolIndex++ : 0;
+    if (toolState && typeof data.index === 'number') {
+      toolState.toolIndexByBlockIndex[data.index] = denseIdx;
+    }
     result.tool_calls = [{
+      index: denseIdx,
       id: data.content_block.id,
       function: {
         name: data.content_block.name,

@@ -76,10 +76,24 @@ export function rateMultiplierToEspeakWpm(rateValue) {
   return Math.round(170 * clamped);
 }
 
+function sanitizeVoiceOption(rawVoice) {
+  var v = rawVoice ? String(rawVoice).trim() : '';
+  if (!v || v.charAt(0) === '-') {
+    return '';
+  }
+  for (var i = 0; i < v.length; i++) {
+    var code = v.charCodeAt(i);
+    if (code < 32 || code === 127) {
+      return '';
+    }
+  }
+  return v;
+}
+
 export function buildTtsCommandSpec(utterance, platformOverride) {
   var platform = platformOverride || process.platform;
   var cleanText = normalizeSpokenText(utterance && utterance.text);
-  var voice = (utterance && utterance.voice) ? String(utterance.voice).trim() : '';
+  var voice = sanitizeVoiceOption(utterance && utterance.voice);
   var rate = clampTtsRate(utterance && utterance.rate);
 
   if (platform === 'win32') {
@@ -203,6 +217,10 @@ function speakSingleUtterance(utterance) {
       activeChild = child;
 
       child.on('error', function onChildError(err) {
+        if (utterance.cancelled) {
+          finishSpeak({ ok: false, cancelled: true });
+          return;
+        }
         if (err && err.code === 'ENOENT' && !triedFallback && spec.fallbackCommand) {
           triedFallback = true;
           activeChild = null;
@@ -345,7 +363,7 @@ function clearPendingSpeech(sessionIdFilter) {
   var remaining = [];
   for (var j = 0; j < speechQueue.length; j++) {
     var entry = speechQueue[j];
-    if (entry && (!entry.sessionId || entry.sessionId === sessionIdFilter)) {
+    if (entry && entry.sessionId === sessionIdFilter) {
       entry.cancelled = true;
     } else if (entry) {
       remaining.push(entry);
@@ -353,7 +371,7 @@ function clearPendingSpeech(sessionIdFilter) {
   }
   speechQueue = remaining;
 
-  if (activeUtterance && (!activeUtterance.sessionId || activeUtterance.sessionId === sessionIdFilter)) {
+  if (activeUtterance && activeUtterance.sessionId === sessionIdFilter) {
     activeUtterance.cancelled = true;
     if (activeChild) {
       terminateChildProcess(activeChild);
@@ -364,13 +382,15 @@ function clearPendingSpeech(sessionIdFilter) {
 
 export function stopSpeech(sessionIdOptional) {
   clearPendingSpeech(sessionIdOptional ? String(sessionIdOptional) : '');
-  emitTtsStatus({
-    status: 'idle',
-    utteranceId: '',
-    text: '',
-    sessionId: '',
-    queueLength: 0
-  }, null);
+  if (!activeUtterance && !activeChild && speechQueue.length === 0) {
+    emitTtsStatus({
+      status: 'idle',
+      utteranceId: '',
+      text: '',
+      sessionId: '',
+      queueLength: 0
+    }, null);
+  }
   return {
     stopped: true,
     queueLength: speechQueue.length

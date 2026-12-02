@@ -10,6 +10,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import * as pathSecurity from './pathSecurity.js';
+import * as fileLockManager from './fileLockManager.js';
 
 // ── Internal state ───────────────────────────────────────────
 var _pendingPatches = {};    // { [diffId]: DiffPatch }
@@ -30,6 +31,16 @@ var DIFF_TIMEOUT_MS = 300000; // 5 minutes bounded approval lifetime
  */
 export function storePatch(event) {
   var diffId = event.id;
+  var existing = _pendingPatches[diffId];
+  if (existing) {
+    if (existing.timer) {
+      clearTimeout(existing.timer);
+      existing.timer = null;
+    }
+    if (existing.status === 'pending' && existing.deferred && existing.deferred.resolve) {
+      existing.deferred.resolve({ accepted: false, superseded: true });
+    }
+  }
 
   // Compute diff stats
   var originalText = event.original_content || '';
@@ -108,44 +119,50 @@ export async function applyPatch(diffId, workspace, sessionId) {
   }
 
   var targetPath = safeCheck.canonicalPath;
+  patch.status = 'applying';
 
-  // Optimistic concurrency check: verify current disk content
-  var currentDiskContent = '';
-  if (fsSync.existsSync(targetPath)) {
-    try {
-      currentDiskContent = await fs.readFile(targetPath, 'utf8');
-    } catch (err) {
-      return { success: false, message: 'Failed to read current file: ' + err.message };
+  async function applyUnderLock() {
+    // Optimistic concurrency check: verify current disk content
+    var currentDiskContent = '';
+    if (fsSync.existsSync(targetPath)) {
+      try {
+        currentDiskContent = await fs.readFile(targetPath, 'utf8');
+      } catch (err) {
+        patch.status = 'pending';
+        return { success: false, message: 'Failed to read current file: ' + err.message };
+      }
+    } else if (!patch.isNewFile) {
+      patch.status = 'conflict';
+      if (patch.deferred && patch.deferred.resolve) {
+        patch.deferred.resolve({ accepted: false, conflict: true, message: 'File was deleted on disk before applying diff.' });
+      }
+      delete _pendingPatches[diffId];
+      return { success: false, conflict: true, message: 'Conflict: ' + patch.filePath + ' was deleted on disk before applying diff.' };
     }
-  } else if (!patch.isNewFile) {
-    patch.status = 'conflict';
+
+    var currentDiskHash = computeHash(currentDiskContent);
+    if (currentDiskHash !== patch.originalHash) {
+      patch.status = 'conflict';
+      if (patch.deferred && patch.deferred.resolve) {
+        patch.deferred.resolve({ accepted: false, conflict: true, message: 'File was modified on disk by another operation since diff was generated.' });
+      }
+      delete _pendingPatches[diffId];
+      return {
+        success: false,
+        conflict: true,
+        message: 'Conflict: ' + patch.filePath + ' has changed since this diff was created. Please review the newest file content.'
+      };
+    }
+
+    patch.status = 'approved';
     if (patch.deferred && patch.deferred.resolve) {
-      patch.deferred.resolve({ accepted: false, conflict: true, message: 'File was deleted on disk before applying diff.' });
+      patch.deferred.resolve({ accepted: true, originalHash: patch.originalHash, expectedContent: patch.originalText });
     }
     delete _pendingPatches[diffId];
-    return { success: false, conflict: true, message: 'Conflict: ' + patch.filePath + ' was deleted on disk before applying diff.' };
+    return { success: true, status: 'approved', message: 'Approved: ' + patch.filePath };
   }
 
-  var currentDiskHash = computeHash(currentDiskContent);
-  if (currentDiskHash !== patch.originalHash) {
-    patch.status = 'conflict';
-    if (patch.deferred && patch.deferred.resolve) {
-      patch.deferred.resolve({ accepted: false, conflict: true, message: 'File was modified on disk by another operation since diff was generated.' });
-    }
-    delete _pendingPatches[diffId];
-    return {
-      success: false,
-      conflict: true,
-      message: 'Conflict: ' + patch.filePath + ' has changed since this diff was created. Please review the newest file content.'
-    };
-  }
-
-  patch.status = 'approved';
-  if (patch.deferred && patch.deferred.resolve) {
-    patch.deferred.resolve({ accepted: true, originalHash: patch.originalHash, expectedContent: patch.originalText });
-  }
-  delete _pendingPatches[diffId];
-  return { success: true, status: 'approved', message: 'Approved: ' + patch.filePath };
+  return await fileLockManager.withFileLock(targetPath, applyUnderLock);
 }
 
 export function rejectPatch(diffId, sessionId) {
@@ -180,7 +197,7 @@ export async function resolveDiff(diffId, accepted, sessionId, workspace) {
 export function clearSessionPatches(sessionId) {
   for (var id in _pendingPatches) {
     var p = _pendingPatches[id];
-    if (p && (!sessionId || p.sessionId === sessionId || p.parentSessionId === sessionId || p.rootSessionId === sessionId || p.sessionId === 'default')) {
+    if (p && (!sessionId || p.sessionId === sessionId || p.parentSessionId === sessionId || p.rootSessionId === sessionId)) {
       if (p.timer) clearTimeout(p.timer);
       if (p.deferred && p.deferred.resolve) {
         p.deferred.resolve({ accepted: false });
@@ -267,10 +284,12 @@ export function cancelAll() {
 }
 
 export async function openDiffEditor(diffId, workspace, sessionId) {
-  var patch = _pendingPatches[diffId] || getPatch(diffId, sessionId);
+  var patch = getPatch(diffId, sessionId);
   if (!patch) return;
   if (sessionId && patch.sessionId && patch.sessionId !== 'default' && patch.sessionId !== sessionId) {
-    return;
+    if (patch.parentSessionId !== sessionId && patch.rootSessionId !== sessionId) {
+      return;
+    }
   }
 
   try {

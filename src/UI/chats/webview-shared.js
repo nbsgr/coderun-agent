@@ -22,7 +22,9 @@ function initializeWebviewShared() {
    * Truncate a string to n characters with ellipsis.
    */
   function sharedTruncate(s, n) {
-    return s.length > n ? s.substring(0, n) + '\u2026' : s;
+    var str = s == null ? '' : String(s);
+    if (typeof n !== 'number' || !isFinite(n) || n < 0) return str;
+    return str.length > n ? str.substring(0, n) + '\u2026' : str;
   }
 
   /**

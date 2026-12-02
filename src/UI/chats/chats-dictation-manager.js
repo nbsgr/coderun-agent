@@ -79,6 +79,9 @@ function initializeDictationManager() {
   }
 
   function registerDictationUI(micBtn, input, onTextChanged, statusEl) {
+    if (activeUi.input !== input) {
+      activeUi.prefixText = '';
+    }
     activeUi.micBtn = micBtn || null;
     activeUi.input = input || null;
     activeUi.statusEl = statusEl || null;

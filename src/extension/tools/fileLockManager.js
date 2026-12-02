@@ -7,7 +7,18 @@ var _locks = {}; // { [normalizedPath]: Promise }
 
 function normalizeLockKey(filePath) {
   if (!filePath) return '';
-  return path.resolve(String(filePath)).toLowerCase().replace(/\\/g, '/');
+  var resolved = path.resolve(String(filePath)).replace(/\\/g, '/');
+  if (resolved.length > 1 && resolved.endsWith('/')) {
+    resolved = resolved.slice(0, -1);
+  }
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isConflictingLockKey(a, b) {
+  if (a === b) return true;
+  if (a === '/') return b.indexOf('/') === 0;
+  if (b === '/') return a.indexOf('/') === 0;
+  return b.indexOf(a + '/') === 0 || a.indexOf(b + '/') === 0;
 }
 
 export function withFileLock(filePath, actionFn) {
@@ -18,7 +29,7 @@ export function withFileLock(filePath, actionFn) {
 
   var conflictingPromises = [];
   for (var existingKey in _locks) {
-    if (existingKey === key || key.startsWith(existingKey + '/') || existingKey.startsWith(key + '/')) {
+    if (isConflictingLockKey(existingKey, key)) {
       if (_locks[existingKey]) {
         conflictingPromises.push(_locks[existingKey]);
       }
@@ -53,5 +64,7 @@ export function withFileLock(filePath, actionFn) {
 }
 
 export function clearAllLocks() {
-  _locks = {};
+  if (Object.keys(_locks).length === 0) {
+    _locks = {};
+  }
 }

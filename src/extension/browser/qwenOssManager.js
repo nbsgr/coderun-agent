@@ -3,6 +3,27 @@
 
 import OSS from 'ali-oss';
 import fs from 'fs';
+import os from 'os';
+import * as pathSecurity from '../tools/pathSecurity.js';
+import { getWorkspaceFolder } from '../context/workspaceContext.js';
+import * as mediaManager from '../media/mediaManager.js';
+
+function isAllowedUploadFilePath(candidatePath) {
+  if (!candidatePath || typeof candidatePath !== 'string') return false;
+  var roots = [];
+  var ws = getWorkspaceFolder();
+  if (ws) roots.push(ws);
+  var defMedia = mediaManager.getDefaultMediaStoragePath();
+  if (defMedia) roots.push(defMedia);
+  roots.push(os.tmpdir());
+  roots.push(pathSecurity.getCanonicalSandboxRoot());
+  for (var i = 0; i < roots.length; i++) {
+    if (!roots[i]) continue;
+    var check = pathSecurity.resolveSafePath(candidatePath, roots[i]);
+    if (check && check.safe) return true;
+  }
+  return false;
+}
 
 var ossFileCache = new Map();
 
@@ -28,7 +49,7 @@ export function getFileBuffer(fileInput) {
       }
     }
     try {
-      if (fs.existsSync(fileInput)) {
+      if (isAllowedUploadFilePath(fileInput) && fs.existsSync(fileInput)) {
         return fs.readFileSync(fileInput);
       }
     } catch (fsErr) {

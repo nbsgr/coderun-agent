@@ -15,6 +15,17 @@ export function getNonce() {
   return crypto.randomBytes(16).toString('hex');
 }
 
+export function safeJsonForHtml(val) {
+  var serialized = JSON.stringify(val);
+  if (serialized === undefined) return 'null';
+  return serialized
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 export function getWebviewLocalResourceRoots(extensionUri, ctx) {
   var roots = [
     vscode.Uri.file(path.join(extensionUri.fsPath, 'src')),
@@ -25,14 +36,6 @@ export function getWebviewLocalResourceRoots(extensionUri, ctx) {
   if (ctx && ctx.globalStorageUri) {
     roots.push(ctx.globalStorageUri);
     roots.push(vscode.Uri.file(path.join(ctx.globalStorageUri.fsPath, 'media')));
-    try {
-      var globalStorageParent = path.dirname(ctx.globalStorageUri.fsPath);
-      if (globalStorageParent) {
-        roots.push(vscode.Uri.file(globalStorageParent));
-      }
-    } catch (parentErr) {
-      console.debug('[EXTENSION] Could not resolve globalStorage parent directory:', parentErr ? parentErr.message : parentErr);
-    }
   }
   var defStorage = mediaManager.getDefaultMediaStoragePath();
   if (defStorage) {
@@ -71,10 +74,6 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
   var chatSpaceJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'chats.js'))).toString() + '?cb=' + cb;
   var hostControllerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'controller', 'host-controller.js'))).toString() + '?cb=' + cb;
   var subagentPanelJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'SubagentPanel.js'))).toString() + '?cb=' + cb;
-  var settingsModuleJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'settings', 'settings.js'))).toString() + '?cb=' + cb;
-  var toolsHandlerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'controller', 'tools-handler.js'))).toString() + '?cb=' + cb;
-  var permissionCardJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'permission-manager', 'permission-card.js'))).toString() + '?cb=' + cb;
-  var logoManagerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'dashboard', 'logo-manager.js'))).toString() + '?cb=' + cb;
   var shortcutsManagerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'shortcuts', 'shortcuts-manager.js'))).toString() + '?cb=' + cb;
   var shortcutsHandlerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'shortcuts', 'shortcuts-handler.js'))).toString() + '?cb=' + cb;
   var shortcutsPanelJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'shortcuts', 'shortcuts-panel.js'))).toString() + '?cb=' + cb;
@@ -98,7 +97,7 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} https: data: blob:; media-src ${webview.cspSource} https: data: blob:; font-src ${webview.cspSource} https:; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'nonce-${nonce}' 'unsafe-eval'; connect-src https: http:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} https: data: blob:; media-src ${webview.cspSource} https: data: blob:; font-src ${webview.cspSource} https:; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}' 'strict-dynamic'; connect-src https: http:;">
   <title>CodeRun Agent</title>
   <style>
     html, body {
@@ -128,13 +127,13 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
   <div id="app"></div>
 
   <script nonce="${nonce}">
-    window.CODERUN_CONFIG = ${JSON.stringify({ provider: cfg.provider, baseUrl: cfg.baseUrl, model: cfg.model })};
-    window.WORKSPACE_FOLDER = ${JSON.stringify(workspaceFolder)};
-    window.CODERUN_BOT_AVATAR = "${botAvatarUri}";
-    window.CODERUN_LOGO_URI = "${logoUri}";
-    window.CODERUN_USER_AVATAR = "${userAvatarUri}";
-    window.CODERUN_MEDIA_DIR_PATH = ${JSON.stringify(mediaDirPath)};
-    window.CODERUN_MEDIA_ROOT_URI = ${JSON.stringify(mediaRootUri)};
+    window.CODERUN_CONFIG = ${safeJsonForHtml({ provider: cfg.provider, baseUrl: cfg.baseUrl, model: cfg.model })};
+    window.WORKSPACE_FOLDER = ${safeJsonForHtml(workspaceFolder)};
+    window.CODERUN_BOT_AVATAR = ${safeJsonForHtml(botAvatarUri)};
+    window.CODERUN_LOGO_URI = ${safeJsonForHtml(logoUri)};
+    window.CODERUN_USER_AVATAR = ${safeJsonForHtml(userAvatarUri)};
+    window.CODERUN_MEDIA_DIR_PATH = ${safeJsonForHtml(mediaDirPath)};
+    window.CODERUN_MEDIA_ROOT_URI = ${safeJsonForHtml(mediaRootUri)};
     window.VSCODE = true;
     try {
       var vscode = acquireVsCodeApi();
@@ -149,10 +148,6 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
   <script nonce="${nonce}" type="module">
     import { registerresponses, subscribeToHostMessages } from "${hostControllerJs}";
     import * as SubagentPanel from "${subagentPanelJs}";
-    import * as SettingsModule from "${settingsModuleJs}";
-    import * as ToolsHandler from "${toolsHandlerJs}";
-    import * as PermissionCard from "${permissionCardJs}";
-    import * as LogoManager from "${logoManagerJs}";
     import * as ShortcutsManager from "${shortcutsManagerJs}";
     import * as ShortcutsHandler from "${shortcutsHandlerJs}";
     import * as ShortcutsPanel from "${shortcutsPanelJs}";
@@ -202,10 +197,6 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
     window.CODERUN_UI_MODULES = {
       subscribeToHostMessages: subscribeToHostMessages,
       SubagentPanel: SubagentPanel,
-      SettingsModule: SettingsModule,
-      ToolsHandler: ToolsHandler,
-      PermissionCard: PermissionCard,
-      LogoManager: LogoManager,
       ShortcutsManager: ShortcutsManager,
       ShortcutsHandler: ShortcutsHandler,
       ShortcutsPanel: ShortcutsPanel

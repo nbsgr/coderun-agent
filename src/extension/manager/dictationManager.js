@@ -180,6 +180,7 @@ async function registerLocalModel(sdk, manager, modelPath) {
 }
 
 function selectCachedModelVariant(model) {
+  if (!model) return;
   var variants = Array.isArray(model.variants) ? model.variants : [];
   var i;
 
@@ -279,6 +280,9 @@ async function loadFoundryModel(cacheDir, modelPath, onStatus, options) {
     model = await registerLocalModel(sdk, manager, modelPath);
   } else {
     model = await manager.catalog.getModel(MODEL_ALIAS);
+    if (!model) {
+      throw new Error('Speech recognition model "' + MODEL_ALIAS + '" was not found in the Foundry catalog.');
+    }
     selectCachedModelVariant(model);
     if (!model.isCached) {
       if (!allowDownload) {
@@ -646,21 +650,25 @@ export async function startDictationSession(options) {
   if (startingSession) {
     return startingSession;
   }
-  if (activeSession) {
-    await stopDictationSession();
+
+  async function runSerializedStart() {
+    if (activeSession) {
+      await stopDictationSession();
+    }
+    return await beginDictationSession({
+      cacheDir: cacheDir,
+      modelPath: options.modelPath,
+      sdkLoader: options.sdkLoader,
+      recorderFactory: options.recorderFactory,
+      langTag: options.langTag,
+      onStatus: onStatus,
+      onPartial: onPartial,
+      onFinal: onFinal,
+      onError: onError
+    });
   }
 
-  var startPromise = beginDictationSession({
-    cacheDir: cacheDir,
-    modelPath: options.modelPath,
-    sdkLoader: options.sdkLoader,
-    recorderFactory: options.recorderFactory,
-    langTag: options.langTag,
-    onStatus: onStatus,
-    onPartial: onPartial,
-    onFinal: onFinal,
-    onError: onError
-  });
+  var startPromise = runSerializedStart();
   startingSession = startPromise;
   try {
     return await startPromise;
@@ -999,6 +1007,15 @@ export async function initializeDictationOnStartup(context, options) {
 }
 
 export async function disposeDictationRuntime() {
+  if (startingSession) {
+    var pendingStart = startingSession;
+    startingSession = null;
+    try {
+      await pendingStart;
+    } catch (startErr) {
+      console.debug('[DICTATION] Settled in-flight session start during dispose:', startErr ? startErr.message : startErr);
+    }
+  }
   await stopDictationSession();
 
   if (foundryModelPromise) {

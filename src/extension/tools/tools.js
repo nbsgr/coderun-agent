@@ -5,9 +5,8 @@ import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
-import * as dns from 'dns/promises';
-import * as net from 'net';
 import * as toolRegistry from './toolRegistry.js';
+import * as urlSecurity from './urlSecurity.js';
 import * as terminalManager from './terminalManager.js';
 import * as searchManager from '../context/searchManager.js';
 import * as planningManager from '../context/planningManager.js';
@@ -619,21 +618,23 @@ async function* delete_file(args, context) {
 async function* create_folder(args, context) {
   var workspace = extractWorkspace(context);
   var sessionId = (context && context.sessionId) || 'default';
+  var agentId = (context && context.agentId) || undefined;
   var folderPath = args.folder_path || '';
   yield { type: 'action', action: 'create_folder', message: 'Creating folder: ' + folderPath };
   try {
     var target = _safePath(workspace, folderPath);
-    var existed = existsSync(target);
+    var existed = false;
     var cpId = null;
 
     async function performLockedCreateFolder() {
+      existed = existsSync(target);
       if (!existed) {
         try {
-          cpId = await checkpointManager.createFolderCheckpoint(folderPath, workspace, sessionId, 'Created: ' + folderPath, false);
+          cpId = await checkpointManager.createFolderCheckpoint(folderPath, workspace, sessionId, 'Created: ' + folderPath, false, agentId);
         } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
       }
       await fs.mkdir(target, { recursive: true });
-      return { success: true, checkpointId: cpId };
+      return { success: true, checkpointId: cpId, existed: existed };
     }
 
     var cfResult = await fileLockManager.withFileLock(target, performLockedCreateFolder);
@@ -645,7 +646,7 @@ async function* create_folder(args, context) {
       message: 'Folder created: ' + folderPath,
       checkpoint_id: cfResult ? cfResult.checkpointId : null,
       is_directory: true,
-      existed: existed
+      existed: cfResult ? cfResult.existed : existed
     };
   } catch (e) {
     yield { type: 'tool_result', tool: 'create_folder', success: false, message: e.message };
@@ -655,19 +656,19 @@ async function* create_folder(args, context) {
 async function* delete_folder(args, context) {
   var workspace = extractWorkspace(context);
   var sessionId = (context && context.sessionId) || 'default';
+  var agentId = (context && context.agentId) || undefined;
   var folderPath = args.folder_path || '';
   yield { type: 'action', action: 'delete_folder', message: 'Deleting folder: ' + folderPath };
   try {
     var target = _safePath(workspace, folderPath);
-    if (!existsSync(target)) {
-      yield { type: 'tool_result', tool: 'delete_folder', success: true, folder_path: folderPath, message: 'Folder deleted: ' + folderPath };
-      return;
-    }
-
     var cpId = null;
+
     async function performLockedDeleteFolder() {
+      if (!existsSync(target)) {
+        return { success: true, checkpointId: null, alreadyMissing: true };
+      }
       try {
-        cpId = await checkpointManager.createFolderDeleteCheckpoint(folderPath, workspace, sessionId, 'Deleted: ' + folderPath);
+        cpId = await checkpointManager.createFolderDeleteCheckpoint(folderPath, workspace, sessionId, 'Deleted: ' + folderPath, agentId);
       } catch (catchErr) {
         console.error('[TOOLS] Folder checkpoint creation failed:', catchErr.message);
         return { success: false, message: 'Checkpoint creation failed for ' + folderPath + '; folder deletion aborted for safety.' };
@@ -723,12 +724,24 @@ async function* search_files(args, context) {
   var folderPath = args.folder_path || '.';
   yield { type: 'action', action: 'search_files', message: "Searching files: pattern='" + pattern + "' in '" + folderPath + "'" };
   try {
-    _safePath(workspace, folderPath);
+    var targetFolder = _safePath(workspace, folderPath);
+    var canonicalWs = pathSecurity.getCanonicalWorkspace(workspace);
+    var canonicalSandbox = pathSecurity.getCanonicalSandboxRoot();
+    var searchRoot = canonicalWs || workspace;
+    var relSubDir = '';
+    if (canonicalSandbox && pathSecurity.compareCanonicalPaths(targetFolder, canonicalSandbox)) {
+      searchRoot = canonicalSandbox;
+      relSubDir = path.relative(canonicalSandbox, targetFolder).replace(/\\/g, '/');
+    } else if (searchRoot) {
+      relSubDir = (folderPath === '.' || !folderPath) ? '' : path.relative(searchRoot, targetFolder).replace(/\\/g, '/');
+    } else {
+      relSubDir = folderPath === '.' ? '' : folderPath;
+    }
     var matches = [];
     var searchError = null;
 
     try {
-      var results = await searchManager.searchFiles(pattern, workspace, folderPath === '.' ? '' : folderPath);
+      var results = await searchManager.searchFiles(pattern, searchRoot, relSubDir);
       matches = results || [];
     } catch (err) {
       searchError = err ? (err.message || String(err)) : 'Search execution failed';
@@ -856,13 +869,19 @@ async function* sandbox(args, context) {
       }
       var cleanCount = 0;
       if (existsSync(cleanTarget)) {
-        var toClean = await fs.readdir(cleanTarget);
-        for (var c = 0; c < toClean.length; c++) {
-          var itemPath = path.join(cleanTarget, toClean[c]);
-          try {
-            await fs.rm(itemPath, { recursive: true, force: true });
-            cleanCount++;
-          } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
+        var cleanStat = await fs.lstat(cleanTarget);
+        if (cleanStat.isFile() || cleanStat.isSymbolicLink()) {
+          await fs.rm(cleanTarget, { recursive: true, force: true });
+          cleanCount = 1;
+        } else if (cleanStat.isDirectory()) {
+          var toClean = await fs.readdir(cleanTarget);
+          for (var c = 0; c < toClean.length; c++) {
+            var itemPath = path.join(cleanTarget, toClean[c]);
+            try {
+              await fs.rm(itemPath, { recursive: true, force: true });
+              cleanCount++;
+            } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
+          }
         }
       }
       yield {
@@ -981,7 +1000,7 @@ async function* run_terminal(args, context) {
       status: status,
       interactive: interactive,
       prompt_detected: promptDetected,
-      shell: result.shell || terminalManager.getShellName(),
+      shell: result.shell || terminalManager.getShellName(sessionId),
       platform: result.platform || terminalManager.getPlatformName(),
       command: command,
       stdout: toolStdout,
@@ -990,17 +1009,22 @@ async function* run_terminal(args, context) {
       duration_ms: result.durationMs || 0,
       working_directory: result.workingDirectory || workspace,
       waiting_for_input: waitingForInput,
+      background: result.background === true,
+      task_id: result.taskId || undefined,
+      url: result.url || undefined,
       message: waitingForInput
         ? ('The command is waiting for your input:\n' + (toolStdout || '(no output yet)') + '\n\nStatus: ' + status +
            ' | Interactive: ' + interactive + ' | Prompt detected: ' + promptDetected +
            '\n\nUse `terminal_input` to respond to the prompt.')
-        : (toolSuccess
-            ? (toolStdout || toolStderr
-                ? 'Command completed successfully.'
-                : 'Command completed (no output).')
-            : 'Command failed' +
-              (toolExitCode != null ? ' with exit code ' + toolExitCode : '') +
-              (toolStderr ? ': ' + toolStderr.trim().substring(0, 500) : '.')),
+        : ((result.background === true && result.message)
+            ? result.message
+            : (toolSuccess
+                ? (toolStdout || toolStderr
+                    ? 'Command completed successfully.'
+                    : 'Command completed (no output).')
+                : 'Command failed' +
+                  (toolExitCode != null ? ' with exit code ' + toolExitCode : '') +
+                  (toolStderr ? ': ' + toolStderr.trim().substring(0, 500) : '.'))),
       output: toolStdout,
       exitCode: toolExitCode
     };
@@ -1014,7 +1038,7 @@ async function* run_terminal(args, context) {
       stderr: e.message,
       exit_code: null,
       duration_ms: 0,
-      shell: terminalManager.getShellName(),
+      shell: terminalManager.getShellName(sessionId),
       platform: terminalManager.getPlatformName(),
       working_directory: workspace,
       message: 'Execution error: ' + e.message,
@@ -1490,9 +1514,12 @@ async function* patch_file(args, context) {
 
     for (var i = 0; i < patches.length; i++) {
       var p = patches[i];
-      var findStr = p.find || '';
-      var replaceStr = p.replace || '';
-      if (!findStr) continue;
+      var findStr = (p && p.find !== undefined && p.find !== null) ? String(p.find) : '';
+      var replaceStr = (p && p.replace !== undefined && p.replace !== null) ? String(p.replace) : '';
+      if (!findStr || !findStr.trim()) {
+        yield { type: 'tool_result', tool: 'patch_file', success: false, message: 'Patch #' + (i + 1) + ' search block is empty.' };
+        return;
+      }
 
       var normBlockContent = normalizeLineBreaks(newContent);
       var normFindStr = normalizeLineBreaks(findStr);
@@ -1626,92 +1653,14 @@ async function* patch_file(args, context) {
   }
 }
 
-function isPrivateIpAddress(ip) {
-  if (!ip) return true;
-  var cleanIp = ip.toLowerCase().replace(/^::ffff:/, '');
-
-  if (net.isIPv4(cleanIp)) {
-    var rawParts = cleanIp.split('.');
-    var parts = [];
-    for (var p = 0; p < rawParts.length; p++) {
-      parts.push(Number(rawParts[p]));
-    }
-    // 0.0.0.0/8
-    if (parts[0] === 0) return true;
-    // 10.0.0.0/8
-    if (parts[0] === 10) return true;
-    // 127.0.0.0/8 (loopback)
-    if (parts[0] === 127) return true;
-    // 169.254.0.0/16 (link-local & cloud metadata)
-    if (parts[0] === 169 && parts[1] === 254) return true;
-    // 172.16.0.0/12 (private)
-    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
-    // 192.168.0.0/16 (private)
-    if (parts[0] === 192 && parts[1] === 168) return true;
-    // 100.64.0.0/10 (CGNAT)
-    if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true;
-    // Broadcast
-    if (parts[0] === 255 && parts[1] === 255 && parts[2] === 255 && parts[3] === 255) return true;
-    return false;
-  }
-
-  if (net.isIPv6(cleanIp)) {
-    // ::1 loopback, :: unspecified
-    if (cleanIp === '::1' || cleanIp === '::') return true;
-    // fe80::/10 link-local
-    if (cleanIp.startsWith('fe8') || cleanIp.startsWith('fe9') || cleanIp.startsWith('fea') || cleanIp.startsWith('feb')) return true;
-    // fc00::/7 unique local (ULA)
-    if (cleanIp.startsWith('fc') || cleanIp.startsWith('fd')) return true;
-    return false;
-  }
-
-  return true;
-}
-
 async function isSsrfBlockedUrl(urlString) {
-  try {
-    var parsed = new URL(urlString);
-    var protocol = parsed.protocol.toLowerCase();
-    if (protocol !== 'http:' && protocol !== 'https:') {
-      return { blocked: true, reason: 'Invalid protocol: ' + protocol };
-    }
-
-    var hostname = parsed.hostname.toLowerCase();
-    if (hostname === 'localhost' || hostname === '0.0.0.0') {
-      return { blocked: true, reason: 'Localhost is blocked' };
-    }
-
-    // If hostname is directly an IP
-    if (net.isIP(hostname)) {
-      if (isPrivateIpAddress(hostname)) {
-        return { blocked: true, reason: 'Private IP (' + hostname + ') is blocked' };
-      }
-      return { blocked: false };
-    }
-
-    // Resolve DNS records to verify resolved destination IPs
-    var lookupRes = await dns.lookup(hostname, { all: true });
-    if (!lookupRes || lookupRes.length === 0) {
-      return { blocked: true, reason: 'DNS resolution failed for ' + hostname };
-    }
-
-    for (var i = 0; i < lookupRes.length; i++) {
-      var addr = lookupRes[i].address;
-      if (isPrivateIpAddress(addr)) {
-        return { blocked: true, reason: 'Resolved to private IP (' + addr + ')' };
-      }
-    }
-
-    return { blocked: false };
-  } catch (err) {
-    return { blocked: true, reason: 'URL/DNS validation error: ' + err.message };
-  }
+  return await urlSecurity.validateExternalUrl(urlString, { allowLocalhost: false });
 }
 
 async function* web_request(args, context) {
   var url = args.url || '';
   var method = (args.method || 'GET').toUpperCase();
-  var headers = args.headers || {};
+  var headers = urlSecurity.cloneHeaders(args.headers);
   var body = args.body || null;
 
   yield { type: 'action', action: 'web_request', message: 'HTTP Request: ' + method + ' ' + url };
@@ -1749,7 +1698,7 @@ async function* web_request(args, context) {
     };
     if (body && (method === 'POST' || method === 'PUT' || method === 'PATCH')) {
       options.body = typeof body === 'object' ? JSON.stringify(body) : String(body);
-      if (!headers['Content-Type'] && !headers['content-type']) {
+      if (!options.headers['Content-Type'] && !options.headers['content-type']) {
         options.headers['Content-Type'] = 'application/json';
       }
     }
@@ -1764,6 +1713,9 @@ async function* web_request(args, context) {
 
       // Handle redirects manually to revalidate destination URL against SSRF
       if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
+        if (res.body && typeof res.body.cancel === 'function') {
+          try { await res.body.cancel(); } catch (cancelErr) { console.debug('[TOOLS] Redirect cancel skipped:', cancelErr ? cancelErr.message : cancelErr); }
+        }
         hops++;
         var location = res.headers.get('location');
         var redirectUrl = new URL(location, currentUrl).toString();
@@ -1774,6 +1726,7 @@ async function* web_request(args, context) {
           return;
         }
 
+        options.headers = urlSecurity.sanitizeRedirectHeaders(options.headers, currentUrl, redirectUrl);
         currentUrl = redirectUrl;
         if (res.status === 307 || res.status === 308) {
           // Preserve original method and body for 307 and 308 redirects
@@ -1791,7 +1744,8 @@ async function* web_request(args, context) {
       return;
     }
 
-    var resText = await res.text();
+    var bodyBuf = await urlSecurity.readFetchBodyWithLimit(res, 1024 * 1024);
+    var resText = bodyBuf.toString('utf8');
     var maxBodyLen = 8000;
     var truncated = false;
     if (resText.length > maxBodyLen) {
@@ -1835,7 +1789,7 @@ function extractChecklistItems(text) {
     var trimmed = rawLine.trim();
     if (!trimmed) continue;
 
-    var match = trimmed.match(/^[-*]\s*\[([ \/xX!→>✓])\]\s*(?:#?([0-9a-zA-Z_.-]+)\s*:?|\b(\d+)[.)]\s*)?\s*(.*)$/);
+    var match = trimmed.match(/^[-*]\s*\[([ \/xX!→>✓])\]\s*(?:#([0-9a-zA-Z_.-]+)\s*:?|\b([0-9a-zA-Z_.-]+)[:.)]\s*)?\s*(.*)$/);
     if (match) {
       if (currentItem) {
         items.push(currentItem);
@@ -2659,6 +2613,7 @@ export function registerAllTools() {
   reg('subagent_response', subagentTools.subagent_response, {
     category: 'subagent',
     rootOnly: true,
+    hidden: true,
     description: 'Received subagent execution response and results.',
     parameters: {
       id: { type: 'string', description: 'The subagent ID' },
@@ -2693,7 +2648,8 @@ export function registerAllTools() {
     rootOnly: true,
     description: 'Permanently stop a running or paused child subagent. Partial results are preserved.',
     parameters: {
-      subagent_id: { type: 'string', description: 'The subagent id to stop' }
+      subagent_id: { type: 'string', description: 'The subagent id to stop' },
+      reason: { type: 'string', description: 'Optional reason for stopping the subagent' }
     },
     required: ['subagent_id']
   });
@@ -2765,6 +2721,7 @@ export async function* generate_image(args, context) {
     var cfg = (context && context.config) || {};
     var pCfg = Object.assign({}, cfg);
     if (args.model) pCfg.model = args.model;
+    if (args.size) pCfg.size = args.size;
     var provider = providerManager.createProvider(pCfg);
     var imgResult = await provider.images(pCfg, prompt);
     if (!imgResult) throw new Error('No image returned from provider endpoint');
@@ -2797,6 +2754,7 @@ export async function* generate_video(args, context) {
     var cfg = (context && context.config) || {};
     var pCfg = Object.assign({}, cfg);
     if (args.model) pCfg.model = args.model;
+    if (args.size) pCfg.size = args.size;
     var provider = providerManager.createProvider(pCfg);
     var vidResult = await provider.videos(pCfg, prompt);
     if (!vidResult) throw new Error('No video returned from provider endpoint');

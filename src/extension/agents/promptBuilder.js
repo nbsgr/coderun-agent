@@ -390,8 +390,10 @@ export async function buildMessages(userPrompt, options) {
     });
   }
 
-  // 5. Current user prompt
-  if (userPrompt) {
+  // 5. Current user prompt (skip if subagent history was already seeded cleanly with trailing user task prompt)
+  var lastHistoryMsg = history.length > 0 ? history[history.length - 1] : null;
+  var skipSubagentDuplicatePrompt = isSubagent && lastHistoryMsg && lastHistoryMsg.role === 'user';
+  if (userPrompt && !skipSubagentDuplicatePrompt) {
     var userMsg = { 
       role: 'user', 
       content: userPrompt,

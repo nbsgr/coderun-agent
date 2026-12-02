@@ -70,8 +70,13 @@ export function resolveQuestion(questionId, answer, sessionId) {
     return { success: false, message: 'Question not found or already answered: ' + questionId };
   }
 
-  // Session ownership check: allow exact match, default session, or parent/root session
-  if (sessionId && item.sessionId && item.sessionId !== 'default' && item.sessionId !== sessionId) {
+  // Session ownership check: allow exact match, default session (when caller has none or matches), or parent/root session
+  if (!sessionId) {
+    if (item.sessionId && item.sessionId !== 'default') {
+      console.warn('[QUESTION MANAGER] Unauthenticated resolve rejected for session question:', item.sessionId);
+      return { success: false, message: 'Cross-session authorization denied.' };
+    }
+  } else if (item.sessionId && item.sessionId !== 'default' && item.sessionId !== sessionId) {
     var isParentOrRoot = (item.parentSessionId && item.parentSessionId === sessionId) ||
                          (item.rootSessionId && item.rootSessionId === sessionId);
     if (!isParentOrRoot) {

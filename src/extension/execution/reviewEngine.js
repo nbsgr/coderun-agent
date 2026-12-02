@@ -37,11 +37,12 @@ export function checkCompilerDiagnostics(fullPath, relPath) {
 // Conduct a code review and self-reflection audit on modified and created files.
 export async function reviewChanges(workspaceRoot, modifiedFiles) {
   var issues = [];
+  var warnings = [];
   var passed = true;
   var reflection = 'Self-reflection: User goal successfully satisfied with no regressions.';
 
   if (!modifiedFiles || !modifiedFiles.length) {
-    return { passed: true, issues: [], reflection: 'No files modified in this run.' };
+    return { passed: true, issues: [], warnings: [], reflection: 'No files modified in this run.' };
   }
 
   for (var i = 0; i < modifiedFiles.length; i++) {
@@ -78,7 +79,7 @@ export async function reviewChanges(workspaceRoot, modifiedFiles) {
 
       // 4. Check for console.log debugging prints in production files
       if (lowerContent.includes('console.log(') && !relPath.startsWith('scripts') && !relPath.includes('test')) {
-        issues.push(relPath + ': Debugging console.log statement found.');
+        warnings.push(relPath + ': Debugging console.log statement found.');
       }
 
       // 5. Check for Compiler & LSP Diagnostics (Errors/Syntax/Broken imports)
@@ -106,6 +107,7 @@ export async function reviewChanges(workspaceRoot, modifiedFiles) {
   return {
     passed: passed,
     issues: issues,
+    warnings: warnings,
     reflection: reflection
   };
 }

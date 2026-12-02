@@ -89,11 +89,19 @@ export function invalidateHealthCache(providerName) {
   }
 }
 
-async function resolveHealthCheckConfig(overrideConfig, extensionContext) {
+async function resolveHealthCheckConfig(overrideConfig, extensionContext, options) {
   if (overrideConfig) {
     return overrideConfig;
   }
+  if (options && options.provider) {
+    var explicitProv = String(options.provider);
+    if (explicitProv === 'qwen') explicitProv = 'ollama';
+    return await config.getProviderConfigByName(extensionContext, explicitProv);
+  }
   var activeProvider = extensionContext?.globalState.get('coderun_selected_provider', '') || '';
+  if (activeProvider === 'qwen') {
+    activeProvider = 'ollama';
+  }
   if (activeProvider) {
     return await config.getProviderConfigByName(extensionContext, activeProvider);
   }
@@ -126,23 +134,21 @@ async function executeHealthCheck(cfg, cacheKey) {
     };
     return onlineResult;
   } catch (err) {
-    console.error('[CODERUN] Health check failed for provider ' + cfg.provider + ' at ' + cfg.baseUrl + ':', err.message);
+    var errMsg = err && err.message ? err.message : String(err || 'Connection failed');
+    console.error('[CODERUN] Health check failed for provider ' + cfg.provider + ' at ' + cfg.baseUrl + ':', errMsg);
+    delete healthCacheByKey[cacheKey];
     var offlineResult = {
       statusBar: {
         text: '$(warning) CodeRun (Offline)',
-        tooltip: 'Cannot reach ' + cfg.provider + ' at ' + cfg.baseUrl + ' - ' + err.message
+        tooltip: 'Cannot reach ' + cfg.provider + ' at ' + cfg.baseUrl + ' - ' + errMsg
       },
       webviewPayload: {
         type: 'healthStatus',
         online: false,
         provider: cfg.provider,
-        error: err.message,
+        error: errMsg,
         models: []
       }
-    };
-    healthCacheByKey[cacheKey] = {
-      timestamp: Date.now(),
-      result: offlineResult
     };
     return offlineResult;
   } finally {
@@ -151,7 +157,7 @@ async function executeHealthCheck(cfg, cacheKey) {
 }
 
 export async function checkProviderHealth(webview, overrideConfig, extensionContext, statusBarItem, options) {
-  var cfg = await resolveHealthCheckConfig(overrideConfig, extensionContext);
+  var cfg = await resolveHealthCheckConfig(overrideConfig, extensionContext, options);
   var forceRefresh = Boolean(options && options.force);
 
   if (!cfg.baseUrl) {
@@ -222,7 +228,7 @@ async function checkOneSavedProvider(webview, provName, extensionContext, status
     var provCfg = await config.getProviderConfigByName(extensionContext, provName);
     return await checkProviderHealth(webview, provCfg, extensionContext, statusBarItem, options);
   } catch (err) {
-    console.error('[CODERUN] Failed refreshing provider ' + provName + ':', err.message);
+    console.error('[CODERUN] Failed refreshing provider ' + provName + ':', err && err.message ? err.message : String(err || 'Unknown error'));
     return null;
   }
 }

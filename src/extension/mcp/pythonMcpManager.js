@@ -9,7 +9,18 @@ import { execFile } from 'child_process';
 
 var PYTHON_ENV_DIR_NAME = 'python-env';
 var cachedSystemPython = null;
+var cachedUvxResolved = false;
 var cachedUvx = null;
+
+function splitCliArgsString(str) {
+  var out = [];
+  var re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  var m;
+  while ((m = re.exec(String(str || ''))) !== null) {
+    out.push(m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : m[3]));
+  }
+  return out;
+}
 
 export function getCodeRunPythonEnvDir() {
   return path.join(os.homedir(), '.coderun', PYTHON_ENV_DIR_NAME);
@@ -34,16 +45,18 @@ export function getVenvPipPath(venvDir) {
 export function isPythonCommand(cmd) {
   if (!cmd || typeof cmd !== 'string') return false;
   var lower = cmd.toLowerCase().trim();
+  var base = path.basename(lower);
   return (
-    lower === 'python' ||
-    lower === 'python3' ||
-    lower === 'py' ||
-    lower === 'uvx' ||
-    lower.endsWith('.py') ||
-    lower.includes('python.exe') ||
-    lower.includes('python3.exe') ||
-    lower.includes('/python') ||
-    lower.includes('\\python')
+    base === 'python' ||
+    base === 'python3' ||
+    base === 'py' ||
+    base === 'uvx' ||
+    base === 'uvx.cmd' ||
+    base === 'uvx.exe' ||
+    base === 'python.exe' ||
+    base === 'python3.exe' ||
+    base === 'py.exe' ||
+    lower.endsWith('.py')
   );
 }
 
@@ -80,7 +93,7 @@ export function findSystemPython() {
 }
 
 export function findUvx() {
-  if (cachedUvx !== null) {
+  if (cachedUvxResolved) {
     return Promise.resolve(cachedUvx);
   }
 
@@ -88,15 +101,17 @@ export function findUvx() {
     var uvxCmd = process.platform === 'win32' ? 'uvx.cmd' : 'uvx';
     execFile(uvxCmd, ['--version'], { timeout: 5000 }, function onUvxChecked(err) {
       if (!err) {
+        cachedUvxResolved = true;
         cachedUvx = uvxCmd;
         resolve(uvxCmd);
       } else {
         execFile('uvx', ['--version'], { timeout: 5000 }, function onFallbackChecked(err2) {
+          cachedUvxResolved = true;
           if (!err2) {
             cachedUvx = 'uvx';
             resolve('uvx');
           } else {
-            cachedUvx = false;
+            cachedUvx = null;
             resolve(null);
           }
         });
@@ -167,10 +182,10 @@ export function isPackageInstalled(pythonExe, packageName) {
     }
 
     var modName = String(packageName).replace(/-/g, '_');
-    var script = 'import ' + modName + '; print("OK")';
+    var checkScript = 'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec(sys.argv[1]) else 1)';
 
-    execFile(pythonExe, ['-c', script], { timeout: 6000 }, function onImportCheck(err, stdout) {
-      if (!err && stdout && stdout.trim() === 'OK') {
+    execFile(pythonExe, ['-c', checkScript, modName], { timeout: 6000 }, function onImportCheck(err) {
+      if (!err) {
         resolve(true);
       } else {
         execFile(pythonExe, ['-m', 'pip', 'show', packageName], { timeout: 6000 }, function onPipShow(err2) {
@@ -222,9 +237,13 @@ export function extractPackageName(args) {
 export async function preparePythonSpawn(config, workspaceDir) {
   var originalCmd = config.command || 'python';
   var rawArgs = config.args || [];
-  var args = Array.isArray(rawArgs) ? rawArgs.slice() : [String(rawArgs)];
+  var args = Array.isArray(rawArgs) ? rawArgs.slice() : splitCliArgsString(rawArgs);
 
   var finalCmd = originalCmd;
+  if (String(originalCmd).toLowerCase().trim().endsWith('.py')) {
+    args.unshift(originalCmd);
+    finalCmd = 'python';
+  }
   var finalCwd = config.cwd || workspaceDir || undefined;
 
   // Build unbuffered, UTF-8 Python environment
@@ -256,14 +275,14 @@ export async function preparePythonSpawn(config, workspaceDir) {
   if (wsVenv) {
     finalCmd = wsVenv;
   } else {
-    // 3. Fallback to system Python or isolated CodeRun virtualenv
+    // 3. Fallback to isolated CodeRun virtualenv or system Python
     var sysPy = await findSystemPython();
     if (sysPy) {
       var isolatedVenvExe = getVenvPythonPath(getCodeRunPythonEnvDir());
       if (existsSync(isolatedVenvExe)) {
         finalCmd = isolatedVenvExe;
       } else {
-        finalCmd = sysPy;
+        finalCmd = await ensureCodeRunVenv(sysPy);
       }
     }
   }
@@ -283,11 +302,17 @@ export async function preparePythonSpawn(config, workspaceDir) {
   // If command is a python executable (not uvx) and argument is a package/module name without -m, insert -m
   if (!args.includes('-m') && !args.includes('-c')) {
     for (var aIdx = 0; aIdx < args.length; aIdx++) {
-      if (args[aIdx] !== '-u' && !args[aIdx].startsWith('-') && !args[aIdx].endsWith('.py')) {
-        args[aIdx] = args[aIdx].replace(/-/g, '_');
-        args.splice(aIdx, 0, '-m');
+      var tok = args[aIdx];
+      if (!tok || tok === '-u' || tok.startsWith('-')) {
+        continue;
+      }
+      if (tok.toLowerCase().endsWith('.py') || tok.includes('/') || tok.includes('\\')) {
+        // Explicit script path — never inject -m for this or trailing script args
         break;
       }
+      args[aIdx] = tok.replace(/-/g, '_');
+      args.splice(aIdx, 0, '-m');
+      break;
     }
   }
 

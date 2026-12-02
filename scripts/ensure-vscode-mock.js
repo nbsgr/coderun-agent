@@ -1,5 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
+
+var CURRENT_FILE = fileURLToPath(import.meta.url);
+var ROOT_DIR = path.resolve(path.dirname(CURRENT_FILE), '..');
 
 function ensureDirectoryExists(dirPath) {
   if (!fs.existsSync(dirPath)) {
@@ -22,7 +26,7 @@ function copyFileIfDifferent(sourcePath, targetPath) {
 }
 
 function ensureVsCodeMock() {
-  var rootDir = process.cwd();
+  var rootDir = ROOT_DIR;
   var mockDir = path.join(rootDir, 'test', 'mocks', 'vscode');
   var targetDir = path.join(rootDir, 'node_modules', 'vscode');
 

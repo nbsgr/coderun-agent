@@ -5,13 +5,14 @@ import { exec } from 'child_process';
 import { existsSync } from 'fs';
 import * as path from 'path';
 
-function runGit(args, cwd) {
+function runGit(args, cwd, preserveLeadingWhitespace) {
   function gitPromise(resolve) {
     function onExecDone(error, stdout, stderr) {
       if (error) {
         resolve({ success: false, stdout: '', stderr: stderr || error.message });
       } else {
-        resolve({ success: true, stdout: stdout.trim(), stderr: '' });
+        var outStr = preserveLeadingWhitespace ? String(stdout || '').replace(/[\r\n]+$/, '') : String(stdout || '').trim();
+        resolve({ success: true, stdout: outStr, stderr: '' });
       }
     }
     exec('git ' + args, { cwd: cwd, timeout: 5000, windowsHide: true }, onExecDone);
@@ -31,7 +32,7 @@ export async function getGitBranch(cwd) {
 
 // Get detailed repository status listing new, modified, and deleted files.
 export async function getGitStatus(cwd) {
-  var res = await runGit('status --porcelain', cwd);
+  var res = await runGit('status --porcelain', cwd, true);
   if (!res.success) {
     return { modified: [], new: [], deleted: [], dirty: false };
   }
@@ -42,8 +43,8 @@ export async function getGitStatus(cwd) {
 
   var lines = res.stdout.split('\n');
   for (var i = 0; i < lines.length; i++) {
-    var line = lines[i].trim();
-    if (!line) continue;
+    var line = lines[i].replace(/\r?\n$/, '');
+    if (!line.trim() || line.length < 4) continue;
     var status = line.substring(0, 2);
     var file = line.substring(3).trim();
 
@@ -82,9 +83,15 @@ export async function checkMergeConflicts(cwd) {
 
 // Check if a specific file has uncommitted changes.
 export async function isDirty(cwd, filePath) {
-  var relPath = path.isAbsolute(filePath) ? path.relative(cwd, filePath) : filePath;
+  var relPath = (path.isAbsolute(filePath) ? path.relative(cwd, filePath) : filePath).replace(/\\/g, '/');
   var status = await getGitStatus(cwd);
-  return status.modified.indexOf(relPath) !== -1 || status.deleted.indexOf(relPath) !== -1;
+  for (var mi = 0; mi < status.modified.length; mi++) {
+    if (status.modified[mi].replace(/\\/g, '/') === relPath) return true;
+  }
+  for (var di = 0; di < status.deleted.length; di++) {
+    if (status.deleted[di].replace(/\\/g, '/') === relPath) return true;
+  }
+  return false;
 }
 
 // Expose formatted Git context string for LLM prompt context injection.

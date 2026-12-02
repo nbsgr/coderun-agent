@@ -10,9 +10,9 @@ export function handleOpenSidebarCommand() {
   vscode.commands.executeCommand('coderun.chatView.focus');
 }
 
-export function handleOpenPanelCommand(context, createOrShowPanelFn) {
+export function handleOpenPanelCommand(context, createOrShowPanelFn, statusBarItem) {
   if (typeof createOrShowPanelFn === 'function') {
-    createOrShowPanelFn(context.extensionUri);
+    createOrShowPanelFn(context, statusBarItem);
   }
 }
 

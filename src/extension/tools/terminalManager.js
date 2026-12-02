@@ -10,6 +10,98 @@ import * as pathSecurity from './pathSecurity.js';
 var _sessions = {}; // sessionId -> sessionState
 var terminalListeners = [];
 var executionCounter = 0;
+var MAX_SESSION_OUTPUT_CHARS = 500000;
+var _executionExitStates = new WeakMap();
+var _registeredCloseListenerFn = null;
+var _registeredEndListenerFn = null;
+
+function appendCappedOutput(existing, chunk) {
+  var next = (existing || '') + (chunk || '');
+  if (next.length > MAX_SESSION_OUTPUT_CHARS) {
+    return next.slice(next.length - MAX_SESSION_OUTPUT_CHARS);
+  }
+  return next;
+}
+
+function recordShellExecutionEnd(execution, exitCode) {
+  if (!execution || typeof execution !== 'object') return;
+  var code = typeof exitCode === 'number' ? exitCode : -1;
+  var state = _executionExitStates.get(execution);
+  if (state) {
+    state.resolved = true;
+    state.exitCode = code;
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    if (state.resolve) {
+      var fn = state.resolve;
+      state.resolve = null;
+      fn(code);
+    }
+  } else {
+    _executionExitStates.set(execution, { resolved: true, exitCode: code, resolve: null, timer: null });
+  }
+}
+
+function registerExecutionForExitCode(execution) {
+  if (!execution || typeof execution !== 'object') return;
+  if (!_executionExitStates.has(execution)) {
+    _executionExitStates.set(execution, { resolved: false, exitCode: undefined, resolve: null, timer: null });
+  }
+}
+
+function resolveExecutionExitCode(execution) {
+  if (!execution || typeof execution !== 'object') return Promise.resolve(0);
+  if (typeof execution.exitCode === 'number') return Promise.resolve(execution.exitCode);
+  if (execution.exitCode && typeof execution.exitCode.then === 'function') {
+    return execution.exitCode.then(function onExecExit(c) {
+      return typeof c === 'number' ? c : 0;
+    }, function onExecExitErr() {
+      return -1;
+    });
+  }
+  var state = _executionExitStates.get(execution);
+  if (state && state.resolved) {
+    return Promise.resolve(typeof state.exitCode === 'number' ? state.exitCode : 0);
+  }
+  return new Promise(function waitExitExec(resolve) {
+    var cur = _executionExitStates.get(execution) || { resolved: false, exitCode: undefined, resolve: null, timer: null };
+    cur.resolve = function doneExit(code) {
+      resolve(typeof code === 'number' ? code : 0);
+    };
+    cur.timer = setTimeout(function onExitWaitTimeout() {
+      if (cur.resolve) {
+        var fn = cur.resolve;
+        cur.resolve = null;
+        fn(0);
+      }
+    }, 300);
+    _executionExitStates.set(execution, cur);
+  });
+}
+
+function ensureGlobalTerminalCloseListener() {
+  if (vscode.window && typeof vscode.window.onDidCloseTerminal === 'function') {
+    if (_registeredCloseListenerFn !== vscode.window.onDidCloseTerminal) {
+      _registeredCloseListenerFn = vscode.window.onDidCloseTerminal;
+      terminalListeners.push(vscode.window.onDidCloseTerminal(onTerminalClosed));
+    }
+  }
+}
+
+function ensureGlobalShellEndListener() {
+  if (vscode.window && typeof vscode.window.onDidEndTerminalShellExecution === 'function') {
+    if (_registeredEndListenerFn !== vscode.window.onDidEndTerminalShellExecution) {
+      _registeredEndListenerFn = vscode.window.onDidEndTerminalShellExecution;
+      terminalListeners.push(vscode.window.onDidEndTerminalShellExecution(function onGlobalShellEnd(e) {
+        if (e && e.execution) {
+          recordShellExecutionEnd(e.execution, e.exitCode);
+        }
+      }));
+    }
+  }
+}
 
 function createSessionState(sessionId) {
   return {
@@ -314,18 +406,7 @@ export function getTerminal(sessionId, workspace) {
     return null;
   }
 
-  function onTerminalClosed(closedTerm) {
-    if (closedTerm === sess.terminal) {
-      sess.terminal = null;
-      sess.currentCwd = null;
-      sess.lastSessionActive = false;
-      sess.activeExecId = null;
-    }
-  }
-
-  if (vscode.window && typeof vscode.window.onDidCloseTerminal === 'function') {
-    terminalListeners.push(vscode.window.onDidCloseTerminal(onTerminalClosed));
-  }
+  ensureGlobalTerminalCloseListener();
   return sess.terminal;
 }
 
@@ -375,18 +456,7 @@ export function getBackgroundTerminal(sessionId, workspace) {
     return null;
   }
 
-  function onBgTerminalClosed(closedTerm) {
-    if (closedTerm === sess.backgroundTerminal) {
-      sess.backgroundTerminal = null;
-      sess.backgroundCwd = null;
-      sess.lastBackgroundActive = false;
-      sess.activeBackgroundExecId = null;
-    }
-  }
-
-  if (vscode.window && typeof vscode.window.onDidCloseTerminal === 'function') {
-    terminalListeners.push(vscode.window.onDidCloseTerminal(onBgTerminalClosed));
-  }
+  ensureGlobalTerminalCloseListener();
   return sess.backgroundTerminal;
 }
 
@@ -566,15 +636,17 @@ function getCdCommand(targetPath, shellName) {
 function formatSandboxReplacement(match, prefix, sub) {
   var canonicalSandbox = pathSecurity.getCanonicalSandboxRoot();
   var fullPath = sub ? path.join(canonicalSandbox, sub.replace(/^[\\/]/, '')) : canonicalSandbox;
+  if (prefix === '"' || prefix === "'") {
+    return prefix + fullPath;
+  }
   return prefix + '"' + fullPath + '"';
 }
 
 function expandSandboxPathInCommand(cmd, canonicalSandbox) {
   if (!cmd || !canonicalSandbox) return cmd;
   var result = String(cmd);
-  if (result.includes('~/.coderun/sandbox') || result.includes('~\\.coderun\\sandbox')) {
-    result = result.replace(/~[\\/]\.coderun[\\/]sandbox/g, canonicalSandbox);
-  }
+  var regexTildeSandbox = /(^|[\s"'=])~[\\/]\.coderun[\\/]sandbox([\\/][^\s"'&;|]+)?/g;
+  result = result.replace(regexTildeSandbox, formatSandboxReplacement);
   var regexRelSandbox = /(^|[\s"'=])\.coderun[\\/]sandbox([\\/][^\s"'&;|]+)?/g;
   result = result.replace(regexRelSandbox, formatSandboxReplacement);
   return result;
@@ -647,9 +719,19 @@ export async function executeCommand(command, timeout, background, isInteractive
   var targetCwd = null;
   if (requestedCwd) {
     var check = pathSecurity.resolveSafePath(requestedCwd, canonicalWs);
-    if (check.safe && check.canonicalPath) {
-      targetCwd = check.canonicalPath;
+    if (!check.safe || !check.canonicalPath) {
+      return {
+        command: command,
+        stdout: '',
+        stderr: 'Security error: requested working directory is outside workspace and sandbox: ' + requestedCwd,
+        exitCode: 1,
+        durationMs: 0,
+        success: false,
+        status: 'failed',
+        workingDirectory: canonicalWs || workspace || ''
+      };
     }
+    targetCwd = check.canonicalPath;
   }
 
   var trimmedCmd = (command || '').trim();
@@ -693,7 +775,7 @@ export async function executeCommand(command, timeout, background, isInteractive
     isSameCwd = isSameDirectoryPath(targetCwd, currentTermCwd);
   }
 
-  var isCdOnly = /^\s*(?:cd|Set-Location|chdir)\s+/i.test(trimmedCmd);
+  var isCdOnly = /^\s*(?:cd|Set-Location|chdir)\s+[^;&|\r\n]+$/i.test(trimmedCmd) && !/[;&|\r\n]/.test(trimmedCmd) && !/&&|\|\|/.test(trimmedCmd);
 
   if (targetCwd && !isSameCwd) {
     var cdCmd = getCdCommand(targetCwd, shellName);
@@ -795,7 +877,7 @@ export async function executeCommand(command, timeout, background, isInteractive
               var cleanChunk = stripAnsi(String(chunk));
               if (cleanChunk) {
                 bgStdout += cleanChunk;
-                sess.lastBackgroundOutput += cleanChunk;
+                sess.lastBackgroundOutput = appendCappedOutput(sess.lastBackgroundOutput, cleanChunk);
                 if (!detectedUrl) {
                   var m = bgStdout.match(/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0):[0-9]+/i);
                   if (m) {
@@ -845,7 +927,35 @@ export async function executeCommand(command, timeout, background, isInteractive
                 });
               }
             }
-          } catch (catchErr) { console.debug('[TERMINAL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
+          } catch (bgStreamErr) {
+            console.debug('[TERMINAL] Background Shell Integration stream error:', bgStreamErr ? bgStreamErr.message : bgStreamErr);
+            var failedTaskObj = sess.backgroundTasks[bgExecId];
+            if (failedTaskObj && failedTaskObj.status !== 'cancelled') {
+              failedTaskObj.status = 'failed';
+              failedTaskObj.exitCode = -1;
+              failedTaskObj.endedAt = Date.now();
+              if (sess.lastBackgroundExecution && sess.lastBackgroundExecution.taskId === bgExecId) {
+                sess.lastBackgroundExecution.status = 'failed';
+                sess.lastBackgroundExecution.exitCode = -1;
+                sess.lastBackgroundExecution.success = false;
+                sess.lastBackgroundExecution.endedAt = Date.now();
+                sess.lastBackgroundExecution.durationMs = Date.now() - startedAt;
+              }
+              if (sendEvent) {
+                sendEvent({
+                  type: 'terminal_exit',
+                  terminalId: bgExecId,
+                  exitCode: -1,
+                  duration: Date.now() - startedAt,
+                  shell: shellName,
+                  platform: platformName,
+                  cwd: cwd,
+                  command: command,
+                  background: true
+                });
+              }
+            }
+          }
         }
         readBgStream();
 
@@ -896,16 +1006,8 @@ export async function executeCommand(command, timeout, background, isInteractive
       }
     }
 
-    // 2. Headless / Non-shell-integration fallback (executes process and sniffs output)
+    // 2. Headless / Non-shell-integration fallback (execute strictly via execFile once)
     try {
-      if (bgTerminal) {
-        try {
-          if (cwd) {
-            bgTerminal.sendText(getCdCommand(cwd, shellName), true);
-          }
-          bgTerminal.sendText(command, true);
-        } catch (catchErr) { console.debug('[TERMINAL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
-      }
       var spawnOptions = {
         cwd: cwd || undefined,
         windowsHide: true,
@@ -944,6 +1046,7 @@ export async function executeCommand(command, timeout, background, isInteractive
         function onBgStdoutData(chunk) {
           var cleanChunk = stripAnsi(chunk.toString());
           bgStdout += cleanChunk;
+          sess.lastBackgroundOutput = appendCappedOutput(sess.lastBackgroundOutput, cleanChunk);
           if (sess.lastBackgroundExecution && sess.lastBackgroundExecution.taskId === bgExecId) {
             sess.lastBackgroundExecution.stdout = bgStdout;
           }
@@ -1059,8 +1162,10 @@ export async function executeCommand(command, timeout, background, isInteractive
 
     try {
       console.log('[TERMINAL] Executing command via Shell Integration for session', sess.id, ':', command);
+      ensureGlobalShellEndListener();
       sess.activeExecId = execId;
       var execution = shellIntegration.executeCommand(command);
+      registerExecutionForExitCode(execution);
       shellExecutionStarted = true;
       var stream = execution.read();
 
@@ -1076,11 +1181,27 @@ export async function executeCommand(command, timeout, background, isInteractive
       }
 
       var timeoutMs = timeout * 1000;
+      var streamCancelled = false;
+
+      function cancelSiStream() {
+        if (streamCancelled) return;
+        streamCancelled = true;
+        if (stream && typeof stream.return === 'function') {
+          try {
+            stream.return().catch(function onSiReturnErr(retErr) {
+              console.debug('[TERMINAL] Stream return cleanup:', retErr ? retErr.message : retErr);
+            });
+          } catch (retSyncErr) {
+            console.debug('[TERMINAL] Stream return sync cleanup:', retSyncErr ? retSyncErr.message : retSyncErr);
+          }
+        }
+      }
 
       function createStreamTimeoutPromise() {
         function executor(resolve, reject) {
           timeoutTimer = setTimeout(async function onStreamTimeout() {
             isTimedOut = true;
+            cancelSiStream();
             console.warn('[TERMINAL] Shell integration command timed out after ' + timeout + 's. Interrupting process in terminal for session:', sess.id);
             try {
               await stopTerminal(sess.id, 'foreground');
@@ -1106,6 +1227,7 @@ export async function executeCommand(command, timeout, background, isInteractive
           promptSilenceTimer = setTimeout(function onPromptDetected() {
             isWaitingForPrompt = true;
             sess.lastSessionActive = true;
+            cancelSiStream();
             resolveStream(0);
           }, 1500);
         }
@@ -1116,10 +1238,11 @@ export async function executeCommand(command, timeout, background, isInteractive
           async function readLoop() {
             try {
               for await (var chunk of stream) {
+                if (streamCancelled) break;
                 var cleanChunk = stripAnsi(String(chunk));
                 if (cleanChunk) {
                   stdout += cleanChunk;
-                  sess.lastSessionOutput += cleanChunk;
+                  sess.lastSessionOutput = appendCappedOutput(sess.lastSessionOutput, cleanChunk);
                   if (sendEvent) {
                     sendEvent({
                       type: 'terminal_output',
@@ -1133,23 +1256,17 @@ export async function executeCommand(command, timeout, background, isInteractive
               if (promptSilenceTimer) {
                 clearTimeout(promptSilenceTimer);
               }
-              var code = 0;
-              if (execution) {
-                if (typeof execution.exitCode === 'number') {
-                  code = execution.exitCode;
-                } else if (execution.exitCode && typeof execution.exitCode.then === 'function') {
-                  try {
-                    var resCode = await execution.exitCode;
-                    if (typeof resCode === 'number') code = resCode;
-                  } catch (catchErr) { console.debug('[TERMINAL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
-                }
+              if (streamCancelled) {
+                return;
               }
+              var code = await resolveExecutionExitCode(execution);
               resolve(typeof code === 'number' ? code : 0);
             } catch (err) {
               if (promptSilenceTimer) {
                 clearTimeout(promptSilenceTimer);
               }
-              resolve(0);
+              console.warn('[TERMINAL] Shell integration stream read error:', err ? err.message : err);
+              resolve(-1);
             }
           }
           readLoop();
@@ -1344,15 +1461,7 @@ export async function executeCommand(command, timeout, background, isInteractive
     return interactiveResult;
   }
 
-  // Non-interactive: Execute strictly via execFile
-  try {
-    if (terminal) {
-      if (targetCwd && !isSameCwd) {
-        terminal.sendText(getCdCommand(targetCwd, shellName), true);
-      }
-      terminal.sendText(command, true);
-    }
-  } catch (catchErr) { console.debug('[TERMINAL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
+  // Non-interactive: Execute strictly via execFile (never duplicate in integrated terminal)
   var fallbackExecId = 'term_fallback_' + (++executionCounter);
   sess.activeExecId = fallbackExecId;
   if (sendEvent) {
@@ -1403,7 +1512,7 @@ export async function executeCommand(command, timeout, background, isInteractive
     var fbExitCode = cpResult.exitCode;
     var fbDurationMs = Date.now() - startedAt;
 
-    sess.lastSessionOutput += fbStdout;
+    sess.lastSessionOutput = appendCappedOutput(sess.lastSessionOutput, fbStdout);
 
     if (sendEvent && chunksSent === 0) {
       if (fbStdout) {
@@ -1789,14 +1898,15 @@ export async function stopTerminal(sessionId, target) {
   var stopMain = normTarget === 'all' || normTarget === 'foreground' || normTarget === 'main' || normTarget === 'direct';
   var stopBg = normTarget === 'all' || normTarget === 'background' || normTarget === 'bg';
 
-  var hadActiveProcess = false;
+  var hadMainProcess = false;
+  var hadBgProcess = false;
 
   // 1. Stop active fallback child process if running on main
   if (stopMain && sess.activeChildProcess) {
     console.log('[TERMINAL] Stopping active child process for session', sess.id);
     killChildProcess(sess.activeChildProcess);
     sess.activeChildProcess = null;
-    hadActiveProcess = true;
+    hadMainProcess = true;
   }
 
   // 2. Stop any running background tasks if background targeted
@@ -1809,7 +1919,7 @@ export async function stopTerminal(sessionId, target) {
           bgTask.childProcess = null;
         }
         bgTask.status = 'cancelled';
-        hadActiveProcess = true;
+        hadBgProcess = true;
       }
     }
     if (sess.lastBackgroundExecution && (sess.lastBackgroundExecution.status === 'running' || sess.lastBackgroundExecution.status === 'active')) {
@@ -1821,18 +1931,18 @@ export async function stopTerminal(sessionId, target) {
   }
 
   // 3. Send Ctrl+C interrupt to background terminal if active and requested
-  if (stopBg && sess.backgroundTerminal && (sess.lastBackgroundActive || sess.activeBackgroundExecId || hadActiveProcess)) {
+  if (stopBg && sess.backgroundTerminal && (sess.lastBackgroundActive || sess.activeBackgroundExecId || hadBgProcess)) {
     try {
       sess.backgroundTerminal.sendText('\u0003', false);
     } catch (catchErr) { console.debug('[TERMINAL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
     sess.lastBackgroundActive = false;
     sess.activeBackgroundExecId = null;
-    hadActiveProcess = true;
+    hadBgProcess = true;
   }
 
   // 4. Send Ctrl+C interrupt directly to CodeRun(main) terminal if active and requested
-  if (stopMain && sess.terminal && (sess.lastSessionActive || sess.activeExecId || hadActiveProcess)) {
-    hadActiveProcess = true;
+  if (stopMain && sess.terminal && (sess.lastSessionActive || sess.activeExecId || hadMainProcess)) {
+    hadMainProcess = true;
     try {
       sess.terminal.show(true);
       sess.terminal.sendText('\u0003', false);
@@ -1869,7 +1979,7 @@ export async function stopTerminal(sessionId, target) {
     };
   }
 
-  if (hadActiveProcess) {
+  if (hadMainProcess || hadBgProcess) {
     if (stopMain) {
       sess.lastSessionActive = false;
       sess.activeExecId = null;
@@ -1904,22 +2014,31 @@ export function resetTerminal(sessionId) {
     killChildProcess(sess.activeChildProcess);
     sess.activeChildProcess = null;
   }
+  for (var resetBgId in sess.backgroundTasks) {
+    var resetTask = sess.backgroundTasks[resetBgId];
+    if (resetTask && resetTask.childProcess) {
+      killChildProcess(resetTask.childProcess);
+      resetTask.childProcess = null;
+    }
+  }
   if (sess.terminal) {
     try {
       sess.terminal.dispose();
-    } catch (_) {
-      // Intentionally ignored
+    } catch (dispErr) {
+      console.debug('[TERMINAL] Dispose main terminal on reset:', dispErr ? dispErr.message : dispErr);
     }
     sess.terminal = null;
   }
   if (sess.backgroundTerminal) {
     try {
       sess.backgroundTerminal.dispose();
-    } catch (_) {
-      // Intentionally ignored
+    } catch (dispBgErr) {
+      console.debug('[TERMINAL] Dispose bg terminal on reset:', dispBgErr ? dispBgErr.message : dispBgErr);
     }
     sess.backgroundTerminal = null;
   }
+  sess.currentCwd = null;
+  sess.backgroundCwd = null;
   sess.lastSessionOutput = '';
   sess.lastBackgroundOutput = '';
   sess.lastSessionActive = false;
@@ -1928,6 +2047,8 @@ export function resetTerminal(sessionId) {
   sess.lastBackgroundCheckedPosition = 0;
   sess.activeExecId = null;
   sess.activeBackgroundExecId = null;
+  sess.pendingInteractiveReader = null;
+  sess.pendingInteractiveExecution = null;
   sess.backgroundTasks = {};
   sess.lastMainExecution = null;
   sess.lastBackgroundExecution = null;
@@ -1944,10 +2065,21 @@ export async function stopBackgroundTask(taskId, sessionId) {
   if (!task) {
     return { success: false, message: 'Background task not found: ' + taskId };
   }
+  if (sess.activeBackgroundExecId === taskId) {
+    sess.activeBackgroundExecId = null;
+    sess.lastBackgroundActive = false;
+  }
+  if (sess.lastBackgroundExecution && sess.lastBackgroundExecution.taskId === taskId) {
+    sess.lastBackgroundExecution.status = 'stopped';
+    sess.lastBackgroundExecution.exitCode = 130;
+    sess.lastBackgroundExecution.success = false;
+    sess.lastBackgroundExecution.endedAt = Date.now();
+  }
   if (task.childProcess) {
     killChildProcess(task.childProcess);
     task.childProcess = null;
     task.status = 'cancelled';
+    task.endedAt = Date.now();
     return { success: true, message: 'Background task ' + taskId + ' cancelled.' };
   }
   task.status = 'cancel_requested';
@@ -1970,6 +2102,7 @@ export function onTerminalClosed(terminal) {
     if (sess && sess.terminal === terminal) {
       console.log('[TERMINAL] Main terminal closed for session:', sid);
       sess.terminal = null;
+      sess.currentCwd = null;
       sess.lastSessionActive = false;
       sess.activeExecId = null;
       sess.pendingInteractiveReader = null;
@@ -1978,6 +2111,7 @@ export function onTerminalClosed(terminal) {
     if (sess && sess.backgroundTerminal === terminal) {
       console.log('[TERMINAL] Background terminal closed for session:', sid);
       sess.backgroundTerminal = null;
+      sess.backgroundCwd = null;
       sess.lastBackgroundActive = false;
       sess.activeBackgroundExecId = null;
     }
@@ -1998,40 +2132,49 @@ export function registerTerminalListeners(context) {
       if (context && context.subscriptions) {
         context.subscriptions.push(startListener);
       }
-    } catch (_) {
-      // Intentionally ignored
+    } catch (startErr) {
+      console.debug('[TERMINAL] Failed to register shell start listener:', startErr ? startErr.message : startErr);
     }
   }
 
   if (vscode.window.onDidEndTerminalShellExecution) {
     try {
-      function onShellEnd(e) {
-        if (e && e.terminal) {
-          console.log('[TERMINAL] Shell execution ended for terminal:', e.terminal.name);
+      if (_registeredEndListenerFn !== vscode.window.onDidEndTerminalShellExecution) {
+        _registeredEndListenerFn = vscode.window.onDidEndTerminalShellExecution;
+        function onShellEnd(e) {
+          if (e && e.execution) {
+            recordShellExecutionEnd(e.execution, e.exitCode);
+          }
+          if (e && e.terminal) {
+            console.log('[TERMINAL] Shell execution ended for terminal:', e.terminal.name);
+          }
+        }
+        var endListener = vscode.window.onDidEndTerminalShellExecution(onShellEnd);
+        terminalListeners.push(endListener);
+        if (context && context.subscriptions) {
+          context.subscriptions.push(endListener);
         }
       }
-      var endListener = vscode.window.onDidEndTerminalShellExecution(onShellEnd);
-      terminalListeners.push(endListener);
-      if (context && context.subscriptions) {
-        context.subscriptions.push(endListener);
-      }
-    } catch (_) {
-      // Intentionally ignored
+    } catch (endErr) {
+      console.debug('[TERMINAL] Failed to register shell end listener:', endErr ? endErr.message : endErr);
     }
   }
 
   if (vscode.window.onDidCloseTerminal) {
     try {
-      function onTermClose(term) {
-        onTerminalClosed(term);
+      if (_registeredCloseListenerFn !== vscode.window.onDidCloseTerminal) {
+        _registeredCloseListenerFn = vscode.window.onDidCloseTerminal;
+        function onTermClose(term) {
+          onTerminalClosed(term);
+        }
+        var closeListener = vscode.window.onDidCloseTerminal(onTermClose);
+        terminalListeners.push(closeListener);
+        if (context && context.subscriptions) {
+          context.subscriptions.push(closeListener);
+        }
       }
-      var closeListener = vscode.window.onDidCloseTerminal(onTermClose);
-      terminalListeners.push(closeListener);
-      if (context && context.subscriptions) {
-        context.subscriptions.push(closeListener);
-      }
-    } catch (_) {
-      // Intentionally ignored
+    } catch (closeErr) {
+      console.debug('[TERMINAL] Failed to register terminal close listener:', closeErr ? closeErr.message : closeErr);
     }
   }
 }
@@ -2044,11 +2187,13 @@ export function dispose() {
   for (var i = 0; i < terminalListeners.length; i++) {
     try {
       terminalListeners[i].dispose();
-    } catch (_) {
-      // Intentionally ignored
+    } catch (dispLsnrErr) {
+      console.debug('[TERMINAL] Dispose listener error:', dispLsnrErr ? dispLsnrErr.message : dispLsnrErr);
     }
   }
   terminalListeners = [];
+  _registeredCloseListenerFn = null;
+  _registeredEndListenerFn = null;
   for (var sid in _sessions) {
     removeSession(sid);
   }

@@ -71,7 +71,10 @@ export function getCurrentUrl() {
 }
 
 export function isBrowserOpen() {
-  return cdpBrowserManager.isBrowserOpen() || (isPageLoaded && Boolean(currentUrl));
+  if (!shouldUseVscodeLmBackend()) {
+    return cdpBrowserManager.isBrowserOpen();
+  }
+  return Boolean(activePageId && isPageLoaded && currentUrl);
 }
 
 export async function dispose() {
@@ -493,11 +496,12 @@ async function invokeNativeLmToolResult(resolvedToolName, parameters) {
     };
 
     var toolResult = await vscode.lm.invokeTool(resolvedToolName, invokeOptions, cancelSource.token);
-    clearTimeout(timeoutTimer);
     return toolResult;
-  } catch (err) {
+  } finally {
     clearTimeout(timeoutTimer);
-    throw err;
+    if (typeof cancelSource.dispose === 'function') {
+      cancelSource.dispose();
+    }
   }
 }
 
@@ -781,6 +785,9 @@ export async function openPage(url, forceNew, options) {
     };
   }
 
+  if (!cdpBrowserManager.isAllowedBrowserUrl(requestedUrl)) {
+    throw new Error('Disallowed browser URL scheme: ' + requestedUrl);
+  }
   var nativeOpen = resolveNativeLmTool('openBrowserPage');
   if (!nativeOpen) {
     throw createNativeToolUnavailableError('openBrowserPage');
@@ -848,6 +855,9 @@ export async function navigate(url, options) {
     return cdpNav;
   }
 
+  if (url && (!options.type || options.type === 'url') && !cdpBrowserManager.isAllowedBrowserUrl(url)) {
+    throw new Error('Disallowed browser URL scheme: ' + url);
+  }
   var nativeNav = resolveNativeLmTool('navigatePage');
   if (nativeNav) {
     try {
@@ -1323,13 +1333,19 @@ export async function captureScreenshot(fullPage, pageId, sessionId, options) {
 // ==========================================
 
 function fetchPageDirectly(targetUrl) {
+  var MAX_DIRECT_FETCH_BYTES = 5 * 1024 * 1024;
   function fetchPromise(resolve, reject) {
     try {
       var parsed = new URL(targetUrl);
-      var client = parsed.protocol === 'https:' ? https : http;
+      var proto = (parsed.protocol || '').toLowerCase();
+      if (proto !== 'http:' && proto !== 'https:') {
+        reject(new Error('Unsupported URL protocol for direct HTTP fetch: ' + parsed.protocol));
+        return;
+      }
+      var client = proto === 'https:' ? https : http;
       var options = {
         hostname: parsed.hostname,
-        port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+        port: parsed.port || (proto === 'https:' ? 443 : 80),
         path: parsed.pathname + parsed.search,
         method: 'GET',
         headers: {
@@ -1341,9 +1357,25 @@ function fetchPageDirectly(targetUrl) {
 
       var req = client.request(options, function onRes(res) {
         var chunks = [];
-        res.on('data', function onChunk(c) { chunks.push(c); });
+        var totalBytes = 0;
+        var aborted = false;
+        res.on('data', function onChunk(c) {
+          if (aborted) return;
+          totalBytes += c.length;
+          if (totalBytes > MAX_DIRECT_FETCH_BYTES) {
+            aborted = true;
+            req.destroy();
+            reject(new Error('Response exceeds maximum byte limit (' + MAX_DIRECT_FETCH_BYTES + ')'));
+            return;
+          }
+          chunks.push(c);
+        });
+        res.on('error', function onResErr(resErr) {
+          if (!aborted) reject(resErr);
+        });
         res.on('end', function onEnd() {
-          var body = Buffer.concat(chunks).toString('utf8');
+          if (aborted) return;
+          var body = Buffer.concat(chunks, totalBytes).toString('utf8');
           resolve({
             statusCode: res.statusCode,
             headers: res.headers,

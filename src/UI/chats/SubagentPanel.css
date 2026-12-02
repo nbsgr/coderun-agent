@@ -880,3 +880,122 @@
   50% { transform: scale(1.15); opacity: 1; }
   100% { transform: scale(0.95); opacity: 0.8; }
 }
+
+.cr-subagent-empty-avatar-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(56, 139, 253, 0.12);
+  border: 1px solid rgba(56, 139, 253, 0.25);
+  overflow: hidden;
+}
+
+.cr-subagent-empty-avatar {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cr-subagent-token-row,
+.cr-subagent-tokens-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  margin-top: 4px;
+  border-top: 1px solid var(--cr-card-border, rgba(148, 163, 184, 0.16));
+  font-size: 11px;
+}
+
+.cr-subagent-tokens-badge {
+  color: var(--vscode-descriptionForeground, #94a3b8);
+}
+
+.cr-subagent-token-sub {
+  color: var(--vscode-descriptionForeground, #8b949e);
+}
+
+.cr-subagent-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cr-subagent-timeline-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground, #94a3b8);
+}
+
+/* Light theme support */
+body.vscode-light .cr-subagents-panel {
+  background: var(--vscode-sideBar-background, var(--vscode-editor-background, #ffffff));
+  color: var(--vscode-foreground, #1f2328);
+}
+
+body.vscode-light .cr-subagents-title {
+  color: var(--vscode-foreground, #1f2328);
+}
+
+body.vscode-light .cr-subagents-toolbar {
+  border-bottom-color: var(--vscode-widget-border, #d0d7de);
+}
+
+body.vscode-light .cr-subagents-toolbar-desc,
+body.vscode-light .cr-subagents-select-label,
+body.vscode-light .cr-subagent-tokens-badge,
+body.vscode-light .cr-subagent-token-sub {
+  color: var(--vscode-descriptionForeground, #57606a);
+}
+
+body.vscode-light .cr-subagent-select-dropdown {
+  background: var(--vscode-dropdown-background, #ffffff);
+  color: var(--vscode-dropdown-foreground, #1f2328);
+  border-color: var(--vscode-dropdown-border, #d0d7de);
+}
+
+body.vscode-light .cr-subagent-markdown-output {
+  color: var(--vscode-foreground, #24292f);
+}
+
+body.vscode-light .cr-subagent-markdown-output .md-code-block {
+  background: var(--vscode-textCodeBlock-background, #f6f8fa);
+  border-color: var(--vscode-widget-border, #d0d7de);
+}
+
+body.vscode-light .cr-subagent-markdown-output .md-code-header {
+  background: var(--vscode-sideBarSectionHeader-background, #eaeef2);
+  border-bottom-color: var(--vscode-widget-border, #d0d7de);
+}
+
+body.vscode-light .cr-subagent-markdown-output .md-code-copy-btn {
+  border-color: var(--vscode-widget-border, #d0d7de);
+  color: var(--vscode-foreground, #24292f);
+}
+
+body.vscode-light .cr-subagent-body {
+  background: var(--cr-card-body-bg, #ffffff);
+  border-top-color: var(--vscode-widget-border, #d0d7de);
+}
+
+body.vscode-light .cr-subagent-block-label {
+  color: #0969da;
+}
+
+body.vscode-light .cr-subagent-execution-link {
+  color: #0969da;
+}
+
+body.vscode-light .cr-subagent-error-banner {
+  background: #fef2f2 !important;
+  border-color: #fecaca !important;
+  color: #b91c1c;
+}

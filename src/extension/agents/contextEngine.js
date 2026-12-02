@@ -90,7 +90,7 @@ export async function gatherStartupContext(
       memoryManager.clear(sessionId);
       memoryManager.setCurrentGoal(userPrompt, sessionId);
     } else {
-      if (!goalTracker.getActiveTask(sessionId)) {
+      if (!goalTracker.hasGoals(sessionId) && !goalTracker.getActiveTask(sessionId)) {
         goalTracker.initGoals(effectivePrompt, sessionId);
       }
     }

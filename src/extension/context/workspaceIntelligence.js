@@ -57,33 +57,33 @@ export function formatForPrompt() {
 
   parts.push('- Project: ' + esc(projectKnowledge.getSetting('wi_name') || '') + ' (' + projectType + ')');
 
-  var languages = safeJsonParse(projectKnowledge.getSetting('wi_languages'), []);
+  var languages = safeJsonValue(projectKnowledge.getSetting('wi_languages'), []);
   if (languages.length) parts.push('- Languages: ' + languages.join(', '));
 
   if (framework && framework !== 'unknown') parts.push('- Framework: ' + framework);
   parts.push('- Build: ' + buildSystem + (pkgMgr ? ' | Package: ' + pkgMgr : ''));
 
-  var entryPoints = safeJsonParse(projectKnowledge.getSetting('wi_entry_points'), []);
+  var entryPoints = safeJsonValue(projectKnowledge.getSetting('wi_entry_points'), []);
   if (entryPoints.length) parts.push('- Entry Points: ' + entryPoints.join(', '));
 
   var architecture = projectKnowledge.getSetting('learn_architecture');
   if (architecture) parts.push('- Architecture: ' + architecture);
 
-  var configFiles = safeJsonParse(projectKnowledge.getSetting('wi_config_files'), []);
+  var configFiles = safeJsonValue(projectKnowledge.getSetting('wi_config_files'), []);
   if (configFiles.length) parts.push('- Config Files: ' + configFiles.join(', '));
 
-  var components = safeJsonParse(projectKnowledge.getSetting('wi_components'), []);
+  var components = safeJsonValue(projectKnowledge.getSetting('wi_components'), []);
   if (components.length) {
     parts.push('- Components (' + components.length + '): ' +
       components.slice(0, 8).join(', ') + (components.length > 8 ? '...' : ''));
   }
 
-  var services = safeJsonParse(projectKnowledge.getSetting('wi_services'), []);
+  var services = safeJsonValue(projectKnowledge.getSetting('wi_services'), []);
   if (services.length) {
     parts.push('- Services: ' + services.slice(0, 5).join(', ') + (services.length > 5 ? '...' : ''));
   }
 
-  var deps = safeJsonParse(projectKnowledge.getSetting('wi_dependencies'), []);
+  var deps = safeJsonValue(projectKnowledge.getSetting('wi_dependencies'), []);
   if (deps.length) parts.push('- Key Dependencies: ' + deps.slice(0, 10).join(', ') + (deps.length > 10 ? '...' : ''));
 
   var branch = projectKnowledge.getSetting('wi_git_branch');
@@ -92,9 +92,11 @@ export function formatForPrompt() {
     parts.push('- Git: ' + esc(branch) + (repoName ? ' | ' + esc(repoName) : ''));
   }
 
-  var hasSrc = projectKnowledge.getSetting('wi_has_src') === 'true';
-  var hasTest = projectKnowledge.getSetting('wi_has_test') === 'true';
-  var subProjects = safeJsonParse(projectKnowledge.getSetting('wi_sub_projects'), []);
+  var hasSrcRaw = projectKnowledge.getSetting('wi_has_src');
+  var hasTestRaw = projectKnowledge.getSetting('wi_has_test');
+  var hasSrc = hasSrcRaw === true || hasSrcRaw === 'true';
+  var hasTest = hasTestRaw === true || hasTestRaw === 'true';
+  var subProjects = safeJsonValue(projectKnowledge.getSetting('wi_sub_projects'), []);
   if (hasSrc || hasTest || subProjects.length) {
     parts.push('- Structure: ' + (hasSrc ? 'src/' : '') + (hasTest ? 'tests/' : '') +
       (subProjects.length ? 'monorepo(' + subProjects.length + ')' : ''));
@@ -389,8 +391,10 @@ async function storeMonoRepo(root, fileNames, dirNames) {
 // UTILITY
 // ═══════════════════════════════════════════════════════════
 
-function safeJsonParse(str, fallback) {
-  try { return JSON.parse(str); } catch (_) { return fallback; }
+function safeJsonValue(val, fallback) {
+  if (val === null || val === undefined) return fallback;
+  if (typeof val !== 'string') return val;
+  try { return JSON.parse(val); } catch (_) { return fallback; }
 }
 
 function esc(s) {

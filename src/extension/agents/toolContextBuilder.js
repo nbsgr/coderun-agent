@@ -173,19 +173,26 @@ export function checkLoopHygiene(sessionCtx, toolName, args, result, formattedRe
  * Returns a warning string or null. Mutates sessionCtx.recentFailures.
  */
 export function checkToolFailureRepetition(sessionCtx, toolName, args, result) {
-  if (!sessionCtx) return null;
+  if (!sessionCtx || !toolName) return null;
   if (!result || result.success !== false) {
+    if (sessionCtx.recentFailuresByTool && sessionCtx.recentFailuresByTool[toolName]) {
+      delete sessionCtx.recentFailuresByTool[toolName];
+    }
     sessionCtx.recentFailures = [];
     return null;
   }
+  sessionCtx.recentFailuresByTool = sessionCtx.recentFailuresByTool || {};
   sessionCtx.recentFailures = sessionCtx.recentFailures || [];
-  var key = toolName + ':' + JSON.stringify(args || {});
+  var key = toolName + ':' + JSON.stringify(cleanToolArgs(args));
   sessionCtx.recentFailures.push(key);
+  var perToolList = sessionCtx.recentFailuresByTool[toolName] || [];
+  perToolList.push(key);
+  sessionCtx.recentFailuresByTool[toolName] = perToolList;
 
-  if (sessionCtx.recentFailures.length >= 3) {
+  if (perToolList.length >= 3) {
     var count = 0;
-    for (var i = sessionCtx.recentFailures.length - 1; i >= 0; i--) {
-      if (sessionCtx.recentFailures[i] === key) {
+    for (var i = perToolList.length - 1; i >= 0; i--) {
+      if (perToolList[i] === key) {
         count++;
       } else {
         break;

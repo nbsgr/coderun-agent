@@ -7,6 +7,7 @@ import { runAgent } from '../agents/agent.js';
 import * as config from '../agents/config.js';
 import { PROVIDER_DEFAULTS } from '../agents/constants.js';
 import { getWorkspaceFolder } from '../context/workspaceContext.js';
+import * as pathSecurity from '../tools/pathSecurity.js';
 import * as terminalManager from '../tools/terminalManager.js';
 import * as permissions from '../tools/permissions.js';
 import * as diffManager from '../tools/diffManager.js';
@@ -24,6 +25,29 @@ import { sendTtsState } from './ttshandler.js';
 import { stopSpeech } from './ttsManager.js';
 
 var abortControllers = {};
+var activeRunPromises = {};
+
+function safePostMessage(webview, payload) {
+  if (webview && typeof webview.postMessage === 'function') {
+    try {
+      webview.postMessage(payload);
+    } catch (postErr) {
+      console.debug('[CHAT] Ignored postMessage to disposed webview:', postErr ? postErr.message : postErr);
+    }
+  }
+}
+
+function resolveTrustedWorkspace(requestedWorkspace) {
+  var trustedWs = getWorkspaceFolder() || '';
+  if (!requestedWorkspace || typeof requestedWorkspace !== 'string') {
+    return trustedWs;
+  }
+  if (!trustedWs) {
+    return requestedWorkspace;
+  }
+  var check = pathSecurity.resolveSafePath(requestedWorkspace, trustedWs);
+  return check && check.safe && check.canonicalPath ? check.canonicalPath : trustedWs;
+}
 
 function onInitialModelRefreshError(err) {
   console.error('[CHAT] Failed initial model refresh on webviewReady:', err ? err.message : err);
@@ -90,71 +114,88 @@ export async function handleWebviewReady(webview, extensionContext, statusBarIte
 }
 
 export async function handleStartChat(message, webview, extensionContext) {
-  var userPrompt = message.message;
-  var userImage = message.image || null;
-  var history = message.history;
-  var workspaceFolder = message.workspaceFolder;
-  var convSessionId = message.conversationId || message.sessionId || (history && history.length > 0 ? String(history[0].session_id || '') : '') || ('session_' + Date.now());
-
-  if (!history || history.length === 0) {
-    terminalManager.resetTerminal(convSessionId);
-    permissions.resetChatDecisions(convSessionId);
-  }
-
-  var providerName = message.provider || '';
-  var frontendModel = message.model || '';
-
-  var providerConfig;
-  if (providerName && (PROVIDER_DEFAULTS[providerName] || providerName.startsWith('compatible:'))) {
-    providerConfig = await config.getProviderConfigByName(extensionContext, providerName);
-  } else {
-    providerConfig = await config.getProviderConfigWithKey(extensionContext);
-  }
-
-  if (frontendModel && frontendModel.trim()) {
-    providerConfig.model = frontendModel.trim();
-  }
-
-  if (message.chatId) {
-    providerConfig.chatId = message.chatId;
-  }
-
-  if (!providerConfig.model) {
-    webview.postMessage({
-      type: 'agentEvent',
-      event: { type: 'stream_error', error: 'No model configured. Please select a model in the CodeRun model dropdown.' }
-    });
-    return;
-  }
-
-  if (config.needsApiKey(providerConfig.provider) && !providerConfig.apiKey) {
-    webview.postMessage({
-      type: 'agentEvent',
-      event: { type: 'stream_error', error: 'API key required for ' + providerConfig.provider + '. Please set it in CodeRun settings.' }
-    });
-    return;
-  }
-
-  function onSendTerminalEvent(ev) {
-    if (webview && typeof webview.postMessage === 'function') {
-      webview.postMessage({ type: 'agentEvent', event: ev });
-    }
-  }
-  terminalManager.setSendEventCallback(onSendTerminalEvent, convSessionId);
-
-  if (abortControllers[convSessionId]) {
-    try {
-      abortControllers[convSessionId].abort();
-      abortControllers[convSessionId].stopped = true;
-    } catch (abErr) {
-      console.debug('[CHAT] Abort error on startChat:', abErr ? abErr.message : abErr);
-    }
-  }
-  abortControllers[convSessionId] = new AbortController();
-  var abortCtrl = abortControllers[convSessionId];
-  abortCtrl.stopped = false;
+  if (!message || typeof message !== 'object') return;
+  var convSessionId = '';
+  var abortCtrl = null;
+  var runPromise = null;
+  var resolveRunDone = null;
 
   try {
+    var userPrompt = message.message;
+    var userImage = message.image || null;
+    var history = message.history;
+    var workspaceFolder = resolveTrustedWorkspace(message.workspaceFolder);
+    convSessionId = message.conversationId || message.sessionId || (history && history.length > 0 ? String(history[0].session_id || '') : '') || ('session_' + Date.now());
+
+    if (abortControllers[convSessionId]) {
+      try {
+        abortControllers[convSessionId].abort();
+        abortControllers[convSessionId].stopped = true;
+      } catch (abErr) {
+        console.debug('[CHAT] Abort error on startChat:', abErr ? abErr.message : abErr);
+      }
+    }
+
+    if (activeRunPromises[convSessionId]) {
+      try {
+        await activeRunPromises[convSessionId];
+      } catch (prevErr) {
+        console.debug('[CHAT] Prior run completed with error before replacement:', prevErr ? prevErr.message : prevErr);
+      }
+    }
+
+    if (!history || history.length === 0) {
+      terminalManager.resetTerminal(convSessionId);
+      permissions.resetChatDecisions(convSessionId);
+    }
+
+    var providerName = message.provider || '';
+    var frontendModel = message.model || '';
+
+    var providerConfig;
+    if (providerName && (PROVIDER_DEFAULTS[providerName] || providerName.startsWith('compatible:'))) {
+      providerConfig = await config.getProviderConfigByName(extensionContext, providerName);
+    } else {
+      providerConfig = await config.getProviderConfigWithKey(extensionContext);
+    }
+
+    if (frontendModel && frontendModel.trim()) {
+      providerConfig.model = frontendModel.trim();
+    }
+
+    if (message.chatId) {
+      providerConfig.chatId = message.chatId;
+    }
+
+    if (!providerConfig.model) {
+      safePostMessage(webview, {
+        type: 'agentEvent',
+        event: { type: 'stream_error', error: 'No model configured. Please select a model in the CodeRun model dropdown.' }
+      });
+      return;
+    }
+
+    if (config.needsApiKey(providerConfig.provider) && !providerConfig.apiKey) {
+      safePostMessage(webview, {
+        type: 'agentEvent',
+        event: { type: 'stream_error', error: 'API key required for ' + providerConfig.provider + '. Please set it in CodeRun settings.' }
+      });
+      return;
+    }
+
+    function onSendTerminalEvent(ev) {
+      safePostMessage(webview, { type: 'agentEvent', event: ev });
+    }
+    terminalManager.setSendEventCallback(onSendTerminalEvent, convSessionId);
+
+    abortControllers[convSessionId] = new AbortController();
+    abortCtrl = abortControllers[convSessionId];
+    abortCtrl.stopped = false;
+    runPromise = new Promise(function initRunBarrier(resolve) {
+      resolveRunDone = resolve;
+    });
+    activeRunPromises[convSessionId] = runPromise;
+
     console.log('[EXTENSION] Calling runAgent for sessionId:', convSessionId);
 
     function onAgentEvent(ev) {
@@ -182,7 +223,7 @@ export async function handleStartChat(message, webview, extensionContext) {
         console.warn('[CHAT] Trace save error on runAgent complete:', trSaveErr ? trSaveErr.message : trSaveErr);
       }
     }
-    webview.postMessage({
+    safePostMessage(webview, {
       type: 'agentEvent',
       event: {
         type: 'stream_end',
@@ -200,13 +241,13 @@ export async function handleStartChat(message, webview, extensionContext) {
           await executionTrace.saveTraceToDisk(extensionContext.globalStorageUri.fsPath, activeTraceSessionId);
         }
         if (failedTrace) {
-          webview.postMessage({ type: 'agentEvent', event: { type: 'trace_updated', sessionId: activeTraceSessionId, trace: failedTrace } });
+          safePostMessage(webview, { type: 'agentEvent', event: { type: 'trace_updated', sessionId: activeTraceSessionId, trace: failedTrace } });
         }
       } catch (failedTrErr) {
         console.debug('[CHAT] Failed trace save error:', failedTrErr ? failedTrErr.message : failedTrErr);
       }
     }
-    webview.postMessage({
+    safePostMessage(webview, {
       type: 'agentEvent',
       event: {
         type: 'stream_error',
@@ -217,14 +258,20 @@ export async function handleStartChat(message, webview, extensionContext) {
       }
     });
   } finally {
-    if (abortControllers[convSessionId] === abortCtrl) {
+    if (convSessionId && abortCtrl && abortControllers[convSessionId] === abortCtrl) {
       delete abortControllers[convSessionId];
+    }
+    if (convSessionId && runPromise && activeRunPromises[convSessionId] === runPromise) {
+      delete activeRunPromises[convSessionId];
+    }
+    if (typeof resolveRunDone === 'function') {
+      resolveRunDone();
     }
   }
 }
 
 export function handleStopChat(message) {
-  var stopSessionId = message.sessionId || message.conversationId || '';
+  var stopSessionId = (message && (message.sessionId || message.conversationId)) || '';
   if (stopSessionId) {
     if (abortControllers[stopSessionId]) {
       try { abortControllers[stopSessionId].abort(); } catch (e) {
@@ -258,13 +305,14 @@ export function handleStopChat(message) {
 }
 
 export function handleCompactConversation(message, webview) {
+  if (!message || typeof message !== 'object') return;
   var compactMessages = message.messages || [];
   var compactCheckpointNum = message.checkpointNumber || 1;
   var conversationId = message.conversationId || '';
   var previousCheckpoint = message.previousCheckpoint || null;
 
   if (compactMessages.length < 2) {
-    webview.postMessage({
+    safePostMessage(webview, {
       type: 'compactError',
       error: 'Not enough messages to compact.'
     });
@@ -277,14 +325,14 @@ export function handleCompactConversation(message, webview) {
 
     console.log('[CODERUN] Compact checkpoint created locally:', checkpoint.id, 'compactedUpTo:', checkpoint.compactedUpTo);
 
-    webview.postMessage({
+    safePostMessage(webview, {
       type: 'compactCheckpoint',
       conversationId: conversationId,
       checkpoint: checkpoint
     });
   } catch (compactErr) {
     console.error('[CODERUN] Compaction failed:', compactErr);
-    webview.postMessage({
+    safePostMessage(webview, {
       type: 'compactError',
       error: 'Compaction failed: ' + compactErr.message
     });

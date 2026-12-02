@@ -6,7 +6,7 @@ import * as executionTrace from '../execution/executionTrace.js';
 import * as subagentManager from '../agents/subagentManager.js';
 
 export async function handleSaveTrace(message, extensionContext) {
-  if (message.sessionId && extensionContext && extensionContext.globalStorageUri) {
+  if (message && message.sessionId && extensionContext && extensionContext.globalStorageUri) {
     try {
       var storagePath = extensionContext.globalStorageUri.fsPath;
       await executionTrace.saveTraceToDisk(storagePath, message.sessionId);
@@ -17,7 +17,7 @@ export async function handleSaveTrace(message, extensionContext) {
 }
 
 export async function handleGetTraces(message, webview, extensionContext) {
-  if (!message.sessionId) return;
+  if (!message || typeof message !== 'object' || !message.sessionId) return;
   try {
     var inMemTraces = executionTrace.getTraces(message.sessionId) || [];
     var activeTr = executionTrace.getActiveTrace(message.sessionId);
@@ -55,18 +55,20 @@ export async function handleGetTraces(message, webview, extensionContext) {
       }
     }
 
-    webview.postMessage({
-      type: 'loadedTraces',
-      sessionId: message.sessionId,
-      traces: mergedTraces
-    });
+    if (webview && typeof webview.postMessage === 'function') {
+      webview.postMessage({
+        type: 'loadedTraces',
+        sessionId: message.sessionId,
+        traces: mergedTraces
+      });
+    }
   } catch (e) {
     console.error('[TRACES] Failed to load traces:', e ? e.message : e);
   }
 }
 
 export async function handleGetSubagentTraces(message, webview, extensionContext) {
-  if (!message.sessionId) return;
+  if (!message || typeof message !== 'object' || !message.sessionId) return;
   try {
     var subTraces = executionTrace.getSubagentTraces(message.sessionId) || [];
     var subs = subagentManager.listSubagents ? subagentManager.listSubagents(message.sessionId) : [];
@@ -97,11 +99,13 @@ export async function handleGetSubagentTraces(message, webview, extensionContext
         if (!alreadyLoaded) subTraces.push(diskTrace);
       }
     }
-    webview.postMessage({
-      type: 'loadedSubagentTraces',
-      sessionId: message.sessionId,
-      traces: subTraces
-    });
+    if (webview && typeof webview.postMessage === 'function') {
+      webview.postMessage({
+        type: 'loadedSubagentTraces',
+        sessionId: message.sessionId,
+        traces: subTraces
+      });
+    }
   } catch (e) {
     console.error('[TRACES] Failed to get subagent traces:', e ? e.message : e);
   }

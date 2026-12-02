@@ -43,7 +43,7 @@ export function getDelegationReason(toolCalls) {
  * and append new entries to pendingSyncSubagents (in-place mutation).
  * Skips entries already present to avoid duplicates.
  */
-export function trackSpawnedSubagents(completedToolCalls, pendingSyncSubagents) {
+export function trackSpawnedSubagents(completedToolCalls, pendingSyncSubagents, toolResults) {
   for (var i = 0; i < completedToolCalls.length; i++) {
     var cCall = completedToolCalls[i];
     var cName = (cCall.function && cCall.function.name) || '';
@@ -56,7 +56,9 @@ export function trackSpawnedSubagents(completedToolCalls, pendingSyncSubagents) 
     var cExec = (cArgs.execution || 'sync').toLowerCase();
     if (cExec !== 'sync' && cExec !== 'parallel' && cExec !== 'async') continue;
 
-    var cSubId = cArgs.id || cArgs.agentId || cArgs.subagent_id;
+    var resItem = (Array.isArray(toolResults) && toolResults[i]) ? toolResults[i] : null;
+    var resObj = resItem && resItem.result ? resItem.result : null;
+    var cSubId = (resObj && (resObj.agentId || resObj.subagent_id)) || cArgs.id || cArgs.agentId || cArgs.subagent_id;
     if (!cSubId) continue;
 
     var alreadyTracked = false;
@@ -69,9 +71,9 @@ export function trackSpawnedSubagents(completedToolCalls, pendingSyncSubagents) 
     if (!alreadyTracked) {
       pendingSyncSubagents.push({
         id: cSubId,
-        name: cArgs.name || cSubId,
-        role: cArgs.role || 'coder',
-        task: cArgs.task || '',
+        name: (resObj && resObj.name) || cArgs.name || cSubId,
+        role: (resObj && resObj.role) || cArgs.role || 'coder',
+        task: (resObj && resObj.task) || cArgs.task || '',
         execution: cExec
       });
     }
@@ -178,7 +180,7 @@ export function collectFinishedSubagents(pendingSyncSubagents, sessionId, sendEv
  * Returns false when pendingSyncSubagents was empty.
  */
 export async function waitForPendingSubagents(
-  pendingSyncSubagents, sessionId, sendEvent, messages, sendHistoryUpdate
+  pendingSyncSubagents, sessionId, sendEvent, messages, sendHistoryUpdate, signal
 ) {
   if (pendingSyncSubagents.length === 0) return false;
 
@@ -186,6 +188,10 @@ export async function waitForPendingSubagents(
   sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'waiting_for_subagent' });
 
   while (pendingSyncSubagents.length > 0) {
+    if (signal && (signal.stopped || signal.aborted)) {
+      pendingSyncSubagents.length = 0;
+      break;
+    }
     var waitSub = pendingSyncSubagents.shift();
     try {
       var waitSubRes = await subagentManager.waitForSubagent(waitSub.id, sessionId);

@@ -59,6 +59,7 @@ var BUILTIN_SERVERS = {
 
 var activeClients = {}; // id -> client instance
 var serverStatusMap = {}; // id -> status object { connected, error, tools, toolCount }
+var pendingStartPromises = {}; // id -> in-flight Promise
 var isInitialized = false;
 
 function ensureConfigDir() {
@@ -426,6 +427,7 @@ export function ensureLocalBrowserInstalled() {
       var installed = findCoderunBrowserExecutable();
       if (installed) {
         console.log('[MCP MANAGER] Successfully installed local Chromium to: ' + installed);
+        browserInstallPromise = null;
         resolve(installed);
       } else {
         var failureMessage = 'Local Chromium installation failed or executable was not found (exit code ' + exitCode + '). ' + (installErrorOutput.trim() || 'No installer error output was captured.');
@@ -450,55 +452,73 @@ export function ensureLocalBrowserInstalled() {
 
 export async function startServer(serverConfig) {
   var serverId = serverConfig.id || serverConfig.name;
-  var clientConfig = Object.assign({}, serverConfig);
+  if (pendingStartPromises[serverId]) {
+    return pendingStartPromises[serverId];
+  }
 
-  if (serverId === 'puppeteer') {
-    clientConfig.env = Object.assign({}, clientConfig.env || {});
-    if (!clientConfig.env.PUPPETEER_EXECUTABLE_PATH && !process.env.PUPPETEER_EXECUTABLE_PATH) {
-      var detectedBrowser = detectSystemBrowser();
-      if (detectedBrowser) {
-        clientConfig.env.PUPPETEER_EXECUTABLE_PATH = detectedBrowser;
+  async function doStartServer() {
+    var clientConfig = Object.assign({}, serverConfig);
+
+    if (serverId === 'puppeteer') {
+      clientConfig.env = Object.assign({}, clientConfig.env || {});
+      if (!clientConfig.env.PUPPETEER_EXECUTABLE_PATH && !process.env.PUPPETEER_EXECUTABLE_PATH) {
+        var detectedBrowser = detectSystemBrowser();
+        if (detectedBrowser) {
+          clientConfig.env.PUPPETEER_EXECUTABLE_PATH = detectedBrowser;
+        }
       }
+    }
+
+    if (serverId === 'web-fetch' || (clientConfig.args && clientConfig.args.length > 0 && typeof clientConfig.args[0] === 'string' && clientConfig.args[0].indexOf('fetchServer.cjs') !== -1)) {
+      clientConfig.command = clientConfig.command || 'node';
+      clientConfig.args = [BUILTIN_FETCH_SERVER].concat((clientConfig.args || []).slice(1));
+    }
+
+    if (activeClients[serverId]) {
+      try {
+        activeClients[serverId].stop();
+      } catch (catchErr) { console.debug('[MCP] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
+      delete activeClients[serverId];
+    }
+
+    var client = createMcpClient(clientConfig);
+    activeClients[serverId] = client;
+
+    try {
+      serverStatusMap[serverId] = {
+        connected: false,
+        connecting: true,
+        error: null,
+        tools: [],
+        toolCount: 0
+      };
+
+      await client.start();
+      var tools = await registerServerTools(client, serverConfig);
+      return { success: true, tools: tools };
+    } catch (err) {
+      if (activeClients[serverId] === client) {
+        try {
+          client.stop();
+        } catch (stopErr) { console.debug('[MCP] Failed start cleanup stop error:', stopErr ? stopErr.message : stopErr); }
+        delete activeClients[serverId];
+      }
+      toolRegistry.unregisterMcpServer(serverId);
+      serverStatusMap[serverId] = {
+        connected: false,
+        connecting: false,
+        error: err.message || String(err),
+        tools: [],
+        toolCount: 0
+      };
+      return { success: false, error: err.message || String(err) };
+    } finally {
+      delete pendingStartPromises[serverId];
     }
   }
 
-  if (serverId === 'web-fetch' || (clientConfig.args && clientConfig.args.length > 0 && typeof clientConfig.args[0] === 'string' && clientConfig.args[0].indexOf('fetchServer.cjs') !== -1)) {
-    clientConfig.command = clientConfig.command || 'node';
-    clientConfig.args = [BUILTIN_FETCH_SERVER].concat((clientConfig.args || []).slice(1));
-  }
-
-  if (activeClients[serverId]) {
-    try {
-      activeClients[serverId].stop();
-    } catch (catchErr) { console.debug('[MCP] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
-    delete activeClients[serverId];
-  }
-
-  var client = createMcpClient(clientConfig);
-  activeClients[serverId] = client;
-
-  try {
-    serverStatusMap[serverId] = {
-      connected: false,
-      connecting: true,
-      error: null,
-      tools: [],
-      toolCount: 0
-    };
-
-    await client.start();
-    var tools = await registerServerTools(client, serverConfig);
-    return { success: true, tools: tools };
-  } catch (err) {
-    serverStatusMap[serverId] = {
-      connected: false,
-      connecting: false,
-      error: err.message || String(err),
-      tools: [],
-      toolCount: 0
-    };
-    return { success: false, error: err.message || String(err) };
-  }
+  pendingStartPromises[serverId] = doStartServer();
+  return pendingStartPromises[serverId];
 }
 
 export function stopServer(serverId) {
@@ -520,7 +540,19 @@ export async function addServer(serverData) {
     throw new Error('Server name is required');
   }
 
-  var id = serverData.id || serverData.name.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  var cfg = await loadConfig();
+  var baseId = serverData.id || serverData.name.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  if (cfg.servers && cfg.servers[baseId] && cfg.servers[baseId].builtin) {
+    throw new Error('Built-in server ID "' + baseId + '" cannot be overwritten.');
+  }
+  var id = baseId;
+  if (!serverData.id && !serverData.overwrite && cfg.servers && cfg.servers[id]) {
+    var suffix = 2;
+    while (cfg.servers[baseId + '_' + suffix]) {
+      suffix++;
+    }
+    id = baseId + '_' + suffix;
+  }
   serverData.id = id;
   if (serverData.enabled === undefined) {
     serverData.enabled = true;
@@ -529,7 +561,6 @@ export async function addServer(serverData) {
     serverData.disabledTools = [];
   }
 
-  var cfg = await loadConfig();
   cfg.servers[id] = serverData;
   await saveConfig(cfg);
 
@@ -742,19 +773,21 @@ export async function getServersSummary() {
 
 export async function initMcpManager() {
   if (isInitialized) return;
-  isInitialized = true;
 
   var cfg = await loadConfig();
   var servers = cfg.servers || {};
+  var startPromises = [];
 
   for (var id in servers) {
     var s = servers[id];
     if (s && s.enabled !== false) {
-      startServer(s).catch(function onStartErr(err) {
+      startPromises.push(startServer(s).catch(function onStartErr(err) {
         console.warn('[MCP MANAGER] Startup error for ' + id + ':', err.message);
-      });
+      }));
     }
   }
+  await Promise.allSettled(startPromises);
+  isInitialized = true;
 }
 
 export function getMcpPromptContext() {

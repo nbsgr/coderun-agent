@@ -132,13 +132,22 @@ function normalizeKeyName(rawKey, code) {
 
 export function normalizeComboString(comboStr) {
   if (!comboStr) return '';
-  var parts = String(comboStr).trim().split('+');
+  var raw = String(comboStr).trim();
+  var mainKey = '';
+  var partsSource = raw;
+  if (raw === '+') {
+    mainKey = '+';
+    partsSource = '';
+  } else if (/\+\+$/.test(raw)) {
+    mainKey = '+';
+    partsSource = raw.slice(0, -2);
+  }
+  var parts = partsSource ? partsSource.split('+') : [];
   var hasMod = false;
   var hasCtrl = false;
   var hasAlt = false;
   var hasShift = false;
   var hasMeta = false;
-  var mainKey = '';
 
   for (var i = 0; i < parts.length; i++) {
     var p = parts[i].trim();
@@ -310,6 +319,21 @@ export function onShortcutsChanged(fn) {
   if (typeof fn === 'function') {
     state.listeners.push(fn);
   }
+}
+
+var lastSaveError = '';
+
+export function reportSaveError(errMsg) {
+  lastSaveError = errMsg ? String(errMsg) : '';
+  notifyListeners();
+}
+
+export function getLastSaveError() {
+  return lastSaveError;
+}
+
+export function clearLastSaveError() {
+  lastSaveError = '';
 }
 
 export function getShortcutStateSnapshot() {
@@ -502,7 +526,7 @@ var VSCODE_RESERVED_COMBOS = {
   'Mod+Alt+Z': 'CodeRun: Undo Last Edit global command'
 };
 
-export function findVsCodeConflicts(candidateCombo) {
+export function findVsCodeConflicts(candidateCombo, actionId) {
   var norm = normalizeComboString(candidateCombo);
   if (!norm) return [];
   var eff = resolveEffectiveCombo(norm);
@@ -521,6 +545,9 @@ export function findVsCodeConflicts(candidateCombo) {
     if (resolveEffectiveCombo(reserved) === eff) {
       issues.push(VSCODE_RESERVED_COMBOS[reserved]);
     }
+  }
+  if (actionId && actionId !== 'nav.newChat' && resolveEffectiveCombo('Mod+Alt+N') === eff) {
+    issues.push('CodeRun: New Chat global command');
   }
   return issues;
 }

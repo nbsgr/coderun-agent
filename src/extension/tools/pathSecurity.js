@@ -19,7 +19,8 @@ function compareCanonicalPaths(childPath, parentPath) {
     normChild = normChild.toLowerCase();
     normParent = normParent.toLowerCase();
   }
-  return normChild === normParent || normChild.startsWith(normParent + '/');
+  var prefix = normParent.endsWith('/') ? normParent : normParent + '/';
+  return normChild === normParent || normChild.startsWith(prefix);
 }
 
 export function setCustomSandboxRoot(dir) {
@@ -94,6 +95,37 @@ export function resolveSafePath(targetPath, workspaceRoot) {
   } else {
     // Standard resolution: absolute path as-is, relative resolved against workspace root
     resolvedTarget = path.isAbsolute(strTarget) ? path.resolve(strTarget) : path.resolve(canonicalWs, strTarget);
+  }
+
+  // 0. Reject dangling/broken symlinks whose target escapes workspace and sandbox
+  var targetLstat = null;
+  try {
+    targetLstat = fs.lstatSync(resolvedTarget);
+  } catch (_) {
+    targetLstat = null;
+  }
+
+  if (targetLstat && targetLstat.isSymbolicLink() && !fs.existsSync(resolvedTarget)) {
+    try {
+      var rawLinkTarget = fs.readlinkSync(resolvedTarget);
+      var resolvedLinkTarget = path.isAbsolute(rawLinkTarget)
+        ? path.resolve(rawLinkTarget)
+        : path.resolve(path.dirname(resolvedTarget), rawLinkTarget);
+      var linkAncestor = path.dirname(resolvedLinkTarget);
+      while (linkAncestor && linkAncestor !== path.dirname(linkAncestor) && !fs.existsSync(linkAncestor)) {
+        linkAncestor = path.dirname(linkAncestor);
+      }
+      if (!fs.existsSync(linkAncestor)) {
+        return { safe: false, error: 'Dangling symlink escapes workspace and sandbox: ' + resolvedLinkTarget };
+      }
+      var realLinkAncestor = fs.realpathSync(linkAncestor);
+      if (!compareCanonicalPaths(realLinkAncestor, canonicalWs) && !(canonicalSandbox && compareCanonicalPaths(realLinkAncestor, canonicalSandbox))) {
+        return { safe: false, error: 'Dangling symlink escapes workspace and sandbox: ' + resolvedLinkTarget };
+      }
+      return { safe: false, error: 'Dangling symlink target does not exist: ' + resolvedTarget };
+    } catch (linkErr) {
+      return { safe: false, error: 'Failed to inspect symlink target: ' + linkErr.message };
+    }
   }
 
   // 1. If target exists on disk, resolve its realpath directly

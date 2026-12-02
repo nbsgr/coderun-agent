@@ -6,7 +6,7 @@ import * as subagentManager from '../agents/subagentManager.js';
 import * as executionTrace from '../execution/executionTrace.js';
 
 export async function handleGetSubagents(message, webview, extensionContext) {
-  if (!message.sessionId) return;
+  if (!message || typeof message !== 'object' || !message.sessionId) return;
   try {
     var subs = subagentManager.listSubagents(message.sessionId);
     var subTracesList = executionTrace.getSubagentTraces(message.sessionId);
@@ -31,7 +31,8 @@ export async function handleGetSubagents(message, webview, extensionContext) {
       if (!subItem.trace || !subItem.trace.steps || !subItem.trace.steps.length) {
         for (var trIdx = 0; trIdx < subTracesList.length; trIdx++) {
           var candidateTr = subTracesList[trIdx];
-          if (candidateTr.agentId === subItem.agentId || candidateTr.agentId === subItem.id || candidateTr.sessionId === subItem.sessionId) {
+          if ((subItem.agentId && candidateTr.agentId === subItem.agentId) ||
+              (subItem.sessionId && !candidateTr.agentId && candidateTr.sessionId === subItem.sessionId)) {
             subItem.trace = candidateTr;
             break;
           }
@@ -39,18 +40,20 @@ export async function handleGetSubagents(message, webview, extensionContext) {
       }
     }
 
-    webview.postMessage({
-      type: 'loadedSubagents',
-      sessionId: message.sessionId,
-      subagents: subs
-    });
+    if (webview && typeof webview.postMessage === 'function') {
+      webview.postMessage({
+        type: 'loadedSubagents',
+        sessionId: message.sessionId,
+        subagents: subs
+      });
+    }
   } catch (e) {
     console.error('[SUBAGENTS] Failed to list subagents:', e ? e.message : e);
   }
 }
 
 export async function handlePauseSubagent(message) {
-  if (message.agentId) {
+  if (message && message.agentId) {
     try {
       await subagentManager.pauseSubagent(message.agentId, message.sessionId || message.conversationId);
     } catch (e) {
@@ -60,7 +63,7 @@ export async function handlePauseSubagent(message) {
 }
 
 export async function handleResumeSubagent(message) {
-  if (message.agentId) {
+  if (message && message.agentId) {
     try {
       await subagentManager.resumeSubagent(message.agentId, message.sessionId || message.conversationId);
     } catch (e) {
@@ -70,7 +73,7 @@ export async function handleResumeSubagent(message) {
 }
 
 export async function handleStopSubagent(message) {
-  if (message.agentId) {
+  if (message && message.agentId) {
     try {
       await subagentManager.stopSubagent(message.agentId, message.sessionId || message.conversationId, message.reason);
     } catch (e) {

@@ -30,32 +30,40 @@ export async function searchFiles(pattern, rootDir, subDir) {
   var safeRoot = typeof rootDir === 'string' ? rootDir : (rootDir && (rootDir.fsPath || rootDir.workspace || rootDir.path || '')) || '';
   if (!pattern || !safeRoot) return [];
 
-  var likePattern = pattern.replace(/\*\*/g, '*').replace(/\?/g, '_');
+  var cleanSubDir = normalizePathSlashes(subDir || '').replace(/^\/+|\/+$/g, '');
+  var regex = globToRegex(pattern);
+  var matchFullPath = normalizePathSlashes(pattern).indexOf('/') !== -1;
 
   var status = projectKnowledge.getIndexStatus();
   if (status.ready && status.indexed) {
     try {
+      var likePattern = pattern.replace(/\*\*/g, '*').replace(/\?/g, '_');
       var sqlLike = patternToLike(likePattern);
-      var results = projectKnowledge.searchByGlob(sqlLike, subDir || '');
+      var results = projectKnowledge.searchByGlob(sqlLike, cleanSubDir);
       if (results && results.length) {
         var existing = [];
         var seen = {};
         for (var ri = 0; ri < results.length; ri++) {
           var norm = normalizePathSlashes(results[ri]);
+          var relTarget = (cleanSubDir && norm.indexOf(cleanSubDir + '/') === 0) ? norm.slice(cleanSubDir.length + 1) : norm;
+          var testTarget = matchFullPath ? relTarget : path.posix.basename(norm);
+          if (!regex.test(testTarget)) continue;
           var checkFull = path.resolve(safeRoot, results[ri]);
           if (!seen[norm] && existsSync(checkFull)) {
             seen[norm] = true;
             existing.push(norm);
           }
         }
-        return existing;
+        if (existing.length > 0) {
+          return existing;
+        }
       }
-    } catch (_) {
-      // Intentionally ignored to allow safe execution fallback
+    } catch (idxSearchErr) {
+      console.debug('[SEARCH] Indexed glob fallback to fs walk:', idxSearchErr ? idxSearchErr.message : idxSearchErr);
     }
   }
 
-  var rawMatches = await fallbackWalk(pattern, rootDir, subDir);
+  var rawMatches = await fallbackWalk(pattern, safeRoot, cleanSubDir);
   var outMatches = [];
   var seenMap = {};
   for (var mi = 0; mi < rawMatches.length; mi++) {
@@ -94,14 +102,16 @@ export async function searchContent(query, rootDir) {
             existingChunks.push(results[ci]);
           }
         }
-        return existingChunks;
+        if (existingChunks.length > 0) {
+          return existingChunks;
+        }
       }
-    } catch (_) {
-      // Intentionally ignored to allow safe execution fallback
+    } catch (chunkErr) {
+      console.debug('[SEARCH] Indexed chunk fallback to fs grep:', chunkErr ? chunkErr.message : chunkErr);
     }
   }
 
-  return await fallbackGrep(query, rootDir);
+  return await fallbackGrep(query, safeRoot);
 }
 
 // ========================================================
@@ -143,9 +153,33 @@ function patternToLike(pattern) {
 // ========================================================
 
 function globToRegex(pat) {
-  var escaped = pat.replace(/[-[\]{}()+?.,\^$|#\s]/g, '\\$&');
-  var wildcards = escaped.replace(/\*/g, '.*').replace(/\?/g, '.');
-  return new RegExp('^' + wildcards + '$', 'i');
+  var normPat = normalizePathSlashes(pat || '').replace(/^\.\//, '');
+  var out = '';
+  for (var i = 0; i < normPat.length; i++) {
+    var ch = normPat.charAt(i);
+    if (ch === '*') {
+      if (normPat.charAt(i + 1) === '*') {
+        if (normPat.charAt(i + 2) === '/') {
+          out += '(?:.*/)?';
+          i += 2;
+        } else {
+          out += '.*';
+          i += 1;
+        }
+      } else {
+        out += normPat.indexOf('/') !== -1 ? '[^/]*' : '.*';
+      }
+    } else if (ch === '?') {
+      out += normPat.indexOf('/') !== -1 ? '[^/]' : '.';
+    } else if ('-[\\]{}()+.,^$|#'.indexOf(ch) !== -1) {
+      out += '\\' + ch;
+    } else if (/\s/.test(ch)) {
+      out += '\\s';
+    } else {
+      out += ch;
+    }
+  }
+  return new RegExp('^' + out + '$', 'i');
 }
 
 function isWithinBoundary(targetPath, rootDir) {
@@ -154,7 +188,7 @@ function isWithinBoundary(targetPath, rootDir) {
   return t === r || t.startsWith(r + path.sep);
 }
 
-async function walkFilesFallback(dir, regex, searchDir, matches) {
+async function walkFilesFallback(dir, regex, searchDir, matches, matchFullPath) {
   try {
     var list = await fs.readdir(dir, { withFileTypes: true });
     for (var i = 0; i < list.length; i++) {
@@ -165,7 +199,8 @@ async function walkFilesFallback(dir, regex, searchDir, matches) {
         try {
           var real = await fs.realpath(fullPath);
           if (!isWithinBoundary(real, searchDir)) continue;
-        } catch (_) {
+        } catch (symErr) {
+          console.debug('[SEARCH] Invalid symlink skipped:', symErr ? symErr.message : symErr);
           continue;
         }
       }
@@ -173,23 +208,25 @@ async function walkFilesFallback(dir, regex, searchDir, matches) {
       if (item.isDirectory()) {
         if (item.name === 'node_modules' || item.name === '.git' || item.name === '.venv' || item.name === '__pycache__') continue;
         if (item.name.startsWith('.')) continue;
-        await walkFilesFallback(fullPath, regex, searchDir, matches);
+        await walkFilesFallback(fullPath, regex, searchDir, matches, matchFullPath);
       } else {
-        if (regex.test(item.name)) {
-          matches.push(path.relative(searchDir, fullPath));
+        var relPath = path.relative(searchDir, fullPath);
+        var testTarget = matchFullPath ? normalizePathSlashes(relPath) : item.name;
+        if (regex.test(testTarget)) {
+          matches.push(relPath);
         }
       }
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (walkErr) {
+    console.debug('[SEARCH] Directory walk skipped:', walkErr ? walkErr.message : walkErr);
   }
 }
 
 async function runTouchFile(relPath) {
   try {
     await projectKnowledge.touchFile(relPath);
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (touchErr) {
+    console.debug('[SEARCH] Touch file skipped:', touchErr ? touchErr.message : touchErr);
   }
 }
 
@@ -198,9 +235,10 @@ async function fallbackWalk(pattern, rootDir, subDir) {
   var searchDir = subDir ? path.join(safeRoot, subDir) : safeRoot;
   var rawMatches = [];
   var regex = globToRegex(pattern);
+  var matchFullPath = normalizePathSlashes(pattern).indexOf('/') !== -1;
 
   if (existsSync(searchDir)) {
-    await walkFilesFallback(searchDir, regex, searchDir, rawMatches);
+    await walkFilesFallback(searchDir, regex, searchDir, rawMatches, matchFullPath);
   }
 
   var finalMatches = [];

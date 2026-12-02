@@ -117,12 +117,21 @@ export function uiresponse(webviewView, context, statusBarItem) {
 }
 
 function ondidreceivemessage(message, webview, context, statusBarItem) {
+  if (!message || typeof message !== 'object') {
+    return;
+  }
   console.log('[CODERUN] Routing UI message:', message.type || message.command || message.id);
   handlemessage(message, webview, context, statusBarItem);
 }
 
 function handlemessage(message, webview, context, statusBarItem) {
+  if (!message || typeof message !== 'object') {
+    return;
+  }
   var msgType = message.type || message.command || message.id;
+  if (!msgType) {
+    return;
+  }
 
   if (msgType === 'webviewReady') {
     handleWebviewReady(webview, context, statusBarItem);
@@ -183,7 +192,10 @@ function handlemessage(message, webview, context, statusBarItem) {
   } else if (msgType === 'requestConversations') {
     handleRequestConversations(webview, context);
   } else if (msgType === 'checkHealth') {
-    checkProviderHealth(webview, null, context, statusBarItem, { force: Boolean(message && message.force) });
+    checkProviderHealth(webview, null, context, statusBarItem, {
+      force: Boolean(message.force),
+      provider: message.provider ? String(message.provider) : ''
+    });
   } else if (msgType === 'refreshAllModels') {
     refreshAllProviderModels(webview, context, statusBarItem, { force: Boolean(message && message.force) });
   } else if (msgType === 'openFile') {
@@ -223,9 +235,17 @@ function handlemessage(message, webview, context, statusBarItem) {
   } else if (msgType === 'refreshMcpServer') {
     handleRefreshMcpServer(message, webview);
   } else if (msgType === 'openVscodeBrowser') {
-    handleOpenBrowser(message, function postMsg(data) { webview.postMessage(data); });
+    handleOpenBrowser(message, function postMsg(data) {
+      if (webview && typeof webview.postMessage === 'function') {
+        webview.postMessage(data);
+      }
+    });
   } else if (msgType === 'getVscodeBrowserState') {
-    handleGetBrowserState(message, function postMsg(data) { webview.postMessage(data); });
+    handleGetBrowserState(message, function postMsg(data) {
+      if (webview && typeof webview.postMessage === 'function') {
+        webview.postMessage(data);
+      }
+    });
   } else if (msgType === 'startDictation') {
     handleStartDictation(message, webview, context);
   } else if (msgType === 'stopDictation') {

@@ -1286,7 +1286,7 @@ body.vscode-light .cr-tts-action-btn--mute {
 
 /* ── Token Usage Badge & Floating Hover Card ───────────────── */
 .cr-usage-wrapper {
-  position: relative;
+  position: static;
   display: inline-flex;
   align-items: center;
   margin-right: auto;
@@ -1324,10 +1324,10 @@ body.vscode-light .cr-tts-action-btn--mute {
 .cr-usage-card {
   display: none;
   position: absolute;
-  bottom: calc(100% + 8px);
-  left: 0;
-  width: 295px;
-  max-width: calc(100vw - 28px);
+  bottom: calc(100% + 6px);
+  left: 4px;
+  width: min(295px, calc(100% - 8px));
+  max-width: calc(100vw - 24px);
   background: var(--vscode-editorHoverWidget-background, #1e1e1e);
   border: 1px solid var(--vscode-editorHoverWidget-border, rgba(56, 189, 248, 0.2));
   border-radius: 12px;
@@ -1785,7 +1785,6 @@ body.vscode-light .cr-tts-action-btn--mute {
 /* ── Responsive ──────────────────────────────────────── */
 @media (max-width: 768px) {
   .cr-user-bubble { max-width: 85%; }
-  .cr-stop-btn { display: none; }
 }
 
 /* ── Undo button in composer footer ────────────────── */
@@ -2748,6 +2747,7 @@ body.vscode-light .cr-tts-action-btn--mute {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
 }
 
+.cr-diff-head,
 .cr-diff-header {
   display: flex;
   align-items: center;
@@ -2759,6 +2759,7 @@ body.vscode-light .cr-tts-action-btn--mute {
 
 .cr-diff-header-icon { font-size: 14px; }
 
+.cr-diff-title,
 .cr-diff-header-file {
   flex: 1;
   min-width: 0;
@@ -2771,8 +2772,11 @@ body.vscode-light .cr-tts-action-btn--mute {
   white-space: nowrap;
 }
 
-.cr-diff-header-stats { font-size: 11px; font-weight: 600; white-space: nowrap; }
+.cr-diff-stats,
+.cr-diff-header-stats { font-size: 11px; font-weight: 600; white-space: nowrap; flex-shrink: 0; }
+.cr-diff-stat-add,
 .cr-diff-add { color: #3fb950; }
+.cr-diff-stat-del,
 .cr-diff-del { color: #f85149; margin-left: 4px; }
 
 .cr-diff-details { border: 0; }
@@ -2828,9 +2832,9 @@ body.vscode-light .cr-tts-action-btn--mute {
 
 .cr-diff-code {
   flex: 1;
+  min-width: 0;
   padding: 0 8px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: pre;
 }
 
 .cr-diff-actions {

@@ -85,6 +85,9 @@ export function mergeDefaults(target, defaults) {
 }
 
 export async function handleApiResponseError(response, providerName) {
+  if (!response) {
+    return new Error((providerName ? providerName + ' API Error: ' : 'API Error: ') + 'No HTTP response received.');
+  }
   var status = response.status;
   var statusText = response.statusText;
   
@@ -141,7 +144,10 @@ export async function handleApiResponseError(response, providerName) {
 }
 
 export async function safeReadJson(response, providerName) {
-  var contentType = response.headers.get('content-type') || '';
+  if (!response) {
+    throw new Error((providerName ? providerName + ' API Error: ' : '') + 'No HTTP response received.');
+  }
+  var contentType = (response.headers && typeof response.headers.get === 'function' ? response.headers.get('content-type') : '') || '';
   if (contentType && !contentType.toLowerCase().includes('application/json')) {
     var text = '';
     try {

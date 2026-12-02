@@ -148,96 +148,30 @@ export function robustParseToolArguments(rawArgs, toolName) {
 }
 
 /**
- * Executes a single tool call with permission gating, event streaming, verification, recovery, and tracing.
+ * Consume an async tool generator safely, normalizing events, tracking patches/checkpoints, and streaming to UI.
  */
-export async function executeSingleToolCall(workspace, sessionId, iteration, sendEvent, askPermission, userPrompt, history, sessionCtx, tc, index, signal) {
-  var toolName = tc.function?.name;
-  var args = tc.function?.arguments || {};
-  var tcId = tc.id || 'call_' + iteration + '_' + index;
-
-  args = args || {};
-  args._sessionId = sessionId;
-
-  if (args._jsonParseError) {
-    var jsonErrText = 'Error: Malformed JSON arguments for tool "' + toolName + '": ' + args._jsonParseError + '. Please provide valid JSON parameters.';
-    sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, success: false, message: jsonErrText, toolCallId: tcId });
-    return {
-      tool_name: toolName,
-      tool_call_id: tcId,
-      formattedResult: jsonErrText,
-      result: {
-        success: false,
-        error: jsonErrText,
-        message: jsonErrText
-      },
-      checkpoints: []
-    };
-  }
-
-  sendEvent({
-    type: EVENT_TYPES.TOOL_CALL,
-    tool: toolName,
-    args: args,
-    id: tcId,
-    index: index
-  });
-
-  // Permission check
-  var approved = true;
-  if (approvalSystem.requiresApproval(toolName, args, sessionCtx ? sessionCtx.config : null)) {
-    try {
-      if (agentState.getState(sessionId) !== 'waiting') {
-        agentState.transitionWithTrace('waiting', sessionId, executionTrace);
-        events.emit('state_changed', { state: 'waiting', sessionId: sessionId });
-      }
-    } catch (_) {
-      // Intentionally ignored to allow safe execution fallback
-    }
-
-    approved = await askPermission(toolName, args, tcId, sendEvent, sessionId);
-    memoryManager.recordUserDecision(toolName, args.command || args.file_path || args.folder_path || '', approved, sessionId);
-    executionTrace.recordDecision(sessionId, toolName, approved ? 'allow' : 'deny', 'User prompted approval');
-
-    try {
-      agentState.transitionWithTrace('executing', sessionId, executionTrace);
-      events.emit('state_changed', { state: 'executing', sessionId: sessionId });
-    } catch (_) {
-      // Intentionally ignored to allow safe execution fallback
-    }
-  }
-  if (!approved) {
-    sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, success: false, message: 'Permission denied by user.', toolCallId: tcId });
-    return {
-      tool_name: toolName,
-      tool_call_id: tcId,
-      formattedResult: 'Permission denied by user.',
-      result: {
-        success: false,
-        message: 'Permission denied by user.',
-        error: 'Permission denied by user.'
-      },
-      checkpoints: []
-    };
-  }
-
-  // Execute tool
-  console.log('[AGENT LOOP] Running tool: ' + toolName);
+async function consumeToolGenerator(generator, opts) {
+  var toolName = opts.toolName;
+  var tcId = opts.tcId;
+  var sessionId = opts.sessionId;
+  var args = opts.args;
+  var toolContext = opts.toolContext;
+  var sendEvent = opts.sendEvent;
+  var signal = opts.signal;
+  var checkpointsCreated = opts.checkpointsCreated;
+  var createdDiffIds = opts.createdDiffIds;
+  var trackDiffs = opts.trackDiffs !== false;
+  var trackCheckpoints = opts.trackCheckpoints !== false;
   var lastResult = null;
-  var startTime = Date.now();
-  var checkpointsCreated = [];
+  var eventCount = 0;
 
-  // Track which diff IDs are created during this tool call
-  var _createdDiffIds = [];
   try {
-    dbg('[AGENT LOOP] Calling toolRegistry.execute for', toolName);
-    var toolContext = buildToolContext(workspace, sessionId, signal, sessionCtx, sendEvent, askPermission);
-    var generator = toolRegistry.execute(toolName, args, toolContext);
-    dbg('[AGENT LOOP] toolRegistry.execute returned generator');
-    var eventCount = 0;
     for await (var event of generator) {
+      if (signal && (signal.stopped || signal.aborted)) {
+        break;
+      }
       eventCount++;
       dbg('[AGENT LOOP] Generator event #' + eventCount + ' for', toolName, 'type:', event.type, 'success:', event.success);
-      // Attach tool call ID so the webview can link this event to the correct tool card
       event.toolCallId = tcId;
       if (!event.sessionId) {
         event.sessionId = sessionId;
@@ -275,8 +209,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
         });
       }
 
-      // Capture deferred resolve for diff review requests in diffManager
-      if (event.type === 'request_diff' && event.id) {
+      if (trackDiffs && event.type === 'request_diff' && event.id) {
         event.sessionId = sessionId;
         if (!event.parentSessionId && toolContext && toolContext.parentSessionId) {
           event.parentSessionId = toolContext.parentSessionId;
@@ -288,10 +221,9 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
           event.subagentName = toolContext.agentName;
         }
         diffManager.storePatch(event);
-        _createdDiffIds.push(event.id);
+        if (createdDiffIds) createdDiffIds.push(event.id);
       }
 
-      // Propagate subagent metadata for interactive user question events
       if ((event.type === 'ask_question' || event.type === 'question_resolved') && event.id) {
         event.sessionId = sessionId;
         if (!event.parentSessionId && toolContext && toolContext.parentSessionId) {
@@ -305,8 +237,8 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
         }
       }
 
-      if (event.type === 'tool_result' && event.checkpoint_id) {
-        var targetPath = event.file_path || event.folder_path || args.file_path || args.folder_path || '';
+      if (trackCheckpoints && event.type === 'tool_result' && event.checkpoint_id && checkpointsCreated) {
+        var targetPath = event.file_path || event.folder_path || (args && (args.file_path || args.folder_path)) || '';
         var actionLabel = '';
         if (toolName === 'create_folder') {
           actionLabel = 'Created: ' + targetPath;
@@ -324,18 +256,18 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
           actionLabel = 'Edit: ' + targetPath;
         }
 
+        var agentIdentity = toolContext ? { agentId: toolContext.agentId, parentAgentId: toolContext.parentAgentId, parentSessionId: toolContext.parentSessionId } : {};
         var cpObj = {
           id: event.checkpoint_id,
           filePath: targetPath,
           toolCallId: tcId,
-          agentId: (sessionCtx && sessionCtx.agentIdentity && sessionCtx.agentIdentity.agentId) || 'root',
-          parentAgentId: (sessionCtx && sessionCtx.agentIdentity && sessionCtx.agentIdentity.parentAgentId) || null,
-          parentSessionId: (sessionCtx && sessionCtx.agentIdentity && sessionCtx.agentIdentity.parentSessionId) || null,
+          agentId: agentIdentity.agentId || 'root',
+          parentAgentId: agentIdentity.parentAgentId || null,
+          parentSessionId: agentIdentity.parentSessionId || null,
           isDir: event.is_directory || toolName === 'create_folder' || toolName === 'delete_folder',
           label: actionLabel
         };
         checkpointsCreated.push(cpObj);
-        // User Directive: Emit checkpoints_created immediately so UI displays Undo buttons in real time!
         sendEvent({ type: 'checkpoints_created', checkpoints: [cpObj] });
       }
 
@@ -344,12 +276,119 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
         lastResult = event;
       }
     }
+  } finally {
+    dbg('[AGENT LOOP] consumeToolGenerator finally for', toolName, 'eventCount:', eventCount, 'lastResult:', lastResult ? (lastResult.success !== false ? 'success' : 'fail') : 'null');
+  }
+  return lastResult;
+}
+
+/**
+ * Executes a single tool call with permission gating, event streaming, verification, recovery, and tracing.
+ */
+export async function executeSingleToolCall(workspace, sessionId, iteration, sendEvent, askPermission, userPrompt, history, sessionCtx, tc, index, signal) {
+  var toolName = tc.function && tc.function.name;
+  var rawArgs = tc.function ? tc.function.arguments : {};
+  var args = rawArgs;
+  if (typeof rawArgs === 'string') {
+    var parsedArgsWrap = robustParseToolArguments(rawArgs, toolName);
+    args = (parsedArgsWrap && parsedArgsWrap.argsList && parsedArgsWrap.argsList[0]) || {};
+  }
+  var tcId = tc.id || 'call_' + iteration + '_' + index;
+
+  args = (args && typeof args === 'object') ? args : {};
+
+  if (args._jsonParseError) {
+    var jsonErrText = 'Error: Malformed JSON arguments for tool "' + toolName + '": ' + args._jsonParseError + '. Please provide valid JSON parameters.';
+    sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, success: false, message: jsonErrText, toolCallId: tcId });
+    return {
+      tool_name: toolName,
+      tool_call_id: tcId,
+      formattedResult: jsonErrText,
+      result: {
+        success: false,
+        error: jsonErrText,
+        message: jsonErrText
+      },
+      checkpoints: []
+    };
+  }
+
+  sendEvent({
+    type: EVENT_TYPES.TOOL_CALL,
+    tool: toolName,
+    args: args,
+    id: tcId,
+    index: index
+  });
+
+  // Permission check
+  var approved = true;
+  if (approvalSystem.requiresApproval(toolName, args, sessionCtx ? sessionCtx.config : null)) {
+    try {
+      if (agentState.getState(sessionId) !== 'waiting') {
+        agentState.transitionWithTrace('waiting', sessionId, executionTrace);
+        events.emit('state_changed', { state: 'waiting', sessionId: sessionId });
+      }
+    } catch (waitStateErr) {
+      console.debug('[TOOLS] State transition waiting fallback:', waitStateErr ? waitStateErr.message : waitStateErr);
+    }
+
+    approved = await askPermission(toolName, args, tcId, sendEvent, sessionId);
+    memoryManager.recordUserDecision(toolName, args.command || args.file_path || args.folder_path || '', approved, sessionId);
+    executionTrace.recordDecision(sessionId, toolName, approved ? 'allow' : 'deny', 'User prompted approval');
+
+    try {
+      agentState.transitionWithTrace('executing', sessionId, executionTrace);
+      events.emit('state_changed', { state: 'executing', sessionId: sessionId });
+    } catch (execStateErr) {
+      console.debug('[TOOLS] State transition executing fallback:', execStateErr ? execStateErr.message : execStateErr);
+    }
+  }
+  if (!approved) {
+    sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, success: false, message: 'Permission denied by user.', toolCallId: tcId });
+    return {
+      tool_name: toolName,
+      tool_call_id: tcId,
+      formattedResult: 'Permission denied by user.',
+      result: {
+        success: false,
+        message: 'Permission denied by user.',
+        error: 'Permission denied by user.'
+      },
+      checkpoints: []
+    };
+  }
+
+  // Execute tool
+  console.log('[AGENT LOOP] Running tool: ' + toolName);
+  var lastResult = null;
+  var startTime = Date.now();
+  var checkpointsCreated = [];
+
+  // Track which diff IDs are created during this tool call
+  var _createdDiffIds = [];
+  try {
+    dbg('[AGENT LOOP] Calling toolRegistry.execute for', toolName);
+    var toolContext = buildToolContext(workspace, sessionId, signal, sessionCtx, sendEvent, askPermission);
+    var generator = toolRegistry.execute(toolName, args, toolContext);
+    dbg('[AGENT LOOP] toolRegistry.execute returned generator');
+    lastResult = await consumeToolGenerator(generator, {
+      toolName: toolName,
+      tcId: tcId,
+      sessionId: sessionId,
+      args: args,
+      toolContext: toolContext,
+      sendEvent: sendEvent,
+      signal: signal,
+      checkpointsCreated: checkpointsCreated,
+      createdDiffIds: _createdDiffIds
+    });
   } catch (err) {
     console.log('[AGENT LOOP] Generator threw for', toolName, ':', err.message);
     sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, tool_name: toolName, args: args, success: false, message: err.message, toolCallId: tcId });
     lastResult = { success: false, message: err.message };
   } finally {
-    dbg('[AGENT LOOP] Generator finally block for', toolName, 'eventCount:', eventCount, 'lastResult:', lastResult ? (lastResult.success !== false ? 'success' : 'fail') : 'null');
+    dbg('[AGENT LOOP] Generator finally block for', toolName, 'lastResult:', lastResult ? (lastResult.success !== false ? 'success' : 'fail') : 'null');
     // Clean up diffs only if the operation was explicitly aborted/stopped
     if (signal && (signal.stopped || signal.aborted)) {
       for (var di = 0; di < _createdDiffIds.length; di++) {
@@ -379,17 +418,17 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     // Verify tool result
     if (toolName === 'create_plan' && lastResult.plan) {
       try {
-        sessionCtx.plan = lastResult.plan;
-        sendEvent({ type: 'plan_created', plan: sessionCtx.plan });
-      } catch (_) {
-        // Intentionally ignored to allow safe execution fallback
+        if (sessionCtx) sessionCtx.plan = lastResult.plan;
+        sendEvent({ type: 'plan_created', plan: lastResult.plan });
+      } catch (planCreateErr) {
+        console.debug('[TOOLS] Plan created event fallback:', planCreateErr ? planCreateErr.message : planCreateErr);
       }
     } else if (toolName === 'update_plan' && lastResult.plan) {
       try {
-        sessionCtx.plan = lastResult.plan;
-        sendEvent({ type: 'plan_updated', plan: sessionCtx.plan });
-      } catch (_) {
-        // Intentionally ignored to allow safe execution fallback
+        if (sessionCtx) sessionCtx.plan = lastResult.plan;
+        sendEvent({ type: 'plan_updated', plan: lastResult.plan });
+      } catch (planUpdErr) {
+        console.debug('[TOOLS] Plan updated event fallback:', planUpdErr ? planUpdErr.message : planUpdErr);
       }
     }
 
@@ -417,7 +456,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
           command: args.command || '',
           file_path: args.file_path || '',
           sessionId: sessionId,
-          activeTaskId: sessionCtx.plan ? sessionCtx.plan.activeTaskId : ''
+          activeTaskId: (sessionCtx && sessionCtx.plan) ? sessionCtx.plan.activeTaskId : ''
         });
 
         events.emit('ToolFailed', { tool: toolName, error: actualErrorMsg, recovery: recovery.action });
@@ -485,21 +524,26 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
             } else if (signal && (signal.stopped || signal.aborted)) {
               lastResult = { success: false, message: '[RECOVERY ENGINE] Auto-retry cancelled by user.' };
             } else {
-              var retryGen = toolRegistry.execute(toolName, args, buildToolContext(workspace, sessionId, signal, sessionCtx, sendEvent, askPermission));
-              for await (var retryEvent of retryGen) {
-                if (signal && (signal.stopped || signal.aborted)) {
-                  break;
-                }
-                retryEvent.toolCallId = retryCallId;
-                sendEvent(retryEvent);
-                if (retryEvent.type === 'tool_result') {
-                  lastResult = retryEvent;
-                }
-              }
+              var retryContext = buildToolContext(workspace, sessionId, signal, sessionCtx, sendEvent, askPermission);
+              var retryGen = toolRegistry.execute(toolName, args, retryContext);
+              var retryRes = await consumeToolGenerator(retryGen, {
+                toolName: toolName,
+                tcId: retryCallId,
+                sessionId: sessionId,
+                args: args,
+                toolContext: retryContext,
+                sendEvent: sendEvent,
+                signal: signal,
+                checkpointsCreated: checkpointsCreated,
+                createdDiffIds: _createdDiffIds
+              });
+              if (retryRes) lastResult = retryRes;
               if (lastResult && lastResult.success !== false) {
                 lastResult.message = (lastResult.message || '') + '\n[RECOVERY ENGINE] Auto-retry succeeded.';
-              } else {
+              } else if (lastResult) {
                 lastResult.message = (lastResult.message || '') + '\n[RECOVERY ENGINE] Auto-retry failed: ' + ((lastResult && (lastResult.error || lastResult.message)) || '');
+              } else {
+                lastResult = { success: false, message: '[RECOVERY ENGINE] Auto-retry returned no result.' };
               }
             }
 
@@ -559,18 +603,19 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
               lastResult.message = (lastResult.message || '') + '\n[RECOVERY ENGINE] Recovery cancelled by user.';
             } else {
               try {
-                var recGen = toolRegistry.execute(recTool, recArgs, buildToolContext(workspace, sessionId, signal, sessionCtx, sendEvent, askPermission));
-                var recRes = null;
-                for await (var recEv of recGen) {
-                  if (signal && (signal.stopped || signal.aborted)) {
-                    break;
-                  }
-                  recEv.toolCallId = recCallId;
-                  sendEvent(recEv);
-                  if (recEv.type === 'tool_result') {
-                    recRes = recEv;
-                  }
-                }
+                var recContext = buildToolContext(workspace, sessionId, signal, sessionCtx, sendEvent, askPermission);
+                var recGen = toolRegistry.execute(recTool, recArgs, recContext);
+                var recRes = await consumeToolGenerator(recGen, {
+                  toolName: recTool,
+                  tcId: recCallId,
+                  sessionId: sessionId,
+                  args: recArgs,
+                  toolContext: recContext,
+                  sendEvent: sendEvent,
+                  signal: signal,
+                  checkpointsCreated: checkpointsCreated,
+                  createdDiffIds: _createdDiffIds
+                });
                 lastResult.message = (lastResult.message || '') + '\n[RECOVERY ENGINE] Executed ' + recTool + ' - ' + (recRes && recRes.success !== false ? 'success' : 'failed');
               } catch (e) {
                 lastResult.message = (lastResult.message || '') + '\n[RECOVERY ENGINE] Recovery tool execution failed: ' + e.message;
@@ -623,7 +668,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     // Intentionally ignored to allow safe execution fallback
   }
 
-  if (lastResult && lastResult.success === false && isMutationTool(toolName)) {
+  if (sessionCtx && lastResult && lastResult.success === false && isMutationTool(toolName)) {
     if (!sessionCtx.failedMutations) sessionCtx.failedMutations = [];
     sessionCtx.failedMutations.push({
       tool: toolName,

@@ -36,7 +36,6 @@ You are communicating directly with an automated host API.
 - If you need clarification from the user, ask the user directly in "content" using Markdown. NEVER invoke a tool to ask user questions.`;
 
 var activeQwenChatId = null;
-var lastAssistantMsgId = null;
 var sessionChatMap = {};
 var lastSessionCookie = '';
 
@@ -848,7 +847,7 @@ export async function* chat(config, messages, tools, options) {
   var qwenFiles = [];
   var seenFileIds = new Set();
   if (pendingUploads.length > 0) {
-    var uploadHeaders = buildQwenHeaders(cookieStr, activeQwenChatId);
+    var uploadHeaders = buildQwenHeaders(cookieStr, qwenChatId);
     for (var u = 0; u < pendingUploads.length; u++) {
       try {
         var uploadItem = pendingUploads[u];
@@ -863,9 +862,9 @@ export async function* chat(config, messages, tools, options) {
     }
   }
 
-  var url = 'https://chat.qwen.ai/api/v2/chat/completions?chat_id=' + activeQwenChatId;
+  var url = 'https://chat.qwen.ai/api/v2/chat/completions?chat_id=' + qwenChatId;
 
-  var prevMsgId = (sessionEntry && sessionEntry.lastAssistantMsgId) || lastAssistantMsgId || null;
+  var prevMsgId = (sessionEntry && sessionEntry.lastAssistantMsgId) || null;
 
   var payloadMsg = {
     fid: generateUuid(),
@@ -1127,7 +1126,6 @@ function ignoreQwenCleanupError(err) {
           var mid = (data && (data.id || data.msg_id || data.message_id || data.msgId)) ||
                     (choice && ((choice.delta && (choice.delta.msg_id || choice.delta.id)) || (choice.message && (choice.message.id || choice.message.msg_id))));
           if (mid) {
-            lastAssistantMsgId = mid;
             if (sessionChatMap[sId]) {
               sessionChatMap[sId].lastAssistantMsgId = mid;
             }
@@ -1241,10 +1239,14 @@ function ignoreQwenCleanupError(err) {
             }
           }
         } catch (e) {
-          if (e.isAuthError || e.isCaptcha) throw e;
+          if (e && (e.isAuthError || e.isCaptcha || e.code === 'UNAUTHORIZED' || !(e instanceof SyntaxError))) throw e;
         }
       }
     }
+  }
+  var trailingDecoded = decoder.decode();
+  if (trailingDecoded) {
+    streamBuffer += trailingDecoded;
   }
 
   // Handle case where total content was shorter than 80 chars and mode was not decided yet
@@ -1690,5 +1692,4 @@ export async function clearAllSessions(config) {
   }
   sessionChatMap = {};
   activeQwenChatId = null;
-  lastAssistantMsgId = null;
 }

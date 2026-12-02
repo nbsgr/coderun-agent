@@ -190,7 +190,7 @@ textarea {
   text-overflow: ellipsis;
 }
 
-.cr-model-badge {
+.cr-header-model-badge {
   max-width: 220px;
   padding: 2px 8px;
   border: 1px solid rgba(64, 118, 142, 0.35);
@@ -1807,7 +1807,7 @@ textarea {
   .cr-title {
     display: none;
   }
-  .cr-model-badge {
+  .cr-header-model-badge {
     max-width: 120px;
   }
 }
@@ -2377,6 +2377,36 @@ body.vscode-light .cr-rules-divider {
   border-top-color: var(--vscode-widget-border, rgba(0, 0, 0, 0.1));
 }
 
+body.vscode-light .cr-header-model-badge {
+  color: var(--vscode-textLink-foreground, #005fb8);
+  background: rgba(0, 95, 184, 0.08);
+  border-color: rgba(0, 95, 184, 0.25);
+}
+
+body.vscode-light .cr-mcp-modal,
+body.vscode-light .cr-mcp-modal-header,
+body.vscode-light .cr-mcp-modal-footer,
+body.vscode-light .cr-mcp-dropdown-menu {
+  background: var(--vscode-editor-background, #ffffff);
+  color: var(--vscode-foreground, #1f2328);
+  border-color: var(--vscode-widget-border, rgba(0, 0, 0, 0.16));
+}
+
+body.vscode-light .cr-mcp-cmd-box,
+body.vscode-light .cr-media-card {
+  background: var(--vscode-editorWidget-background, #f6f8fa);
+  border-color: var(--vscode-widget-border, rgba(0, 0, 0, 0.16));
+}
+
+body.vscode-light .cr-media-header {
+  background: var(--vscode-sideBar-background, #eaeef2);
+  border-color: var(--vscode-widget-border, rgba(0, 0, 0, 0.14));
+}
+
+body.vscode-light .cr-media-preview {
+  background: var(--vscode-editor-background, #ffffff);
+}
+
 /* ===================================================== */
 /* MCP (MODEL CONTEXT PROTOCOL) PANEL & MODAL STYLES     */
 /* ===================================================== */
@@ -2418,215 +2448,7 @@ body.vscode-light .cr-rules-divider {
   background: rgba(255, 255, 255, 0.02);
 }
 
-.cr-mcp-card {
-  background: var(--vscode-sideBar-background, #161b22);
-  border: 1px solid var(--vscode-widget-border, rgba(255, 255, 255, 0.08));
-  border-radius: 6px;
-  padding: 12px 14px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
-  transition: border-color 0.15s ease;
-}
-
-.cr-mcp-card:hover {
-  border-color: var(--vscode-focusBorder, rgba(0, 127, 212, 0.4));
-}
-
-.cr-mcp-card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.cr-mcp-card-title-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.cr-mcp-server-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--vscode-foreground, #cccccc);
-}
-
-.cr-mcp-status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  display: inline-block;
-  flex-shrink: 0;
-}
-
-.cr-mcp-status-dot.connected {
-  background-color: #3fb950;
-  box-shadow: 0 0 6px rgba(63, 185, 80, 0.4);
-}
-
-.cr-mcp-status-dot.connecting {
-  background-color: #d29922;
-  box-shadow: 0 0 6px rgba(210, 153, 34, 0.4);
-}
-
-.cr-mcp-status-dot.error {
-  background-color: #f85149;
-  box-shadow: 0 0 6px rgba(248, 81, 73, 0.4);
-}
-
-.cr-mcp-transport-tag,
-.cr-mcp-perm-tag {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
-}
-
-.cr-mcp-transport-tag {
-  background: rgba(88, 166, 255, 0.15);
-  color: #58a6ff;
-  border: 1px solid rgba(88, 166, 255, 0.3);
-}
-
-.cr-mcp-perm-tag {
-  background: rgba(210, 153, 34, 0.15);
-  color: #d29922;
-  border: 1px solid rgba(210, 153, 34, 0.3);
-}
-
-.cr-mcp-card-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.cr-mcp-toggle-label {
-  font-size: 11px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--vscode-descriptionForeground, #8b949e);
-  cursor: pointer;
-  user-select: none;
-}
-
-.cr-mcp-card-detail {
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground, #8b949e);
-  margin-bottom: 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cr-mcp-card-detail code {
-  background: rgba(255, 255, 255, 0.04);
-  padding: 2px 5px;
-  border-radius: 3px;
-  font-family: var(--vscode-editor-font-family, monospace);
-}
-
-.cr-mcp-card-error {
-  background: rgba(248, 81, 73, 0.1);
-  border: 1px solid rgba(248, 81, 73, 0.3);
-  color: #f85149;
-  border-radius: 4px;
-  padding: 6px 10px;
-  font-size: 11.5px;
-  margin-bottom: 8px;
-  word-break: break-all;
-}
-
-.cr-mcp-tools-details {
-  border-top: 1px solid var(--vscode-widget-border, rgba(255, 255, 255, 0.06));
-  padding-top: 6px;
-  margin-top: 6px;
-}
-
-.cr-mcp-tools-summary {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--vscode-badge-background, #40768e);
-  cursor: pointer;
-  outline: none;
-  user-select: none;
-  transition: color 0.15s ease;
-}
-
-.cr-mcp-tools-summary:hover {
-  color: #4c8ca8;
-  text-decoration: underline;
-}
-
-.cr-mcp-tools-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
-  padding-left: 8px;
-}
-
-.cr-mcp-tool-item {
-  background: rgba(255, 255, 255, 0.02);
-  border-left: 2px solid var(--vscode-badge-background, #40768e);
-  padding: 6px 10px;
-  border-radius: 0 4px 4px 0;
-  transition: opacity 0.15s ease;
-}
-
-.cr-mcp-tool-top-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.cr-mcp-tool-check-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.cr-mcp-tool-status {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 8px;
-}
-
-.cr-mcp-tool-status.active {
-  background: rgba(46, 160, 67, 0.15);
-  color: #3fb950;
-}
-
-.cr-mcp-tool-status.inactive {
-  background: rgba(255, 255, 255, 0.06);
-  color: #8b949e;
-}
-
-.cr-mcp-tool-item.disabled-tool {
-  opacity: 0.55;
-  border-left-color: #6e7681;
-}
-
-.cr-mcp-tool-name {
-  font-weight: 600;
-  font-size: 12px;
-  font-family: var(--vscode-editor-font-family, monospace);
-  color: var(--vscode-foreground, #e6edf3);
-}
-
-.cr-mcp-tool-desc {
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground, #8b949e);
-  margin-top: 2px;
-  line-height: 1.35;
-}
+/* Primary MCP card styles are defined in the Modern MCP Panel section below */
 
 /* ── Modern Switch Toggle ── */
 .cr-switch {
@@ -3186,7 +3008,7 @@ body.vscode-light .cr-rules-divider {
 .cr-mcp-card-name {
   font-size: 13.5px;
   font-weight: 600;
-  color: #f0f6fc;
+  color: var(--vscode-foreground, #f0f6fc);
   white-space: nowrap;
 }
 
@@ -3430,7 +3252,7 @@ body.vscode-light .cr-rules-divider {
   font-weight: 600;
   font-size: 12px;
   font-family: var(--vscode-editor-font-family, monospace);
-  color: #f0f6fc;
+  color: var(--vscode-foreground, #f0f6fc);
 }
 
 .cr-mcp-tool-status {

@@ -152,7 +152,7 @@ export async function* spawn_subagent(args, context) {
       name: name,
       task: task,
       execution: execution,
-      status: 'completed',
+      status: 'running',
       output: "Subagent '" + name + "' is running on the assigned task and will return the response.",
       message: "Subagent '" + name + "' (" + id + ") started successfully in " + execution + " mode. It is running on the assigned task and will return the response.",
       result: {
@@ -163,7 +163,7 @@ export async function* spawn_subagent(args, context) {
         name: name,
         task: task,
         execution: execution,
-        status: 'completed',
+        status: 'running',
         summary: "Subagent '" + name + "' is running on the assigned task and will return the response.",
         output: "Subagent '" + name + "' is running on the assigned task and will return the response."
       }

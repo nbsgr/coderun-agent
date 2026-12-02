@@ -40,7 +40,24 @@ export function createProvider(config) {
     case PROVIDERS.OPENROUTER:
       return providerOpenRouter;
     case PROVIDERS.XAI:
-      return providerCompatible;
+      return {
+        chat: async function* xaiChat(cfg, msgs, tools, reqOpts) {
+          var nextCfg = (cfg && !cfg.baseUrl) ? Object.assign({}, cfg, { baseUrl: 'https://api.x.ai/v1' }) : cfg;
+          yield* providerCompatible.chat(nextCfg, msgs, tools, reqOpts);
+        },
+        listModels: function xaiListModels(cfg) {
+          var nextCfg = (cfg && !cfg.baseUrl) ? Object.assign({}, cfg, { baseUrl: 'https://api.x.ai/v1' }) : cfg;
+          return providerCompatible.listModels(nextCfg);
+        },
+        embeddings: function xaiEmbeddings(cfg, texts) {
+          var nextCfg = (cfg && !cfg.baseUrl) ? Object.assign({}, cfg, { baseUrl: 'https://api.x.ai/v1' }) : cfg;
+          return providerCompatible.embeddings(nextCfg, texts);
+        },
+        images: function xaiImages(cfg, prompt, size) {
+          var nextCfg = (cfg && !cfg.baseUrl) ? Object.assign({}, cfg, { baseUrl: 'https://api.x.ai/v1' }) : cfg;
+          return providerCompatible.images(nextCfg, prompt, size);
+        }
+      };
     case PROVIDERS.GROQ:
       return providerGroq;
     case PROVIDERS.COMPATIBLE:

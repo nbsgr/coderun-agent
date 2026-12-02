@@ -4,8 +4,16 @@
 
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
+import * as pathSecurity from '../tools/pathSecurity.js';
+import * as urlSecurity from '../tools/urlSecurity.js';
 
 var _defaultMediaStoragePath = null;
+var MAX_REMOTE_MEDIA_BYTES = 25 * 1024 * 1024;
+
+function makeMediaSuffix() {
+  return Date.now() + '_' + crypto.randomBytes(4).toString('hex');
+}
 
 export function setDefaultMediaStoragePath(dirPath) {
   if (dirPath && typeof dirPath === 'string') {
@@ -47,7 +55,7 @@ export async function saveMediaFromDataOrUrl(baseStoragePath, sessionId, dataOrU
   if (!mediaDir) return null;
 
   var safeSession = String(sessionId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
-  var timestamp = Date.now();
+  var uniqueTag = makeMediaSuffix();
   var ext = defaultExt || 'png';
 
   // Case 1: Data URL (e.g. data:image/png;base64,...)
@@ -68,7 +76,7 @@ export async function saveMediaFromDataOrUrl(baseStoragePath, sessionId, dataOrU
         ext = 'png';
       }
       var buf = Buffer.from(base64Data, 'base64');
-      var filename = 'media_' + safeSession + '_' + timestamp + '.' + ext;
+      var filename = 'media_' + safeSession + '_' + uniqueTag + '.' + ext;
       var outPath = path.join(mediaDir, filename);
       await fs.promises.writeFile(outPath, buf);
       return {
@@ -84,7 +92,7 @@ export async function saveMediaFromDataOrUrl(baseStoragePath, sessionId, dataOrU
   if (typeof dataOrUrl === 'string' && !dataOrUrl.startsWith('http://') && !dataOrUrl.startsWith('https://') && dataOrUrl.length > 200) {
     try {
       var rawBuf = Buffer.from(dataOrUrl, 'base64');
-      var rawFilename = 'media_' + safeSession + '_' + timestamp + '.' + ext;
+      var rawFilename = 'media_' + safeSession + '_' + uniqueTag + '.' + ext;
       var rawOutPath = path.join(mediaDir, rawFilename);
       await fs.promises.writeFile(rawOutPath, rawBuf);
       return {
@@ -100,9 +108,30 @@ export async function saveMediaFromDataOrUrl(baseStoragePath, sessionId, dataOrU
 
   // Case 3: Remote URL (e.g. https://... from DALL-E or custom provider)
   if (typeof dataOrUrl === 'string' && (dataOrUrl.startsWith('http://') || dataOrUrl.startsWith('https://'))) {
-    var resp = await fetch(dataOrUrl);
-    if (!resp.ok) {
-      throw new Error('Failed to download generated media from ' + dataOrUrl + ' (status ' + resp.status + ')');
+    var urlCheck = await urlSecurity.validateExternalUrl(dataOrUrl, { allowLocalhost: false });
+    if (urlCheck.blocked) {
+      throw new Error('SSRF Protection: Media download URL blocked (' + urlCheck.reason + ')');
+    }
+    var currentUrl = dataOrUrl;
+    var resp = null;
+    for (var hop = 0; hop <= 5; hop++) {
+      resp = await fetch(currentUrl, { redirect: 'manual', signal: AbortSignal.timeout(20000) });
+      if (resp.status >= 300 && resp.status < 400 && resp.headers.get('location')) {
+        if (resp.body && typeof resp.body.cancel === 'function') {
+          try { await resp.body.cancel(); } catch (cancelErr) { console.debug('[MEDIA] Redirect cancel skipped:', cancelErr ? cancelErr.message : cancelErr); }
+        }
+        var nextUrl = new URL(resp.headers.get('location'), currentUrl).toString();
+        var nextCheck = await urlSecurity.validateExternalUrl(nextUrl, { allowLocalhost: false });
+        if (nextCheck.blocked) {
+          throw new Error('SSRF Protection: Media redirect URL blocked (' + nextCheck.reason + ')');
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+      break;
+    }
+    if (!resp || !resp.ok) {
+      throw new Error('Failed to download generated media from ' + dataOrUrl + ' (status ' + (resp ? resp.status : 'unknown') + ')');
     }
     var contentType = resp.headers.get('content-type') || '';
     if (contentType.indexOf('video') !== -1) {
@@ -116,9 +145,8 @@ export async function saveMediaFromDataOrUrl(baseStoragePath, sessionId, dataOrU
     } else {
       ext = 'png';
     }
-    var arrayBuf = await resp.arrayBuffer();
-    var downloadBuf = Buffer.from(arrayBuf);
-    var downloadFilename = 'media_' + safeSession + '_' + timestamp + '.' + ext;
+    var downloadBuf = await urlSecurity.readFetchBodyWithLimit(resp, MAX_REMOTE_MEDIA_BYTES);
+    var downloadFilename = 'media_' + safeSession + '_' + uniqueTag + '.' + ext;
     var downloadPath = path.join(mediaDir, downloadFilename);
     await fs.promises.writeFile(downloadPath, downloadBuf);
     return {
@@ -129,7 +157,7 @@ export async function saveMediaFromDataOrUrl(baseStoragePath, sessionId, dataOrU
     };
   }
 
-  // Case 4: Already a local file path
+  // Case 4: Already a local file path inside mediaDir or sandbox
   if (typeof dataOrUrl === 'string' && fs.existsSync(dataOrUrl)) {
     return {
       filePath: dataOrUrl,
@@ -143,13 +171,17 @@ export async function saveMediaFromDataOrUrl(baseStoragePath, sessionId, dataOrU
 }
 
 export async function copyMediaToWorkspace(sourceFilePath, targetRelPath, workspaceFolder) {
-  if (!sourceFilePath || !workspaceFolder) {
-    throw new Error('Source file and workspace folder are required');
+  if (!sourceFilePath || !workspaceFolder || !targetRelPath) {
+    throw new Error('Source file, target path, and workspace folder are required');
   }
   if (!fs.existsSync(sourceFilePath)) {
     throw new Error('Source media file does not exist: ' + sourceFilePath);
   }
-  var destPath = path.join(workspaceFolder, targetRelPath);
+  var safeDest = pathSecurity.resolveSafePath(targetRelPath, workspaceFolder);
+  if (!safeDest.safe || !safeDest.canonicalPath) {
+    throw new Error(safeDest.error || 'Access denied: target path escapes workspace');
+  }
+  var destPath = safeDest.canonicalPath;
   var destDir = path.dirname(destPath);
   await fs.promises.mkdir(destDir, { recursive: true });
   await fs.promises.copyFile(sourceFilePath, destPath);

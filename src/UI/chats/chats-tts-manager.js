@@ -5,6 +5,7 @@
 function initializeTtsManager() {
   var ttsUiState = {
     enabled: true,
+    muted: false,
     speaking: false,
     text: '',
     queueLength: 0,
@@ -46,8 +47,10 @@ function initializeTtsManager() {
     }
 
     if (muteBtn) {
-      muteBtn.textContent = 'Mute';
-      muteBtn.title = 'Mute current spoken audio';
+      muteBtn.textContent = ttsUiState.muted ? 'Muted' : 'Mute';
+      muteBtn.title = ttsUiState.muted ? 'Audio muted for current utterance' : 'Mute current spoken audio';
+      muteBtn.classList.toggle('cr-tts-action-btn--muted', Boolean(ttsUiState.muted));
+      muteBtn.setAttribute('aria-pressed', ttsUiState.muted ? 'true' : 'false');
     }
 
     if (stopBtn) {
@@ -66,6 +69,7 @@ function initializeTtsManager() {
   }
 
   function toggleTtsMute(sessionId) {
+    ttsUiState.muted = true;
     ttsUiState.speaking = false;
     ttsUiState.text = '';
     ttsUiState.queueLength = 0;
@@ -81,6 +85,7 @@ function initializeTtsManager() {
   }
 
   function stopTtsPlayback(sessionId) {
+    ttsUiState.muted = false;
     ttsUiState.speaking = false;
     ttsUiState.text = '';
     ttsUiState.queueLength = 0;
@@ -110,10 +115,12 @@ function initializeTtsManager() {
     } else if (msgType === 'ttsStatus') {
       if (typeof message.enabled === 'boolean') ttsUiState.enabled = message.enabled;
       if (message.status === 'speaking') {
+        ttsUiState.muted = false;
         ttsUiState.speaking = true;
         ttsUiState.text = message.text || ttsUiState.text || '';
         ttsUiState.queueLength = typeof message.queueLength === 'number' ? message.queueLength : 0;
       } else {
+        ttsUiState.muted = false;
         ttsUiState.speaking = false;
         ttsUiState.text = '';
         ttsUiState.queueLength = 0;

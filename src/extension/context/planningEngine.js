@@ -28,25 +28,8 @@
 //   formatAllActivePlans() → string
 //   replanFromObservation(planId, observation) → Plan
 
-var _memStore = {};
-function getMemStoreSetting(key) {
-  return _memStore[key];
-}
-function setMemStoreSetting(key, val) {
-  _memStore[key] = val;
-}
-var _storage = {
-  getSetting: getMemStoreSetting,
-  setSetting: setMemStoreSetting
-};
-
-export function setStorageAdapter(adapter) {
-  if (adapter) _storage = adapter;
-}
-
-export function getStorageAdapter() {
-  return _storage;
-}
+// Internal ephemeral fallback removed; plan persistence uses _planStorage.
+import * as runtime from '../agents/runtime.js';
 
 // ═══════════════════════════════════════════════════════════
 // DATA MODEL HELPERS
@@ -57,9 +40,6 @@ function generatePlanId() {
 }
 
 function generateTaskId(phaseOrder, taskOrder) {
-  if (phaseOrder === 1) {
-    return String(taskOrder);
-  }
   return 't' + phaseOrder + '_' + taskOrder;
 }
 
@@ -451,6 +431,7 @@ function reindexTasks(plan) {
           task2.dependsOn = newDeps;
         }
       }
+      phase2.parallelGroups = detectParallelGroups(phase2.tasks);
     }
   }
 }
@@ -778,9 +759,9 @@ export function replanFromObservation(planId, observation, workspace) {
 export function formatPlanContext(plan) {
   if (!plan) return '';
 
-  var graph = plan.executionGraph || {};
+  var complexityLabel = (plan.complexity && plan.complexity.label) || 'low';
   var lines = ['📋 **Execution Plan: ' + esc(plan.goal) + '**'];
-  lines.push('Plan ID: ' + (plan.id || 'unknown') + ' | Status: ' + plan.status + ' | Estimated: ~' + plan.estimatedIterations + ' iterations | Complexity: ' + plan.complexity.label);
+  lines.push('Plan ID: ' + (plan.id || 'unknown') + ' | Status: ' + plan.status + ' | Estimated: ~' + (plan.estimatedIterations || 0) + ' iterations | Complexity: ' + complexityLabel);
 
   if (plan.risks && plan.risks.length) {
     var riskDescriptions = [];
@@ -813,10 +794,11 @@ export function formatPlanContext(plan) {
   }
 
   // Execution graph summary
-  if (graph.entryPoints && graph.entryPoints.length) {
+  var graph = plan.executionGraph || buildExecutionGraph(plan.phases || []);
+  if (graph && graph.entryPoints && graph.entryPoints.length) {
     lines.push('Entry points: ' + graph.entryPoints.join(', '));
   }
-  if (graph.criticalPath && graph.criticalPath.length) {
+  if (graph && graph.criticalPath && graph.criticalPath.length) {
     lines.push('Critical path: ' + graph.criticalPath.join(' → '));
   }
 
@@ -1321,9 +1303,10 @@ function summarizePlan(plan) {
     }
   }
 
+  var sumComplexityLabel = (plan.complexity && plan.complexity.label) || 'low';
   return 'Phase ' + plan.phases.length + ' phases | ' + totalTasks + ' tasks | ' +
          completedTasks + ' done, ' + pendingTasks + ' pending, ' + failedTasks + ' failed | ' +
-         'Complexity: ' + plan.complexity.label + ' | ~' + plan.estimatedIterations + ' iterations';
+         'Complexity: ' + sumComplexityLabel + ' | ~' + (plan.estimatedIterations || 0) + ' iterations';
 }
 // ═══════════════════════════════════════════════════════════
 // INTERNAL: Persistence

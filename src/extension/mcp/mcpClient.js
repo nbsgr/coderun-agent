@@ -4,11 +4,22 @@
 import * as child_process from 'child_process';
 import * as readline from 'readline';
 import * as http from 'http';
+import * as https from 'https';
+import { StringDecoder } from 'string_decoder';
+import { URL } from 'url';
 import { isPythonCommand, preparePythonSpawn, formatPythonMissingModuleTip } from './pythonMcpManager.js';
 
 function noopRequestCallback() {}
-import * as https from 'https';
-import { URL } from 'url';
+
+function parseArgString(str) {
+  var out = [];
+  var re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  var m;
+  while ((m = re.exec(String(str || ''))) !== null) {
+    out.push(m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : m[3]));
+  }
+  return out;
+}
 
 function parseJsonSafe(str) {
   try {
@@ -74,6 +85,7 @@ export function createMcpClient(serverConfig) {
   var isConnected = false;
   var serverCapabilities = null;
   var sseReq = null;
+  var sseRes = null;
   var sseMessageEndpoint = null;
 
   function recordStderr(data) {
@@ -194,24 +206,28 @@ export function createMcpClient(serverConfig) {
       }) + '\n';
       proc.stdin.write(payload);
     } else if (transport === 'sse' || transport === 'http') {
-      sendHttpRequest(method, params, 10000, noopRequestCallback, noopRequestCallback);
+      sendHttpRequest(method, params, 10000, noopRequestCallback, noopRequestCallback, true);
     }
   }
 
-  function sendHttpRequest(method, params, timeoutMs, resolve, reject) {
+  function sendHttpRequest(method, params, timeoutMs, resolve, reject, isNotification) {
     var targetUrl = (transport === 'http') ? config.url : (sseMessageEndpoint || config.url);
     if (!targetUrl) {
       reject(new Error('No URL specified for MCP HTTP/SSE transport'));
       return;
     }
 
-    var id = nextRequestId++;
-    var postData = JSON.stringify({
+    var rpcMsg = {
       jsonrpc: '2.0',
-      id: id,
       method: method,
       params: params || {}
-    });
+    };
+    var id = null;
+    if (!isNotification) {
+      id = nextRequestId++;
+      rpcMsg.id = id;
+    }
+    var postData = JSON.stringify(rpcMsg);
 
     var parsedUrl;
     try {
@@ -244,38 +260,85 @@ export function createMcpClient(serverConfig) {
       timeout: timeoutMs
     };
 
+    var sseWaitTimer = null;
+    if (!isNotification && transport === 'sse') {
+      sseWaitTimer = setTimeout(function onSsePostTimeout() {
+        if (pendingRequests[id]) {
+          delete pendingRequests[id];
+          reject(new Error('MCP SSE request "' + method + '" to "' + serverName + '" timed out after ' + timeoutMs + 'ms'));
+        }
+      }, timeoutMs);
+      pendingRequests[id] = { resolve: resolve, reject: reject, timer: sseWaitTimer };
+    }
+
     var req = clientLib.request(reqOptions, function handleResponse(res) {
       var chunks = [];
       res.on('data', function handleChunk(chunk) {
         chunks.push(chunk);
       });
 
+      res.on('error', function handleResError(resErr) {
+        if (!isNotification && transport === 'sse' && pendingRequests[id]) {
+          clearTimeout(pendingRequests[id].timer);
+          delete pendingRequests[id];
+        }
+        reject(resErr);
+      });
+
       res.on('end', function handleEnd() {
         var body = Buffer.concat(chunks).toString('utf8');
         var parsed = parseJsonSafe(body);
         if (res.statusCode && res.statusCode >= 400) {
+          if (!isNotification && transport === 'sse' && pendingRequests[id]) {
+            clearTimeout(pendingRequests[id].timer);
+            delete pendingRequests[id];
+          }
           reject(new Error('MCP server returned HTTP ' + res.statusCode + ': ' + body));
           return;
         }
 
+        if (isNotification) {
+          resolve();
+          return;
+        }
+
         if (parsed && typeof parsed === 'object') {
+          if (transport === 'sse' && pendingRequests[id]) {
+            clearTimeout(pendingRequests[id].timer);
+            delete pendingRequests[id];
+          }
           if (parsed.error) {
             reject(new Error(parsed.error.message || 'MCP Error'));
           } else {
             resolve(parsed.result !== undefined ? parsed.result : parsed);
           }
+        } else if (transport === 'sse' && (!body || !body.trim() || res.statusCode === 202)) {
+          // Response will arrive asynchronously over the open SSE GET stream
+          return;
         } else {
+          if (transport === 'sse' && pendingRequests[id]) {
+            clearTimeout(pendingRequests[id].timer);
+            delete pendingRequests[id];
+          }
           resolve(body);
         }
       });
     });
 
     req.on('timeout', function handleTimeout() {
+      if (!isNotification && transport === 'sse' && pendingRequests[id]) {
+        clearTimeout(pendingRequests[id].timer);
+        delete pendingRequests[id];
+      }
       req.destroy();
       reject(new Error('MCP HTTP request to "' + serverName + '" timed out'));
     });
 
     req.on('error', function handleError(err) {
+      if (!isNotification && transport === 'sse' && pendingRequests[id]) {
+        clearTimeout(pendingRequests[id].timer);
+        delete pendingRequests[id];
+      }
       reject(err);
     });
 
@@ -293,7 +356,7 @@ export function createMcpClient(serverConfig) {
         }
 
         var rawArgs = config.args || [];
-        var args = Array.isArray(rawArgs) ? rawArgs : [String(rawArgs)];
+        var args = Array.isArray(rawArgs) ? rawArgs.slice() : parseArgString(rawArgs);
 
         var mergedEnv = Object.assign({}, process.env, config.env || {});
 
@@ -311,7 +374,7 @@ export function createMcpClient(serverConfig) {
           args = pySpawn.args;
           mergedEnv = pySpawn.env;
           spawnCwd = pySpawn.cwd;
-          if (pySpawn.useShell) useShell = true;
+          useShell = Boolean(pySpawn.useShell);
         }
 
         var spawnSpec = resolveStdioSpawnSpec(cmd, args, mergedEnv, spawnCwd, useShell);
@@ -319,7 +382,7 @@ export function createMcpClient(serverConfig) {
 
         proc.stderr.on('data', recordStderr);
         proc.on('error', handleProcessError);
-        proc.on('exit', handleProcessExit);
+        proc.on('close', handleProcessExit);
 
         readlineInterface = readline.createInterface({
           input: proc.stdout,
@@ -404,64 +467,102 @@ export function createMcpClient(serverConfig) {
       };
 
       sseReq = clientLib.request(reqOptions, function handleSseResponse(res) {
+        sseRes = res;
         if (res.statusCode && res.statusCode >= 400) {
+          res.resume();
           reject(new Error('SSE endpoint returned HTTP ' + res.statusCode));
           return;
         }
 
         isConnected = true;
+        var sseDecoder = new StringDecoder('utf8');
         var sseBuffer = '';
+        var currentEventType = '';
+        var initStarted = false;
 
-        res.on('data', function handleSseChunk(chunk) {
-          sseBuffer += chunk.toString('utf8');
-          var lines = sseBuffer.split('\n');
-          sseBuffer = lines.pop(); // Keep partial line in buffer
+        var endpointWaitTimer = setTimeout(function onEndpointTimeout() {
+          if (!initStarted) {
+            beginSseInitialize();
+          }
+        }, 5000);
 
-          for (var i = 0; i < lines.length; i++) {
-            var line = lines[i].trim();
-            if (line.startsWith('event: endpoint')) {
-              // Wait for data line
+        function beginSseInitialize() {
+          if (initStarted) return;
+          initStarted = true;
+          clearTimeout(endpointWaitTimer);
+          sendRpcRequest('initialize', {
+            protocolVersion: '2024-11-05',
+            capabilities: {},
+            clientInfo: {
+              name: 'CodeRun-Agent',
+              version: '1.8.3'
+            }
+          }, 30000).then(function onSseInitSuccess(initResult) {
+            serverCapabilities = initResult ? initResult.capabilities : null;
+            sendRpcNotification('notifications/initialized', {});
+            resolve(initResult);
+          }).catch(function onSseInitFail(err) {
+            isConnected = false;
+            stop();
+            reject(err);
+          });
+        }
+
+        function processSseLines(linesArr) {
+          for (var i = 0; i < linesArr.length; i++) {
+            var rawLine = linesArr[i];
+            var line = rawLine.trim();
+            if (!line) {
+              currentEventType = '';
+              continue;
+            }
+            if (line.startsWith('event:')) {
+              currentEventType = line.slice(6).trim();
             } else if (line.startsWith('data:')) {
               var dataContent = line.slice(5).trim();
-              if (dataContent.startsWith('/') || dataContent.startsWith('http')) {
-                // Endpoint event payload
+              if (currentEventType === 'endpoint' || (!currentEventType && (dataContent.startsWith('/') || dataContent.startsWith('http')))) {
                 if (dataContent.startsWith('http')) {
                   sseMessageEndpoint = dataContent;
                 } else {
                   sseMessageEndpoint = parsedUrl.origin + dataContent;
+                }
+                if (!initStarted) {
+                  beginSseInitialize();
                 }
               } else {
                 handleServerLine(dataContent);
               }
             }
           }
+        }
+
+        res.on('data', function handleSseChunk(chunk) {
+          sseBuffer += sseDecoder.write(chunk);
+          var lines = sseBuffer.split(/\r?\n/);
+          sseBuffer = lines.pop();
+          processSseLines(lines);
         });
 
         res.on('end', function handleSseEnd() {
+          sseBuffer += sseDecoder.end();
+          if (sseBuffer && sseBuffer.trim()) {
+            processSseLines(sseBuffer.split(/\r?\n/));
+          }
+          clearTimeout(endpointWaitTimer);
           isConnected = false;
         });
 
         res.on('error', function handleSseErr(err) {
+          clearTimeout(endpointWaitTimer);
           isConnected = false;
-          recordStderr(err.message);
-        });
-
-        // Send MCP initialize over HTTP
-        sendRpcRequest('initialize', {
-          protocolVersion: '2024-11-05',
-          capabilities: {},
-          clientInfo: {
-            name: 'CodeRun-Agent',
-            version: '1.8.3'
+          recordStderr(err ? err.message : String(err));
+          var keys = Object.keys(pendingRequests);
+          for (var k = 0; k < keys.length; k++) {
+            var req = pendingRequests[keys[k]];
+            if (req.timer) clearTimeout(req.timer);
+            req.reject(new Error('MCP SSE stream error: ' + (err ? err.message : 'unknown error')));
           }
-        }, 30000).then(function onSseInitSuccess(initResult) {
-          serverCapabilities = initResult ? initResult.capabilities : null;
-          sendRpcNotification('notifications/initialized', {});
-          resolve(initResult);
-        }).catch(function onSseInitFail(err) {
-          isConnected = false;
-          stop();
-          reject(err);
+          pendingRequests = {};
         });
       });
 
@@ -527,11 +628,25 @@ export function createMcpClient(serverConfig) {
     }
 
     if (proc) {
-      try {
-        proc.stdin.end();
-        proc.kill();
-      } catch (catchErr) { console.debug('[MCP] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
+      var killedProc = proc;
       proc = null;
+      try {
+        if (killedProc.stdin) killedProc.stdin.end();
+      } catch (stdinErr) { console.debug('[MCP] Stdin close fallback:', stdinErr ? stdinErr.message : stdinErr); }
+      try {
+        if (process.platform === 'win32' && killedProc.pid) {
+          child_process.execFile('taskkill', ['/F', '/T', '/PID', String(killedProc.pid)], function onMcpKillDone() {});
+        } else {
+          killedProc.kill('SIGTERM');
+        }
+      } catch (catchErr) { console.debug('[MCP] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
+    }
+
+    if (sseRes) {
+      try {
+        sseRes.destroy();
+      } catch (sseResErr) { console.debug('[MCP] SSE response destroy fallback:', sseResErr ? sseResErr.message : sseResErr); }
+      sseRes = null;
     }
 
     if (sseReq) {

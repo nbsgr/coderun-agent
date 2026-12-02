@@ -5,15 +5,15 @@
 //   - Old toolDefinitions.js (LLM schemas)
 //   - Old toolExecutor.js (result formatting)
 
-var _tools = {};
-var _aliasMap = {};
+var _tools = Object.create(null);
+var _aliasMap = Object.create(null);
 var _definitions = [];
 var _dirty = true;
 var _middleware = [];
-var _disabledBuiltinMap = {};
+var _disabledBuiltinMap = Object.create(null);
 
 export function setDisabledBuiltinTools(disabledList) {
-  _disabledBuiltinMap = {};
+  _disabledBuiltinMap = Object.create(null);
   if (Array.isArray(disabledList)) {
     for (var i = 0; i < disabledList.length; i++) {
       if (disabledList[i]) {
@@ -107,7 +107,9 @@ export function unregister(name) {
   delete _aliasMap[canonical];
   var aliases = (descriptor && descriptor.aliases) || [];
   for (var i = 0; i < aliases.length; i++) {
-    delete _aliasMap[aliases[i]];
+    if (_aliasMap[aliases[i]] === canonical) {
+      delete _aliasMap[aliases[i]];
+    }
   }
   _dirty = true;
   return true;
@@ -147,7 +149,7 @@ function removeMiddleware(entry) {
 }
 
 export function use(fn, priority) {
-  priority = priority || 10;
+  priority = (priority !== undefined && priority !== null) ? priority : 10;
   var entry = { fn: fn, priority: priority };
   _middleware.push(entry);
   _middleware.sort(sortMiddleware);
@@ -261,7 +263,7 @@ export function validate(name, args) {
   for (var i = 0; i < required.length; i++) {
     var key = required[i];
     var val = args[key];
-    if (val === undefined || val === null || val === '') {
+    if (val === undefined || val === null) {
       errors.push('Missing required argument: ' + key);
     }
   }
@@ -269,7 +271,8 @@ export function validate(name, args) {
   for (var paramKey in schemaParams) {
     var paramVal = args[paramKey];
     if (paramVal !== undefined && paramVal !== null) {
-      var expectedType = schemaParams[paramKey].type;
+      var paramSchema = schemaParams[paramKey];
+      var expectedType = paramSchema.type;
       if (expectedType === 'string' && typeof paramVal !== 'string') {
         errors.push("Invalid type for parameter '" + paramKey + "': expected string, got " + typeof paramVal);
       } else if (expectedType === 'integer') {
@@ -285,8 +288,8 @@ export function validate(name, args) {
       } else if (expectedType === 'array') {
         if (!Array.isArray(paramVal)) {
           errors.push("Invalid type for parameter '" + paramKey + "': expected array, got " + typeof paramVal);
-        } else if (schemaParams[paramKey].items) {
-          var itemSchema = schemaParams[paramKey].items;
+        } else if (paramSchema.items) {
+          var itemSchema = paramSchema.items;
           for (var ai = 0; ai < paramVal.length; ai++) {
             var itemVal = paramVal[ai];
             if (itemSchema.type === 'object') {
@@ -304,11 +307,22 @@ export function validate(name, args) {
                   }
                 }
               }
+            } else if (itemSchema.type === 'string' && typeof itemVal !== 'string') {
+              errors.push("Invalid item type at index " + ai + " in '" + paramKey + "': expected string, got " + typeof itemVal);
+            } else if (itemSchema.type === 'integer' && (typeof itemVal !== 'number' || !Number.isInteger(itemVal))) {
+              errors.push("Invalid item type at index " + ai + " in '" + paramKey + "': expected integer, got " + typeof itemVal);
+            } else if (itemSchema.type === 'number' && (typeof itemVal !== 'number' || isNaN(itemVal))) {
+              errors.push("Invalid item type at index " + ai + " in '" + paramKey + "': expected number, got " + typeof itemVal);
+            } else if (itemSchema.type === 'boolean' && typeof itemVal !== 'boolean') {
+              errors.push("Invalid item type at index " + ai + " in '" + paramKey + "': expected boolean, got " + typeof itemVal);
             }
           }
         }
       } else if (expectedType === 'object' && (typeof paramVal !== 'object' || Array.isArray(paramVal))) {
         errors.push("Invalid type for parameter '" + paramKey + "': expected object, got " + typeof paramVal);
+      }
+      if (Array.isArray(paramSchema.enum) && paramSchema.enum.indexOf(paramVal) === -1) {
+        errors.push("Invalid value for parameter '" + paramKey + "': expected one of [" + paramSchema.enum.join(', ') + ']');
       }
     }
   }

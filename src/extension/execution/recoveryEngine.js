@@ -54,8 +54,10 @@ function isIdempotentTool(toolName, err) {
 
 export async function diagnoseAndRecover(toolName, errorMsg, context) {
   context = context || {};
-  var err = String(errorMsg || '').toLowerCase();
-  var recoveryKey = (context.sessionId ? context.sessionId + '_' : '') + toolName + '_' + (context.activeTaskId || 'general');
+  var rawErr = String(errorMsg || '');
+  var err = rawErr.toLowerCase();
+  var safeTool = String(toolName || '');
+  var recoveryKey = (context.sessionId ? context.sessionId + '_' : '') + safeTool + '_' + (context.activeTaskId || 'general');
 
   // Record error in memory
   try {
@@ -86,7 +88,7 @@ export async function diagnoseAndRecover(toolName, errorMsg, context) {
 
   // 1. Diagnose: Missing Node.js dependency -> Request LLM to verify package and execute run_terminal
   if (err.includes('cannot find module') || err.includes('module_not_found') || (err.includes('not found') && err.includes('require'))) {
-    var nodeMatch = err.match(/cannot find module\s*['"]?([^'"\s\\]+)['"]?/i);
+    var nodeMatch = rawErr.match(/cannot find module\s*['"]?([^'"\s\\]+)['"]?/i);
     var nodePkg = nodeMatch ? nodeMatch[1] : '';
     if (nodePkg && nodePkg.startsWith('@')) {
       var parts = nodePkg.split('/');
@@ -105,7 +107,7 @@ export async function diagnoseAndRecover(toolName, errorMsg, context) {
 
   // 2. Diagnose: Missing Python dependency -> Request LLM to verify package and execute run_terminal
   if (err.includes('modulenotfounderror') || err.includes('no module named')) {
-    var pyMatch = err.match(/no module named\s*['"]?([^'"\s\\]+)['"]?/i);
+    var pyMatch = rawErr.match(/no module named\s*['"]?([^'"\s\\]+)['"]?/i);
     var pyPkg = pyMatch ? pyMatch[1] : '';
     var pyEnv = detectPythonEnvironment(context.workspace);
 
@@ -129,7 +131,7 @@ export async function diagnoseAndRecover(toolName, errorMsg, context) {
 
   // 4. Diagnose: Git merge / rebase conflict
   var cmd = String(context.command || '').toLowerCase();
-  if (err.includes('conflict') && (toolName.includes('git') || cmd.includes('git'))) {
+  if (err.includes('conflict') && (safeTool.includes('git') || cmd.includes('git'))) {
     return {
       action: 'ask_user',
       message: 'Diagnosed Git merge conflicts. Requesting human conflict resolution.'

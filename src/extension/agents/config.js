@@ -10,6 +10,23 @@ var _cached = null;
 // Get the full configuration from VS Code settings.
 export function getConfig() {
   if (_cached) return _cached;
+  if (!vscode || !vscode.workspace || typeof vscode.workspace.getConfiguration !== 'function') {
+    return {
+      provider: 'ollama',
+      baseUrl: 'http://localhost:11434/v1',
+      model: '',
+      maxIterations: 20,
+      streaming: true,
+      showThinking: true,
+      autoScroll: true,
+      confirmDangerous: true,
+      enableTools: true,
+      enableTts: true,
+      ttsRate: 1.0,
+      ttsVoice: '',
+      apiType: 'openai'
+    };
+  }
   var cfg = vscode.workspace.getConfiguration('coderun');
   _cached = {
     provider: cfg.get('provider', 'ollama'),

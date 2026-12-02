@@ -16,7 +16,7 @@ export function getLifecycleState(sessionIdOrState) {
       sessionIdOrState === 'waiting' || sessionIdOrState === 'paused' ||
       sessionIdOrState === 'completed' || sessionIdOrState === 'failed' ||
       sessionIdOrState === 'cancelled' || sessionIdOrState === 'stopped' ||
-      sessionIdOrState === 'max_iterations'
+      sessionIdOrState === 'interrupted' || sessionIdOrState === 'max_iterations'
   )) {
     raw = sessionIdOrState;
   }
@@ -34,6 +34,7 @@ export function getLifecycleState(sessionIdOrState) {
   if (raw === 'failed') return 'failed';
   if (raw === 'cancelled') return 'cancelled';
   if (raw === 'stopped') return 'stopped';
+  if (raw === 'interrupted') return 'interrupted';
   return raw;
 }
 
@@ -49,5 +50,5 @@ export function canResume(sessionIdOrState) {
 
 export function canStop(sessionIdOrState) {
   var s = getLifecycleState(sessionIdOrState);
-  return s !== 'completed' && s !== 'failed' && s !== 'cancelled' && s !== 'stopped' && s !== 'created' && s !== 'idle';
+  return s !== 'completed' && s !== 'failed' && s !== 'cancelled' && s !== 'stopped' && s !== 'interrupted' && s !== 'created' && s !== 'idle';
 }

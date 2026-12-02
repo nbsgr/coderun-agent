@@ -28,16 +28,53 @@ export async function forceConclusion(provider, config, messages, activeToolDefi
     });
 
     var concludingChatSignal = (signal && signal.signal) ? signal.signal : signal;
-    var stream = provider.chat(config, concludingMessages, activeToolDefinitions, { signal: concludingChatSignal });
+    var stream = provider.chat(config, concludingMessages, [], { signal: concludingChatSignal });
 
+    var inThink = false;
     for await (var chunk of stream) {
       if (signal && (signal.stopped || signal.aborted)) {
         break;
       }
       if (chunk.content) {
-        concludingContent += chunk.content;
-        if (typeof sendEvent === 'function') {
-          sendEvent({ message: { role: 'assistant', content: chunk.content } });
+        var text = String(chunk.content);
+        if (!inThink && text.indexOf('<think>') !== -1) {
+          var startIdx = text.indexOf('<think>');
+          var before = text.substring(0, startIdx);
+          if (before) {
+            concludingContent += before;
+            if (typeof sendEvent === 'function') sendEvent({ message: { role: 'assistant', content: before } });
+          }
+          var rest = text.substring(startIdx + 7);
+          var endIdx = rest.indexOf('</think>');
+          if (endIdx !== -1) {
+            concludingThinking += rest.substring(0, endIdx);
+            var after = rest.substring(endIdx + 8);
+            if (after) {
+              concludingContent += after;
+              if (typeof sendEvent === 'function') sendEvent({ message: { role: 'assistant', content: after } });
+            }
+          } else {
+            inThink = true;
+            concludingThinking += rest;
+          }
+        } else if (inThink) {
+          var closeIdx = text.indexOf('</think>');
+          if (closeIdx !== -1) {
+            concludingThinking += text.substring(0, closeIdx);
+            inThink = false;
+            var rem = text.substring(closeIdx + 8);
+            if (rem) {
+              concludingContent += rem;
+              if (typeof sendEvent === 'function') sendEvent({ message: { role: 'assistant', content: rem } });
+            }
+          } else {
+            concludingThinking += text;
+          }
+        } else {
+          concludingContent += text;
+          if (typeof sendEvent === 'function') {
+            sendEvent({ message: { role: 'assistant', content: text } });
+          }
         }
       }
       if (chunk.thinking) {

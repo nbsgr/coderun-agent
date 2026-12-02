@@ -76,6 +76,7 @@ function initializeDashboard() {
 
   var currentMcpTemplate = "github";
   var currentMcpRuntime = "node";
+  var currentEditingMcpServer = null;
 
   try {
     var storedPinned = localStorage.getItem("coderun_pinned_models");
@@ -266,7 +267,7 @@ function initializeDashboard() {
     }
     if (vscodeSettings.model !== undefined) {
       state.settings.model = vscodeSettings.model;
-      if (!state.selectedModel) {
+      if (!state.selectedModel && !state.modelSelectionDirty) {
         state.selectedModel = vscodeSettings.model;
       }
     }
@@ -382,8 +383,11 @@ function initializeDashboard() {
 
     // Check if the current selected provider has a saved key, otherwise show empty
     var configs = state.savedProviderConfigs || {};
+    var keyMap = state.providerHasKeyMap || {};
     var hasApiKeyForCurrent = false;
     if (configs[currentProvider] && configs[currentProvider].apiKey) {
+      hasApiKeyForCurrent = true;
+    } else if (keyMap[currentProvider]) {
       hasApiKeyForCurrent = true;
     } else if (currentProvider === state.settings.provider && state.hasApiKey) {
       hasApiKeyForCurrent = true;
@@ -588,6 +592,11 @@ function initializeDashboard() {
       if (saved.model) {
         state.settings.model = saved.model;
         state.selectedModel = saved.model;
+      } else {
+        var storedModel = localStorage.getItem(MODEL_KEY);
+        if (storedModel && !state.selectedModel) {
+          state.selectedModel = storedModel;
+        }
       }
     } catch (_) {
       // Intentionally ignore storage read/parse error to fall back to default settings
@@ -611,9 +620,9 @@ function initializeDashboard() {
       '<div class="cr-root">' +
         '<header class="cr-header">' +
           '<div class="cr-header-left">' +
-            '<span class="cr-copilot-mark">' + (window.CODERUN_LOGO_URI ? '<img class="cr-header-logo-img" src="' + window.CODERUN_LOGO_URI + '" alt="CodeRun" onerror="this.style.display=\'none\';"/>' : 'R') + '</span>' +
+            '<span class="cr-copilot-mark">' + (window.CODERUN_LOGO_URI ? '<img class="cr-header-logo-img" src="' + esc(window.CODERUN_LOGO_URI) + '" alt="CodeRun"/>' : 'R') + '</span>' +
             '<span class="cr-title">CodeRun Agent</span>' +
-            '<span class="cr-model-badge" id="headerModelBadge"></span>' +
+            '<span class="cr-header-model-badge" id="headerModelBadge"></span>' +
           '</div>' +
           '<div class="cr-header-right">' +
             '<span class="cr-status"><span class="cr-status-dot connecting" id="status-dot"></span><span id="status-text">Connecting</span></span>' +
@@ -1154,10 +1163,14 @@ function initializeDashboard() {
     if (openWsBtn) openWsBtn.onclick = handleOpenWorkspaceRulesFile;
     document.getElementById("newChatBtn").onclick = createNewChat;
     document.getElementById("newChatHeaderBtn").onclick = createNewChat;
+    var headerLogoImg = document.querySelector(".cr-header-logo-img");
+    if (headerLogoImg) {
+      headerLogoImg.addEventListener("error", function handleHeaderLogoError() {
+        this.style.display = "none";
+      });
+    }
     var refreshBtn = document.getElementById("refreshModelsBtn");
     if (refreshBtn) refreshBtn.onclick = handleRefreshModelsBtnClick;
-    var clearTermBtn = document.getElementById("clearTerminalBtn");
-    if (clearTermBtn) clearTermBtn.onclick = clearTerminal;
 
     var modelInput = document.getElementById("modelInput");
     if (modelInput) {
@@ -1385,7 +1398,7 @@ function initializeDashboard() {
           user: {
             query: msg.content || '',
             images: msg.images || [],
-            context: { workspaceFolder: '' }
+            context: { workspaceFolder: state.workspaceFolder || '' }
           },
           steps: [],
           finalResponse: { text: '', thinking: '', durationMs: 0 },
@@ -1557,6 +1570,10 @@ function initializeDashboard() {
       }
     } catch (err) {
       console.warn('[DASHBOARD] Trace load/reconcile error:', err);
+    }
+
+    if (traces.length > 1) {
+      traces.sort(compareByStartedAt);
     }
 
     if (!traces.length) {
@@ -1801,6 +1818,10 @@ function initializeDashboard() {
       }
     }
 
+    if (traces.length > 1) {
+      traces.sort(compareByStartedAt);
+    }
+
     if (!traces.length) {
       container.innerHTML = 
         '<div class="cr-traces-empty">' +
@@ -1811,12 +1832,23 @@ function initializeDashboard() {
       return;
     }
 
+    var prevOpenIds = {};
+    var openDetails = container.querySelectorAll("details[open]");
+    for (var od = 0; od < openDetails.length; od++) {
+      if (openDetails[od].id) prevOpenIds[openDetails[od].id] = true;
+    }
+
     traces.sort(compareByStartedAt);
 
     var cardsHtml = '';
     for (var o = 0; o < traces.length; o++) {
       var tr = traces[o];
-      var isOpen = Boolean(targetSubagentId && (tr.agentId === targetSubagentId || tr.id === targetSubagentId));
+      var trAgentId = tr.agentId || tr.id || ('subagent_' + (o + 1));
+      var cardElId = 'subagent_trace_card_' + trAgentId;
+      var isOpen = Boolean(
+        (targetSubagentId && (tr.agentId === targetSubagentId || tr.id === targetSubagentId)) ||
+        prevOpenIds[cardElId]
+      );
       cardsHtml += buildSubagentTraceDropdownCardHtml(tr, isOpen, o);
     }
 
@@ -2362,7 +2394,7 @@ function initializeDashboard() {
 
     if (!subagents || subagents.length === 0) {
       var botAvatarSrc = window.CODERUN_BOT_AVATAR || 'bot-avatar.jpg';
-      var botAvatarHtml = '<img class="cr-bot-avatar-img cr-subagent-empty-avatar" src="' + botAvatarSrc + '" alt="Bot" onerror="this.outerHTML=\'<svg class=\\\'cr-icon\\\' viewBox=\\\'0 0 24 24\\\' fill=\\\'currentColor\\\' style=\\\'width:36px;height:36px;color:#58a6ff;\\\'><path d=\\\'M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7H4a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2zM7 14v2a1 1 0 1 0 2 0v-2H7zm8 0v2a1 1 0 1 0 2 0v-2h-2zM5 20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1H5v1z\\\'/></svg>\'"/>';
+      var botAvatarHtml = '<img class="cr-bot-avatar-img cr-subagent-empty-avatar" src="' + esc(botAvatarSrc) + '" alt="Bot"/>';
       container.innerHTML = (
         '<div class="cr-subagents-panel">' +
           '<div class="cr-subagents-toolbar">' +
@@ -2381,6 +2413,12 @@ function initializeDashboard() {
           '</div>' +
         '</div>'
       );
+      var emptyAvatarImg = container.querySelector('.cr-subagent-empty-avatar');
+      if (emptyAvatarImg) {
+        emptyAvatarImg.addEventListener('error', function handleEmptyAvatarError() {
+          this.outerHTML = '<svg class="cr-icon" viewBox="0 0 24 24" fill="currentColor" style="width:36px;height:36px;color:#58a6ff;"><path d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7H4a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2zM7 14v2a1 1 0 1 0 2 0v-2H7zm8 0v2a1 1 0 1 0 2 0v-2h-2zM5 20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1H5v1z"/></svg>';
+        });
+      }
       return;
     }
 
@@ -2924,130 +2962,6 @@ function initializeDashboard() {
     }
   }
 
-  function reconstructTracesFromConversation(conv) {
-    if (!conv || !conv.messages || !conv.messages.length) return [];
-    var runs = [];
-    var currentRun = null;
-    var currentStep = null;
-    var convModel = conv.model || (conv.provider ? conv.provider : 'Model');
-    var convProvider = conv.provider || 'ollama';
-
-    for (var i = 0; i < conv.messages.length; i++) {
-      var msg = conv.messages[i];
-      if (msg.role === 'user') {
-        if (currentRun) {
-          runs.push(currentRun);
-        }
-        var nextAssistantMsg = conv.messages[i + 1];
-        var runModel = msg.model || (nextAssistantMsg && nextAssistantMsg.model) || convModel;
-        var runProvider = msg.provider || (nextAssistantMsg && nextAssistantMsg.provider) || convProvider;
-        currentRun = {
-          id: 'run_hist_' + (runs.length + 1),
-          sessionId: conv.id,
-          startedAt: msg.timestamp || Date.now(),
-          completedAt: 0,
-          durationMs: 0,
-          status: 'running',
-          provider: runProvider,
-          model: runModel,
-          user: {
-            query: msg.content || '',
-            images: msg.images || [],
-            context: { workspaceFolder: state.workspaceFolder || '' }
-          },
-          steps: [],
-          finalResponse: { text: '', thinking: '', durationMs: 0 },
-          metrics: { totalDurationMs: 0, totalTokens: { input: 0, output: 0, total: 0 }, toolsExecuted: 0, filesTouched: [] }
-        };
-        currentStep = null;
-      } else if (currentRun) {
-        if (msg.role === 'assistant') {
-          if (msg.model) currentRun.model = msg.model;
-          if (msg.provider) currentRun.provider = msg.provider;
-          if (msg.tool_calls && msg.tool_calls.length) {
-            var stepIndex = currentRun.steps.length + 1;
-            var stepTools = [];
-            for (var t = 0; t < msg.tool_calls.length; t++) {
-              var tc = msg.tool_calls[t];
-              var parsedArgs = {};
-              try {
-                parsedArgs = typeof tc.function.arguments === 'string' ? JSON.parse(tc.function.arguments) : tc.function.arguments;
-              } catch (_) {
-                parsedArgs = tc.function.arguments || {};
-              }
-              stepTools.push({
-                id: tc.id || 'tool_' + t,
-                toolName: tc.function.name,
-                command: (parsedArgs && (parsedArgs.command || parsedArgs.file_path || parsedArgs.folder_path || parsedArgs.pattern)) || '',
-                input: parsedArgs,
-                output: '',
-                success: true,
-                durationMs: 0
-              });
-              currentRun.metrics.toolsExecuted += 1;
-            }
-            currentStep = {
-              stepIndex: stepIndex,
-              llmCall: {
-                model: currentRun.model,
-                provider: currentRun.provider,
-                messages: { system: 'System context', user: currentRun.user.query, toolResults: null },
-                thinking: msg.thinking || '',
-                decision: stepTools.map(formatTraceToolDecision).join(', '),
-                tokens: { input: 0, output: 0, total: 0 },
-                durationMs: 0
-              },
-              toolCalls: stepTools
-            };
-            currentRun.steps.push(currentStep);
-          } else {
-            var isErrMsg = !!(msg.error || (typeof msg.content === 'string' && (msg.content.indexOf('Error from provider') !== -1 || msg.content.indexOf('Error: ') === 0 || msg.content.indexOf('Upstream request failed') !== -1)));
-            currentRun.completedAt = msg.timestamp || Date.now();
-            currentRun.durationMs = currentRun.completedAt - currentRun.startedAt;
-            if (isErrMsg) {
-              currentRun.status = 'failed';
-              currentRun.error = msg.error || msg.content;
-              currentRun.finalResponse.text = msg.content || msg.error;
-              currentRun.finalResponse.error = msg.error || msg.content;
-            } else {
-              currentRun.status = 'completed';
-              currentRun.finalResponse.text = msg.content || '';
-              currentRun.finalResponse.thinking = msg.thinking || '';
-              if (msg.thinking || msg.content) {
-                currentRun.steps.push({
-                  stepIndex: currentRun.steps.length + 1,
-                  llmCall: {
-                    model: currentRun.model,
-                    provider: currentRun.provider,
-                    messages: { system: 'System context', user: currentRun.user.query, toolResults: null },
-                    thinking: msg.thinking || '',
-                    decision: 'Generate response',
-                    tokens: { input: 0, output: 0, total: 0 },
-                    durationMs: 0
-                  },
-                  toolCalls: []
-                });
-              }
-            }
-          }
-        } else if (msg.role === 'tool' && currentStep) {
-          for (var st = 0; st < currentStep.toolCalls.length; st++) {
-            if (currentStep.toolCalls[st].id === msg.tool_call_id || !currentStep.toolCalls[st].output) {
-              currentStep.toolCalls[st].output = msg.content || 'Completed';
-              break;
-            }
-          }
-        }
-      }
-    }
-
-    if (currentRun) {
-      runs.push(currentRun);
-    }
-
-    return runs;
-  }
-
   function handleRailChatClick() {
     switchPanel("panel-chat", this);
   }
@@ -3378,7 +3292,7 @@ function initializeDashboard() {
       header.className = "cr-combobox-group-header" + (provError && !models.length ? " has-error" : "");
       header.dataset.provider = providerName;
       var badgeText = (provError && !models.length) ? ' <span class="cr-group-error-badge">⚠️ Error</span>' : ' <span class="cr-group-count">(' + filtered.length + ')</span>';
-      header.innerHTML = '<span class="cr-group-arrow">▼</span> ' + getProviderLabel(providerName) + badgeText;
+      header.innerHTML = '<span class="cr-group-arrow">▼</span> ' + esc(getProviderLabel(providerName)) + badgeText;
       header.onclick = handleSubagentGroupHeaderClick;
       groupContainer.appendChild(header);
 
@@ -3431,9 +3345,12 @@ function initializeDashboard() {
     if (!newSubProv) {
       newSubModel = '';
     }
-    var newMaxConcurrent = maxConcurrentEl ? (parseInt(maxConcurrentEl.value) || 10) : 10;
-    var newMaxIter = maxIterEl ? (parseInt(maxIterEl.value) || 20) : 20;
-    var newMaxDepth = maxDepthEl ? (parseInt(maxDepthEl.value) || 1) : 1;
+    var parsedConcurrent = maxConcurrentEl ? parseInt(maxConcurrentEl.value, 10) : 10;
+    var newMaxConcurrent = !isNaN(parsedConcurrent) ? parsedConcurrent : 10;
+    var parsedIter = maxIterEl ? parseInt(maxIterEl.value, 10) : 20;
+    var newMaxIter = !isNaN(parsedIter) ? parsedIter : 20;
+    var parsedDepth = maxDepthEl ? parseInt(maxDepthEl.value, 10) : 1;
+    var newMaxDepth = !isNaN(parsedDepth) ? parsedDepth : 1;
 
     // Clamp values to valid ranges
     if (newMaxConcurrent < 1) newMaxConcurrent = 1;
@@ -3697,6 +3614,7 @@ function initializeDashboard() {
   }
 
   function openAddMcpModal() {
+    currentEditingMcpServer = null;
     var overlay = document.getElementById("mcpModalOverlay");
     var errEl = document.getElementById("mcpModalError");
     if (errEl) {
@@ -3722,8 +3640,59 @@ function initializeDashboard() {
     if (overlay) overlay.style.display = "flex";
   }
 
+  function formatMcpArgsForInput(args) {
+    if (!Array.isArray(args)) return args ? String(args) : "";
+    var out = [];
+    for (var i = 0; i < args.length; i++) {
+      var tok = String(args[i] == null ? "" : args[i]);
+      if (/[\s"]/.test(tok)) {
+        out.push('"' + tok.replace(/"/g, '\\"') + '"');
+      } else {
+        out.push(tok);
+      }
+    }
+    return out.join(" ");
+  }
+
+  function parseMcpArgsString(raw) {
+    var result = [];
+    if (!raw || typeof raw !== "string") return result;
+    var current = "";
+    var quote = null;
+    var hasToken = false;
+    for (var i = 0; i < raw.length; i++) {
+      var ch = raw.charAt(i);
+      if (quote) {
+        if (ch === "\\" && i + 1 < raw.length && raw.charAt(i + 1) === quote) {
+          current += quote;
+          i++;
+        } else if (ch === quote) {
+          quote = null;
+        } else {
+          current += ch;
+        }
+        hasToken = true;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+        hasToken = true;
+      } else if (/\s/.test(ch)) {
+        if (hasToken) {
+          result.push(current);
+          current = "";
+          hasToken = false;
+        }
+      } else {
+        current += ch;
+        hasToken = true;
+      }
+    }
+    if (hasToken) result.push(current);
+    return result;
+  }
+
   function openEditMcpModal(server) {
     if (!server) return;
+    currentEditingMcpServer = server;
     var overlay = document.getElementById("mcpModalOverlay");
     var errEl = document.getElementById("mcpModalError");
     if (errEl) {
@@ -3735,14 +3704,27 @@ function initializeDashboard() {
     var cmdInput = document.getElementById("mcpCommand");
     var argsInput = document.getElementById("mcpArgs");
     var urlInput = document.getElementById("mcpUrl");
+    var headersInput = document.getElementById("mcpHeaders");
     var permInput = document.getElementById("mcpAlwaysAsk");
     var cwdInput = document.getElementById("mcpCwd");
     var timeoutInput = document.getElementById("mcpTimeout");
 
     if (nameInput) nameInput.value = server.name || server.id || "";
     if (cmdInput) cmdInput.value = server.command || "";
-    if (argsInput) argsInput.value = Array.isArray(server.args) ? server.args.join(" ") : (server.args || "");
+    if (argsInput) argsInput.value = Array.isArray(server.args) ? formatMcpArgsForInput(server.args) : (server.args || "");
     if (urlInput) urlInput.value = server.url || "";
+    if (headersInput) {
+      if (server.headers && typeof server.headers === "object") {
+        var hList = [];
+        var hKeys = Object.keys(server.headers);
+        for (var hi = 0; hi < hKeys.length; hi++) {
+          hList.push(hKeys[hi] + ": " + server.headers[hKeys[hi]]);
+        }
+        headersInput.value = hList.join(", ");
+      } else {
+        headersInput.value = "";
+      }
+    }
     if (permInput) permInput.checked = !server.alwaysAllow;
     if (cwdInput) cwdInput.value = server.cwd || "";
     if (timeoutInput) timeoutInput.value = server.timeout || 15;
@@ -3782,6 +3764,7 @@ function initializeDashboard() {
   }
 
   function closeAddMcpModal() {
+    currentEditingMcpServer = null;
     var overlay = document.getElementById("mcpModalOverlay");
     if (overlay) overlay.style.display = "none";
   }
@@ -3809,6 +3792,12 @@ function initializeDashboard() {
       alwaysAllow: !((document.getElementById("mcpAlwaysAsk") || {}).checked),
       enabled: true
     };
+    if (currentEditingMcpServer) {
+      if (currentEditingMcpServer.id) serverData.id = currentEditingMcpServer.id;
+      if (currentEditingMcpServer.builtin !== undefined) serverData.builtin = currentEditingMcpServer.builtin;
+      if (currentEditingMcpServer.description !== undefined) serverData.description = currentEditingMcpServer.description;
+      if (Array.isArray(currentEditingMcpServer.disabledTools)) serverData.disabledTools = currentEditingMcpServer.disabledTools.slice();
+    }
 
     if (isSse) {
       var urlInput = document.getElementById("mcpUrl");
@@ -3854,7 +3843,7 @@ function initializeDashboard() {
       var argsInput = document.getElementById("mcpArgs");
       var argsVal = argsInput ? argsInput.value.trim() : "";
       if (argsVal) {
-        serverData.args = argsVal.split(/[\s,]+/).filter(Boolean);
+        serverData.args = parseMcpArgsString(argsVal);
       } else {
         serverData.args = [];
       }
@@ -4562,6 +4551,7 @@ function initializeDashboard() {
     var provider = this.dataset.provider;
     state.selectedModel = model;
     state.selectedProvider = provider;
+    state.modelSelectionDirty = true;
     state.settings.model = model;
     window.currentModel = model;
     if (window.activeChatCtx) {
@@ -4668,11 +4658,16 @@ function initializeDashboard() {
       }
     }
 
-    var defaultUrl = PROVIDER_DEFAULT_URLS[newProvider] !== undefined ? PROVIDER_DEFAULT_URLS[newProvider] : DEFAULT_BASE_URL;
+    var defaultUrl = PROVIDER_DEFAULT_URLS[newProvider] !== undefined
+      ? PROVIDER_DEFAULT_URLS[newProvider]
+      : (newProvider.indexOf('compatible:') === 0 ? '' : DEFAULT_BASE_URL);
     var newBaseUrl = document.getElementById("cfgBaseUrl").value.trim();
     var newApiKey = document.getElementById("cfgApiKey").value.trim();
     var newModel = document.getElementById("cfgModel").value.trim();
-    var newMaxIter = parseInt(document.getElementById("cfgMaxIterations").value) || 20;
+    var parsedMaxIter = parseInt(document.getElementById("cfgMaxIterations").value, 10);
+    var newMaxIter = !isNaN(parsedMaxIter) ? parsedMaxIter : 20;
+    if (newMaxIter < 1) newMaxIter = 1;
+    if (newMaxIter > 100) newMaxIter = 100;
     var newStreaming = document.getElementById("cfgStreaming").checked;
     var newShowThinking = document.getElementById("cfgShowThinking").checked;
     var newConfirm = document.getElementById("cfgConfirmDangerous").checked;
@@ -4700,6 +4695,7 @@ function initializeDashboard() {
     state.settings.apiType = customApiType;
 
     state.selectedProvider = newProvider;
+    state.modelSelectionDirty = false;
     if (newModel) {
       state.selectedModel = newModel;
     } else if (prevSavedProvider !== newProvider && (!state.modelsByProvider || !state.modelsByProvider[newProvider] || !state.modelsByProvider[newProvider].length)) {
@@ -4784,6 +4780,9 @@ function initializeDashboard() {
   }
 
   function switchPanel(panelId, button) {
+    if (panelId !== "panel-shortcuts" && window.CODERUN_SHORTCUTS && window.CODERUN_SHORTCUTS.panel && typeof window.CODERUN_SHORTCUTS.panel.stopRecording === "function") {
+      window.CODERUN_SHORTCUTS.panel.stopRecording();
+    }
     var panels = document.querySelectorAll(".cr-panel");
     for (var i = 0; i < panels.length; i++) {
       panels[i].classList.remove("active");
@@ -4903,6 +4902,7 @@ function initializeDashboard() {
   }
 
   function getProviderLabel(providerName) {
+    providerName = String(providerName || '');
     var displayLabel = providerName;
     if (providerName.startsWith('compatible:')) {
       var name = providerName.substring(11);
@@ -4910,7 +4910,7 @@ function initializeDashboard() {
       var type = saved.apiType || 'openai';
       var typeLabel = type === 'anthropic' ? 'Anthropic' : (type === 'gemini' ? 'Gemini' : 'Compatible');
       displayLabel = name + ' (' + typeLabel + ')';
-    } else {
+    } else if (providerName) {
       displayLabel = providerName.charAt(0).toUpperCase() + providerName.slice(1);
     }
     return displayLabel;
@@ -5108,7 +5108,7 @@ function initializeDashboard() {
       header.className = "cr-combobox-group-header" + (provError && !models.length ? " has-error" : "");
       header.dataset.provider = providerName;
       var badgeText = (provError && !models.length) ? ' <span class="cr-group-error-badge">⚠️ Error</span>' : ' <span class="cr-group-count">(' + filtered.length + ')</span>';
-      header.innerHTML = '<span class="cr-group-arrow">' + (isExpanded ? "▼" : "▶") + '</span> ' + getProviderLabel(providerName) + badgeText;
+      header.innerHTML = '<span class="cr-group-arrow">' + (isExpanded ? "▼" : "▶") + '</span> ' + esc(getProviderLabel(providerName)) + badgeText;
       header.onclick = handleGroupHeaderClick;
       groupContainer.appendChild(header);
 
@@ -5263,10 +5263,6 @@ function initializeDashboard() {
   function focusModelFilterInput(filterInput) {
     filterInput.focus();
     filterInput.select();
-  }
-
-  function formatTraceToolDecision(stepTool) {
-    return 'Call ' + stepTool.toolName;
   }
 
   function formatRelativeTime(timestamp) {
@@ -5580,6 +5576,7 @@ function initializeDashboard() {
 
   function selectConversation(id) {
     state.activeConversationId = id || null;
+    state.activeTraceRunIndex = null;
     state.renamingId = null;
     saveStateToVscode();
     renderSidebar();
@@ -5734,11 +5731,8 @@ function initializeDashboard() {
   //    them.
   function appendTerminalLineStub() {}
   function forwardTerminalEventStub() {}
-  function clearTerminalStub() {}
   window.appendTerminalLine = appendTerminalLineStub;
   window.forwardTerminalEvent = forwardTerminalEventStub;
-  window.clearTerminal = clearTerminalStub;
-  function clearTerminal() {}
 
   function getDashboardModel() { return state.selectedModel; }
   function getDashboardProvider() {
@@ -6022,7 +6016,7 @@ function initializeDashboard() {
         renderModelOptions();
       }
       window.applyVscodeSettings(message.settings);
-      if (message.settings && message.settings.provider) {
+      if (message.settings && message.settings.provider && (!state.selectedProvider || !state.modelSelectionDirty)) {
         state.selectedProvider = message.settings.provider;
       }
       renderSavedProviders();
@@ -6143,9 +6137,13 @@ function initializeDashboard() {
         }
         var tracesContainer = document.getElementById("traces-area-container");
         if (tracesContainer && tracesContainer.style.display !== "none" && state.activeConversationId === evSessionId) {
-          var allSessionTraces = JSON.parse(localStorage.getItem("coderun_traces_" + evSessionId) || "[]");
-          if (allSessionTraces.length > 0) {
-            state.activeTraceRunIndex = allSessionTraces.length - 1;
+          try {
+            var allSessionTraces = JSON.parse(localStorage.getItem("coderun_traces_" + evSessionId) || "[]");
+            if (allSessionTraces.length > 0) {
+              state.activeTraceRunIndex = allSessionTraces.length - 1;
+            }
+          } catch (_) {
+            state.activeTraceRunIndex = null;
           }
           renderTracesView(tracesContainer);
         }
@@ -6172,7 +6170,10 @@ function initializeDashboard() {
     }
     if (message.type === "agentEvent" && message.event && message.event.type === "stream_error") {
       var activeId = state.activeConversationId;
-      var errMsg = message.event.error || "An error occurred";
+      var rawErr = message.event.error;
+      var errMsg = rawErr
+        ? (typeof rawErr === "string" ? rawErr : (rawErr.message || JSON.stringify(rawErr)))
+        : "An error occurred";
       if (activeId) {
         try {
           var currentTraces = JSON.parse(localStorage.getItem("coderun_traces_" + activeId) || "[]");
@@ -6185,7 +6186,7 @@ function initializeDashboard() {
               lastTrace.finalResponse.text = "❌ " + errMsg;
               lastTrace.finalResponse.error = errMsg;
               lastTrace.completedAt = Date.now();
-              lastTrace.durationMs = lastTrace.completedAt - lastTrace.startedAt;
+              lastTrace.durationMs = lastTrace.startedAt ? (lastTrace.completedAt - lastTrace.startedAt) : 0;
               localStorage.setItem("coderun_traces_" + activeId, JSON.stringify(currentTraces));
               var tc = document.getElementById("traces-area-container");
               if (tc && tc.style.display !== "none") {
@@ -6245,7 +6246,11 @@ function initializeDashboard() {
             var incSub = incSubs[is];
             var fIdx = -1;
             for (var cs = 0; cs < mergedSubs.length; cs++) {
-              if (mergedSubs[cs].agentId === incSub.agentId || mergedSubs[cs].id === incSub.id || mergedSubs[cs].sessionId === incSub.sessionId) {
+              if (
+                (incSub.agentId && mergedSubs[cs].agentId === incSub.agentId) ||
+                (incSub.id && mergedSubs[cs].id === incSub.id) ||
+                (incSub.sessionId && mergedSubs[cs].sessionId === incSub.sessionId)
+              ) {
                 fIdx = cs;
                 break;
               }
@@ -6324,8 +6329,8 @@ function initializeDashboard() {
         }
       }
     }
-    if (message.type === "subagentEvent") {
-      handleSubagentEvent(message);
+    if (message.type === "subagent_event" || message.type === "subagentEvent") {
+      handleSubagentEvent(message.event || message);
     }
     if (message.type === "rulesLoaded") {
       var globalEl = document.getElementById("rulesGlobalTextarea");
@@ -6395,9 +6400,13 @@ function initializeDashboard() {
         mcpErrEl.style.color = "#f48771";
       }
     }
-    if (message.type === "undoCheckpointResult" && message.filePath) {
+    if (message.type === "undoCheckpointResult") {
       if (typeof window !== "undefined" && window.updateActionsBarStatus) {
-        window.updateActionsBarStatus(message.filePath, message.success ? "Restored" : "Failed", message.checkpointId);
+        if (message.filePath) {
+          window.updateActionsBarStatus(message.filePath, message.success ? "Restored" : "Failed", message.checkpointId);
+        } else {
+          window.updateActionsBarStatus("", message.success ? "Restored" : "Failed", message.checkpointId);
+        }
       }
     }
     if (message.type === "mediaSavedResult") {
@@ -6409,7 +6418,7 @@ function initializeDashboard() {
           b.dataset.saving = "false";
           var origHtml = b.dataset.origHtml || "📥 Save to Project";
           if (message.success) {
-            b.innerHTML = "✓ Saved to " + (message.relPath || "workspace");
+            b.innerHTML = "✓ Saved to " + esc(message.relPath || "workspace");
             b.classList.add("cr-btn-saved");
             function createResetSavedTimer(targetBtn, defaultText) {
               setTimeout(function onResetSaved() {
@@ -6419,38 +6428,13 @@ function initializeDashboard() {
             }
             createResetSavedTimer(b, origHtml);
           } else {
-            b.innerHTML = "❌ " + (message.error || "Failed to save");
+            b.innerHTML = "❌ " + esc(message.error || "Failed to save");
             function createResetErrTimer(targetBtn, defaultText) {
               setTimeout(function onResetErr() {
                 targetBtn.innerHTML = defaultText;
               }, 4000);
             }
             createResetErrTimer(b, origHtml);
-          }
-        }
-      }
-    }
-    if (message.type === "mediaDataResult") {
-      if (message.success && message.dataUri) {
-        var cleanTarget = String(message.path || "").split("?")[0];
-        var targetBase = cleanTarget.split("/").pop().split("\\").pop();
-        for (var pmi = 0; pmi < pendingMediaImages.length; pmi++) {
-          var item = pendingMediaImages[pmi];
-          if (item && item.element) {
-            var itemSrc = String(item.src || "").split("?")[0];
-            var itemBase = itemSrc.split("/").pop().split("\\").pop();
-            if (itemSrc === cleanTarget || itemBase === targetBase || (message.resolvedPath && itemSrc.indexOf(targetBase) !== -1)) {
-              item.element.src = message.dataUri;
-            }
-          }
-        }
-        var allMedia = document.querySelectorAll("img.md-img, video.cr-media-video");
-        for (var aii = 0; aii < allMedia.length; aii++) {
-          var im = allMedia[aii];
-          var imSrc = String(im.getAttribute("data-media-src") || im.src || "").split("?")[0];
-          var imBase = imSrc.split("/").pop().split("\\").pop();
-          if (imSrc === cleanTarget || imBase === targetBase) {
-            im.src = message.dataUri;
           }
         }
       }
@@ -6464,20 +6448,6 @@ function initializeDashboard() {
   } else {
     window.addEventListener("message", handleWindowMessage);
   }
-
-  var pendingMediaImages = [];
-  function requestMediaData(imgEl, rawSrc) {
-    if (!imgEl || !rawSrc) return;
-    pendingMediaImages.push({ element: imgEl, src: rawSrc });
-    var api = window.VSCODE_API || window.vscode;
-    if (api && api.postMessage) {
-      api.postMessage({
-        type: "getMediaData",
-        path: rawSrc
-      });
-    }
-  }
-  window.requestMediaData = requestMediaData;
 
   function formatMediaTime(seconds) {
     if (!seconds || isNaN(seconds) || seconds < 0) return "0:00";

@@ -122,7 +122,7 @@ The repository enforces strict physical and logical separation between the Backe
 * **Quality Gates:** Every commit must pass:
   1. `node --check <file>`: Strict JavaScript syntax verification.
   2. `npm run lint`: ESLint with custom AST rules enforcing **0 errors**.
-  3. `npm test`: Full adversarial regression suite with **all 99 test groups passing cleanly**.
+  3. `npm test`: Full adversarial regression suite with **all 104 test groups passing cleanly**.
 
 ---
 
@@ -396,7 +396,7 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **Native VS Code LSP & Diagnostics** | Language Server Protocol integration in `src/extension/tools/tools.js` & `src/extension/execution/reviewEngine.js` | ✅ **Native LSP** (`get_definition`, `find_references`, `document_symbols`) + live compiler diagnostic self-healing |
 | **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/chats/chats.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation + automatic startup model preload |
 | **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
-| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **99 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools, line-ranged reads, shortcuts, speech download consent & RAM lifecycle, health-check caching, OS TTS `speak`, atomic trace saving, compatible provider `/models` sync & token/context accuracy |
+| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **104 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools, line-ranged reads, clash-free shortcuts, speech download consent & RAM lifecycle, health-check caching, OS TTS `speak`, atomic trace saving, compatible provider `/models` sync, token/context accuracy & full security/UI/handler hardening |
 
 
 ---
@@ -521,7 +521,7 @@ node test/runAllTests.js
 
 ## 🧪 Adversarial Test Suite
 
-CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **99 adversarial test groups** with 0 external dependencies:
+CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **104 adversarial test groups** with 0 external dependencies:
 * Session isolation across terminal instances and permission choices.
 * Concurrency protection via SHA-256 optimistic locking and hierarchical file locks.
 * SSRF protection blocking all private and loopback subnets.
@@ -568,6 +568,7 @@ CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering *
 * Atomic serialized `saveTraceToDisk` concurrency queue, Windows rename lock fallback, disk history preservation & `.corrupt-<timestamp>` backup (Vector 97).
 * Top-level array `/models` endpoint support (`providerCompatible.js`) & saved compatible provider dashboard activation and dropdown reflection (Vector 98).
 * VS Code browser resilience (omitting empty `pageId`, aria-ref propagation, locator error surfacing, snapshot budget capping) & accurate context-window limits, token estimation, pre-flight trimming, and real API request tracking (Vectors 91 & 99).
+* End-to-end security boundaries (SSRF, canonical paths, media/web security), provider streaming unification, tool/diff/MCP hardening, agent/compaction/verification lifecycle, extension IPC, webview XSS/state isolation & clash-free shortcuts validation (Vectors 100–104).
 
 Run all tests anytime:
 ```bash
@@ -690,7 +691,8 @@ cline-ollama/
 │   │   │   ├── providerGemini.js     ← Native REST & OpenAI-compatible Gemini with Protobuf sanitization
 │   │   │   ├── providerGroq.js       ← Groq high-speed inference with dynamic context limit detection
 │   │   │   ├── providerOpenRouter.js ← OpenRouter API with dynamic model list & context window fetching
-│   │   │   └── providerCompatible.js ← Custom OpenAI/Anthropic/Gemini compatible endpoints
+│   │   │   ├── providerCompatible.js ← Custom OpenAI/Anthropic/Gemini compatible endpoints
+│   │   │   └── providerUtils.js      ← Shared error/stream extraction, context lookup & SSE helpers
 │   │   │
 │   │   └── tools/                    ← Core tool implementations and security
 │   │       ├── tools.js              ← 38 core async tool generators across 9 core categories
@@ -711,44 +713,28 @@ cline-ollama/
 │   │       └── pathSecurity.js       ← Canonical path traversal guard & workspace boundary validation
 │   │
 │   └── UI/                           ← 100% Frontend Webview DOM & Styling
-│       ├── index.html                ← Native ES module template loading dashboard/dashboard.js
-│       │
 │       ├── controller/               ← Pure Webview message routing & VS Code API
 │       │   ├── vscode-api.js         ← Singleton acquireVsCodeApi export
 │       │   ├── host-controller.js    ← Pure event listener (window.addEventListener("message"))
-│       │   └── tools-handler.js      ← Dispatches permission responses to backend
+│       │   └── browser-tools-handler.js ← Routes VS Code browser state & events to chat UI
 │       │
-│       ├── dashboard/                ← Shell layout, header status, navigation & logo
-│       │   ├── dashboard.js          ← Main dashboard shell coordinator
-│       │   ├── dashboard.css         ← Global layout, badges, video controls & light/dark theme
-│       │   └── logo-manager.js       ← Dynamic logo retrieval from extension host
+│       ├── dashboard/                ← Shell layout, header status, navigation & settings coordinator
+│       │   ├── dashboard.js          ← Main dashboard, settings, MCP, rules & trace coordinator
+│       │   └── dashboard.css         ← Global layout, badges, video controls & light/dark theme
 │       │
 │       ├── chats/                    ← Chat rendering, timeline, tool cards & diffs
-│       │   ├── chats.js              ← Primary chat view container coordinating chat managers
+│       │   ├── chats.js              ← Primary chat view container, streaming & tool/diff lifecycle
 │       │   ├── chat.css              ← Chat bubbles, cards, terminal cards & timeline styles
-│       │   ├── chats-checkpoint-manager.js ← Undo buttons and checkpoint rollback cards
+│       │   ├── chats-browser-manager.js ← Integrated browser action feedback & status rendering
+│       │   ├── chats-checkpoint-manager.js ← Undo complete IPC updates & checkpoint status sync
 │       │   ├── chats-dictation-manager.js ← Voice dictation mic controls & live transcript input
-│       │   ├── chats-diff-manager.js ← Staged diff cards, side-by-side previews & approvals
+│       │   ├── chats-diff-manager.js ← Staged diff result handling & approvals
 │       │   ├── chats-media-manager.js ← Image/video card rendering, scrubber & export actions
-│       │   ├── chats-message-manager.js ← User/bot bubble layout, history & typing indicators
-│       │   ├── chats-plan-manager.js ← Interactive multi-step planning checklist widget
-│       │   ├── chats-question-manager.js ← Interactive question chips & write-in input box
-│       │   ├── chats-stream-parser.js ← Chunk parser, thought blocks & tool call stream buffer
-│       │   ├── chats-subagent-manager.js ← Subagent lifecycle events & dropdown status sync
-│       │   ├── chats-tts-manager.js ← Top-of-input AGENT SPEAKING banner (Mute & Stop controls)
+│       │   ├── chats-tts-manager.js  ← Top-of-input AGENT SPEAKING banner (Mute & Stop controls)
 │       │   ├── MarkdownRenderer.js   ← Client-side markdown processor with syntax highlighting
-│       │   ├── SubagentPanel.js      ← Collapsible subagent dropdown panel with timeline
+│       │   ├── SubagentPanel.js      ← Collapsible subagent dropdown panel with timeline & LCS diffing
 │       │   ├── SubagentPanel.css     ← Subagent dropdown styling, tokens gauge & status dots
 │       │   └── webview-shared.js     ← Shared string sanitization, truncation & ANSI utilities
-│       │
-│       ├── permission-manager/       ← Reusable permission prompt dialogs
-│       │   └── permission-card.js    ← Modal cards for tool approvals with always-allow toggles
-│       │
-│       ├── browser/                  ← Browser automation UI components & status
-│       │   ├── browser-auth-manager.js ← UI authentication modal, login status polling & token entry
-│       │   ├── browser-badge.js      ← Provider status indicators in UI
-│       │   ├── browser-cards.js      ← Dynamic authentication & session status cards
-│       │   └── browser.css           ← Styles for browser automation modals & session widgets
 │       │
 │       ├── shortcuts/                ← Customizable keyboard shortcuts, capture panel & hints
 │       │   ├── shortcuts-manager.js  ← Keymap state, normalization, conflicts & <kbd> hints
@@ -756,22 +742,15 @@ cline-ollama/
 │       │   ├── shortcuts-panel.js    ← Left-rail Keyboard Shortcuts UI & live key recorder
 │       │   └── shortcuts.css         ← Panel styling, <kbd> pills & conflict badges
 │       │
-│       └── settings/                 ← Provider, model, MCP, rules & trace panels
-│           ├── settings.js           ← Settings panel container
-│           ├── settings.css          ← Settings inputs, provider cards & tables
-│           ├── settings-manager.js   ← Provider credentials, active selection & test connection
-│           ├── model-manager.js      ← Unified model dropdown, modality badges & search
-│           ├── mcp-manager.js        ← MCP server toggles, environment variables & status
-│           ├── rules-manager.js      ← System & workspace rules editor with instant save
-│           ├── traces-manager.js     ← Execution traces viewer with multi-run selector
-│           └── command-handler.js    ← Command palette bridge from UI buttons
+│       └── settings/                 ← Settings & rules UI styling
+│           └── settings.css          ← Settings inputs, provider cards & tables
 ```
 
 ---
 
 ## ⌨️ Customizable Keyboard Shortcuts
 
-Open the **Keyboard Shortcuts** panel (`⌨️` icon `#rail-shortcuts` in the left navigation rail, or press `Alt+Shift+6`) to view, search, customize, conflict-check, or reset shortcuts persistently (`extensionContext.globalState`). Toggle single-key bare approvals (`Y`/`N`/`A`/`D`, `1–9` when not typing in an input) and inline `<kbd>` button badges directly in the panel.
+Open the **Keyboard Shortcuts** panel (`⌨️` icon `#rail-shortcuts` in the left navigation rail, or press `Ctrl + Alt + 6` / `Cmd + Alt + 6`) to view, search, customize, conflict-check, or reset shortcuts persistently (`extensionContext.globalState`). Toggle single-key bare approvals (`Y`/`N`/`A`/`D`, `1–9` when not typing in an input) and inline `<kbd>` button badges directly in the panel.
 
 | Shortcut (Chord / Quick) | Action |
 | :--- | :--- |
@@ -779,16 +758,16 @@ Open the **Keyboard Shortcuts** panel (`⌨️` icon `#rail-shortcuts` in the le
 | `Alt + N` / `N` | Deny active tool permission request (or reject pending diff) |
 | `Alt + Shift + Y` / `A` | Always Allow tool for the active session |
 | `Alt + Shift + N` / `D` | Always Deny tool for the active session |
-| `Alt + Shift + A` / `Shift + Y` | Accept All pending file diffs |
-| `Alt + Shift + R` / `Shift + N` | Reject All pending file diffs |
+| `Alt + A` / `Shift + Y` | Accept All pending file diffs |
+| `Alt + Shift + X` / `Shift + N` | Reject All pending file diffs |
 | `Alt + O` / `O` | Open Full Diff in native VS Code diff editor |
 | `Alt + 1–9` / `1–9`, `↑` / `↓`, `Enter` | Select or navigate options in Clarification Question banner (`Alt + Q` / `C` focuses write-in) |
 | `Escape` | Close open dropdown/modal, or Stop active generation stream |
 | `Enter` / `Shift + Enter` | Send message / insert new line in chat input |
-| `Alt + M` / `Alt + I` / `Alt + K` / `Alt + T` / `Alt + C` | Toggle dictation / attach image / compact chat / toggle token info / focus chat input |
-| `Ctrl + L` / `Cmd + L` | Start a new conversation thread |
-| `Alt + S` / `Alt + P` / `Alt + R` / `Alt + [` / `Alt + ]` | Toggle sidebar / open model picker / refresh models / cycle sub-views |
-| `Alt + Shift + 1..6` | Switch left-rail panels (Chat, Settings, Rules, MCP, Subagents, Shortcuts) |
+| `Alt + M` / `Alt + I` / `Alt + K` / `Alt + U` / `Alt + C` | Toggle dictation / attach image / compact chat / toggle token info / focus chat input |
+| `Ctrl + Alt + N` / `Cmd + Alt + N` | Start a new conversation thread |
+| `Alt + B` / `Alt + P` / `Ctrl + Alt + R` / `Alt + [` / `Alt + ]` | Toggle sidebar / open model picker / refresh models / cycle sub-views |
+| `Ctrl + Alt + 1..6` / `Cmd + Alt + 1..6` | Switch left-rail panels (Chat, Settings, Rules, MCP, Subagents, Shortcuts) |
 | `Ctrl + S` / `Cmd + S` | Save rules when inside the Rules editor |
 | `Ctrl + Alt + C` / `Ctrl + Alt + P` / `Ctrl + Alt + Z` | VS Code Global: Open Sidebar / Open Panel / Undo Last Edit (`Cmd` on macOS) |
 

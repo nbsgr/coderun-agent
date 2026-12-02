@@ -8,6 +8,105 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { getWorkspaceFolder } from '../context/workspaceContext.js';
 import * as mediaManager from '../media/mediaManager.js';
+import * as pathSecurity from '../tools/pathSecurity.js';
+
+function getAllowedMediaRoots(extensionContext) {
+  var roots = [];
+  var mediaFolder = extensionContext && extensionContext.globalStorageUri
+    ? path.join(extensionContext.globalStorageUri.fsPath, 'media')
+    : mediaManager.getDefaultMediaStoragePath();
+  if (mediaFolder) roots.push(mediaFolder);
+  var defStorage = mediaManager.getDefaultMediaStoragePath();
+  if (defStorage && roots.indexOf(defStorage) === -1) roots.push(defStorage);
+
+  if (extensionContext && extensionContext.globalStorageUri) {
+    try {
+      var globalStorageParent = path.dirname(extensionContext.globalStorageUri.fsPath);
+      if (globalStorageParent && fs.existsSync(globalStorageParent)) {
+        var siblings = fs.readdirSync(globalStorageParent);
+        for (var si = 0; si < siblings.length; si++) {
+          var siblingMedia = path.join(globalStorageParent, siblings[si], 'media');
+          if (fs.existsSync(siblingMedia)) {
+            roots.push(siblingMedia);
+          }
+        }
+      }
+    } catch (sibErr) {
+      console.debug('[MEDIA] Sibling media root scan skipped:', sibErr ? sibErr.message : sibErr);
+    }
+  }
+
+  var canonicalRoots = [];
+  for (var ri = 0; ri < roots.length; ri++) {
+    try {
+      if (roots[ri] && fs.existsSync(roots[ri])) {
+        canonicalRoots.push(fs.realpathSync(roots[ri]));
+      }
+    } catch (realErr) {
+      console.debug('[MEDIA] Media root realpath skipped:', realErr ? realErr.message : realErr);
+    }
+  }
+  return { mediaFolder: mediaFolder, canonicalRoots: canonicalRoots };
+}
+
+function isCanonicalPathUnderRoot(targetReal, rootReal) {
+  var normTarget = pathSecurity.normalizeSeparators(targetReal);
+  var normRoot = pathSecurity.normalizeSeparators(rootReal);
+  if (process.platform === 'win32') {
+    normTarget = normTarget.toLowerCase();
+    normRoot = normRoot.toLowerCase();
+  }
+  var prefix = normRoot.endsWith('/') ? normRoot : normRoot + '/';
+  return normTarget === normRoot || normTarget.startsWith(prefix);
+}
+
+function resolveContainedMediaFile(rawPath, extensionContext, wsFolder) {
+  var rootInfo = getAllowedMediaRoots(extensionContext);
+  var candidates = [];
+
+  if (rawPath && typeof rawPath === 'string') {
+    candidates.push(rawPath);
+    var decoded = '';
+    try {
+      decoded = decodeURIComponent(rawPath.split('?')[0].split('#')[0]);
+    } catch (_) {
+      decoded = rawPath.split('?')[0].split('#')[0];
+    }
+    if (decoded && decoded !== rawPath) candidates.push(decoded);
+    var winMatch = decoded.match(/([a-zA-Z]:[\\\/].+)$/);
+    if (winMatch && winMatch[1]) candidates.push(winMatch[1]);
+    var cleanName = path.basename(decoded);
+    if (cleanName && cleanName !== '.' && cleanName !== '..') {
+      for (var ri = 0; ri < rootInfo.canonicalRoots.length; ri++) {
+        candidates.push(path.join(rootInfo.canonicalRoots[ri], cleanName));
+      }
+    }
+  }
+
+  for (var ci = 0; ci < candidates.length; ci++) {
+    var cand = candidates[ci];
+    if (!cand || !fs.existsSync(cand)) continue;
+    try {
+      var stat = fs.statSync(cand);
+      if (!stat.isFile()) continue;
+      var realCand = fs.realpathSync(cand);
+      for (var rj = 0; rj < rootInfo.canonicalRoots.length; rj++) {
+        if (isCanonicalPathUnderRoot(realCand, rootInfo.canonicalRoots[rj])) {
+          return realCand;
+        }
+      }
+      if (wsFolder) {
+        var wsCheck = pathSecurity.resolveSafePath(realCand, wsFolder);
+        if (wsCheck.safe && wsCheck.canonicalPath) {
+          return wsCheck.canonicalPath;
+        }
+      }
+    } catch (candErr) {
+      console.debug('[MEDIA] Media candidate check skipped:', candErr ? candErr.message : candErr);
+    }
+  }
+  return '';
+}
 
 export function convertPathToWebviewUri(webview, filePath) {
   if (!filePath || typeof filePath !== 'string' || !webview || !webview.asWebviewUri) return filePath;
@@ -21,12 +120,23 @@ export function convertPathToWebviewUri(webview, filePath) {
 
 export function rewriteMarkdownMediaPaths(webview, text) {
   if (!text || typeof text !== 'string' || !webview || !webview.asWebviewUri) return text;
+  var ws = getWorkspaceFolder();
   function onMarkdownMediaMatch(match, alt, src) {
     var cleanSrc = String(src || '').trim();
-    if (cleanSrc.startsWith('http://') || cleanSrc.startsWith('https://') || cleanSrc.startsWith('vscode-webview:') || cleanSrc.startsWith('data:')) {
+    var low = cleanSrc.toLowerCase();
+    if (low.startsWith('http://') || low.startsWith('https://') || low.startsWith('vscode-webview:') ||
+        low.startsWith('vscode-resource:') || low.startsWith('data:') || low.startsWith('blob:') ||
+        cleanSrc.startsWith('#')) {
       return match;
     }
-    var webviewUri = convertPathToWebviewUri(webview, cleanSrc);
+    var targetPath = cleanSrc;
+    if (!path.isAbsolute(cleanSrc) && ws) {
+      var safeRel = pathSecurity.resolveSafePath(cleanSrc, ws);
+      if (safeRel.safe && safeRel.canonicalPath) {
+        targetPath = safeRel.canonicalPath;
+      }
+    }
+    var webviewUri = convertPathToWebviewUri(webview, targetPath);
     return '![' + alt + '](' + webviewUri + ')';
   }
   return text.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, onMarkdownMediaMatch);
@@ -91,6 +201,7 @@ export function convertStoredConversationsToWebviewUris(webview, storedRaw) {
 }
 
 export async function handleSaveMediaToWorkspace(message, webview, extensionContext) {
+  if (!message) return;
   var rawPath = message.sourcePath || message.filePath || '';
   if (!rawPath) return;
 
@@ -98,7 +209,7 @@ export async function handleSaveMediaToWorkspace(message, webview, extensionCont
     var ws = getWorkspaceFolder();
     if (!ws) throw new Error('No workspace folder open in VS Code. Please open a workspace folder first.');
     var mediaFolder = extensionContext && extensionContext.globalStorageUri ? path.join(extensionContext.globalStorageUri.fsPath, 'media') : mediaManager.getDefaultMediaStoragePath();
-    var resolvedSourcePath = rawPath;
+    var resolvedSourcePath = '';
 
     if (typeof rawPath === 'string' && rawPath.startsWith('data:')) {
       var savedFromData = await mediaManager.saveMediaFromDataOrUrl(mediaFolder, 'save_' + Date.now(), rawPath);
@@ -110,31 +221,10 @@ export async function handleSaveMediaToWorkspace(message, webview, extensionCont
       if (savedFromUrl && savedFromUrl.filePath) {
         resolvedSourcePath = savedFromUrl.filePath;
       }
-    } else if (!fs.existsSync(resolvedSourcePath)) {
-      var decoded = '';
-      try {
-        decoded = decodeURIComponent(resolvedSourcePath.split('?')[0].split('#')[0]);
-      } catch (decErr) {
-        console.debug('[MEDIA] URI decode error:', decErr ? decErr.message : decErr);
-        decoded = resolvedSourcePath.split('?')[0].split('#')[0];
-      }
-      var winPathMatch = decoded.match(/([a-zA-Z]:[\\\/].+)$/);
-      if (winPathMatch && fs.existsSync(winPathMatch[1])) {
-        resolvedSourcePath = winPathMatch[1];
-      } else {
-        var cleanBase = path.basename(decoded);
-        var candidatePath = mediaFolder ? path.join(mediaFolder, cleanBase) : '';
-        if (candidatePath && fs.existsSync(candidatePath)) {
-          resolvedSourcePath = candidatePath;
-        } else if (mediaFolder && fs.existsSync(mediaFolder)) {
-          var mediaFiles = fs.readdirSync(mediaFolder);
-          for (var fi = 0; fi < mediaFiles.length; fi++) {
-            if (mediaFiles[fi] === cleanBase || cleanBase.indexOf(mediaFiles[fi]) !== -1 || mediaFiles[fi].indexOf(cleanBase) !== -1) {
-              resolvedSourcePath = path.join(mediaFolder, mediaFiles[fi]);
-              break;
-            }
-          }
-        }
+    } else {
+      resolvedSourcePath = resolveContainedMediaFile(rawPath, extensionContext, ws);
+      if (!resolvedSourcePath) {
+        throw new Error('Access denied: media source must reside inside CodeRun media storage or the active workspace.');
       }
     }
 
@@ -152,77 +242,39 @@ export async function handleSaveMediaToWorkspace(message, webview, extensionCont
     }
     vscode.window.showInformationMessage('Image saved to workspace: ' + relDisplay, 'Open File').then(onSavedAction);
 
-    webview.postMessage({
-      type: 'mediaSavedResult',
-      success: true,
-      path: savedDest,
-      relPath: relDisplay,
-      sourcePath: rawPath,
-      reqId: message.reqId
-    });
+    if (webview && typeof webview.postMessage === 'function') {
+      webview.postMessage({
+        type: 'mediaSavedResult',
+        success: true,
+        path: savedDest,
+        relPath: relDisplay,
+        sourcePath: rawPath,
+        reqId: message.reqId
+      });
+    }
   } catch (err) {
     vscode.window.showErrorMessage('Failed to save media: ' + err.message);
-    webview.postMessage({
-      type: 'mediaSavedResult',
-      success: false,
-      error: err.message,
-      sourcePath: rawPath,
-      reqId: message.reqId
-    });
+    if (webview && typeof webview.postMessage === 'function') {
+      webview.postMessage({
+        type: 'mediaSavedResult',
+        success: false,
+        error: err.message,
+        sourcePath: rawPath,
+        reqId: message.reqId
+      });
+    }
   }
 }
 
 export async function handleGetMediaData(message, webview, extensionContext) {
+  if (!message) return;
   var reqPath = message.path || message.filePath || '';
   if (!reqPath) return;
 
   try {
-    var mediaFolder = extensionContext && extensionContext.globalStorageUri ? path.join(extensionContext.globalStorageUri.fsPath, 'media') : mediaManager.getDefaultMediaStoragePath();
-    var resolvedFile = reqPath;
-    if (!fs.existsSync(resolvedFile)) {
-      var decoded = '';
-      try {
-        decoded = decodeURIComponent(resolvedFile.split('?')[0].split('#')[0]);
-      } catch (decErr) {
-        console.debug('[MEDIA] URI decode error:', decErr ? decErr.message : decErr);
-        decoded = resolvedFile.split('?')[0].split('#')[0];
-      }
-      var winMatch = decoded.match(/([a-zA-Z]:[\\\/].+)$/);
-      if (winMatch && fs.existsSync(winMatch[1])) {
-        resolvedFile = winMatch[1];
-      } else {
-        var cleanName = path.basename(decoded);
-        var candidate = mediaFolder ? path.join(mediaFolder, cleanName) : '';
-        if (candidate && fs.existsSync(candidate)) {
-          resolvedFile = candidate;
-        } else if (mediaFolder && fs.existsSync(mediaFolder)) {
-          var allFiles = fs.readdirSync(mediaFolder);
-          for (var afi = 0; afi < allFiles.length; afi++) {
-            if (allFiles[afi] === cleanName || cleanName.indexOf(allFiles[afi]) !== -1 || allFiles[afi].indexOf(cleanName) !== -1) {
-              resolvedFile = path.join(mediaFolder, allFiles[afi]);
-              break;
-            }
-          }
-        }
-        if (!fs.existsSync(resolvedFile)) {
-          var globalStorageParent = extensionContext && extensionContext.globalStorageUri ? path.dirname(extensionContext.globalStorageUri.fsPath) : '';
-          if (globalStorageParent && fs.existsSync(globalStorageParent)) {
-            var siblings = fs.readdirSync(globalStorageParent);
-            for (var si = 0; si < siblings.length; si++) {
-              var siblingMedia = path.join(globalStorageParent, siblings[si], 'media');
-              if (fs.existsSync(siblingMedia)) {
-                var siblingCand = path.join(siblingMedia, cleanName);
-                if (fs.existsSync(siblingCand)) {
-                  resolvedFile = siblingCand;
-                  break;
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-    if (fs.existsSync(resolvedFile)) {
+    var ws = getWorkspaceFolder();
+    var resolvedFile = resolveContainedMediaFile(reqPath, extensionContext, ws);
+    if (resolvedFile && fs.existsSync(resolvedFile)) {
       var fileBuf = await fs.promises.readFile(resolvedFile);
       var ext = path.extname(resolvedFile).replace(/^\./, '').toLowerCase() || 'png';
       var mimeType = 'image/png';
@@ -236,27 +288,31 @@ export async function handleGetMediaData(message, webview, extensionContext) {
         mimeType = 'video/mp4';
       }
       var dataUri = 'data:' + mimeType + ';base64,' + fileBuf.toString('base64');
-      webview.postMessage({
-        type: 'mediaDataResult',
-        success: true,
-        path: reqPath,
-        resolvedPath: resolvedFile,
-        dataUri: dataUri
-      });
-    } else {
+      if (webview && typeof webview.postMessage === 'function') {
+        webview.postMessage({
+          type: 'mediaDataResult',
+          success: true,
+          path: reqPath,
+          resolvedPath: resolvedFile,
+          dataUri: dataUri
+        });
+      }
+    } else if (webview && typeof webview.postMessage === 'function') {
       webview.postMessage({
         type: 'mediaDataResult',
         success: false,
         path: reqPath,
-        error: 'File not found on disk'
+        error: 'Access denied or media file not found'
       });
     }
   } catch (readErr) {
-    webview.postMessage({
-      type: 'mediaDataResult',
-      success: false,
-      path: reqPath,
-      error: readErr.message
-    });
+    if (webview && typeof webview.postMessage === 'function') {
+      webview.postMessage({
+        type: 'mediaDataResult',
+        success: false,
+        path: reqPath,
+        error: readErr ? readErr.message : 'Failed to read media'
+      });
+    }
   }
 }

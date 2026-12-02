@@ -47,10 +47,13 @@ import {
   createAgentViewProvider,
   createOrShowPanel,
   getActiveWebview,
+  getAllActiveWebviews,
   broadcastToAllWebviews
 } from './agentview-manager.js';
 
 var statusBarItem = null;
+var registeredSubEventTypes = [];
+var registeredSubEventHandler = null;
 
 export function shouldRecheckProviderHealth(e) {
   if (!e || typeof e.affectsConfiguration !== 'function') {
@@ -119,7 +122,7 @@ export async function activate(context) {
     subagentManager.configureLimits({
       maxConcurrent: config.getConfig().subagentMaxConcurrent || 10,
       maxIterations: config.getConfig().subagentMaxIterations || 20,
-      maxDepth: config.getConfig().subagentMaxDepth || 1
+      maxDepth: config.getConfig().subagentMaxDepth !== undefined ? config.getConfig().subagentMaxDepth : 1
     });
     subagentManager.configureSubagentDefaults({
       provider: config.getConfig().subagentProvider || '',
@@ -195,6 +198,8 @@ export async function activate(context) {
   for (var si = 0; si < subEventTypes.length; si++) {
     events.on(subEventTypes[si], forwardSubagentEvent);
   }
+  registeredSubEventTypes = subEventTypes;
+  registeredSubEventHandler = forwardSubagentEvent;
 
   statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   statusBarItem.text = '$(comment-discussion) CodeRun';
@@ -233,8 +238,9 @@ export async function activate(context) {
       if (e.affectsConfiguration('coderun')) {
         config.reloadConfig();
         var actWv = getActiveWebview();
-        if (actWv) {
-          sendCurrentSettings(actWv, context);
+        var allWvs = getAllActiveWebviews();
+        for (var wi = 0; wi < allWvs.length; wi++) {
+          sendCurrentSettings(allWvs[wi], context);
         }
         if (shouldRecheckProviderHealth(e)) {
           invalidateHealthCache();
@@ -254,10 +260,12 @@ export async function activate(context) {
 
   var rulesWatcher = vscode.workspace.createFileSystemWatcher('**/.coderunrules');
   function onRulesChange() {
-    var actWv = getActiveWebview();
-    if (actWv) {
+    var allWvs = getAllActiveWebviews();
+    if (allWvs && allWvs.length) {
       import('../manager/ruleshandler.js').then(function onRulesHandler(rh) {
-        rh.handleLoadRules({}, actWv);
+        for (var ri = 0; ri < allWvs.length; ri++) {
+          rh.handleLoadRules({}, allWvs[ri]);
+        }
       });
     }
   }
@@ -270,6 +278,13 @@ export async function activate(context) {
 }
 
 export async function deactivate() {
+  if (registeredSubEventHandler && registeredSubEventTypes.length) {
+    for (var sei = 0; sei < registeredSubEventTypes.length; sei++) {
+      events.off(registeredSubEventTypes[sei], registeredSubEventHandler);
+    }
+    registeredSubEventTypes = [];
+    registeredSubEventHandler = null;
+  }
   if (statusBarItem) statusBarItem.dispose();
   terminalManager.dispose();
   permissions.cancelAllPermissions();

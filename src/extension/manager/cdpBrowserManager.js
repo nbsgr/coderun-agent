@@ -8,6 +8,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import net from 'net';
+import vm from 'vm';
 import { detectSystemBrowser } from '../mcp/mcpManager.js';
 import * as mediaManager from '../media/mediaManager.js';
 
@@ -44,6 +45,16 @@ function findFreePort() {
     server.listen(0, '127.0.0.1', onListening);
   }
   return new Promise(portPromise);
+}
+
+function safeJsonParse(rawStr, fallback) {
+  if (!rawStr || typeof rawStr !== 'string') return fallback;
+  try {
+    return JSON.parse(rawStr);
+  } catch (err) {
+    console.debug('[CDP BROWSER] JSON parse fallback:', err ? err.message : err);
+    return fallback;
+  }
 }
 
 export function isAllowedBrowserUrl(rawUrl) {
@@ -125,7 +136,15 @@ async function ensureBrowserRunning(headless) {
       _pages = {};
       _activePageId = null;
     }
+    if (dirToCleanOnExit && _tempUserDir !== dirToCleanOnExit) {
+      try {
+        fs.rmSync(dirToCleanOnExit, { recursive: true, force: true });
+      } catch (rmErr) {
+        console.debug('[CDP BROWSER] Deferred temp dir cleanup notice:', rmErr ? rmErr.message : rmErr);
+      }
+    }
   });
+  var dirToCleanOnExit = userDir;
 
   var ready = false;
   for (var i = 0; i < 30; i++) {
@@ -347,7 +366,7 @@ async function waitForPageReady(pageState, timeoutMs) {
         expression: 'JSON.stringify({ readyState: document.readyState, title: document.title || "", url: window.location.href || "" })',
         returnByValue: true
       }, 3000);
-      var val = evalRes && evalRes.result && evalRes.result.value ? JSON.parse(evalRes.result.value) : null;
+      var val = evalRes && evalRes.result && evalRes.result.value ? safeJsonParse(evalRes.result.value, null) : null;
       if (val) {
         pageState.title = val.title || pageState.title;
         pageState.url = val.url || pageState.url;
@@ -391,6 +410,7 @@ export function buildElementResolutionExpression(selector, ref) {
     'if(!el)return JSON.stringify({found:false});' +
     'el.scrollIntoView({block:"center",inline:"center"});' +
     'var rect=el.getBoundingClientRect();' +
+    'if(!rect||rect.width<=0||rect.height<=0)return JSON.stringify({found:false,invisible:true});' +
     'return JSON.stringify({found:true,tag:el.tagName.toLowerCase(),x:rect.left+rect.width/2,y:rect.top+rect.height/2,width:rect.width,height:rect.height});' +
   '})()';
 }
@@ -489,7 +509,8 @@ export async function readPageContent(pageId, includeConsole, maxElements) {
   }
 
   var pageState = _pages[targetId];
-  var limit = maxElements || 50;
+  var parsedMax = Number(maxElements);
+  var limit = Number.isFinite(parsedMax) && parsedMax > 0 ? Math.min(Math.floor(parsedMax), 500) : 50;
   var script = '(function(){' +
     'var maxN=' + Number(limit) + ';' +
     'var nodes=document.querySelectorAll("a,button,input,select,textarea,[role=button],[role=link]");' +
@@ -515,7 +536,7 @@ export async function readPageContent(pageId, includeConsole, maxElements) {
     returnByValue: true
   }, 8000);
 
-  var parsed = evalRes && evalRes.result && evalRes.result.value ? JSON.parse(evalRes.result.value) : {};
+  var parsed = evalRes && evalRes.result && evalRes.result.value ? safeJsonParse(evalRes.result.value, {}) : {};
   pageState.title = parsed.title || pageState.title;
   pageState.url = parsed.url || pageState.url;
 
@@ -585,7 +606,7 @@ export async function click(selector, options) {
     returnByValue: true
   }, 6000);
 
-  var box = evalRes && evalRes.result && evalRes.result.value ? JSON.parse(evalRes.result.value) : { found: false };
+  var box = evalRes && evalRes.result && evalRes.result.value ? safeJsonParse(evalRes.result.value, { found: false }) : { found: false };
   if (!box.found) {
     throw new Error('Element not found: ' + (selector || options.ref));
   }
@@ -629,7 +650,7 @@ export async function typeText(selector, text, options) {
     expression: buildElementResolutionExpression(selector, options.ref),
     returnByValue: true
   }, 6000);
-  var box = evalRes && evalRes.result && evalRes.result.value ? JSON.parse(evalRes.result.value) : { found: false };
+  var box = evalRes && evalRes.result && evalRes.result.value ? safeJsonParse(evalRes.result.value, { found: false }) : { found: false };
   if (!box.found) {
     throw new Error('Input element not found: ' + (selector || options.ref));
   }
@@ -667,7 +688,7 @@ export async function hover(selector, options) {
     expression: buildElementResolutionExpression(selector, options.ref),
     returnByValue: true
   }, 6000);
-  var box = evalRes && evalRes.result && evalRes.result.value ? JSON.parse(evalRes.result.value) : { found: false };
+  var box = evalRes && evalRes.result && evalRes.result.value ? safeJsonParse(evalRes.result.value, { found: false }) : { found: false };
   if (!box.found) {
     throw new Error('Element not found for hover: ' + (selector || options.ref));
   }
@@ -689,8 +710,8 @@ export async function drag(sourceSelector, targetSelector, pageId) {
     returnByValue: true
   }, 6000);
 
-  var srcBox = srcEval && srcEval.result && srcEval.result.value ? JSON.parse(srcEval.result.value) : { found: false };
-  var dstBox = dstEval && dstEval.result && dstEval.result.value ? JSON.parse(dstEval.result.value) : { found: false };
+  var srcBox = srcEval && srcEval.result && srcEval.result.value ? safeJsonParse(srcEval.result.value, { found: false }) : { found: false };
+  var dstBox = dstEval && dstEval.result && dstEval.result.value ? safeJsonParse(dstEval.result.value, { found: false }) : { found: false };
   if (!srcBox.found || !dstBox.found) {
     throw new Error('Drag source or target element not found.');
   }
@@ -714,52 +735,126 @@ export async function handleDialogAction(action, promptText, pageId) {
 }
 
 export async function evaluateCode(code, pageId, sessionId) {
-  if (!code) throw new Error('code is required');
+  if (!code || typeof code !== 'string') throw new Error('code is required');
   var pageState = getPageStateOrThrow(pageId);
 
-  var pageShim = {
-    goto: async function gotoPage(u) { return await navigate(u, { pageId: pageState.id }); },
-    click: async function clickSel(sel, opts) { return await click(sel, Object.assign({ pageId: pageState.id }, opts || {})); },
-    fill: async function fillSel(sel, val) { return await typeText(sel, val, { pageId: pageState.id, clearFirst: true }); },
-    type: async function typeSel(sel, val, opts) { return await typeText(sel, val, Object.assign({ pageId: pageState.id, clearFirst: false }, opts || {})); },
-    hover: async function hoverSel(sel) { return await hover(sel, { pageId: pageState.id }); },
-    title: async function getTitle() {
-      var r = await sendCdpCommand(pageState, 'Runtime.evaluate', { expression: 'document.title || ""', returnByValue: true });
-      return r && r.result ? r.result.value : '';
-    },
-    url: function getUrl() { return pageState.url || ''; },
-    content: async function getContent() {
-      var r = await sendCdpCommand(pageState, 'Runtime.evaluate', { expression: 'document.documentElement.outerHTML', returnByValue: true });
-      return r && r.result ? r.result.value : '';
-    },
-    evaluate: async function evalInPage(fnOrStr, arg) {
-      var expr = typeof fnOrStr === 'function' ? ('(' + fnOrStr.toString() + ')(' + JSON.stringify(arg) + ')') : String(fnOrStr);
-      var r = await sendCdpCommand(pageState, 'Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
-      return r && r.result ? r.result.value : undefined;
-    },
-    waitForSelector: async function waitForSel(sel, opts) {
-      var maxWait = (opts && opts.timeout) || 5000;
+  async function dispatchPageRpc(op) {
+    var m = op && op.method;
+    var a = (op && Array.isArray(op.args)) ? op.args : [];
+    if (m === 'goto') return await navigate(a[0], { pageId: pageState.id });
+    if (m === 'click') return await click(a[0], Object.assign({ pageId: pageState.id }, (a[1] && typeof a[1] === 'object') ? a[1] : {}));
+    if (m === 'fill') return await typeText(a[0], a[1], { pageId: pageState.id, clearFirst: true });
+    if (m === 'type') return await typeText(a[0], a[1], Object.assign({ pageId: pageState.id, clearFirst: false }, (a[2] && typeof a[2] === 'object') ? a[2] : {}));
+    if (m === 'hover') return await hover(a[0], { pageId: pageState.id });
+    if (m === 'title') {
+      var rt = await sendCdpCommand(pageState, 'Runtime.evaluate', { expression: 'document.title || ""', returnByValue: true });
+      return rt && rt.result ? rt.result.value : '';
+    }
+    if (m === 'url') {
+      return pageState.url || '';
+    }
+    if (m === 'content') {
+      var rc = await sendCdpCommand(pageState, 'Runtime.evaluate', { expression: 'document.documentElement.outerHTML', returnByValue: true });
+      return rc && rc.result ? rc.result.value : '';
+    }
+    if (m === 'evaluate') {
+      var fnOrStr = a[0];
+      var expr = typeof fnOrStr === 'string' ? fnOrStr : String(fnOrStr || '');
+      if (a[1] !== undefined && a[0]) {
+        expr = '(' + expr + ')(' + JSON.stringify(a[1]) + ')';
+      }
+      var re = await sendCdpCommand(pageState, 'Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+      return re && re.result ? re.result.value : undefined;
+    }
+    if (m === 'waitForSelector') {
+      var sel = a[0];
+      var opts = (a[1] && typeof a[1] === 'object') ? a[1] : {};
+      var parsedTimeout = opts.timeout !== undefined ? Number(opts.timeout) : NaN;
+      var maxWait = Number.isFinite(parsedTimeout) ? Math.min(Math.max(parsedTimeout, 100), 30000) : 5000;
       var t0 = Date.now();
       while (Date.now() - t0 < maxWait) {
         var chk = await sendCdpCommand(pageState, 'Runtime.evaluate', {
           expression: buildElementResolutionExpression(sel, ''),
           returnByValue: true
         });
-        var box = chk && chk.result && chk.result.value ? JSON.parse(chk.result.value) : { found: false };
+        var box = { found: false };
+        try {
+          if (chk && chk.result && chk.result.value) box = JSON.parse(chk.result.value);
+        } catch (parseErr) {
+          console.debug('[CDP] Element check parse fallback:', parseErr ? parseErr.message : parseErr);
+        }
         if (box.found) return true;
         await sleep(150);
       }
       throw new Error('Timeout waiting for selector: ' + sel);
-    },
-    screenshot: async function takeShot(opts) {
-      return await captureScreenshot(Boolean(opts && opts.fullPage), pageState.id, sessionId);
     }
-  };
+    if (m === 'screenshot') {
+      return await captureScreenshot(Boolean(a[0] && a[0].fullPage), pageState.id, sessionId);
+    }
+    throw new Error('Unsupported page method: ' + m);
+  }
 
-  async function noopAsync() {}
-  var AsyncFunction = Object.getPrototypeOf(noopAsync).constructor;
-  var runner = new AsyncFunction('page', code);
-  var out = await runner(pageShim);
+  function hostDispatch(opJson, vmResolve, vmReject) {
+    try {
+      var op = JSON.parse(String(opJson || '{}'));
+      dispatchPageRpc(op).then(function onRpcDone(resVal) {
+        var serialized = resVal === undefined ? 'null' : JSON.stringify(resVal);
+        vmResolve(serialized === undefined ? 'null' : serialized);
+      }, function onRpcErr(err) {
+        vmReject(String(err ? (err.message || err) : 'Playwright call failed'));
+      });
+    } catch (parseErr) {
+      vmReject(String(parseErr ? parseErr.message : parseErr));
+    }
+  }
+
+  var sandbox = vm.createContext({
+    __hostDispatch: hostDispatch,
+    __scriptSource: code
+  }, {
+    codeGeneration: { strings: false, wasm: false }
+  });
+
+  var vmBootstrap =
+    'var __dispatch = globalThis.__hostDispatch;\n' +
+    'var __code = globalThis.__scriptSource;\n' +
+    'delete globalThis.__hostDispatch;\n' +
+    'delete globalThis.__scriptSource;\n' +
+    'function __call(method, args) {\n' +
+    '  return new Promise(function __vmPromise(resolve, reject) {\n' +
+    '    __dispatch(JSON.stringify({ method: method, args: args }), function __onOk(jsonStr) {\n' +
+    '      try { resolve(JSON.parse(jsonStr)); } catch (e) { resolve(undefined); }\n' +
+    '    }, function __onFail(msg) {\n' +
+    '      reject(new Error(String(msg || "Playwright operation failed")));\n' +
+    '    });\n' +
+    '  });\n' +
+    '}\n' +
+    'var page = {\n' +
+    '  goto: function gotoPage(u) { return __call("goto", [u]); },\n' +
+    '  click: function clickSel(sel, opts) { return __call("click", [sel, opts || {}]); },\n' +
+    '  fill: function fillSel(sel, val) { return __call("fill", [sel, val]); },\n' +
+    '  type: function typeSel(sel, val, opts) { return __call("type", [sel, val, opts || {}]); },\n' +
+    '  hover: function hoverSel(sel) { return __call("hover", [sel]); },\n' +
+    '  title: function getTitle() { return __call("title", []); },\n' +
+    '  url: function getUrl() { return __call("url", []); },\n' +
+    '  content: function getContent() { return __call("content", []); },\n' +
+    '  evaluate: function evalInPage(fnOrStr, arg) { return __call("evaluate", [typeof fnOrStr === "function" ? fnOrStr.toString() : String(fnOrStr || ""), arg]); },\n' +
+    '  waitForSelector: function waitForSel(sel, opts) { return __call("waitForSelector", [sel, opts || {}]); },\n' +
+    '  screenshot: function takeShot(opts) { return __call("screenshot", [opts || {}]); }\n' +
+    '};\n' +
+    'Promise.resolve().then(function __execUserCode() {\n' +
+    '  return (async function __userSnippet(page) {\n' + code + '\n  })(page);\n' +
+    '});';
+
+  var outPromise = vm.runInContext(vmBootstrap, sandbox, { timeout: 15000 });
+  var out = await Promise.race([
+    outPromise,
+    new Promise(function onVmTimeout(_, reject) {
+      setTimeout(function onVmTimeElapsed() {
+        reject(new Error('runPlaywrightCode execution timed out after 30s'));
+      }, 30000);
+    })
+  ]);
   return { evalResult: out !== undefined ? out : 'Executed Playwright snippet successfully.' };
 }
 
@@ -778,23 +873,27 @@ export async function disposeBrowser() {
   _pages = {};
   _activePageId = null;
 
+  var hadProc = Boolean(_browserProc);
   if (_browserProc) {
+    var procToKill = _browserProc;
+    _browserProc = null;
     try {
-      _browserProc.kill();
+      procToKill.kill();
     } catch (killErr) {
       console.debug('[CDP BROWSER] Error killing browser process:', killErr ? killErr.message : killErr);
     }
-    _browserProc = null;
   }
   _browserPort = 0;
 
   if (_tempUserDir) {
     var dirToClean = _tempUserDir;
     _tempUserDir = null;
-    try {
-      fs.rmSync(dirToClean, { recursive: true, force: true });
-    } catch (rmErr) {
-      console.debug('[CDP BROWSER] Deferred temp dir cleanup notice:', rmErr ? rmErr.message : rmErr);
+    if (!hadProc) {
+      try {
+        fs.rmSync(dirToClean, { recursive: true, force: true });
+      } catch (rmErr) {
+        console.debug('[CDP BROWSER] Deferred temp dir cleanup notice:', rmErr ? rmErr.message : rmErr);
+      }
     }
   }
 }

@@ -5,9 +5,26 @@
 
 import { spawn } from 'child_process';
 import fs from 'fs';
+import net from 'net';
 import os from 'os';
 import path from 'path';
 import { isQwenTokenExpired, parseTokenFromCookie } from './providerQwen.js';
+
+function findFreeDebugPort() {
+  return new Promise(function portPromise(resolve, reject) {
+    var srv = net.createServer();
+    srv.on('error', function onPortErr(err) {
+      reject(err);
+    });
+    srv.listen(0, '127.0.0.1', function onListening() {
+      var addr = srv.address();
+      var chosen = addr && typeof addr === 'object' ? addr.port : 9335;
+      srv.close(function onClose() {
+        resolve(chosen);
+      });
+    });
+  });
+}
 
 var activeBrowserProc = null;
 var activeWs = null;
@@ -124,7 +141,7 @@ export async function startBrowserLogin(options, onSuccess, onError, onCancel) {
     return;
   }
 
-  var port = 9335;
+  var port = await findFreeDebugPort();
   activeTempDir = path.join(os.tmpdir(), 'coderun_qwen_login_' + Date.now());
   try {
     fs.mkdirSync(activeTempDir, { recursive: true });
@@ -149,7 +166,9 @@ export async function startBrowserLogin(options, onSuccess, onError, onCancel) {
   var userClosedNormally = false;
 
   function handleProcessClose() {
-    activeBrowserProc = null;
+    if (activeBrowserProc === proc) {
+      activeBrowserProc = null;
+    }
     if (!userClosedNormally) {
       cleanupActiveSession();
       if (typeof onCancel === 'function') {
@@ -214,11 +233,26 @@ export async function startBrowserLogin(options, onSuccess, onError, onCancel) {
     reject(new Error('WebSocket connection failed'));
   }
   function wsOpenPromise(resolve, reject) {
+    var settled = false;
+    var connTimer = setTimeout(function onWsOpenTimeout() {
+      if (!settled) {
+        settled = true;
+        reject(new Error('Timed out connecting to login DevTools WebSocket.'));
+      }
+    }, 10000);
     function wsOpened() {
-      onWsOpen(resolve);
+      if (!settled) {
+        settled = true;
+        clearTimeout(connTimer);
+        onWsOpen(resolve);
+      }
     }
     function wsErrored() {
-      onWsError(reject);
+      if (!settled) {
+        settled = true;
+        clearTimeout(connTimer);
+        onWsError(reject);
+      }
     }
     ws.onopen = wsOpened;
     ws.onerror = wsErrored;
@@ -397,7 +431,7 @@ export async function startCaptchaVerification(options, onSuccess, onError, onCa
     return;
   }
 
-  var port = 9336;
+  var port = await findFreeDebugPort();
   activeTempDir = path.join(os.tmpdir(), 'coderun_qwen_captcha_' + Date.now());
   try {
     fs.mkdirSync(activeTempDir, { recursive: true });
@@ -422,7 +456,9 @@ export async function startCaptchaVerification(options, onSuccess, onError, onCa
   var userClosedNormally = false;
 
   function handleProcessClose() {
-    activeBrowserProc = null;
+    if (activeBrowserProc === proc) {
+      activeBrowserProc = null;
+    }
     if (!userClosedNormally) {
       cleanupActiveSession();
       if (typeof onCancel === 'function') {
@@ -474,11 +510,26 @@ export async function startCaptchaVerification(options, onSuccess, onError, onCa
     reject(new Error('WebSocket connection failed'));
   }
   function captchaWsPromise(resolve, reject) {
+    var settled = false;
+    var connTimer = setTimeout(function onCapWsTimeout() {
+      if (!settled) {
+        settled = true;
+        reject(new Error('Timed out connecting to verification DevTools WebSocket.'));
+      }
+    }, 10000);
     function onOpen() {
-      onCaptchaWsOpen(resolve);
+      if (!settled) {
+        settled = true;
+        clearTimeout(connTimer);
+        onCaptchaWsOpen(resolve);
+      }
     }
     function onErrorEvent() {
-      onCaptchaWsError(reject);
+      if (!settled) {
+        settled = true;
+        clearTimeout(connTimer);
+        onCaptchaWsError(reject);
+      }
     }
     ws.onopen = onOpen;
     ws.onerror = onErrorEvent;

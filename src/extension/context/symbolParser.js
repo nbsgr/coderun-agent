@@ -8,6 +8,7 @@ import * as path from 'path';
  * @returns {Array<{name: string, type: string, line: number}>}
  */
 export function parseSymbols(content, filePath) {
+  if (!content || typeof content !== 'string') return [];
   var ext = path.extname(filePath || '').toLowerCase();
   var lines = content.split('\n');
   var symbols = [];

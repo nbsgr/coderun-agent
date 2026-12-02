@@ -64,39 +64,39 @@ export function getLearningContext() {
   var buildSystem = projectKnowledge.getSetting('learn_build_system');
   if (buildSystem) parts.push('Build System: ' + buildSystem);
 
-  var conventions = projectKnowledge.getSetting('learn_conventions');
-  if (conventions) {
+  var conventionsRaw = projectKnowledge.getSetting('learn_conventions');
+  if (conventionsRaw) {
     try {
-      var convList = JSON.parse(conventions);
-      if (convList && convList.length) {
+      var convList = typeof conventionsRaw === 'string' ? JSON.parse(conventionsRaw) : conventionsRaw;
+      if (Array.isArray(convList) && convList.length) {
         parts.push('Conventions: ' + convList.join(', '));
       }
-    } catch (_) {
-      // Intentionally ignored to allow safe execution fallback
+    } catch (convErr) {
+      console.debug('[LEARN] Conventions parse fallback:', convErr ? convErr.message : convErr);
     }
   }
 
-  var importantFiles = projectKnowledge.getSetting('learn_important_files');
-  if (importantFiles) {
+  var importantFilesRaw = projectKnowledge.getSetting('learn_important_files');
+  if (importantFilesRaw) {
     try {
-      var fileList = JSON.parse(importantFiles);
-      if (fileList && fileList.length) {
+      var fileList = typeof importantFilesRaw === 'string' ? JSON.parse(importantFilesRaw) : importantFilesRaw;
+      if (Array.isArray(fileList) && fileList.length) {
         parts.push('Key Files: ' + fileList.join(', '));
       }
-    } catch (_) {
-      // Intentionally ignored to allow safe execution fallback
+    } catch (impErr) {
+      console.debug('[LEARN] Important files parse fallback:', impErr ? impErr.message : impErr);
     }
   }
 
-  var commands = projectKnowledge.getSetting('learn_frequent_commands');
-  if (commands) {
+  var commandsRaw = projectKnowledge.getSetting('learn_frequent_commands');
+  if (commandsRaw) {
     try {
-      var cmdList = JSON.parse(commands);
-      if (cmdList && cmdList.length) {
+      var cmdList = typeof commandsRaw === 'string' ? JSON.parse(commandsRaw) : commandsRaw;
+      if (Array.isArray(cmdList) && cmdList.length) {
         parts.push('Frequent Commands: ' + cmdList.slice(0, 5).join(' | '));
       }
-    } catch (_) {
-      // Intentionally ignored to allow safe execution fallback
+    } catch (cmdErr) {
+      console.debug('[LEARN] Commands parse fallback:', cmdErr ? cmdErr.message : cmdErr);
     }
   }
 
@@ -116,11 +116,24 @@ export function recordToolUsage(toolName, command) {
   var count = Number(projectKnowledge.getSetting(key) || 0);
   projectKnowledge.setSetting(key, String(count + 1));
 
-  // Track specific commands used
+  // Track specific commands used cleanly in settings
   if (command && command.length > 5) {
     var cmdKey = 'learn_cmd_' + simpleHash(command);
-    var cmdCount = Number(projectKnowledge.getSetting(cmdKey) || 0);
-    projectKnowledge.setSetting(cmdKey, String(cmdCount + 1));
+    var cmdCount = Number(projectKnowledge.getSetting(cmdKey) || 0) + 1;
+    projectKnowledge.setSetting(cmdKey, String(cmdCount));
+    var freqMapRaw = projectKnowledge.getSetting('learn_frequent_command_counts');
+    var freqMap = (freqMapRaw && typeof freqMapRaw === 'object' && !Array.isArray(freqMapRaw))
+      ? freqMapRaw
+      : {};
+    if (typeof freqMapRaw === 'string') {
+      try { freqMap = JSON.parse(freqMapRaw) || {}; } catch (_) { freqMap = {}; }
+    }
+    freqMap[String(command).trim()] = cmdCount;
+    projectKnowledge.setSetting('learn_frequent_command_counts', JSON.stringify(freqMap));
+    var sortedCmds = Object.keys(freqMap).sort(function sortCmdFreq(a, b) {
+      return (freqMap[b] || 0) - (freqMap[a] || 0);
+    }).slice(0, 10);
+    projectKnowledge.setSetting('learn_frequent_commands', JSON.stringify(sortedCmds));
   }
 }
 
@@ -129,23 +142,19 @@ export function recordToolUsage(toolName, command) {
  */
 export function getFrequentCommands(limit) {
   limit = limit || 3;
-  // This reads from the metadata table where key starts with 'learn_cmd_'
-  // Returns top N commands by usage count
-  var cmds = [];
-  try {
-    var db = getProjectDb();
-    if (!db) return cmds;
-    var stmt = db.exec("SELECT key, value FROM metadata WHERE key LIKE 'learn_cmd_%' ORDER BY CAST(value AS INTEGER) DESC LIMIT " + limit);
-    if (stmt.length && stmt[0].values.length) {
-      for (var i = 0; i < stmt[0].values.length; i++) {
-        var row = stmt[0].values[i];
-        cmds.push(row[0].replace('learn_cmd_', ''));
-      }
-    }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  var raw = projectKnowledge.getSetting('learn_frequent_commands');
+  if (Array.isArray(raw)) {
+    return raw.slice(0, limit);
   }
-  return cmds;
+  if (typeof raw === 'string') {
+    try {
+      var parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.slice(0, limit) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+  return [];
 }
 
 // ========================================================
@@ -239,10 +248,19 @@ async function detectFramework(workspace) {
     buildSystem = 'Go Modules';
   }
 
-  // Check for .csproj or .sln (C#)
-  if (existsSync(path.join(workspace, '*.sln')) || existsSync(path.join(workspace, '*.csproj'))) {
-    framework = 'C#/.NET';
-    buildSystem = 'dotnet';
+  // Check for .csproj or .sln (C#) via root directory listing
+  try {
+    var rootFiles = await fs.readdir(workspace);
+    for (var fi = 0; fi < rootFiles.length; fi++) {
+      var fname = rootFiles[fi];
+      if (fname.endsWith('.sln') || fname.endsWith('.csproj')) {
+        framework = 'C#/.NET';
+        buildSystem = 'dotnet';
+        break;
+      }
+    }
+  } catch (slnErr) {
+    console.debug('[LEARN] Root readdir fallback for .sln/.csproj:', slnErr ? slnErr.message : slnErr);
   }
 
   projectKnowledge.setSetting('learn_framework', framework);
@@ -289,9 +307,9 @@ async function detectConventions(workspace) {
   else if (existsSync(path.join(workspace, 'src/components')) &&
            existsSync(path.join(workspace, 'src/views'))) architecture = 'Component/View';
   else if (existsSync(path.join(workspace, 'src/controllers')) ||
-           existsSync(path.join(workspace, 'src/controllers'))) architecture = 'MVC';
+           existsSync(path.join(workspace, 'controllers'))) architecture = 'MVC';
   else if (existsSync(path.join(workspace, 'src/services')) ||
-           existsSync(path.join(workspace, 'src/services'))) architecture = 'Service-oriented';
+           existsSync(path.join(workspace, 'services'))) architecture = 'Service-oriented';
 
   if (conventions.length) {
     projectKnowledge.setSetting('learn_conventions', JSON.stringify(conventions));
@@ -364,13 +382,4 @@ function simpleHash(text) {
     hash |= 0;
   }
   return 'h' + String(Math.abs(hash));
-}
-
-function getProjectDb() {
-  // Access the internal projectDb from projectKnowledge for direct queries
-  try {
-    var stats = projectKnowledge.getStats();
-    if (!stats.ready) return null;
-    return null; // No direct DB access — use metadata API
-  } catch (_) { return null; }
 }

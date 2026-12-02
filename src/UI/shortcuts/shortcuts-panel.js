@@ -10,6 +10,7 @@ var _searchQuery = '';
 var _recordingTarget = null;
 var _lastConflictMsg = '';
 var _captureListenerAttached = false;
+var _blurListenerAttached = false;
 var _subscribed = false;
 
 var CATEGORY_ORDER = [
@@ -34,12 +35,24 @@ function escHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function handleWindowBlurStopRecording() {
+  if (_recordingTarget) {
+    stopRecording();
+    renderShortcutsLists();
+  }
+}
+
 export function mountShortcutsPanel(panelEl) {
   if (!panelEl) return;
+  stopRecording();
   _panelEl = panelEl;
   if (!_subscribed) {
     _subscribed = true;
     shortcutsManager.onShortcutsChanged(onShortcutsModelChanged);
+  }
+  if (!_blurListenerAttached && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('blur', handleWindowBlurStopRecording);
+    _blurListenerAttached = true;
   }
   renderPanelShell();
   renderShortcutsLists();
@@ -132,8 +145,10 @@ function renderConflictBanner() {
   if (!_panelEl) return;
   var banner = _panelEl.querySelector('#crShortcutsConflictBanner');
   if (!banner) return;
-  if (_lastConflictMsg) {
-    banner.textContent = _lastConflictMsg;
+  var saveErr = typeof shortcutsManager.getLastSaveError === 'function' ? shortcutsManager.getLastSaveError() : '';
+  var msg = saveErr || _lastConflictMsg;
+  if (msg) {
+    banner.textContent = msg;
     banner.style.display = 'block';
   } else {
     banner.textContent = '';
@@ -284,12 +299,16 @@ function renderShortcutsLists() {
   container.innerHTML = html;
 }
 
-function stopRecording() {
+export function stopRecording() {
+  var hadTarget = Boolean(_recordingTarget);
   _recordingTarget = null;
   shortcutsHandler.setRecordingPaused(false);
   if (_captureListenerAttached && typeof document !== 'undefined') {
     document.removeEventListener('keydown', onCaptureKeyDown, true);
     _captureListenerAttached = false;
+  }
+  if (hadTarget && _panelEl) {
+    renderShortcutsLists();
   }
 }
 
@@ -323,7 +342,7 @@ function onCaptureKeyDown(evt) {
   var targetSlot = _recordingTarget.slot;
   var conflicts = shortcutsManager.findConflicts(recorded, targetAction, targetSlot);
   var vsWarnings = (targetSlot !== 'bare' && typeof shortcutsManager.findVsCodeConflicts === 'function')
-    ? shortcutsManager.findVsCodeConflicts(recorded)
+    ? shortcutsManager.findVsCodeConflicts(recorded, targetAction)
     : [];
   if (conflicts.length > 0) {
     _lastConflictMsg = 'Conflict: "' + shortcutsManager.formatComboDisplay(recorded) + '" is also assigned to "' + conflicts[0].label + '". Both remain active unless cleared.';

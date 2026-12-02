@@ -23,12 +23,13 @@ export function extractModelModality(rawModelOrId) {
     if (mods.indexOf('video') !== -1) return 'video';
     if (mods.indexOf('image') !== -1 && mods.indexOf('text') === -1) return 'image';
     if (mods.indexOf('embedding') !== -1) return 'embedding';
+    if (mods.indexOf('audio') !== -1 && mods.indexOf('text') === -1) return 'audio';
   }
 
   // 3. Architecture / Task / Capabilities metadata
   if (m.architecture && m.architecture.modality) {
     var archMod = String(m.architecture.modality).toLowerCase();
-    if (archMod === 'video' || archMod === 'image' || archMod === 'embedding') {
+    if (archMod === 'video' || archMod === 'image' || archMod === 'embedding' || archMod === 'audio') {
       return archMod;
     }
   }
@@ -37,6 +38,7 @@ export function extractModelModality(rawModelOrId) {
     if (task.indexOf('text-to-video') !== -1 || task.indexOf('video') !== -1) return 'video';
     if (task.indexOf('text-to-image') !== -1 || task.indexOf('image') !== -1) return 'image';
     if (task.indexOf('embedding') !== -1) return 'embedding';
+    if (task.indexOf('audio') !== -1 || task.indexOf('speech') !== -1) return 'audio';
   }
 
   // 4. Token heuristics on model ID (Strategy 2 fallback safety)
@@ -61,22 +63,25 @@ export function isLocalEndpoint(config) {
   var provider = String(config.provider || '').toLowerCase();
   if (provider === 'ollama') return true;
 
-  var baseUrl = String(config.baseUrl || '').toLowerCase();
+  var baseUrl = String(config.baseUrl || '').trim();
   if (!baseUrl) {
     if (provider === '' || provider === 'ollama') return true;
     return false;
   }
 
-  if (baseUrl.indexOf('localhost') !== -1 ||
-      baseUrl.indexOf('127.0.0.1') !== -1 ||
-      baseUrl.indexOf('0.0.0.0') !== -1 ||
-      baseUrl.indexOf('::1') !== -1 ||
-      baseUrl.indexOf('.local') !== -1 ||
-      baseUrl.indexOf(':11434') !== -1) {
-    return true;
+  try {
+    var candidate = /^https?:\/\//i.test(baseUrl) ? baseUrl : ('http://' + baseUrl);
+    var parsed = new URL(candidate);
+    var host = (parsed.hostname || '').toLowerCase();
+    var port = parsed.port || '';
+    if (host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1' || host === '[::1]' || host.endsWith('.local') || port === '11434') {
+      return true;
+    }
+    return false;
+  } catch (urlErr) {
+    console.debug('[CLASSIFIER] Invalid URL in isLocalEndpoint check:', urlErr ? urlErr.message : urlErr);
+    return false;
   }
-
-  return false;
 }
 
 export function getProviderTimeout(config) {

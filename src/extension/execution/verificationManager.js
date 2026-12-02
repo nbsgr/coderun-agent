@@ -165,12 +165,15 @@ async function verifyTerminalStep(result, step) {
   var checks = [];
 
   // Check exit code / tool error / lifecycle status
+  var termExit = result.exitCode !== undefined ? result.exitCode : result.exit_code;
   if (result.error || result.success === false) {
     checks.push({ type: 'exit_code', passed: false, detail: 'Tool error: ' + (result.error || result.message || 'Non-zero exit code') });
+  } else if (termExit != null && termExit !== 0) {
+    checks.push({ type: 'exit_code', passed: false, detail: 'Non-zero exit code: ' + termExit });
   } else if (result.status === 'running' || result.status === 'submitted' || result.status === 'waiting_for_input') {
     checks.push({ type: 'exit_code', passed: false, detail: 'Command is still in progress (status: ' + result.status + ')' });
   } else {
-    checks.push({ type: 'exit_code', passed: true, detail: 'Command completed successfully' + (result.exitCode != null ? ' (code ' + result.exitCode + ')' : '') });
+    checks.push({ type: 'exit_code', passed: true, detail: 'Command completed successfully' + (termExit != null ? ' (code ' + termExit + ')' : '') });
   }
 
   // Check for common error patterns in output only if command failed
@@ -216,7 +219,7 @@ async function verifyWriteStep(result, step, workspace) {
     if (exists) {
       try {
         var stat = await fs.stat(filePath);
-        checks.push({ type: 'file_size', passed: stat.size >= 0, detail: 'File size: ' + stat.size + ' bytes' });
+        checks.push({ type: 'file_size', passed: stat.size > 0 || result.emptyAllowed === true, detail: 'File size: ' + stat.size + ' bytes' });
       } catch (_) {
         checks.push({ type: 'file_size', passed: false, detail: 'Could not stat file' });
       }
@@ -321,7 +324,7 @@ function verifySearchStep(result) {
 
 function verifyDeleteStep(result, step, workspace) {
   var checks = [];
-  var target = (step && step.target) || '';
+  var target = (step && (step.target || (step.args && step.args.file_path))) || '';
   var filePath = '';
   if (target) {
     filePath = path.isAbsolute(target) ? target : path.resolve(workspace || '', target);

@@ -47,7 +47,7 @@ export function getVscodeBrowserToolDefinitions() {
           description: 'Navigation type. Defaults to "url".'
         }
       },
-      required: ['url']
+      required: []
     },
     {
       name: 'readPage',
@@ -122,7 +122,7 @@ export function getVscodeBrowserToolDefinitions() {
           description: 'Mouse button to click with. Defaults to left.'
         }
       },
-      required: ['selector']
+      required: []
     },
     {
       name: 'typeInPage',
@@ -156,7 +156,7 @@ export function getVscodeBrowserToolDefinitions() {
           description: 'Whether to press Enter after typing'
         }
       },
-      required: ['selector', 'text']
+      required: ['text']
     },
     {
       name: 'hoverElement',
@@ -178,7 +178,7 @@ export function getVscodeBrowserToolDefinitions() {
           description: 'Optional browser page ID'
         }
       },
-      required: ['selector']
+      required: []
     },
     {
       name: 'dragElement',
@@ -195,12 +195,20 @@ export function getVscodeBrowserToolDefinitions() {
           type: 'string',
           description: 'CSS selector or element ref ID of the drop target'
         },
+        fromRef: {
+          type: 'string',
+          description: 'Optional aria element reference ID of the element to drag'
+        },
+        toRef: {
+          type: 'string',
+          description: 'Optional aria element reference ID of the drop target'
+        },
         pageId: {
           type: 'string',
           description: 'Optional browser page ID'
         }
       },
-      required: ['sourceSelector', 'targetSelector']
+      required: []
     },
     {
       name: 'handleDialog',

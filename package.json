@@ -110,17 +110,7 @@
         "coderun.provider": {
           "type": "string",
           "default": "ollama",
-          "enum": [
-            "ollama",
-            "openai",
-            "anthropic",
-            "gemini",
-            "openrouter",
-            "xai",
-            "groq",
-            "compatible"
-          ],
-          "description": "AI provider to use"
+          "description": "AI provider to use (e.g., ollama, openai, anthropic, gemini, openrouter, xai, groq, compatible, or compatible:<name>)"
         },
         "coderun.apiType": {
           "type": "string",

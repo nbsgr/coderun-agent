@@ -43,6 +43,7 @@ var _pendingWatcherFiles = {};
 var _fileWatcher = null;
 var _disposables = [];
 var _saveTimer = null;
+var _indexWriteQueue = Promise.resolve();
 
 var _REGISTRY_VERSION = 1;
 var _INDEX_DB_VERSION = 2;
@@ -409,12 +410,18 @@ export function deleteCheckpoint(id) {
  * Delete all checkpoints for a session.
  */
 export function deleteCheckpointsBySession(sessionId) {
-  if (!_projectDb || !_ready || !sessionId) return;
+  if (!sessionId) return;
+  for (var fId in _fallbackCheckpoints) {
+    if (_fallbackCheckpoints[fId] && _fallbackCheckpoints[fId].session_id === sessionId) {
+      delete _fallbackCheckpoints[fId];
+    }
+  }
+  if (!_projectDb || !_ready) return;
   try {
     _projectDb.run('DELETE FROM checkpoints WHERE session_id = ?', [sessionId]);
     saveProjectDb();
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (delCpErr) {
+    console.debug('[PK] deleteCheckpointsBySession fallback:', delCpErr ? delCpErr.message : delCpErr);
   }
 }
 
@@ -454,8 +461,9 @@ export function setSetting(key, value) {
     stmt.bind([key, typeof value === 'string' ? value : JSON.stringify(value)]);
     stmt.step();
     stmt.free();
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+    saveProjectDb();
+  } catch (setErr) {
+    console.debug('[PK] setSetting fallback:', setErr ? setErr.message : setErr);
   }
 }
 export function getSetting(key) {
@@ -636,6 +644,11 @@ export async function dispose() {
     clearTimeout(_saveTimer);
     _saveTimer = null;
   }
+  for (var tk in _indexingTimers) {
+    clearTimeout(_indexingTimers[tk]);
+  }
+  _indexingTimers = {};
+  await _indexWriteQueue;
   await saveProjectDbNow();
   await saveRegistry();
   for (var i = 0; i < _disposables.length; i++) {
@@ -1040,66 +1053,73 @@ async function indexSingleFile(relPath) {
     var ext = path.extname(relPath).toLowerCase();
     var language = langFromExt(ext);
 
-    _projectDb.exec('BEGIN TRANSACTION;');
-    try {
-      var upsertFile = _projectDb.prepare(`
-        INSERT INTO files (path, language, size, hash, last_modified, last_indexed)
-        VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(path) DO UPDATE SET
-          language = excluded.language,
-          size = excluded.size,
-          hash = excluded.hash,
-          last_modified = excluded.last_modified,
-          last_indexed = excluded.last_indexed
-      `);
-      upsertFile.bind([relPath, language, size, hash, modified, Date.now()]);
-      upsertFile.step();
-      upsertFile.free();
-
-      var idStmt = _projectDb.prepare('SELECT id FROM files WHERE path = ?');
-      idStmt.bind([relPath]);
-      var fileId = 0;
-      if (idStmt.step()) fileId = Number(idStmt.getAsObject().id);
-      idStmt.free();
-
-      // Delete old chunks, create new ones
-      _projectDb.run('DELETE FROM chunks WHERE file_id = ?', [fileId]);
-
-      if (content.length > 0) {
-        var insertChunk = _projectDb.prepare('INSERT INTO chunks (file_id, chunk_index, content) VALUES (?, ?, ?)');
-        for (var ci = 0; ci < content.length; ci += 1000) {
-          var chunkText = content.substring(ci, ci + 1000);
-          insertChunk.bind([fileId, Math.floor(ci / 1000), chunkText]);
-          insertChunk.step();
-          insertChunk.reset();
-        }
-        insertChunk.free();
-      }
-
-      // Delete old symbols, parse and insert new ones
-      _projectDb.run('DELETE FROM symbols WHERE file_id = ?', [fileId]);
+    function runIndexTransaction() {
+      if (!_projectDb || !_ready) return false;
+      _projectDb.exec('BEGIN TRANSACTION;');
       try {
-        var symbols = parseSymbols(content, relPath);
-        if (symbols && symbols.length) {
-          var insertSymbol = _projectDb.prepare('INSERT INTO symbols (file_id, name, type, line) VALUES (?, ?, ?, ?)');
-          for (var si = 0; si < symbols.length; si++) {
-            var sym = symbols[si];
-            insertSymbol.bind([fileId, sym.name || '', sym.type || '', sym.line || 1]);
-            insertSymbol.step();
-            insertSymbol.reset();
-          }
-          insertSymbol.free();
-        }
-      } catch (_) {
-        // Intentionally ignored to allow safe execution fallback
-      }
+        var upsertFile = _projectDb.prepare(`
+          INSERT INTO files (path, language, size, hash, last_modified, last_indexed)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(path) DO UPDATE SET
+            language = excluded.language,
+            size = excluded.size,
+            hash = excluded.hash,
+            last_modified = excluded.last_modified,
+            last_indexed = excluded.last_indexed
+        `);
+        upsertFile.bind([relPath, language, size, hash, modified, Date.now()]);
+        upsertFile.step();
+        upsertFile.free();
 
-      _projectDb.exec('COMMIT;');
-      return true;
-    } catch (txErr) {
-      try { _projectDb.exec('ROLLBACK;'); } catch (catchErr) { console.debug('[KNOWLEDGE] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
-      return false;
+        var idStmt = _projectDb.prepare('SELECT id FROM files WHERE path = ?');
+        idStmt.bind([relPath]);
+        var fileId = 0;
+        if (idStmt.step()) fileId = Number(idStmt.getAsObject().id);
+        idStmt.free();
+
+        // Delete old chunks, create new ones
+        _projectDb.run('DELETE FROM chunks WHERE file_id = ?', [fileId]);
+
+        if (content.length > 0) {
+          var insertChunk = _projectDb.prepare('INSERT INTO chunks (file_id, chunk_index, content) VALUES (?, ?, ?)');
+          for (var ci = 0; ci < content.length; ci += 1000) {
+            var chunkText = content.substring(ci, ci + 1000);
+            insertChunk.bind([fileId, Math.floor(ci / 1000), chunkText]);
+            insertChunk.step();
+            insertChunk.reset();
+          }
+          insertChunk.free();
+        }
+
+        // Delete old symbols, parse and insert new ones
+        _projectDb.run('DELETE FROM symbols WHERE file_id = ?', [fileId]);
+        try {
+          var symbols = parseSymbols(content, relPath);
+          if (symbols && symbols.length) {
+            var insertSymbol = _projectDb.prepare('INSERT INTO symbols (file_id, name, type, line) VALUES (?, ?, ?, ?)');
+            for (var si = 0; si < symbols.length; si++) {
+              var sym = symbols[si];
+              insertSymbol.bind([fileId, sym.name || '', sym.type || '', sym.line || 1]);
+              insertSymbol.step();
+              insertSymbol.reset();
+            }
+            insertSymbol.free();
+          }
+        } catch (symErr) {
+          console.debug('[PK] parseSymbols fallback:', symErr ? symErr.message : symErr);
+        }
+
+        _projectDb.exec('COMMIT;');
+        return true;
+      } catch (txErr) {
+        try { _projectDb.exec('ROLLBACK;'); } catch (catchErr) { console.debug('[KNOWLEDGE] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
+        return false;
+      }
     }
+
+    var txPromise = _indexWriteQueue.then(runIndexTransaction, runIndexTransaction);
+    _indexWriteQueue = txPromise.then(function onTxDone() { return true; }, function onTxErr() { return false; });
+    return await txPromise;
   } catch (_) {
     return false;
   }
@@ -1253,6 +1273,7 @@ export function queryProjectDb(sqlQuery, params) {
     throw new Error('Only read-only SELECT queries are allowed on the project database.');
   }
   try {
+    _projectDb.run('PRAGMA query_only = ON');
     var stmt = _projectDb.prepare(trimmed);
     if (params && params.length) {
       stmt.bind(params);
@@ -1268,5 +1289,11 @@ export function queryProjectDb(sqlQuery, params) {
     return results;
   } catch (e) {
     throw new Error('SQL execution failed: ' + e.message);
+  } finally {
+    try {
+      _projectDb.run('PRAGMA query_only = OFF');
+    } catch (pragmaErr) {
+      console.debug('[PK] Failed to restore PRAGMA query_only:', pragmaErr ? pragmaErr.message : pragmaErr);
+    }
   }
 }

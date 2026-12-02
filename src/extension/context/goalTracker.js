@@ -164,6 +164,11 @@ export function updateGoalStatus(goalId, status, sessionId, description) {
   }
 }
 
+export function hasGoals(sessionId) {
+  var data = loadGoals(sessionId);
+  return Boolean(data.primaryGoal || (data.subgoals && data.subgoals.length > 0));
+}
+
 export function getActiveTask(sessionId) {
   return loadGoals(sessionId).activeTaskId;
 }
@@ -197,24 +202,29 @@ export function getStatusReport(sessionId) {
       if (allTasks[i].status === 'completed') {
         completedCount++;
       }
-      if (allTasks[i].status === 'active') {
+      if (!activeTask && (allTasks[i].status === 'active' || allTasks[i].status === 'in_progress')) {
         activeTask = allTasks[i];
       }
     }
     var pct = allTasks.length ? Math.round((completedCount / allTasks.length) * 100) : 0;
+
+    var statusLineText = activeTask
+      ? activeTask.description
+      : ((allTasks.length > 0 && completedCount === allTasks.length) ? 'All tasks completed' : 'Pending tasks remaining');
 
     var lines = ['## GOAL PROGRESS REPORT'];
     lines.push('Primary Goal: ' + (activePlan.goal || ''));
     lines.push('Plan ID: ' + activePlan.id);
     lines.push('Completion Rate: ' + pct + '%');
     lines.push('Active Task: ' + (activeTask ? '#' + activeTask.id : 'None'));
-    lines.push('Status: ' + (activeTask ? activeTask.description : 'All tasks completed'));
+    lines.push('Status: ' + statusLineText);
 
     if (allTasks.length) {
       lines.push('\nTasks:');
       for (var j = 0; j < allTasks.length; j++) {
         var t = allTasks[j];
-        var mark = t.status === 'completed' ? '[x]' : t.status === 'failed' ? '[!]' : t.status === 'active' ? '[→]' : '[ ]';
+        var isCurActive = t.status === 'active' || t.status === 'in_progress';
+        var mark = t.status === 'completed' ? '[x]' : t.status === 'failed' ? '[!]' : isCurActive ? '[→]' : '[ ]';
         lines.push('  ' + mark + ' #' + t.id + ' (' + t.status + '): ' + t.description + ' [' + t.phaseName + ']');
       }
     }

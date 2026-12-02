@@ -9,6 +9,7 @@ import * as path from 'path';
 import * as projectKnowledge from '../context/projectKnowledge.js';
 import * as pathSecurity from './pathSecurity.js';
 import * as fileLockManager from './fileLockManager.js';
+import * as subagentManager from '../agents/subagentManager.js';
 
 var MAX_CHECKPOINTS = 100;
 
@@ -171,7 +172,7 @@ export async function createCheckpoint(arg1, arg2, sessionId, labelOrAgentId, ma
 
 export function deleteCheckpoint(id) {
   if (id) {
-    projectKnowledge.deleteCheckpoint(id);
+    projectKnowledge.deleteCheckpoint(String(id));
   }
 }
 
@@ -291,15 +292,13 @@ export async function undoFile(filePath, workspace, sessionId) {
   var canonicalWs = pathSecurity.getCanonicalWorkspace(workspace);
   var relFilePath = computeRelPath(fullPath, canonicalWs);
 
-  var checkpoints = projectKnowledge.getCheckpoints(relFilePath, sessionId);
-  if (!checkpoints || !checkpoints.length) {
-    return { success: false, message: 'No checkpoints found for: ' + filePath };
-  }
-
-  // Most recent checkpoint
-  var cp = checkpoints[0];
-
   async function performLockedUndo() {
+    var checkpoints = projectKnowledge.getCheckpoints(relFilePath, sessionId);
+    if (!checkpoints || !checkpoints.length) {
+      return { success: false, message: 'No checkpoints found for: ' + filePath };
+    }
+
+    var cp = checkpoints[0];
     var isDir = cp.is_dir !== undefined ? (Number(cp.is_dir) === 1 || cp.is_dir === true) : false;
     var fileExistedBefore = cp.existed !== undefined ? (Number(cp.existed) === 1 || cp.existed === true) : !!cp.content;
 
@@ -311,14 +310,12 @@ export async function undoFile(filePath, workspace, sessionId) {
       } else {
         await fs.mkdir(fullPath, { recursive: true });
         if (cp.extra_data) {
-          try {
-            var filesObj = JSON.parse(cp.extra_data);
-            for (var subRel in filesObj) {
-              var subFull = path.join(fullPath, subRel);
-              await fs.mkdir(path.dirname(subFull), { recursive: true });
-              await fs.writeFile(subFull, snapshotEntryToWritable(filesObj[subRel]));
-            }
-          } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
+          var filesObj = JSON.parse(cp.extra_data);
+          for (var subRel in filesObj) {
+            var subFull = path.join(fullPath, subRel);
+            await fs.mkdir(path.dirname(subFull), { recursive: true });
+            await fs.writeFile(subFull, snapshotEntryToWritable(filesObj[subRel]));
+          }
         }
       }
     } else {
@@ -334,8 +331,8 @@ export async function undoFile(filePath, workspace, sessionId) {
       }
     }
 
-    // Remove this checkpoint (consumed)
-    projectKnowledge.deleteCheckpoint(cp.id);
+    // Remove this checkpoint (consumed) only after restore succeeds
+    projectKnowledge.deleteCheckpoint(String(cp.id));
 
     return {
       success: true,
@@ -352,29 +349,51 @@ export async function undoFile(filePath, workspace, sessionId) {
   }
 }
 
+// Check strict checkpoint session ownership (exact match, verified parent/root link, or parentSid_subagent prefix)
+function isCheckpointOwnedBySession(cp, sessionId) {
+  if (!sessionId || !cp || !cp.session_id || cp.session_id === 'session_unknown') return true;
+  if (cp.session_id === sessionId) return true;
+  if (cp.session_id.indexOf(sessionId + '_') === 0) return true;
+  try {
+    var subRec = subagentManager.getSubagent(cp.session_id, sessionId);
+    if (subRec && (subRec.parentSessionId === sessionId || subRec.rootSessionId === sessionId)) {
+      return true;
+    }
+  } catch (subErr) {
+    console.debug('[CHECKPOINT] Subagent ownership lookup warning:', subErr ? subErr.message : subErr);
+  }
+  return false;
+}
+
 // Undo a specific checkpoint by ID directly.
 export async function undoCheckpointById(checkpointId, workspace, sessionId) {
   if (!checkpointId || !workspace) {
     return { success: false, message: 'No checkpoint ID or workspace specified' };
   }
-  var cp = projectKnowledge.getCheckpointById(checkpointId);
-  if (!cp) {
-    return { success: false, message: 'Checkpoint not found: ' + checkpointId };
+  var idStr = String(checkpointId);
+  var cpInitial = projectKnowledge.getCheckpointById(idStr);
+  if (!cpInitial) {
+    return { success: false, message: 'Checkpoint not found: ' + idStr };
   }
-  if (sessionId && cp.session_id && cp.session_id !== 'session_unknown' && cp.session_id !== sessionId) {
-    var isSubagentCp = cp.session_id.indexOf(sessionId) !== -1 || (cp.agent_id && cp.agent_id !== 'root');
-    if (!isSubagentCp) {
-      return { success: false, message: 'Checkpoint does not belong to session: ' + sessionId };
-    }
+  if (!isCheckpointOwnedBySession(cpInitial, sessionId)) {
+    return { success: false, message: 'Checkpoint does not belong to session: ' + sessionId };
   }
 
-  var safeCheck = pathSecurity.resolveSafePath(cp.file_path, workspace);
+  var safeCheck = pathSecurity.resolveSafePath(cpInitial.file_path, workspace);
   if (!safeCheck.safe) {
     return { success: false, message: 'Security violation in undoCheckpointById: ' + safeCheck.error };
   }
   var fullPath = safeCheck.canonicalPath;
 
   async function performLockedUndo() {
+    var cp = projectKnowledge.getCheckpointById(idStr);
+    if (!cp) {
+      return { success: false, message: 'Checkpoint not found or already undone: ' + idStr };
+    }
+    if (!isCheckpointOwnedBySession(cp, sessionId)) {
+      return { success: false, message: 'Checkpoint does not belong to session: ' + sessionId };
+    }
+
     var isDir = cp.is_dir !== undefined ? (Number(cp.is_dir) === 1 || cp.is_dir === true) : false;
     var fileExistedBefore = cp.existed !== undefined ? (Number(cp.existed) === 1 || cp.existed === true) : !!cp.content;
 
@@ -386,14 +405,12 @@ export async function undoCheckpointById(checkpointId, workspace, sessionId) {
       } else {
         await fs.mkdir(fullPath, { recursive: true });
         if (cp.extra_data) {
-          try {
-            var filesObj = JSON.parse(cp.extra_data);
-            for (var subRel in filesObj) {
-              var subFull = path.join(fullPath, subRel);
-              await fs.mkdir(path.dirname(subFull), { recursive: true });
-              await fs.writeFile(subFull, snapshotEntryToWritable(filesObj[subRel]));
-            }
-          } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
+          var filesObj = JSON.parse(cp.extra_data);
+          for (var subRel in filesObj) {
+            var subFull = path.join(fullPath, subRel);
+            await fs.mkdir(path.dirname(subFull), { recursive: true });
+            await fs.writeFile(subFull, snapshotEntryToWritable(filesObj[subRel]));
+          }
         }
       }
     } else {
@@ -407,7 +424,7 @@ export async function undoCheckpointById(checkpointId, workspace, sessionId) {
       }
     }
 
-    projectKnowledge.deleteCheckpoint(cp.id);
+    projectKnowledge.deleteCheckpoint(String(cp.id));
 
     return {
       success: true,
@@ -438,8 +455,11 @@ export async function undoLast(workspace, sessionId) {
 export function getCheckpointCount(filePath, sessionId, workspace) {
   var relFilePath = normalizePathSlashes(filePath);
   if (workspace) {
+    var safeCheck = pathSecurity.resolveSafePath(filePath, workspace);
     var canonicalWs = pathSecurity.getCanonicalWorkspace(workspace);
-    if (canonicalWs && path.isAbsolute(filePath)) {
+    if (safeCheck.safe && safeCheck.canonicalPath && canonicalWs) {
+      relFilePath = computeRelPath(safeCheck.canonicalPath, canonicalWs);
+    } else if (canonicalWs && path.isAbsolute(filePath)) {
       relFilePath = normalizePathSlashes(path.relative(canonicalWs, filePath));
     }
   }
@@ -447,7 +467,7 @@ export function getCheckpointCount(filePath, sessionId, workspace) {
   if ((!cps || !cps.length) && relFilePath !== filePath) {
     cps = projectKnowledge.getCheckpoints(filePath, sessionId);
   }
-  if ((!cps || !cps.length) && path.basename(filePath)) {
+  if (!workspace && (!cps || !cps.length) && path.basename(filePath)) {
     cps = projectKnowledge.getCheckpoints(path.basename(filePath), sessionId);
   }
   return cps ? cps.length : 0;

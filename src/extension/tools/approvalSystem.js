@@ -33,7 +33,7 @@ export function requiresApproval(toolName, args, config) {
 
   // 1. Critical dangerous terminal commands
   if (canonicalName === 'run_terminal') {
-    var cmd = String(args.command || '').trim().toLowerCase();
+    var cmd = String(args.command || args.cmd || args.commandLine || '').trim().toLowerCase();
     if (!cmd) return false;
 
     // Check dangerous operations

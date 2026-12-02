@@ -56,6 +56,7 @@ export function createSubagentIdentity(options) {
     parentAgentId: opt.parentAgentId || null,
     sessionId: opt.sessionId || ('session_sub_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8)),
     parentSessionId: opt.parentSessionId || null,
+    rootSessionId: opt.rootSessionId || opt.parentSessionId || null,
     depth: parentDepth + 1,
     agentType: 'subagent'
   };

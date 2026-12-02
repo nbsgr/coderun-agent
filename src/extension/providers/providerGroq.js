@@ -1,4 +1,6 @@
 import OpenAI from 'openai';
+import { getProviderTimeout } from './modelClassifier.js';
+import { withStreamTimeout, extractOpenAIStyleChunk, convertOpenAIStyleMessages } from './providerUtils.js';
 
 function createClient(config) {
   var baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : 'https://api.groq.com/openai/v1';
@@ -9,7 +11,7 @@ function createClient(config) {
     baseURL: baseUrl,
     apiKey: config.apiKey || '',
     dangerouslyAllowBrowser: true,
-    timeout: 30000,
+    timeout: getProviderTimeout(config),
     maxRetries: 2,
     defaultHeaders: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -27,11 +29,13 @@ export async function* chat(config, messages, tools, reqOpts) {
   };
   if (tools && tools.length) body.tools = tools;
 
-  var requestOptions = (reqOpts && reqOpts.signal) ? { signal: reqOpts.signal } : undefined;
+  var signal = (reqOpts && reqOpts.signal) ? reqOpts.signal : undefined;
+  var requestOptions = signal ? { signal: signal } : undefined;
+  var initialTimeout = getProviderTimeout(config);
   var hasStreamedThinking = false;
   try {
     var stream = await client.chat.completions.create(body, requestOptions);
-    for await (var chunk of stream) {
+    for await (var chunk of withStreamTimeout(stream, initialTimeout, 120000, signal)) {
       var parsed = parseChunk(chunk);
       if (parsed.thinking) {
         if (parsed._isSummary && hasStreamedThinking) {
@@ -46,11 +50,15 @@ export async function* chat(config, messages, tools, reqOpts) {
       }
     }
   } catch (err) {
-    var msg = err.message || String(err);
-    if (msg.includes('tool') || msg.includes('function')) {
+    var msg = (err && err.message) ? err.message : String(err);
+    if (msg.indexOf('tool_use') !== -1 || msg.indexOf('tool choice') !== -1 || msg.indexOf('function calling') !== -1) {
       msg += '\n\nNote: Not all Groq models support tool use.\nTry: llama3-groq-70b-8192-tool-use-preview or llama3-groq-8b-8192-tool-use-preview';
     }
-    throw new Error(msg);
+    var wrapped = new Error(msg);
+    if (err && err.status !== undefined) wrapped.status = err.status;
+    if (err && err.code !== undefined) wrapped.code = err.code;
+    if (err && err.name && err.name !== 'Error') wrapped.name = err.name;
+    throw wrapped;
   }
 }
 
@@ -64,7 +72,7 @@ export async function listModels(config) {
   if (config.apiKey) {
     headers['Authorization'] = 'Bearer ' + config.apiKey;
   }
-  var res = await fetch(modelsUrl, { headers: headers });
+  var res = await fetch(modelsUrl, { headers: headers, signal: AbortSignal.timeout(30000) });
   if (!res.ok) {
     throw new Error('Groq /models request failed: ' + res.status + ' ' + res.statusText);
   }
@@ -93,132 +101,10 @@ export async function images(config, prompt) {
   throw new Error('Image generation not supported by Groq');
 }
 
-function extractThinkingValue(val) {
-  if (!val) return '';
-  if (typeof val === 'string') return val;
-  if (typeof val === 'object') {
-    if (typeof val.content === 'string') return val.content;
-    if (typeof val.text === 'string') return val.text;
-    if (Array.isArray(val)) {
-      var parts = [];
-      for (var i = 0; i < val.length; i++) {
-        var part = val[i];
-        if (typeof part === 'string') parts.push(part);
-        else if (part && typeof part.text === 'string') parts.push(part.text);
-      }
-      return parts.join('');
-    }
-  }
-  return '';
-}
-
 function parseChunk(data) {
-  var result = {};
-  if (data && data.usage) {
-    result.usage = {
-      prompt_tokens: data.usage.prompt_tokens || 0,
-      completion_tokens: data.usage.completion_tokens || 0,
-      total_tokens: data.usage.total_tokens || 0
-    };
-  }
-  var choice = data && data.choices && data.choices[0];
-  var delta = choice ? (choice.delta || choice.message) : null;
-  if (!delta) return result;
-
-  if (delta.content) result.content = delta.content;
-
-  if (delta.reasoning) {
-    result.thinking = extractThinkingValue(delta.reasoning);
-    result.thinkingKey = 'reasoning';
-  } else if (delta.reasoning_content) {
-    result.thinking = extractThinkingValue(delta.reasoning_content);
-    result.thinkingKey = 'reasoning_content';
-  } else if (delta.thinking) {
-    result.thinking = extractThinkingValue(delta.thinking);
-    result.thinkingKey = 'thinking';
-  } else if (delta.thought) {
-    result.thinking = extractThinkingValue(delta.thought);
-    result.thinkingKey = 'thought';
-  }
-
-  if (delta.tool_calls) result.tool_calls = delta.tool_calls;
-
-  if (!result.thinking) {
-    var topVal = (data && (data.reasoning_content || data.reasoning || data.thinking || data.thought)) ||
-                 (choice && (choice.reasoning_content || choice.reasoning || choice.thinking || choice.thought));
-    if (topVal) {
-      var topText = extractThinkingValue(topVal);
-      if (topText) {
-        result.thinking = topText;
-        result.thinkingKey = (data && data.reasoning_content) ? 'reasoning_content' :
-                             ((data && data.reasoning) ? 'reasoning' :
-                             ((data && data.thinking) ? 'thinking' : 'thought'));
-      }
-    } else {
-      var topSummary = (data && data.reasoning_summary) || (choice && choice.reasoning_summary) || (delta && delta.reasoning_summary);
-      if (topSummary) {
-        var summaryText = extractThinkingValue(topSummary);
-        if (summaryText) {
-          result.thinking = summaryText;
-          result.thinkingKey = 'reasoning_content';
-          result._isSummary = true;
-        }
-      }
-    }
-  }
-
-  return result;
+  return extractOpenAIStyleChunk(data);
 }
 
 function convertMessages(messages) {
-  var converted = [];
-  for (var i = 0; i < messages.length; i++) {
-    var m = messages[i];
-    var msg = { role: m.role, content: (m.content !== undefined && m.content !== null) ? m.content : '' };
-    if (m.role === 'tool' && typeof msg.content !== 'string') {
-      try { msg.content = JSON.stringify(msg.content); } catch (_) { msg.content = String(msg.content); }
-    }
-    if (m.tool_calls && m.tool_calls.length) {
-      if (!msg.content) {
-        msg.content = null;
-      }
-      var convertedToolCalls = [];
-      for (var tcIndex = 0; tcIndex < m.tool_calls.length; tcIndex++) {
-        var tc = m.tool_calls[tcIndex];
-        var args = (tc.function && tc.function.arguments) || tc.arguments || {};
-        if (typeof args !== 'string') {
-          try {
-            args = JSON.stringify(args);
-          } catch (_) {
-            args = '{}';
-          }
-        }
-        convertedToolCalls.push({
-          id: tc.id,
-          type: tc.type || 'function',
-          function: {
-            name: (tc.function && tc.function.name) || tc.name,
-            arguments: args
-          }
-        });
-      }
-      msg.tool_calls = convertedToolCalls;
-    }
-    if (m.tool_call_id) msg.tool_call_id = m.tool_call_id;
-
-    var rawImages = m.images || (m.image ? [m.image] : null);
-    if (rawImages && !Array.isArray(rawImages)) rawImages = [rawImages];
-    if (rawImages && rawImages.length) {
-      var parts = [];
-      if (m.content) parts.push({ type: 'text', text: m.content });
-      for (var imgIdx = 0; imgIdx < rawImages.length; imgIdx++) {
-        var img = rawImages[imgIdx];
-        var dataUri = String(img).startsWith('data:') ? img : 'data:image/png;base64,' + img;
-        parts.push({ type: 'image_url', image_url: { url: dataUri } });
-      }
-      msg.content = parts;
-    }
-    converted.push(msg);
-  }
-  return converted;
+  return convertOpenAIStyleMessages(messages, { strictOpenAI: true });
 }

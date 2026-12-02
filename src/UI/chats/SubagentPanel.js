@@ -11,6 +11,85 @@ function escHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
+function escapeAttrVal(value) {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(String(value == null ? '' : value));
+  }
+  return String(value == null ? '' : value).replace(/["\\]/g, '\\$&');
+}
+
+function computeLcsLineDiff(originalText, modifiedText) {
+  var origLines = String(originalText || '').split('\n');
+  var modLines = String(modifiedText || '').split('\n');
+  var m = origLines.length;
+  var n = modLines.length;
+  var out = [];
+
+  if (m === 0 && n === 0) return out;
+  if (m * n > 250000) {
+    var prefix = 0;
+    while (prefix < m && prefix < n && origLines[prefix] === modLines[prefix]) {
+      out.push({ type: 'context', oldLine: prefix + 1, newLine: prefix + 1, text: origLines[prefix] });
+      prefix++;
+    }
+    var suffix = 0;
+    while (suffix < (m - prefix) && suffix < (n - prefix) && origLines[m - 1 - suffix] === modLines[n - 1 - suffix]) {
+      suffix++;
+    }
+    for (var oi = prefix; oi < m - suffix; oi++) {
+      out.push({ type: 'del', oldLine: oi + 1, newLine: null, text: origLines[oi] });
+    }
+    for (var mi = prefix; mi < n - suffix; mi++) {
+      out.push({ type: 'add', oldLine: null, newLine: mi + 1, text: modLines[mi] });
+    }
+    for (var si = 0; si < suffix; si++) {
+      var oIdx = m - suffix + si;
+      var mIdx = n - suffix + si;
+      out.push({ type: 'context', oldLine: oIdx + 1, newLine: mIdx + 1, text: origLines[oIdx] });
+    }
+    return out;
+  }
+
+  var dp = [];
+  for (var i = 0; i <= m; i++) {
+    dp[i] = new Array(n + 1).fill(0);
+  }
+  for (var r = m - 1; r >= 0; r--) {
+    for (var c = n - 1; c >= 0; c--) {
+      if (origLines[r] === modLines[c]) {
+        dp[r][c] = dp[r + 1][c + 1] + 1;
+      } else {
+        dp[r][c] = dp[r + 1][c] >= dp[r][c + 1] ? dp[r + 1][c] : dp[r][c + 1];
+      }
+    }
+  }
+
+  var iPos = 0;
+  var jPos = 0;
+  while (iPos < m && jPos < n) {
+    if (origLines[iPos] === modLines[jPos]) {
+      out.push({ type: 'context', oldLine: iPos + 1, newLine: jPos + 1, text: origLines[iPos] });
+      iPos++;
+      jPos++;
+    } else if (dp[iPos + 1][jPos] >= dp[iPos][jPos + 1]) {
+      out.push({ type: 'del', oldLine: iPos + 1, newLine: null, text: origLines[iPos] });
+      iPos++;
+    } else {
+      out.push({ type: 'add', oldLine: null, newLine: jPos + 1, text: modLines[jPos] });
+      jPos++;
+    }
+  }
+  while (iPos < m) {
+    out.push({ type: 'del', oldLine: iPos + 1, newLine: null, text: origLines[iPos] });
+    iPos++;
+  }
+  while (jPos < n) {
+    out.push({ type: 'add', oldLine: null, newLine: jPos + 1, text: modLines[jPos] });
+    jPos++;
+  }
+  return out;
+}
+
 function truncateStr(str, maxLen) {
   if (!str) return '';
   str = String(str).replace(/[\r\n]+/g, ' ').trim();
@@ -86,7 +165,9 @@ export function getSubagentListForSession(sessionId) {
       var tr = subTraces[t];
       var found = false;
       for (var l = 0; l < list.length; l++) {
-        if (list[l].agentId === tr.agentId || list[l].id === tr.agentId || list[l].sessionId === tr.sessionId || (tr.agentId && list[l].agentId && list[l].agentId.indexOf(tr.agentId) !== -1)) {
+        if ((tr.agentId && list[l].agentId && list[l].agentId === tr.agentId) ||
+            (tr.agentId && list[l].id && list[l].id === tr.agentId) ||
+            (tr.sessionId && list[l].sessionId && list[l].sessionId === tr.sessionId)) {
           found = true;
           // Merge trace steps & thinking into subagent object
           list[l].trace = tr;
@@ -409,48 +490,32 @@ export function buildSubagentDiffCardHtml(diff) {
   var modifiedText = diff.new_content || '';
   var status = diff.status || 'pending';
 
-  var origLines = originalText.split('\n');
-  var modLines = modifiedText.split('\n');
-  var maxLen = Math.max(origLines.length, modLines.length);
+  var diffOps = computeLcsLineDiff(originalText, modifiedText);
   var additions = 0;
   var deletions = 0;
   var linesHtml = '';
 
-  for (var i = 0; i < maxLen; i++) {
-    var o = origLines[i] || '';
-    var m = modLines[i] || '';
-    if (o === m) {
+  for (var i = 0; i < diffOps.length; i++) {
+    var op = diffOps[i];
+    if (op.type === 'context') {
       linesHtml += '<div class="cr-diff-line cr-diff-line-context">' +
-        '<span class="cr-diff-ln">' + (i + 1) + '</span>' +
-        '<span class="cr-diff-ln">' + (i + 1) + '</span>' +
-        '<span class="cr-diff-code">' + escHtml(o) + '</span>' +
+        '<span class="cr-diff-ln">' + op.oldLine + '</span>' +
+        '<span class="cr-diff-ln">' + op.newLine + '</span>' +
+        '<span class="cr-diff-code">' + escHtml(op.text) + '</span>' +
       '</div>';
-    } else if (!o && m) {
+    } else if (op.type === 'add') {
       additions++;
       linesHtml += '<div class="cr-diff-line cr-diff-line-add">' +
         '<span class="cr-diff-ln"></span>' +
-        '<span class="cr-diff-ln">' + (i + 1) + '</span>' +
-        '<span class="cr-diff-code">' + escHtml(m) + '</span>' +
+        '<span class="cr-diff-ln">' + op.newLine + '</span>' +
+        '<span class="cr-diff-code">' + escHtml(op.text) + '</span>' +
       '</div>';
-    } else if (o && !m) {
+    } else if (op.type === 'del') {
       deletions++;
       linesHtml += '<div class="cr-diff-line cr-diff-line-del">' +
-        '<span class="cr-diff-ln">' + (i + 1) + '</span>' +
+        '<span class="cr-diff-ln">' + op.oldLine + '</span>' +
         '<span class="cr-diff-ln"></span>' +
-        '<span class="cr-diff-code">' + escHtml(o) + '</span>' +
-      '</div>';
-    } else {
-      deletions++;
-      additions++;
-      linesHtml += '<div class="cr-diff-line cr-diff-line-del">' +
-        '<span class="cr-diff-ln">' + (i + 1) + '</span>' +
-        '<span class="cr-diff-ln"></span>' +
-        '<span class="cr-diff-code">' + escHtml(o) + '</span>' +
-      '</div>' +
-      '<div class="cr-diff-line cr-diff-line-add">' +
-        '<span class="cr-diff-ln"></span>' +
-        '<span class="cr-diff-ln">' + (i + 1) + '</span>' +
-        '<span class="cr-diff-code">' + escHtml(m) + '</span>' +
+        '<span class="cr-diff-code">' + escHtml(op.text) + '</span>' +
       '</div>';
     }
   }
@@ -530,13 +595,13 @@ export function buildSubagentDropdownCardHtml(subagent, isOpen) {
   // Extract thinking and tool calls from trace or subagent object
   var trace = subagent.trace || null;
   var allThinking = subagent.thinking || '';
-  var allToolCalls = subagent.toolCalls || [];
+  var allToolCalls = Array.isArray(subagent.toolCalls) ? subagent.toolCalls.slice() : [];
   var totalTokens = { input: 0, output: 0, total: 0 };
   var durationSec = 0;
 
   if (trace) {
-    if (trace.metrics && trace.metrics.totalTokens) {
-      totalTokens = trace.metrics.totalTokens;
+    if ((trace.metrics && trace.metrics.totalTokens) || trace.totalTokens) {
+      totalTokens = (trace.metrics && trace.metrics.totalTokens) || trace.totalTokens;
     }
     if (trace.durationMs) {
       durationSec = (trace.durationMs / 1000).toFixed(1);
@@ -829,7 +894,7 @@ export function buildSubagentExecutionChatHtml(subagent) {
       '</div>' +
       '<div class="cr-row cr-row--bot">' +
         '<div class="cr-bot-avatar">' +
-          '<img class="cr-bot-avatar-img" src="' + botAvatarSrc + '" alt="Bot" onerror="this.outerHTML=\'<svg class=\\\'cr-icon\\\' viewBox=\\\'0 0 24 24\\\' fill=\\\'currentColor\\\'><path d=\\\'M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7H4a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2zM7 14v2a1 1 0 1 0 2 0v-2H7zm8 0v2a1 1 0 1 0 2 0v-2h-2zM5 20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1H5v1z\\\'/></svg>\'"/>' +
+          '<img class="cr-bot-avatar-img" src="' + escHtml(botAvatarSrc) + '" alt="Bot" onerror="this.outerHTML=\'<svg class=\\\'cr-icon\\\' viewBox=\\\'0 0 24 24\\\' fill=\\\'currentColor\\\'><path d=\\\'M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7H4a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2zM7 14v2a1 1 0 1 0 2 0v-2H7zm8 0v2a1 1 0 1 0 2 0v-2h-2zM5 20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1H5v1z\\\'/></svg>\'"/>' +
         '</div>' +
         '<div class="cr-bot-body">' +
           innerItemsHtml +
@@ -854,10 +919,12 @@ export function renderSubagentsView(container, targetSubagentId, customSessionId
   if (!container) return;
 
   var activeSessionId = customSessionId || null;
-  if (typeof window !== 'undefined' && window.VSCODE_API) {
+  if (!activeSessionId && typeof window !== 'undefined' && window.VSCODE_API) {
     try {
       var vsState = window.VSCODE_API.getState() || {};
-      activeSessionId = vsState.activeConversationId;
+      if (vsState.activeConversationId) {
+        activeSessionId = vsState.activeConversationId;
+      }
     } catch (catchErr) { console.debug('[SUBAGENT_PANEL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
   }
   if (!activeSessionId && typeof window !== 'undefined' && window.ACTIVE_CONVERSATION_ID) {
@@ -878,7 +945,7 @@ export function renderSubagentsView(container, targetSubagentId, customSessionId
 
   if (!subagents || subagents.length === 0) {
     var botAvatarSrc = (typeof window !== 'undefined' && window.CODERUN_BOT_AVATAR) ? window.CODERUN_BOT_AVATAR : 'bot-avatar.jpg';
-    var botAvatarHtml = '<img class="cr-bot-avatar-img cr-subagent-empty-avatar" src="' + botAvatarSrc + '" alt="Bot" onerror="this.outerHTML=\'<svg class=\\\'cr-icon\\\' viewBox=\\\'0 0 24 24\\\' fill=\\\'currentColor\\\' style=\\\'width:36px;height:36px;color:#58a6ff;\\\'><path d=\\\'M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7H4a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2zM7 14v2a1 1 0 1 0 2 0v-2H7zm8 0v2a1 1 0 1 0 2 0v-2h-2zM5 20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1H5v1z\\\'/></svg>\'"/>';
+    var botAvatarHtml = '<img class="cr-bot-avatar-img cr-subagent-empty-avatar" src="' + escHtml(botAvatarSrc) + '" alt="Bot" onerror="this.outerHTML=\'<svg class=\\\'cr-icon\\\' viewBox=\\\'0 0 24 24\\\' fill=\\\'currentColor\\\' style=\\\'width:36px;height:36px;color:#58a6ff;\\\'><path d=\\\'M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7H4a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2zM7 14v2a1 1 0 1 0 2 0v-2H7zm8 0v2a1 1 0 1 0 2 0v-2h-2zM5 20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1H5v1z\\\'/></svg>\'"/>';
     container.innerHTML = (
       '<div class="cr-subagents-panel">' +
         '<div class="cr-subagents-toolbar">' +
@@ -972,7 +1039,7 @@ export function renderSubagentsView(container, targetSubagentId, customSessionId
           window.setDiffCardStatus(c, 'approved');
         }
         try {
-          var allCards = document.querySelectorAll('.cr-diff-card[data-diff-id="' + dId + '"]');
+          var allCards = document.querySelectorAll('.cr-diff-card[data-diff-id="' + escapeAttrVal(dId) + '"]');
           for (var ac = 0; ac < allCards.length; ac++) {
             if (typeof window.setDiffCardStatus === 'function') {
               window.setDiffCardStatus(allCards[ac], 'approved');
@@ -1004,7 +1071,7 @@ export function renderSubagentsView(container, targetSubagentId, customSessionId
           window.setDiffCardStatus(c, 'rejected');
         }
         try {
-          var allCards = document.querySelectorAll('.cr-diff-card[data-diff-id="' + dId + '"]');
+          var allCards = document.querySelectorAll('.cr-diff-card[data-diff-id="' + escapeAttrVal(dId) + '"]');
           for (var ac = 0; ac < allCards.length; ac++) {
             if (typeof window.setDiffCardStatus === 'function') {
               window.setDiffCardStatus(allCards[ac], 'rejected');

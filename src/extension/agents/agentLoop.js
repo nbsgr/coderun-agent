@@ -233,19 +233,35 @@ function tryAutoCompactInLoop(messages, activeToolDefinitions, limitTokens, send
   // Keep messages[0] (system) and preserve the most recent turn(s) cleanly without splitting tool_calls/tool pairs
   var keepTurns = overTokenThreshold ? 1 : 2;
   var seenUsers = 0;
-  var splitEnd = list.length - 1;
+  var splitEnd = -1;
   for (var i = list.length - 1; i >= 1; i--) {
     var msg = list[i];
     if (msg && msg.role === 'user') {
+      var uRaw = typeof msg.content === 'string' ? msg.content : '';
+      if (uRaw.startsWith('## COMPACTED CONTEXT CHECKPOINT')) continue;
       seenUsers++;
       if (seenUsers >= keepTurns) {
         splitEnd = i;
         break;
       }
     }
-    if (i === 1) {
-      splitEnd = Math.max(2, list.length - 4);
+  }
+
+  // On long single-turn loops hitting token limits, allow compacting completed earlier assistant+tool groups
+  if (splitEnd <= 2 && overTokenThreshold) {
+    var asstCount = 0;
+    for (var ai = list.length - 1; ai >= 2; ai--) {
+      if (list[ai] && list[ai].role === 'assistant') {
+        asstCount++;
+        if (asstCount >= 2) {
+          splitEnd = ai;
+          break;
+        }
+      }
     }
+  }
+  if (splitEnd <= 1) {
+    splitEnd = Math.max(2, list.length - 4);
   }
 
   // Ensure splitEnd never lands directly on a tool result whose assistant(tool_calls) was before splitEnd
@@ -256,7 +272,9 @@ function tryAutoCompactInLoop(messages, activeToolDefinitions, limitTokens, send
     return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
   }
 
-  var sliceToCompact = list.slice(1, splitEnd);
+  var hasExistingCpMsg = Boolean(list[1] && list[1].role === 'user' && typeof list[1].content === 'string' && list[1].content.startsWith('## COMPACTED CONTEXT CHECKPOINT'));
+  var sliceStart = (prevCp && hasExistingCpMsg) ? 2 : 1;
+  var sliceToCompact = list.slice(sliceStart, splitEnd);
   if (sliceToCompact.length < 2) {
     return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
   }
@@ -267,13 +285,24 @@ function tryAutoCompactInLoop(messages, activeToolDefinitions, limitTokens, send
     if (!isNaN(parsedNum) && parsedNum > 0) nextNum = parsedNum + 1;
   }
 
-  var checkpoint = buildCompactCheckpoint(sliceToCompact, nextNum, null);
+  var cpArg = prevCp ? Object.assign({}, prevCp, { _incrementalSlice: true }) : null;
+  var checkpoint = buildCompactCheckpoint(sliceToCompact, nextNum, cpArg);
   if (!checkpoint || !checkpoint.content) {
     return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
   }
 
   var tailMessages = list.slice(splitEnd);
-  var rebuilt = [list[0], { role: 'user', content: checkpoint.content }].concat(tailMessages);
+  var rebuilt = [list[0]];
+  if (tailMessages.length > 0 && tailMessages[0] && tailMessages[0].role === 'user' && !String(tailMessages[0].content || '').startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+    var mergedUser = Object.assign({}, tailMessages[0], {
+      content: checkpoint.content + '\n\n' + String(tailMessages[0].content || '')
+    });
+    rebuilt.push(mergedUser);
+    rebuilt = rebuilt.concat(tailMessages.slice(1));
+  } else {
+    rebuilt.push({ role: 'user', content: checkpoint.content });
+    rebuilt = rebuilt.concat(tailMessages);
+  }
   var cleanRebuilt = sanitizeMessageSequence(rebuilt);
   list.length = 0;
   for (var r = 0; r < cleanRebuilt.length; r++) {
@@ -308,24 +337,36 @@ function evictOldestTurnOrToolGroup(list, startIndex) {
   if (!Array.isArray(list) || startIndex < 1 || startIndex >= list.length) {
     return 0;
   }
-  var item = list[startIndex];
-  var endIndex = startIndex + 1;
-  if (item && item.role === 'assistant' && Array.isArray(item.tool_calls) && item.tool_calls.length > 0) {
-    while (endIndex < list.length && list[endIndex] && list[endIndex].role === 'tool') {
-      endIndex++;
+  // Protect the sole remaining non-system user message from eviction
+  for (var idx = startIndex; idx < list.length; idx++) {
+    var item = list[idx];
+    if (item && item.role === 'user') {
+      var laterUsers = 0;
+      for (var k = idx + 1; k < list.length; k++) {
+        if (list[k] && list[k].role === 'user') laterUsers++;
+      }
+      if (laterUsers === 0) {
+        continue;
+      }
     }
-  } else if (item && item.role === 'tool') {
-    while (endIndex < list.length && list[endIndex] && list[endIndex].role === 'tool') {
-      endIndex++;
+    var endIndex = idx + 1;
+    if (item && item.role === 'assistant' && Array.isArray(item.tool_calls) && item.tool_calls.length > 0) {
+      while (endIndex < list.length && list[endIndex] && list[endIndex].role === 'tool') {
+        endIndex++;
+      }
+    } else if (item && item.role === 'tool') {
+      while (endIndex < list.length && list[endIndex] && list[endIndex].role === 'tool') {
+        endIndex++;
+      }
     }
+    if (endIndex >= list.length && list.length - (endIndex - idx) <= 1) {
+      return 0;
+    }
+    var removedCount = endIndex - idx;
+    list.splice(idx, removedCount);
+    return removedCount;
   }
-  // Avoid wiping the active trailing tool turn if only a handful of messages remain
-  if (endIndex >= list.length && list.length - (endIndex - startIndex) <= 1) {
-    return 0;
-  }
-  var removedCount = endIndex - startIndex;
-  list.splice(startIndex, removedCount);
-  return removedCount;
+  return 0;
 }
 
 function autoTrimMessagesForContextLimit(messages, activeToolDefinitions, limitTokens) {
@@ -821,8 +862,9 @@ export async function runAgentLoop(userPrompt, config, options) {
     agentType: 'root'
   };
 
-  // Initialize Runtime execution context
-  if (isContinuation) {
+  // Initialize Runtime execution context (preserve pre-initialized managed subagent state)
+  var isManagedSubagent = Boolean(agentIdentity && agentIdentity.agentType === 'subagent');
+  if (isContinuation || isManagedSubagent) {
     if (!runtime.getGoal(sessionId)) {
       runtime.setGoal(effectivePrompt, sessionId);
     }
@@ -881,7 +923,9 @@ export async function runAgentLoop(userPrompt, config, options) {
     provider: config.provider,
     mcpContext: mcpCtx,
     enableTts: initialEnableTts,
-    shellName: terminalManager.getShellName(),
+    agentIdentity: agentIdentity,
+    agentType: agentIdentity.agentType,
+    shellName: terminalManager.getShellName(sessionId),
     platformName: terminalManager.getPlatformName()
   });
 
@@ -1066,7 +1110,6 @@ export async function runAgentLoop(userPrompt, config, options) {
             }
             if (parsed.content) {
               iterationContent += parsed.content;
-              fullContent += parsed.content;
               dbg('[AGENT LOOP] sendEvent content:', parsed.content.substring(0, 100));
               var trimmedCurrent = iterationContent.trimStart();
               if (!isBufferingPotentialToolCall && (trimmedCurrent.startsWith('{') || trimmedCurrent.startsWith('```json') || trimmedCurrent.startsWith('```\n{'))) {
@@ -1236,8 +1279,11 @@ export async function runAgentLoop(userPrompt, config, options) {
           sendEvent({ message: { role: 'assistant', thinking: streamBuffer, thinkingKey: iterationThinkingKey || 'reasoning_content' } });
         } else {
           iterationContent += streamBuffer;
-          fullContent += streamBuffer;
-          sendEvent({ message: { role: 'assistant', content: streamBuffer } });
+          if (isBufferingPotentialToolCall) {
+            bufferedJsonContent += streamBuffer;
+          } else {
+            sendEvent({ message: { role: 'assistant', content: streamBuffer } });
+          }
         }
       }
 
@@ -1298,6 +1344,9 @@ export async function runAgentLoop(userPrompt, config, options) {
       } else if (isBufferingPotentialToolCall && bufferedJsonContent) {
         sendEvent({ message: { role: 'assistant', content: bufferedJsonContent } });
       }
+      if (iterationContent) {
+        fullContent += iterationContent;
+      }
       bufferedJsonContent = '';
       isBufferingPotentialToolCall = false;
 
@@ -1344,7 +1393,7 @@ export async function runAgentLoop(userPrompt, config, options) {
       if (completedToolCalls.length === 0) {
         // ── Wait for pending sync subagents before concluding ──────
         var subagentConsumed = await delegationEngine.waitForPendingSubagents(
-          pendingSyncSubagents, sessionId, sendEvent, messages, sendHistoryUpdate
+          pendingSyncSubagents, sessionId, sendEvent, messages, sendHistoryUpdate, signal
         );
         if (subagentConsumed) {
           iterationContent = '';
@@ -1382,8 +1431,9 @@ export async function runAgentLoop(userPrompt, config, options) {
             var limitExceeded = false;
             var failedFiles = [];
             for (var fi = 0; fi < reviewReport.issues.length; fi++) {
-              var issue = reviewReport.issues[fi];
-              var filePath = issue.split(':')[0].trim();
+              var issue = String(reviewReport.issues[fi] || '');
+              var issueMatch = issue.match(/^([a-zA-Z]:[\\/][^:\n]+|[^:\n]+)/);
+              var filePath = issueMatch ? issueMatch[1].trim() : issue.trim();
               sessionCtx.reviewCounts = sessionCtx.reviewCounts || {};
               sessionCtx.reviewCounts[filePath] = (sessionCtx.reviewCounts[filePath] || 0) + 1;
               if (sessionCtx.reviewCounts[filePath] > 2) {
@@ -1596,7 +1646,7 @@ export async function runAgentLoop(userPrompt, config, options) {
       }
 
       // ── Track spawned subagents + collect already-finished ones ──
-      delegationEngine.trackSpawnedSubagents(completedToolCalls, pendingSyncSubagents);
+      delegationEngine.trackSpawnedSubagents(completedToolCalls, pendingSyncSubagents, results);
       var finishedSubagents = delegationEngine.collectFinishedSubagents(pendingSyncSubagents, sessionId, sendEvent);
       for (var faIdx = 0; faIdx < finishedSubagents.additionalToolCalls.length; faIdx++) {
         assistantToolCalls.push(finishedSubagents.additionalToolCalls[faIdx]);

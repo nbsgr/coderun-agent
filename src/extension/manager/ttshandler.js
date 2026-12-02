@@ -4,7 +4,7 @@
 
 import * as vscode from 'vscode';
 import * as config from '../agents/config.js';
-import { broadcastToAllWebviews } from '../main/agentview-manager.js';
+import { broadcastToAllWebviews, getAllActiveWebviews } from '../main/agentview-manager.js';
 import { getTtsRuntimeState, stopSpeech } from './ttsManager.js';
 
 export function getTtsSettingsState() {
@@ -67,7 +67,7 @@ export async function handleToggleTts(message, webview) {
   }
 
   sendTtsState(null);
-  if (webview && typeof webview.postMessage === 'function') {
+  if (webview && typeof webview.postMessage === 'function' && getAllActiveWebviews().indexOf(webview) === -1) {
     sendTtsState(webview);
   }
 }
@@ -76,7 +76,7 @@ export function handleStopSpeech(message, webview) {
   var sessionId = (message && message.sessionId) ? String(message.sessionId) : '';
   stopSpeech(sessionId);
   sendTtsState(null);
-  if (webview && typeof webview.postMessage === 'function') {
+  if (webview && typeof webview.postMessage === 'function' && getAllActiveWebviews().indexOf(webview) === -1) {
     sendTtsState(webview);
   }
 }
@@ -85,7 +85,7 @@ export function handleMuteCurrentSpeech(message, webview) {
   var sessionId = (message && message.sessionId) ? String(message.sessionId) : '';
   stopSpeech(sessionId);
   sendTtsState(null);
-  if (webview && typeof webview.postMessage === 'function') {
+  if (webview && typeof webview.postMessage === 'function' && getAllActiveWebviews().indexOf(webview) === -1) {
     sendTtsState(webview);
   }
 }

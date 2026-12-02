@@ -298,10 +298,10 @@ export async function* hoverElement(args, context) {
 // ==========================================
 
 export async function* dragElement(args, context) {
-  var sourceSelector = args && args.sourceSelector ? String(args.sourceSelector).trim() : '';
-  var targetSelector = args && args.targetSelector ? String(args.targetSelector).trim() : '';
+  var sourceSelector = args && (args.sourceSelector || args.fromRef) ? String(args.sourceSelector || args.fromRef).trim() : '';
+  var targetSelector = args && (args.targetSelector || args.toRef) ? String(args.targetSelector || args.toRef).trim() : '';
   if (!sourceSelector || !targetSelector) {
-    yield { type: 'error', error: 'Missing required parameters: sourceSelector and targetSelector' };
+    yield { type: 'error', error: 'Missing required parameters: sourceSelector/fromRef and targetSelector/toRef' };
     return;
   }
 
@@ -358,7 +358,9 @@ export async function* runPlaywrightCode(args, context) {
   try {
     var sessionId = (context && context.sessionId) ? context.sessionId : 'browser';
     var result = await browserManager.evaluateCode(code, args && args.pageId, sessionId);
-    var evalText = typeof result.evalResult === 'string' ? result.evalResult : JSON.stringify(result.evalResult, null, 2);
+    var evalText = result.evalResult === undefined
+      ? 'undefined (completed with no return value)'
+      : (typeof result.evalResult === 'string' ? result.evalResult : JSON.stringify(result.evalResult, null, 2));
     yield {
       type: 'result',
       result: capFormattedBrowserResult(evalText)

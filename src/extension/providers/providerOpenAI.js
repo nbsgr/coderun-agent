@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
 import { extractModelModality, getProviderTimeout } from './modelClassifier.js';
+import { withStreamTimeout } from './providerUtils.js';
 
 function createClient(config) {
   var baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : 'https://api.openai.com/v1';
@@ -19,57 +20,6 @@ function createClient(config) {
   if (config.organization) options.organization = config.organization;
   if (config.project) options.project = config.project;
   return new OpenAI(options);
-}
-
-async function* withStreamTimeout(stream, initialTimeoutMs, idleTimeoutMs, signal) {
-  var iterator = stream[Symbol.asyncIterator]();
-  var isFirst = true;
-
-  while (true) {
-    if (signal && (signal.aborted || signal.stopped)) {
-      break;
-    }
-
-    var timeoutLimit = isFirst ? initialTimeoutMs : idleTimeoutMs;
-    var timerId = null;
-
-    function timerPromiseExecutor(resolve, reject) {
-      function onTimeout() {
-        var timeoutErr = new Error(isFirst ?
-          ('Connection timed out: No initial response received from model within ' + Math.round(initialTimeoutMs / 1000) + 's.') :
-          ('Stream stalled: Connection remained idle with no data for ' + Math.round(idleTimeoutMs / 1000) + 's.'));
-        timeoutErr.code = 'ETIMEDOUT';
-        reject(timeoutErr);
-      }
-      timerId = setTimeout(onTimeout, timeoutLimit);
-    }
-
-    var timeoutPromise = new Promise(timerPromiseExecutor);
-
-    try {
-      var nextResult = await Promise.race([
-        iterator.next(),
-        timeoutPromise
-      ]);
-      clearTimeout(timerId);
-
-      if (nextResult.done) {
-        break;
-      }
-      isFirst = false;
-      yield nextResult.value;
-    } catch (raceErr) {
-      clearTimeout(timerId);
-      if (typeof iterator.return === 'function') {
-        try {
-          await iterator.return();
-        } catch (_) {
-          /* ignore return error */
-        }
-      }
-      throw raceErr;
-    }
-  }
 }
 
 export async function* chat(config, messages, tools, reqOpts) {
@@ -244,12 +194,13 @@ async function pollVideoTask(baseUrl, taskId, modelName, headers, explicitPollUr
     try {
       var pollRes = await fetch(pollUrl, {
         method: 'GET',
-        headers: headers
+        headers: headers,
+        signal: AbortSignal.timeout(30000)
       });
 
       if (!pollRes.ok && pollRes.status === 404 && !isAgnes && !explicitPollUrl) {
         var taskFallbackUrl = baseUrl + '/tasks/' + encodeURIComponent(taskId);
-        var taskRes = await fetch(taskFallbackUrl, { method: 'GET', headers: headers });
+        var taskRes = await fetch(taskFallbackUrl, { method: 'GET', headers: headers, signal: AbortSignal.timeout(30000) });
         if (taskRes.ok) {
           pollRes = taskRes;
         }
@@ -263,14 +214,16 @@ async function pollVideoTask(baseUrl, taskId, modelName, headers, explicitPollUr
         var status = pollData.status || (pollData.data && pollData.data.status);
         if (status === 'failed' || status === 'error' || status === 'rejected') {
           var failMsg = pollData.error || pollData.message || (pollData.data && pollData.data.error) || 'Video generation task failed';
-          throw new Error(typeof failMsg === 'string' ? failMsg : JSON.stringify(failMsg));
+          var termErr = new Error(typeof failMsg === 'string' ? failMsg : JSON.stringify(failMsg));
+          termErr.isTerminalFailure = true;
+          throw termErr;
         }
       }
     } catch (pollErr) {
-      if (pollErr.message && pollErr.message.indexOf('Video generation task failed') !== -1) {
+      if (pollErr && (pollErr.isTerminalFailure || (pollErr.message && pollErr.message.indexOf('Video generation task failed') !== -1))) {
         throw pollErr;
       }
-      console.warn('[PROVIDER] Video poll attempt ' + (attempt + 1) + ' error:', pollErr.message);
+      console.warn('[PROVIDER] Video poll attempt ' + (attempt + 1) + ' error:', pollErr ? pollErr.message : pollErr);
     }
   }
 
@@ -278,17 +231,19 @@ async function pollVideoTask(baseUrl, taskId, modelName, headers, explicitPollUr
 }
 
 export async function images(config, prompt) {
+  var imgBody = {
+    model: config.model || 'dall-e-3',
+    prompt: prompt,
+    n: 1
+  };
+  if (config.size) imgBody.size = config.size;
   try {
     var client = createClient(config);
-    var response = await client.images.generate({
-      model: config.model || 'dall-e-3',
-      prompt: prompt,
-      n: 1
-    });
+    var response = await client.images.generate(imgBody);
     var clientUrl = extractMediaUrl(response);
     if (clientUrl) return clientUrl;
-  } catch (_) {
-    // Fallback to direct HTTP fetch
+  } catch (sdkErr) {
+    console.debug('[OPENAI] Images SDK fallback to direct fetch:', sdkErr ? sdkErr.message : sdkErr);
   }
 
   var baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : 'https://api.openai.com/v1';
@@ -303,11 +258,8 @@ export async function images(config, prompt) {
   var res = await fetch(url, {
     method: 'POST',
     headers: headers,
-    body: JSON.stringify({
-      model: config.model || 'dall-e-3',
-      prompt: prompt,
-      n: 1
-    })
+    body: JSON.stringify(imgBody),
+    signal: AbortSignal.timeout(60000)
   });
   if (!res.ok) {
     var errText = await res.text();
@@ -360,7 +312,8 @@ export async function videos(config, prompt) {
     res = await fetch(primaryUrl, {
       method: 'POST',
       headers: headers,
-      body: JSON.stringify(standardPayload)
+      body: JSON.stringify(standardPayload),
+      signal: AbortSignal.timeout(60000)
     });
 
     if (!res.ok && res.status === 400) {
@@ -374,7 +327,8 @@ export async function videos(config, prompt) {
         res = await fetch(primaryUrl, {
           method: 'POST',
           headers: headers,
-          body: JSON.stringify(adaptivePayload)
+          body: JSON.stringify(adaptivePayload),
+          signal: AbortSignal.timeout(60000)
         });
       } else {
         var formatted400 = formatVideoErrorMessage(400, errCheckText);
@@ -387,7 +341,8 @@ export async function videos(config, prompt) {
       res = await fetch(fallbackUrl, {
         method: 'POST',
         headers: headers,
-        body: JSON.stringify(standardPayload)
+        body: JSON.stringify(standardPayload),
+        signal: AbortSignal.timeout(60000)
       });
     }
 
@@ -502,15 +457,20 @@ function parseChunk(data) {
   }
 
   if (!result.thinking) {
-    var topVal = (data && (data.reasoning_content || data.reasoning || data.thinking || data.thought)) ||
-                 (choice && (choice.reasoning_content || choice.reasoning || choice.thinking || choice.thought));
-    if (topVal) {
+    var topSource = null;
+    if (data && (data.reasoning_content || data.reasoning || data.thinking || data.thought)) {
+      topSource = data;
+    } else if (choice && (choice.reasoning_content || choice.reasoning || choice.thinking || choice.thought)) {
+      topSource = choice;
+    }
+    if (topSource) {
+      var topVal = topSource.reasoning_content || topSource.reasoning || topSource.thinking || topSource.thought;
       var topText = extractThinkingValue(topVal);
       if (topText) {
         result.thinking = topText;
-        result.thinkingKey = (data && data.reasoning_content) ? 'reasoning_content' :
-                             ((data && data.reasoning) ? 'reasoning' :
-                             ((data && data.thinking) ? 'thinking' : 'thought'));
+        result.thinkingKey = topSource.reasoning_content ? 'reasoning_content' :
+                             (topSource.reasoning ? 'reasoning' :
+                             (topSource.thinking ? 'thinking' : 'thought'));
       }
     } else {
       var topSummary = (data && data.reasoning_summary) || (choice && choice.reasoning_summary) || (delta && delta.reasoning_summary);
@@ -575,17 +535,19 @@ function convertMessages(messages, config) {
       if (m.thought) msg.thought = m.thought;
     }
 
-    var rawImages = m.images || (m.image ? [m.image] : null);
-    if (rawImages && !Array.isArray(rawImages)) rawImages = [rawImages];
-    if (rawImages && rawImages.length) {
-      var parts = [];
-      if (m.content) parts.push({ type: 'text', text: m.content });
-      for (var imgIdx = 0; imgIdx < rawImages.length; imgIdx++) {
-        var img = rawImages[imgIdx];
-        var dataUri = String(img).startsWith('data:') ? img : 'data:image/png;base64,' + img;
-        parts.push({ type: 'image_url', image_url: { url: dataUri } });
+    if (m.role !== 'tool') {
+      var rawImages = m.images || (m.image ? [m.image] : null);
+      if (rawImages && !Array.isArray(rawImages)) rawImages = [rawImages];
+      if (rawImages && rawImages.length) {
+        var parts = [];
+        if (m.content) parts.push({ type: 'text', text: m.content });
+        for (var imgIdx = 0; imgIdx < rawImages.length; imgIdx++) {
+          var img = rawImages[imgIdx];
+          var dataUri = String(img).startsWith('data:') ? img : 'data:image/png;base64,' + img;
+          parts.push({ type: 'image_url', image_url: { url: dataUri } });
+        }
+        msg.content = parts;
       }
-      msg.content = parts;
     }
     converted.push(msg);
   }

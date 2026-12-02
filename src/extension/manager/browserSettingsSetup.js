@@ -45,7 +45,7 @@ export async function ensureBrowserSettingsOnInstall(context, options) {
     result.errors.push('enableChatTools: ' + (err1 ? err1.message : String(err1)));
   }
 
-  if (context && context.globalState && typeof context.globalState.update === 'function') {
+  if (result.errors.length === 0 && context && context.globalState && typeof context.globalState.update === 'function') {
     try {
       await context.globalState.update(SETUP_STATE_KEY, true);
     } catch (stateErr) {

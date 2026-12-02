@@ -20,7 +20,7 @@ export function off(event, handler) {
 
 export function emit(event, data) {
   if (!listeners[event]) return;
-  var list = listeners[event];
+  var list = listeners[event].slice();
   for (var i = 0; i < list.length; i++) {
     var fn = list[i];
     try {
@@ -35,8 +35,8 @@ function handleOnce(index, data) {
   var entry = onceHandlers[index];
   if (!entry) return;
   off(entry.event, entry.wrapper);
-  entry.handler(data);
   onceHandlers[index] = null;
+  entry.handler(data);
 }
 
 export function once(event, handler) {
@@ -51,12 +51,25 @@ export function once(event, handler) {
   };
   onceHandlers.push(entry);
   on(event, wrapper);
+  function unsubscribeOnce() {
+    if (onceHandlers[index]) {
+      off(event, wrapper);
+      onceHandlers[index] = null;
+    }
+  }
+  return unsubscribeOnce;
 }
 
 export function clear(event) {
   if (event) {
     delete listeners[event];
+    for (var i = 0; i < onceHandlers.length; i++) {
+      if (onceHandlers[i] && onceHandlers[i].event === event) {
+        onceHandlers[i] = null;
+      }
+    }
   } else {
     listeners = {};
+    onceHandlers = [];
   }
 }

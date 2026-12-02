@@ -21,15 +21,17 @@ export async function sendCurrentSettings(webview, extensionContext) {
     var currentSelectedModel = extensionContext?.globalState.get('coderun_selected_model', '') || '';
     var selectedProv = extensionContext?.globalState.get('coderun_selected_provider', '') || '';
     var modelToUse = saved.model || (selectedProv === activeProvider ? currentSelectedModel : '');
+    var baseCfg = config.getConfig();
     cfg = {
       provider: activeProvider,
       baseUrl: saved.baseUrl || defaults.baseUrl,
       model: modelToUse,
-      apiType: saved.apiType || config.getConfig().apiType || 'openai',
-      maxIterations: config.getConfig().maxIterations,
-      streaming: config.getConfig().streaming,
-      showThinking: config.getConfig().showThinking,
-      confirmDangerous: config.getConfig().confirmDangerous
+      apiType: saved.apiType || baseCfg.apiType || 'openai',
+      maxIterations: baseCfg.maxIterations,
+      streaming: baseCfg.streaming,
+      showThinking: baseCfg.showThinking,
+      confirmDangerous: baseCfg.confirmDangerous,
+      enableTools: baseCfg.enableTools
     };
   } else {
     cfg = config.getConfig();
@@ -94,7 +96,7 @@ export async function sendCurrentSettings(webview, extensionContext) {
         subagentModel: config.getConfig().subagentModel || '',
         subagentMaxConcurrent: config.getConfig().subagentMaxConcurrent || 10,
         subagentMaxIterations: config.getConfig().subagentMaxIterations || 20,
-        subagentMaxDepth: config.getConfig().subagentMaxDepth || 1
+        subagentMaxDepth: config.getConfig().subagentMaxDepth !== undefined ? config.getConfig().subagentMaxDepth : 1
       },
       providerConfigs: providerConfigs,
       providerHasKeyMap: hasKeyMap
@@ -103,7 +105,7 @@ export async function sendCurrentSettings(webview, extensionContext) {
 }
 
 export async function handleSaveSettings(message, webview, extensionContext, statusBarItem) {
-  if (!message.settings) return;
+  if (!message || !message.settings) return;
   console.log('[SETTINGS] Saving settings:', JSON.stringify(message.settings));
   try {
     var settingsToUpdate = {};
@@ -144,7 +146,14 @@ export async function handleSaveSettings(message, webview, extensionContext, sta
 
     if (message.settings.provider !== undefined || message.settings.baseUrl !== undefined || message.settings.model !== undefined || message.apiKey !== undefined) {
       var savedProvider = message.settings.provider || config.getConfig().provider;
-      var savedBaseUrl = message.settings.baseUrl || config.getConfig().baseUrl;
+      var existingSaved = config.getSavedProviderConfig(extensionContext, savedProvider) || {};
+      var savedBaseUrl = message.settings.baseUrl !== undefined
+        ? message.settings.baseUrl
+        : (existingSaved.baseUrl || config.getConfig().baseUrl);
+      var savedModelVal = message.settings.model !== undefined
+        ? message.settings.model
+        : (existingSaved.model || '');
+      var savedApiType = message.settings.apiType || existingSaved.apiType || config.getConfig().apiType || 'openai';
       var resolvedApiKey = '';
 
       if (message.apiKey !== undefined && message.apiKey !== null) {
@@ -165,16 +174,16 @@ export async function handleSaveSettings(message, webview, extensionContext, sta
       await config.saveProviderConfig(extensionContext, savedProvider, {
         baseUrl: savedBaseUrl,
         apiKey: resolvedApiKey,
-        model: message.settings.model || '',
-        apiType: message.settings.apiType || 'openai'
+        model: savedModelVal,
+        apiType: savedApiType
       });
 
       if (extensionContext && extensionContext.globalState && typeof extensionContext.globalState.update === 'function') {
         if (message.settings.provider !== undefined && savedProvider) {
           await extensionContext.globalState.update('coderun_selected_provider', savedProvider);
         }
-        if (message.settings.model !== undefined && message.settings.model !== '') {
-          await extensionContext.globalState.update('coderun_selected_model', message.settings.model);
+        if (savedModelVal !== '') {
+          await extensionContext.globalState.update('coderun_selected_model', savedModelVal);
         }
       }
 
@@ -182,7 +191,7 @@ export async function handleSaveSettings(message, webview, extensionContext, sta
       overrideCfg.provider = savedProvider;
       if (savedBaseUrl) overrideCfg.baseUrl = savedBaseUrl;
       if (message.settings.model !== undefined) overrideCfg.model = message.settings.model;
-      if (message.settings.apiType) overrideCfg.apiType = message.settings.apiType;
+      if (savedApiType) overrideCfg.apiType = savedApiType;
       if (resolvedApiKey) overrideCfg.apiKey = resolvedApiKey;
 
       invalidateHealthCache(overrideCfg.provider);
@@ -193,14 +202,12 @@ export async function handleSaveSettings(message, webview, extensionContext, sta
     sendTtsState(null);
   } catch (e) {
     console.error('[SETTINGS] Failed to save settings:', e);
-    if (webview && typeof webview.postMessage === 'function') {
-      webview.postMessage({ type: 'showAlert', message: 'Failed to save settings: ' + e.message });
-    }
+    vscode.window.showErrorMessage('Failed to save settings: ' + (e ? e.message : String(e)));
   }
 }
 
 export async function handleSaveApiKey(message, webview, extensionContext, statusBarItem) {
-  if (message.apiKey !== undefined && extensionContext) {
+  if (message && message.apiKey !== undefined && extensionContext) {
     var targetProvider = message.provider || config.getConfig().provider;
     if (message.apiKey === '') {
       await config.deleteApiKey(extensionContext, targetProvider);
@@ -209,15 +216,24 @@ export async function handleSaveApiKey(message, webview, extensionContext, statu
     }
     await sendCurrentSettings(webview, extensionContext);
     invalidateHealthCache(targetProvider);
-    await checkProviderHealth(webview, null, extensionContext, statusBarItem, { force: true });
+    var targetCfg = await config.getProviderConfigByName(extensionContext, targetProvider);
+    await checkProviderHealth(webview, targetCfg, extensionContext, statusBarItem, { force: true });
   }
 }
 
 export async function handleRemoveProviderConfig(message, webview, extensionContext, statusBarItem) {
-  if (message.provider && extensionContext) {
+  if (message && message.provider && extensionContext) {
     await config.deleteProviderConfig(extensionContext, message.provider);
+    await config.deleteApiKey(extensionContext, message.provider);
+    if (extensionContext.globalState && typeof extensionContext.globalState.get === 'function' && typeof extensionContext.globalState.update === 'function') {
+      if (extensionContext.globalState.get('coderun_selected_provider', '') === message.provider) {
+        await extensionContext.globalState.update('coderun_selected_provider', '');
+        await extensionContext.globalState.update('coderun_selected_model', '');
+      }
+    }
     invalidateHealthCache(message.provider);
     await sendCurrentSettings(webview, extensionContext);
+    await checkProviderHealth(webview, null, extensionContext, statusBarItem, { force: true });
   }
 }
 

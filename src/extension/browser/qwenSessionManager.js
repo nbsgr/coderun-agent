@@ -2,6 +2,8 @@
 // Lazy session creation, stopping, and server-side chat deletion.
 // Strict traditional function declarations only.
 
+import crypto from 'crypto';
+
 export function isValidQwenChatId(id) {
   if (!id || typeof id !== 'string') {
     return false;
@@ -21,6 +23,9 @@ function replaceUuidHexChar(c) {
 }
 
 export function generateUuid() {
+  if (typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, replaceUuidHexChar);
 }
 
@@ -87,11 +92,14 @@ export async function createNewQwenChat(qwenModel, headers) {
 export async function stopQwenChat(chatId, headers) {
   if (!chatId || !isValidQwenChatId(chatId)) return;
   try {
-    await fetch('https://chat.qwen.ai/api/v2/chat/completions/stop', {
+    var stopRes = await fetch('https://chat.qwen.ai/api/v2/chat/completions/stop', {
       method: 'POST',
       headers: headers,
       body: JSON.stringify({ chat_id: chatId })
     });
+    if (!stopRes.ok) {
+      console.warn('[QWEN] Stop request returned HTTP', stopRes.status);
+    }
     console.log('[QWEN] Sent stop signal for chat ' + chatId);
   } catch (e) {
     console.warn('[QWEN] Could not send stop signal:', e.message);
@@ -102,11 +110,15 @@ export async function deleteQwenChat(chatId, headers) {
   if (!chatId || !isValidQwenChatId(chatId)) return;
   try {
     var deleteUrl = 'https://chat.qwen.ai/api/v2/chats/delete';
-    await fetch(deleteUrl, {
+    var delRes = await fetch(deleteUrl, {
       method: 'POST',
       headers: headers,
       body: JSON.stringify({ chat_ids: [chatId] })
     });
+    if (!delRes.ok) {
+      console.warn('[QWEN] Delete chat returned HTTP', delRes.status);
+      return;
+    }
     console.log('[QWEN] Successfully deleted remote chat on server: ' + chatId);
   } catch (e) {
     console.warn('[QWEN] Could not delete remote chat:', e.message);

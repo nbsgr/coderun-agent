@@ -264,7 +264,23 @@ export function updateTaskStatus(planId, taskId, status, observation, sessionId)
     });
   }
   if (status === 'completed' || status === 'failed') task.completedAt = Date.now();
-  if (status === 'active') task.startedAt = Date.now();
+  if (status === 'active' || status === 'in_progress') task.startedAt = Date.now();
+  if (plan.phases) {
+    for (var upP = 0; upP < plan.phases.length; upP++) {
+      var ph = plan.phases[upP];
+      if (!ph.tasks || !ph.tasks.length) continue;
+      var allDone = true;
+      var anyActive = false;
+      var anyFailed = false;
+      for (var upT = 0; upT < ph.tasks.length; upT++) {
+        var ts = ph.tasks[upT].status;
+        if (ts !== 'completed' && ts !== 'skipped') allDone = false;
+        if (ts === 'active' || ts === 'in_progress') anyActive = true;
+        if (ts === 'failed') anyFailed = true;
+      }
+      ph.status = allDone ? 'completed' : (anyFailed ? 'failed' : (anyActive ? 'active' : 'pending'));
+    }
+  }
   plan.updatedAt = Date.now();
 
   try {
@@ -314,8 +330,8 @@ export function getExecutionGraph(planId) {
 /**
  * Re-plan based on an execution observation.
  */
-export function replanFromObservation(planId, observation) {
-  return planningEngine.replanFromObservation(planId, observation);
+export function replanFromObservation(planId, observation, workspace) {
+  return planningEngine.replanFromObservation(planId, observation, workspace);
 }
 
 /**

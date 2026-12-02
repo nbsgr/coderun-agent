@@ -109,10 +109,10 @@ function compactToolResult(toolName, toolMsg) {
       return (success ? '✅' : '❌') + ' Checked terminal state ' + statusWord;
 
     case 'create_plan':
-      return (success ? '✅' : '❌') + ' Created plan successfully';
+      return (success ? '✅' : '❌') + (success ? ' Created plan successfully' : ' Failed to create plan');
 
     case 'update_plan':
-      return (success ? '✅' : '❌') + ' Updated plan executed successfully';
+      return (success ? '✅' : '❌') + (success ? ' Updated plan successfully' : ' Failed to update plan');
 
     case 'get_current_datetime':
       return '🕐 ' + (result.datetime || content || 'Checked date/time');
@@ -189,15 +189,17 @@ function extractAssistantContent(messages) {
     var rawContent = getMessageText(msg.content);
     var content = String(rawContent || '').trim();
 
-    // Remove thinking tags if embedded in content
+    // Remove all thinking tags if embedded in content
     var thinkTagStart = content.indexOf('<think>');
     var thinkTagEnd = content.indexOf('</think>');
-    if (thinkTagStart !== -1 && thinkTagEnd !== -1 && thinkTagEnd > thinkTagStart) {
+    while (thinkTagStart !== -1 && thinkTagEnd !== -1 && thinkTagEnd > thinkTagStart) {
       var embeddedThink = content.substring(thinkTagStart + 7, thinkTagEnd).trim();
       if (embeddedThink && !thinking) {
         thinkingParts.push(embeddedThink);
       }
       content = (content.substring(0, thinkTagStart) + content.substring(thinkTagEnd + 8)).trim();
+      thinkTagStart = content.indexOf('<think>');
+      thinkTagEnd = content.indexOf('</think>');
     }
 
     if (content) {
@@ -366,6 +368,24 @@ function countUserTurns(messages) {
 
 // Check if auto-compaction should trigger
 function shouldAutoCompact(messages, checkpoint) {
+  if (!Array.isArray(messages)) return false;
+
+  // If messages already contains an in-place compacted checkpoint user message, count uncompacted turns after the last checkpoint
+  var lastCpIdx = -1;
+  for (var k = messages.length - 1; k >= 0; k--) {
+    if (messages[k] && messages[k].role === 'user') {
+      var kRaw = getMessageText(messages[k].content);
+      if (String(kRaw || '').startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+        lastCpIdx = k;
+        break;
+      }
+    }
+  }
+  if (lastCpIdx !== -1) {
+    var turnsSinceCheckpoint = countUserTurns(messages.slice(lastCpIdx + 1));
+    return turnsSinceCheckpoint > COMPACT_TURN_THRESHOLD;
+  }
+
   var totalTurns = countUserTurns(messages);
   var compactedTurns = 0;
 
@@ -404,14 +424,15 @@ function buildCompactCheckpoint(messages, checkpointNumber, previousCheckpoint) 
   messages = messages || [];
   checkpointNumber = checkpointNumber || 1;
 
-  var prevCp = (previousCheckpoint &&
+  var isIncrementalSlice = Boolean(previousCheckpoint && previousCheckpoint._incrementalSlice);
+  var prevCp = (isIncrementalSlice || (previousCheckpoint &&
     typeof previousCheckpoint.compactedUpTo === 'number' &&
     previousCheckpoint.compactedUpTo >= 0 &&
-    previousCheckpoint.compactedUpTo < messages.length - 1)
+    previousCheckpoint.compactedUpTo < messages.length - 1))
     ? previousCheckpoint
     : null;
 
-  var targetMessages = prevCp ? messages.slice(prevCp.compactedUpTo + 1) : messages;
+  var targetMessages = (prevCp && !isIncrementalSlice) ? messages.slice(prevCp.compactedUpTo + 1) : messages;
   var newPrompts = extractUserPrompts(targetMessages);
   var userPrompts = prevCp ? mergeIncrementalPromptList(prevCp.userPrompts, newPrompts) : newPrompts;
   var assistantData = extractAssistantContent(targetMessages);

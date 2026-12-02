@@ -217,14 +217,14 @@ export function removePlan(planId) {
   var sid = plan.sessionId || _activeSessionId;
   var sessState = getSessionRuntime(sid);
   if (sessState.currentPlanId === planId) {
-    sessState.currentPlanId = '';
+    mutate({ currentPlanId: '' }, 'plan_removed', { planId: planId }, sid);
+  } else {
+    events.emit('runtime:plan_removed', {
+      planId: planId,
+      state: sessState,
+      sessionId: sid
+    });
   }
-
-  events.emit('runtime:plan_removed', {
-    planId: planId,
-    state: sessState,
-    sessionId: sid
-  });
   return true;
 }
 
@@ -270,7 +270,16 @@ function mutate(changes, eventType, eventData, sessionId) {
 export function initSession(goal, sessionId) {
   var sid = sessionId || 'session_' + Date.now();
   _activeSessionId = sid;
-  _runtimeBySession[sid] = createInitialSessionState(sid);
+  var prev = _runtimeBySession[sid];
+  var nextState = createInitialSessionState(sid);
+  if (prev && prev.agentType === 'subagent') {
+    nextState.agentId = prev.agentId;
+    nextState.agentType = prev.agentType;
+    nextState.parentAgentId = prev.parentAgentId;
+    nextState.parentSessionId = prev.parentSessionId;
+    nextState.depth = prev.depth;
+  }
+  _runtimeBySession[sid] = nextState;
   agentState.reset(sid);
 
   mutate({

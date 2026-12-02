@@ -392,3 +392,29 @@
   border-color: var(--cr-card-border, rgba(128, 128, 128, 0.22));
   color: var(--vscode-descriptionForeground, #8b949e);
 }
+
+body.vscode-light .cr-shortcuts-panel {
+  background: var(--vscode-sideBar-background, var(--vscode-editor-background, #ffffff));
+}
+
+body.vscode-light .cr-kbd-pill {
+  background: var(--vscode-input-background, #f3f4f6);
+  color: var(--vscode-foreground, #1f2328);
+  border-color: var(--vscode-widget-border, rgba(0, 0, 0, 0.2));
+}
+
+body.vscode-light .cr-kbd-pill.is-recording {
+  background: var(--vscode-button-background, #0066b8);
+  color: var(--vscode-button-foreground, #ffffff);
+  border-color: var(--vscode-focusBorder, #005fb8);
+}
+
+body.vscode-light .cr-shortcuts-conflict-banner {
+  background: rgba(217, 159, 66, 0.14);
+  color: var(--vscode-foreground, #1f2328);
+}
+
+body.vscode-light .cr-kbd-hint {
+  background: rgba(0, 0, 0, 0.08);
+  border-color: rgba(0, 0, 0, 0.18);
+}

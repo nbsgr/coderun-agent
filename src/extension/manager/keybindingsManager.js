@@ -264,7 +264,10 @@ export async function saveKeybindingsPayload(extensionContext, rawBindings, rawP
 
 export async function resetKeybindingsPayload(extensionContext, actionId) {
   var payload;
-  if (actionId && VALID_ACTION_MAP[actionId]) {
+  if (actionId) {
+    if (!VALID_ACTION_MAP[actionId]) {
+      throw new Error('Unknown shortcut actionId: ' + String(actionId));
+    }
     var current = getKeybindingsPayload(extensionContext);
     var defaults = buildDefaultBindings();
     current.bindings[actionId] = {

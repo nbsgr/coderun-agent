@@ -9,6 +9,7 @@ import * as runtime from '../agents/runtime.js';
  * @returns {object} The structured Observation object
  */
 export function generateObservation(toolName, args, result, durationMs, sessionId) {
+  args = args || {};
   var res = result || {};
   var output = res.output || res.content || res.message || res.stdout || '';
   if (typeof output !== 'string') {
@@ -21,13 +22,17 @@ export function generateObservation(toolName, args, result, durationMs, sessionI
   }
 
   var lowerOutput = output.toLowerCase();
+  var isReadOrSearchTool = (toolName === 'read_file' || toolName === 'read_file_lines' || toolName === 'find_in_files' || toolName === 'search_files');
+  var scanOutputKeywords = !(isReadOrSearchTool && res.success !== false);
 
   // 1. Scan for errors
   var errorKeywords = ['error:', 'failed', 'failure', 'exception:', 'cannot', 'not found', 'denied', 'unauthorized', 'syntaxerror', 'typeerror', 'enoent'];
   var errors = [];
-  for (var i = 0; i < errorKeywords.length; i++) {
-    if (lowerOutput.includes(errorKeywords[i])) {
-      errors.push(errorKeywords[i]);
+  if (scanOutputKeywords) {
+    for (var i = 0; i < errorKeywords.length; i++) {
+      if (lowerOutput.includes(errorKeywords[i])) {
+        errors.push(errorKeywords[i]);
+      }
     }
   }
   if (res.success === false || res.error) {
@@ -37,9 +42,11 @@ export function generateObservation(toolName, args, result, durationMs, sessionI
   // 2. Scan for warnings
   var warningKeywords = ['warning:', 'deprecated', 'warn:'];
   var warnings = [];
-  for (var w = 0; w < warningKeywords.length; w++) {
-    if (lowerOutput.includes(warningKeywords[w])) {
-      warnings.push(warningKeywords[w]);
+  if (scanOutputKeywords) {
+    for (var w = 0; w < warningKeywords.length; w++) {
+      if (lowerOutput.includes(warningKeywords[w])) {
+        warnings.push(warningKeywords[w]);
+      }
     }
   }
 

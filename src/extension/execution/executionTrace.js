@@ -442,7 +442,7 @@ export function generateAsciiTree(trace) {
   return lines.join('\n');
 }
 
-function redactSensitiveData(obj) {
+function redactSensitiveData(obj, seen) {
   if (obj === null || obj === undefined) return obj;
   if (typeof obj === 'string') {
     return obj
@@ -456,10 +456,15 @@ function redactSensitiveData(obj) {
       .replace(/(?:api[_-]?key|token|secret|password|bearer|auth|authorization|aws_secret_access_key)["'\s:=]+(["'][a-zA-Z0-9_\-\.]{8,}["']|[a-zA-Z0-9_\-\.]{12,})/gi, '[REDACTED]')
       .replace(/-----BEGIN (?:RSA |EC )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA |EC )?PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]');
   }
+  if (typeof obj === 'object') {
+    seen = seen || new WeakSet();
+    if (seen.has(obj)) return '[Circular]';
+    seen.add(obj);
+  }
   if (Array.isArray(obj)) {
     var arr = [];
     for (var i = 0; i < obj.length; i++) {
-      arr.push(redactSensitiveData(obj[i]));
+      arr.push(redactSensitiveData(obj[i], seen));
     }
     return arr;
   }
@@ -471,7 +476,7 @@ function redactSensitiveData(obj) {
       if (!isTokenCount && (lk === 'token' || lk === 'access_token' || lk === 'refresh_token' || lk === 'auth_token' || lk === 'api_token' || lk.includes('password') || lk.includes('apikey') || lk.includes('secret') || lk === 'authorization' || lk.includes('cookie') || lk.includes('database_url'))) {
         out[k] = '[REDACTED]';
       } else {
-        out[k] = redactSensitiveData(obj[k]);
+        out[k] = redactSensitiveData(obj[k], seen);
       }
     }
     return out;
@@ -794,10 +799,10 @@ export async function loadTracesFromDisk(globalStoragePath, sessionId) {
   return [];
 }
 
-export async function saveTrace(workspaceRoot) {
-  var active = getActiveTrace();
-  if (!active || !active.sessionId) return '';
-  return await saveTraceToDisk(null, active.sessionId);
+export async function saveTrace(workspaceRoot, sessionId) {
+  var targetSid = sessionId || (getActiveTrace(sessionId) && getActiveTrace(sessionId).sessionId) || (getActiveTrace() && getActiveTrace().sessionId);
+  if (!targetSid) return '';
+  return await saveTraceToDisk(workspaceRoot || null, targetSid);
 }
 
 function findOrCreateStep(trace, stepIndex) {

@@ -62,6 +62,12 @@ import {
 import { shouldRecheckProviderHealth } from '../src/extension/main/extension.js';
 import { handleSaveSettings } from '../src/extension/manager/settingshandler.js';
 import * as providerCompatible from '../src/extension/providers/providerCompatible.js';
+import * as providerAnthropic from '../src/extension/providers/providerAnthropic.js';
+import * as providerGemini from '../src/extension/providers/providerGemini.js';
+import * as providerOpenRouter from '../src/extension/providers/providerOpenRouter.js';
+import * as providerUtils from '../src/extension/providers/providerUtils.js';
+import * as modelClassifierMod from '../src/extension/providers/modelClassifier.js';
+import * as providerManager from '../src/extension/providers/providerManager.js';
 import * as ttsManager from '../src/extension/manager/ttsManager.js';
 import { compactToolResult } from '../src/extension/context/compactionManager.js';
 
@@ -5934,6 +5940,626 @@ assert.ok(chatSpaceCode99.includes('cr-action-undo-prefix') && chatCssCode99.inc
 
 console.log('✓ Vector 99 Passed: Token estimation, usage dedup, context error reporting, gpt-5/4.1 limits, pre-flight trimming, end-to-end compaction & request tracking verified.');
 
+// --- TEST 100: Batch 1 Security Boundaries (SSRF, Path/Symlink, Approval Aliases, Media & Sandbox) ---
+console.log('\n--- TEST 100: Batch 1 Security Boundaries ---');
+var urlSec100 = await import('../src/extension/tools/urlSecurity.js');
+var mediaMgr100 = await import('../src/extension/media/mediaManager.js');
+var mediaHandler100 = await import('../src/extension/manager/mediahandler.js');
+var htmlMgr100 = await import('../src/extension/main/html-manager.js');
+
+assert.strictEqual(urlSec100.isPrivateIpAddress('[::1]'), true, 'Blocks bracketed IPv6 loopback');
+assert.strictEqual(urlSec100.isPrivateIpAddress('0:0:0:0:0:0:0:1'), true, 'Blocks expanded IPv6 loopback');
+assert.strictEqual(urlSec100.isPrivateIpAddress('::ffff:7f00:1'), true, 'Blocks hex IPv4-mapped loopback');
+assert.strictEqual(urlSec100.isPrivateIpAddress('198.18.0.5'), true, 'Blocks benchmarking CIDR 198.18.0.0/15');
+assert.strictEqual(urlSec100.isPrivateIpAddress('93.184.216.34'), false, 'Permits public IPv4');
+var ssrfV6_100 = await urlSec100.validateExternalUrl('http://[::1]:8080/admin');
+assert.strictEqual(ssrfV6_100.blocked, true, 'validateExternalUrl blocks http://[::1]');
+
+var origHeaders100 = { Authorization: 'Bearer sec', Cookie: 'a=1', Accept: 'application/json' };
+var crossHeaders100 = urlSec100.sanitizeRedirectHeaders(origHeaders100, 'https://a.example/1', 'https://b.example/2');
+assert.strictEqual(crossHeaders100.Authorization, undefined, 'Strips Authorization on cross-origin redirect');
+assert.strictEqual(crossHeaders100.Cookie, undefined, 'Strips Cookie on cross-origin redirect');
+assert.strictEqual(crossHeaders100.Accept, 'application/json', 'Keeps non-sensitive headers');
+assert.strictEqual(origHeaders100.Authorization, 'Bearer sec', 'Does not mutate original caller headers object');
+
+assert.strictEqual(approvalSystem.requiresApproval('run_terminal', { cmd: 'rm -rf /' }, { confirmDangerous: false }), true, 'cmd alias triggers dangerous approval');
+assert.strictEqual(approvalSystem.requiresApproval('run_terminal', { commandLine: 'echo hi' }, { confirmDangerous: true }), true, 'commandLine alias triggers confirmDangerous approval');
+
+// Media traversal & arbitrary read guards
+var mediaSrc100 = path.join(testDir, 'sample_100.png');
+fs.writeFileSync(mediaSrc100, Buffer.from([137, 80, 78, 71]));
+var copyErr100 = null;
+try {
+  await mediaMgr100.copyMediaToWorkspace(mediaSrc100, '../../outside_100.png', testDir);
+} catch (cErr100) {
+  copyErr100 = cErr100;
+}
+assert.ok(copyErr100 && copyErr100.message, 'copyMediaToWorkspace blocks parent traversal outside workspace');
+
+var outsideFile100 = path.resolve(testDir, '..', 'outside_secret_100.txt');
+fs.writeFileSync(outsideFile100, 'TOP_SECRET', 'utf-8');
+var mediaMsgs100 = [];
+await mediaHandler100.handleGetMediaData(
+  { path: outsideFile100 },
+  { postMessage: function recM100(m) { mediaMsgs100.push(m); } },
+  { globalStorageUri: { fsPath: path.join(testDir, 'gs100') } }
+);
+try { fs.unlinkSync(outsideFile100); } catch (_) {}
+assert.strictEqual(mediaMsgs100.length, 1);
+assert.strictEqual(mediaMsgs100[0].success, false, 'handleGetMediaData blocks reading arbitrary files outside media storage/workspace');
+
+// HTML JSON injection escaping & strict-dynamic CSP
+var escapedJson100 = htmlMgr100.safeJsonForHtml({ model: '</script><script>alert(1)</script>' });
+assert.strictEqual(escapedJson100.indexOf('</script>'), -1, 'safeJsonForHtml escapes script-breaking tags');
+var htmlMgrSrc100 = fs.readFileSync(path.resolve('src/extension/main/html-manager.js'), 'utf-8');
+assert.strictEqual(htmlMgrSrc100.includes("'unsafe-eval'"), false, 'Webview CSP removes unsafe-eval');
+
+// URL scheme rejection in openExternal
+assert.strictEqual(urlSec100.isSafeExternalSchemeUrl('vscode:extension/x'), false, 'Rejects non-http(s) external scheme');
+assert.strictEqual(urlSec100.isSafeExternalSchemeUrl('https://example.com'), true, 'Allows https external URL');
+
+// PathSecurity dangling symlink logic present & fetchServer SSRF guard present
+var pathSecSrc100 = fs.readFileSync(path.resolve('src/extension/tools/pathSecurity.js'), 'utf-8');
+assert.ok(pathSecSrc100.includes('lstatSync') && pathSecSrc100.includes("normParent.endsWith('/')"), 'pathSecurity checks dangling symlinks and trailing slashes');
+var fetchSrvSrc100 = fs.readFileSync(path.resolve('src/extension/mcp/builtinServers/fetchServer.cjs'), 'utf-8');
+assert.ok(fetchSrvSrc100.includes('validateExternalUrl') && fetchSrvSrc100.includes('MAX_FETCH_BYTES'), 'fetchServer enforces SSRF validation and byte cap');
+var cdpMgrSrc100 = fs.readFileSync(path.resolve('src/extension/manager/cdpBrowserManager.js'), 'utf-8');
+assert.ok(!cdpMgrSrc100.includes('new AsyncFunction') && cdpMgrSrc100.includes('vm.createContext'), 'cdpBrowserManager replaces host AsyncFunction RCE with isolated vm context');
+
+console.log('✓ Vector 100 Passed: Batch 1 security boundaries verified.');
+
+// ================================================================
+// VECTOR 101: BATCH 2 PROVIDERS & STREAMING PIPELINE HARDENING
+// ================================================================
+console.log('\n--- Running Vector 101: Batch 2 Providers & Streaming Hardening ---');
+
+// 1. XAI default baseUrl in providerManager & audio/hostname detection in modelClassifier
+var xaiHandle101 = providerManager.createProvider({ provider: 'xai', apiKey: 'test-key' });
+assert.ok(xaiHandle101 && typeof xaiHandle101.chat === 'function', 'createProvider builds XAI provider');
+var providerMgrSrc101 = fs.readFileSync(path.resolve('src/extension/providers/providerManager.js'), 'utf-8');
+assert.ok(providerMgrSrc101.includes('https://api.x.ai/v1'), 'XAI defaults baseUrl when omitted');
+assert.strictEqual(modelClassifierMod.isLocalEndpoint({ provider: 'compatible', baseUrl: 'http://localhost:11434' }), true, 'Detects localhost endpoint');
+assert.strictEqual(modelClassifierMod.isLocalEndpoint({ provider: 'compatible', baseUrl: 'https://evil.com/?localhost=1' }), false, 'Rejects spoofed query localhost in isLocalEndpoint');
+var audioMods101 = modelClassifierMod.extractModelModality('gpt-4o-audio-preview');
+assert.ok(audioMods101.includes('audio'), 'Detects audio modality for audio models');
+
+// 2. withStreamTimeout cleanup & abort responsiveness
+var iteratorClosed101 = false;
+var endlessStream101 = {
+  [Symbol.asyncIterator]: function makeEndlessIter() {
+    var count101 = 0;
+    return {
+      next: function nextEndless() {
+        count101 += 1;
+        if (count101 === 1) {
+          return Promise.resolve({ done: false, value: { chunk: 1 } });
+        }
+        return new Promise(function pendingNext() {});
+      },
+      return: function closeEndless() {
+        iteratorClosed101 = true;
+        return Promise.resolve({ done: true });
+      }
+    };
+  }
+};
+for await (var item101 of providerUtils.withStreamTimeout(endlessStream101, 200, 200)) {
+  assert.strictEqual(item101.chunk, 1);
+  break;
+}
+assert.strictEqual(iteratorClosed101, true, 'withStreamTimeout calls iterator.return() on early consumer break');
+
+// 3. providerUtils chunk thinking fallback & OpenAI message conversion edge cases
+var topThinkChunk101 = providerUtils.extractOpenAIStyleChunk({
+  choices: [{ delta: {}, reasoning_content: 'hidden step' }],
+  usage: { prompt_tokens: 10, completion_tokens: 5, completion_tokens_details: { reasoning_tokens: 2 } }
+});
+assert.strictEqual(topThinkChunk101.thinking, 'hidden step', 'Extracts choice-level reasoning_content even with empty delta');
+assert.strictEqual(topThinkChunk101.usage.total_tokens, 15, 'Computes total_tokens fallback when omitted');
+assert.strictEqual(topThinkChunk101.usage.reasoning_tokens, 2, 'Extracts reasoning_tokens from completion_tokens_details');
+
+var convertedMsgs101 = providerUtils.convertOpenAIStyleMessages([
+  {
+    role: 'assistant',
+    content: '',
+    tool_calls: [{ id: 'tc1', type: 'function', function: { name: 'ls', arguments: { path: '.' } }, thoughtSignature: 'sig_abc' }]
+  },
+  { role: 'tool', tool_call_id: 'tc1', content: { files: ['a.js'] }, images: ['data:image/png;base64,AAA'] }
+], { preserveThoughtSignature: true });
+assert.deepStrictEqual(convertedMsgs101[0].tool_calls[0].extra_content, { google: { thought_signature: 'sig_abc' } }, 'Preserves Google thought_signature in OpenAI tool_calls');
+assert.strictEqual(typeof convertedMsgs101[1].content, 'string', 'Tool message content stays serialized JSON string even with images field');
+assert.ok(convertedMsgs101[1].content.includes('a.js'), 'Serialized tool content retains fields');
+
+// 4. providerOpenRouter defines requestOptions cleanly (no ReferenceError)
+assert.strictEqual(typeof providerOpenRouter.chat, 'function', 'providerOpenRouter exports chat');
+var openRouterSrc101 = fs.readFileSync(path.resolve('src/extension/providers/providerOpenRouter.js'), 'utf-8');
+assert.ok(openRouterSrc101.includes('var requestOptions ='), 'providerOpenRouter declares requestOptions before chat.completions.create');
+
+// Helper to build a ReadableStream from SSE text chunks
+function makeSseResponse101(textChunks) {
+  var encoder = new TextEncoder();
+  var idx101 = 0;
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: function getHdr() { return 'text/event-stream'; } },
+    body: new ReadableStream({
+      pull: function pullChunk(controller) {
+        if (idx101 < textChunks.length) {
+          controller.enqueue(encoder.encode(textChunks[idx101++]));
+        } else {
+          controller.close();
+        }
+      }
+    })
+  };
+}
+
+// 5. providerAnthropic multi-system concatenation, dense tool index mapping, and SSE error throw
+var savedFetch101 = globalThis.fetch;
+try {
+  var capturedAnthropicReq101 = null;
+  globalThis.fetch = async function mockAnthropicFetch(url, opts) {
+    capturedAnthropicReq101 = { url: url, body: JSON.parse(opts.body) };
+    return makeSseResponse101([
+      'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}\n\n',
+      'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"tu_a","name":"read_file"}}\n\n',
+      'event: content_block_start\ndata: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"tu_b","name":"write_file"}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\\"x\\":1}"}}\n\n'
+    ]);
+  };
+  var anthropicChunks101 = [];
+  for await (var ac101 of providerAnthropic.chat(
+    { model: 'claude-3-5-sonnet-20241022', apiKey: 'ak' },
+    [
+      { role: 'system', content: 'Rule A' },
+      { role: 'system', content: 'Rule B' },
+      { role: 'user', content: 'Hi' }
+    ],
+    []
+  )) {
+    anthropicChunks101.push(ac101);
+  }
+  assert.strictEqual(capturedAnthropicReq101.body.system, 'Rule A\n\nRule B', 'Concatenates multiple system messages for Anthropic');
+  assert.strictEqual(anthropicChunks101[0].tool_calls[0].index, 0, 'First Anthropic tool_use after thinking block maps to dense index 0');
+  assert.strictEqual(anthropicChunks101[1].tool_calls[0].index, 1, 'Second Anthropic tool_use maps to dense index 1');
+  assert.strictEqual(anthropicChunks101[2].tool_calls[0].index, 1, 'Anthropic input_json_delta remaps block index 2 to dense index 1');
+
+  // Verify Anthropic SSE error throws instead of silently succeeding
+  globalThis.fetch = async function mockAnthropicErrFetch() {
+    return makeSseResponse101([
+      'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n'
+    ]);
+  };
+  var sawAnthropicErr101 = false;
+  try {
+    for await (var acErr101 of providerAnthropic.chat({ model: 'claude-3-5-sonnet-20241022', apiKey: 'ak' }, [{ role: 'user', content: 'Hi' }], [])) {
+      assert.fail('Should not yield after Anthropic error event: ' + JSON.stringify(acErr101));
+    }
+  } catch (errA101) {
+    sawAnthropicErr101 = errA101.message.includes('Overloaded');
+  }
+  assert.strictEqual(sawAnthropicErr101, true, 'Anthropic SSE error event throws explicitly');
+
+  // 6. providerGemini native REST stream (?alt=sse, systemInstruction, functionResponse, unique call IDs, thoughtSignature, thoughtsTokenCount)
+  var capturedGeminiReq101 = null;
+  globalThis.fetch = async function mockGeminiFetch(url, opts) {
+    capturedGeminiReq101 = { url: url, body: JSON.parse(opts.body) };
+    return makeSseResponse101([
+      'data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"plan"},{"functionCall":{"name":"fn1","args":{"a":1}},"thoughtSignature":"sig_g1"},{"functionCall":{"name":"fn2","args":{"b":2}}}]}}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":3,"thoughtsTokenCount":4,"totalTokenCount":12}}\n\n'
+    ]);
+  };
+  var geminiChunks101 = [];
+  for await (var gc101 of providerGemini.chat(
+    { model: 'gemini-2.5-flash', apiKey: 'gk', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent' },
+    [
+      { role: 'system', content: 'Sys prompt' },
+      { role: 'user', content: 'Run tool' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'c1', function: { name: 'prev', arguments: '{}' }, thoughtSignature: 'sig_prev' }] },
+      { role: 'tool', tool_name: 'prev', content: { ok: true } }
+    ],
+    []
+  )) {
+    geminiChunks101.push(gc101);
+  }
+  assert.ok(capturedGeminiReq101.url.includes('alt=sse'), 'Gemini native endpoint requests alt=sse');
+  assert.strictEqual(capturedGeminiReq101.body.systemInstruction.parts[0].text, 'Sys prompt', 'Gemini native payload routes system message to systemInstruction');
+  assert.strictEqual(capturedGeminiReq101.body.contents[1].parts[0].thoughtSignature, 'sig_prev', 'Gemini native payload forwards thoughtSignature');
+  assert.strictEqual(capturedGeminiReq101.body.contents[2].parts[0].functionResponse.name, 'prev', 'Gemini native payload formats tool output as functionResponse');
+  assert.strictEqual(geminiChunks101.length, 1);
+  assert.strictEqual(geminiChunks101[0].tool_calls.length, 2);
+  assert.notStrictEqual(geminiChunks101[0].tool_calls[0].id, geminiChunks101[0].tool_calls[1].id, 'Gemini parallel native functionCall IDs are distinct');
+  assert.strictEqual(geminiChunks101[0].tool_calls[0].thoughtSignature, 'sig_g1', 'Gemini native chunk preserves thoughtSignature');
+  assert.strictEqual(geminiChunks101[0].usage.reasoning_tokens, 4, 'Gemini native chunk captures thoughtsTokenCount');
+} finally {
+  globalThis.fetch = savedFetch101;
+}
+
+// 7. providerCompatible video poll exits immediately on terminal failure status
+var videoPollCount101 = 0;
+var savedFetchVid101 = globalThis.fetch;
+try {
+  globalThis.fetch = async function mockVideoFailFetch(url) {
+    if (String(url).includes('/videos/generations') || String(url).includes('/video/generations') || String(url).endsWith('/videos')) {
+      return { ok: true, status: 200, text: async function getTxt() { return JSON.stringify({ task_id: 'task_fail_101', status: 'processing' }); }, json: async function getJ() { return { task_id: 'task_fail_101', status: 'processing' }; } };
+    }
+    videoPollCount101 += 1;
+    return {
+      ok: true,
+      status: 200,
+      text: async function getPollTxt() { return JSON.stringify({ status: 'failed', error: { message: 'Safety block' } }); },
+      json: async function getPollJ() { return { status: 'failed', error: { message: 'Safety block' } }; }
+    };
+  };
+  var videoFailedEarly101 = false;
+  try {
+    await providerCompatible.videos({ baseUrl: 'https://api.example.com/v1', apiKey: 'k' }, 'test prompt');
+  } catch (vidErr101) {
+    videoFailedEarly101 = vidErr101.message.includes('Safety block');
+  }
+  assert.strictEqual(videoFailedEarly101, true, 'providerCompatible.videos surfaces terminal failure message');
+  assert.strictEqual(videoPollCount101, 1, 'providerCompatible.videos aborts polling immediately on terminal failure status');
+} finally {
+  globalThis.fetch = savedFetchVid101;
+}
+
+console.log('✓ Vector 101 Passed: Batch 2 providers & streaming pipeline hardened.');
+
+// ================================================================
+// VECTOR 102: BATCH 3 TOOLS, TERMINAL, DIFFS, PERMISSIONS & MCP
+// ================================================================
+console.log('\n--- Running Vector 102: Batch 3 Tools, Terminal, Diffs, Permissions & MCP ---');
+
+var pythonMcpMgr102 = await import('../src/extension/mcp/pythonMcpManager.js');
+var permStore102 = await import('../src/extension/permission-manager/permission-store.js');
+var browserDefs102 = await import('../src/extension/tools/vscodeBrowserToolsDefinitions.js');
+var toolExec102 = await import('../src/extension/tools/toolExecutor.js');
+var subagentTools102 = await import('../src/extension/tools/subagentTools.js');
+
+// 1. terminalManager: requestedCwd outside workspace rejects cleanly instead of fallback
+var badCwdRes102 = await terminalManager.executeCommand('echo ok', 5, false, false, 'sess_bad_cwd_102', testDir, 'C:\\Windows\\System32');
+assert.strictEqual(badCwdRes102.success, false, 'Rejects unsafe requestedCwd outside workspace/sandbox');
+assert.ok(String(badCwdRes102.stderr || '').includes('Security error'), 'Reports explicit security error on unsafe requestedCwd');
+
+// 2. toolRegistry: empty valid strings, enum check, safe unregister alias ownership, priority 0
+var regErrs102 = toolRegistry.validate('write_file', { file_path: 'empty_102.txt', content: '' });
+assert.strictEqual(regErrs102.valid, true, 'Allows valid empty string for required content argument');
+var badEnum102 = toolRegistry.validate('spawn_subagent', { id: 'a1', name: 'n1', task: 't1', execution: 'invalid_mode' });
+assert.strictEqual(badEnum102.valid, false, 'Rejects invalid enum value');
+
+// 3. Browser definitions: navigation back/forward/reload and ref-based clicks do not require selector/url
+var bDefs102 = browserDefs102.getVscodeBrowserToolDefinitions();
+var navDef102 = bDefs102.find(function findNav102(d) { return d.name === 'navigatePage'; });
+var clickDef102 = bDefs102.find(function findClick102(d) { return d.name === 'clickElement'; });
+var dragDef102 = bDefs102.find(function findDrag102(d) { return d.name === 'dragElement'; });
+assert.deepStrictEqual(navDef102.required, [], 'navigatePage does not require url for back/forward/reload');
+assert.deepStrictEqual(clickDef102.required, [], 'clickElement allows ref without mandatory selector');
+assert.ok(dragDef102.parameters.fromRef && dragDef102.parameters.toRef, 'dragElement schema includes fromRef and toRef');
+
+// 4. toolExecutor does not mutate args._sessionId & subagent spawn returns running status cleanly
+assert.strictEqual(typeof toolExec102.executeSingleToolCall, 'function', 'toolExecutor exports executeSingleToolCall');
+var mockSpawnArgs102 = { id: 'sub_run_102', name: 'Helper', task: 'Inspect logs', execution: 'async' };
+var spawnEvents102 = [];
+for await (var se102 of subagentTools102.spawn_subagent(mockSpawnArgs102, { workspace: testDir, sessionId: 'sess_102_parent' })) {
+  spawnEvents102.push(se102);
+}
+var spawnDone102 = spawnEvents102.find(function findSpawnRes102(e) { return e.type === 'tool_result'; });
+assert.strictEqual(spawnDone102.status, 'running', 'Async spawn_subagent reports status running instead of completed');
+subagentManager.stopSubagent('sub_run_102', 'sess_102_parent', 'Test cleanup');
+
+// 5. Permissions: canonicalized aliases, strict session ownership without default wildcard, cancelSessionPending cleans children
+permissions.resetChatDecisions();
+var pPending102 = permissions.requestPermission('write', {}, 'perm_102_a', null, 'sess_child_102', 'sess_parent_102');
+var crossResolve102 = permissions.resolvePermission('perm_102_a', true, { always: true }, 'sess_intruder_102');
+assert.strictEqual(crossResolve102, false, 'Rejects cross-session permission resolution');
+var unauthAlways102 = permissions.resolvePermission('nonexistent_102', true, { always: true, tool: 'run_terminal' }, '');
+assert.strictEqual(unauthAlways102, false, 'Rejects always-decision mutation without pending entry and caller session');
+permissions.cancelSessionPending('sess_parent_102');
+assert.strictEqual(await pPending102, false, 'cancelSessionPending also cancels child permissions tied to parentSessionId');
+permissions.setAlwaysDecision('edit', 'allow', 'sess_alias_102');
+assert.strictEqual(permissions.getAlwaysDecision('edit_file', 'sess_alias_102'), 'allow', 'Canonicalizes tool aliases in always-decisions');
+permStore102.handleClearPermissionDecision({ sessionId: '' }, null); // No crash on missing sessionId / null webview
+
+// 6. questionManager: rejects empty sessionId resolution on non-default session question
+var q102 = questionManager.createQuestion('Continue?', ['Yes', 'No'], 'sess_q_102');
+var qEmptySessRes102 = questionManager.resolveQuestion(q102.id, 'Yes', '');
+assert.strictEqual(qEmptySessRes102.success, false, 'Rejects empty sessionId when resolving session-owned question');
+questionManager.cancelQuestion(q102.id, 'Cleanup');
+
+// 7. pythonMcpManager: basename check & findUvx consistent null caching
+assert.strictEqual(pythonMcpMgr102.isPythonCommand('C:\\my-python-tools\\node.exe'), false, 'isPythonCommand checks basename rather than directory substring');
+var toolsSrc102 = fs.readFileSync(path.resolve('src/extension/tools/tools.js'), 'utf-8');
+assert.ok(toolsSrc102.includes("hidden: true,\r\n    description: 'Received subagent") || toolsSrc102.includes("hidden: true,\n    description: 'Received subagent"), 'subagent_response marked hidden: true');
+var pkSrc102 = fs.readFileSync(path.resolve('src/extension/context/projectKnowledge.js'), 'utf-8');
+assert.ok(pkSrc102.includes('PRAGMA query_only = ON'), 'queryProjectDb enforces PRAGMA query_only = ON');
+var mcpClientSrc102 = fs.readFileSync(path.resolve('src/extension/mcp/mcpClient.js'), 'utf-8');
+assert.ok(mcpClientSrc102.includes('beginSseInitialize') && mcpClientSrc102.includes('StringDecoder'), 'mcpClient awaits SSE endpoint and flushes UTF-8 StringDecoder');
+
+console.log('✓ Vector 102 Passed: Batch 3 tools, terminal, diffs, permissions & MCP hardened.');
+
+// ============================================================================
+// VECTOR 103: Batch 4 Agents, Context, Compaction & Execution Fixes
+// ============================================================================
+console.log('\n--- Running Vector 103: Batch 4 Agents, Context, Compaction & Execution ---');
+var compactionMgr103 = await import('../src/extension/context/compactionManager.js');
+var subagentTypes103 = await import('../src/extension/agents/subagentTypes.js');
+var eventsMod103 = await import('../src/extension/agents/events.js');
+var wsIntel103 = await import('../src/extension/context/workspaceIntelligence.js');
+var learnMgr103 = await import('../src/extension/context/learningManager.js');
+var timelineMgr103 = await import('../src/extension/execution/timelineManager.js');
+var reviewEng103 = await import('../src/extension/execution/reviewEngine.js');
+var recoveryEng103 = await import('../src/extension/execution/recoveryEngine.js');
+var goalTracker103 = await import('../src/extension/context/goalTracker.js');
+var obsEng103 = await import('../src/extension/execution/observationEngine.js');
+var execTrace103 = await import('../src/extension/execution/executionTrace.js');
+var pk103 = await import('../src/extension/context/projectKnowledge.js');
+
+// 1. Compaction: incremental shouldAutoCompact & failed plan emoji + multi-<think> stripping
+var failedPlanLog103 = compactionMgr103.compactToolResult('create_plan', { result: { success: false } });
+assert.ok(failedPlanLog103.includes('❌'), 'Failed plan tool log emits failure indicator');
+var cp103 = compactionMgr103.buildCompactCheckpoint([
+  { role: 'user', content: 'Fix bug' },
+  { role: 'assistant', content: '<think>part1</think> middle <think>part2</think> final answer' }
+], 1, null);
+assert.ok(!cp103.responseSummary.includes('part1') && !cp103.responseSummary.includes('part2') && cp103.responseSummary.includes('final answer'), 'Strips multiple think blocks cleanly from responseSummary');
+assert.ok(cp103.thinkingSummary.includes('part1') && cp103.thinkingSummary.includes('part2'), 'Preserves multiple think blocks in thinkingSummary');
+var hist103 = [];
+for (var t103 = 0; t103 < 10; t103++) {
+  hist103.push({ role: 'user', content: 'Turn ' + t103 });
+  hist103.push({ role: 'assistant', content: 'Reply ' + t103 });
+}
+assert.strictEqual(compactionMgr103.shouldAutoCompact(hist103, null), true, 'shouldAutoCompact triggers above turn threshold');
+var histAfterCp103 = [
+  { role: 'user', content: '## COMPACTED CONTEXT CHECKPOINT (Turns 1-10)\nSummary' },
+  { role: 'user', content: 'short follow up' },
+  { role: 'assistant', content: 'ok' }
+];
+assert.strictEqual(compactionMgr103.shouldAutoCompact(histAfterCp103, null), false, 'shouldAutoCompact avoids loop right after checkpoint message');
+
+// 2. subagentTypes: rootSessionId preservation & events.once unsubscribe
+var subDef103 = subagentTypes103.createSubagentIdentity({
+  id: 'sub_103',
+  parentSessionId: 'parent_103',
+  rootSessionId: 'root_orig_103',
+  task: 'Audit'
+});
+assert.strictEqual(subDef103.rootSessionId, 'root_orig_103', 'createSubagentIdentity preserves explicit rootSessionId');
+var onceCalls103 = 0;
+function onceHandler103() {
+  onceCalls103++;
+}
+var unsub103 = eventsMod103.once('vector103:evt', onceHandler103);
+if (typeof unsub103 === 'function') unsub103();
+eventsMod103.emit('vector103:evt', { ok: true });
+assert.strictEqual(onceCalls103, 0, 'events.once returned unsubscribe cancels listener before fire');
+
+// 3. gitIntelligence: preserves leading space on first modified line (" M file.js")
+var gitSrc103 = fs.readFileSync(path.resolve('src/extension/context/gitIntelligence.js'), 'utf-8');
+assert.ok(gitSrc103.includes('preserveLeadingWhitespace') && gitSrc103.includes("runGit('status --porcelain', cwd, true)"), 'gitIntelligence preserves leading XY column whitespace in status lines');
+
+// 4. workspaceIntelligence & learningManager non-string getSetting + timelineManager.clearTimeline
+await pk103.setSetting('workspace_meta', { languages: ['javascript'], frameworks: ['vscode'] });
+var wsMeta103 = wsIntel103.formatForPrompt();
+assert.ok(typeof wsMeta103 === 'string', 'workspaceIntelligence handles non-string getSetting values without crash');
+await pk103.setSetting('learning_data', { patterns: { preferredTab: 2 }, commandFreq: { 'npm test': 3 } });
+var learnCtx103 = learnMgr103.getLearningContext();
+assert.ok(typeof learnCtx103 === 'string', 'learningManager handles parsed object from getSetting cleanly');
+timelineMgr103.addEvent('tool', 't1', 'sess_tl_103');
+timelineMgr103.clearTimeline('sess_tl_103');
+var tlAfterClear103 = timelineMgr103.getRecent(10, 'sess_tl_103');
+assert.strictEqual(tlAfterClear103.length, 0, 'timelineManager.clearTimeline empties cached and persisted timeline');
+
+// 5. reviewEngine warnings vs issues & recoveryEngine original casing
+var osMod103 = await import('os');
+var tmpReviewDir103 = fs.mkdtempSync(path.join(osMod103.tmpdir(), 'coderun-v103-'));
+try {
+  var revFile103 = path.join(tmpReviewDir103, 'sample.js');
+  fs.writeFileSync(revFile103, 'export function demo103() {\n  console.log("debug");\n  return 1;\n}\n', 'utf-8');
+  var revOut103 = await reviewEng103.reviewChanges(tmpReviewDir103, ['sample.js']);
+  assert.strictEqual(revOut103.passed, true, 'console.log in sample file is a warning, not a failing issue');
+  assert.strictEqual(revOut103.issues.length, 0, 'No blocking issues emitted for console.log warning');
+  assert.ok(Array.isArray(revOut103.warnings) && revOut103.warnings.length === 1, 'reviewChanges returns console.log in warnings array');
+} finally {
+  fs.rmSync(tmpReviewDir103, { recursive: true, force: true });
+}
+var recOut103 = await recoveryEng103.diagnoseAndRecover('run_terminal', "Cannot find module '@MyOrg/CamelPkg'", { sessionId: 'sess_rec_103' });
+assert.strictEqual(recOut103.detectedModule, '@MyOrg/CamelPkg', 'recoveryEngine preserves scoped mixed-case module name');
+
+// 6. goalTracker active 'in_progress' & all-completed non-empty status
+var runtimeMod103 = await import('../src/extension/agents/runtime.js');
+var planGt103 = {
+  id: 'plan_gt_103',
+  goal: 'Parent task',
+  status: 'active',
+  phases: [{ order: 1, name: 'Phase 1', tasks: [{ id: 't1_1', description: 'Step 1', status: 'in_progress' }] }]
+};
+runtimeMod103.setCurrentPlan(planGt103, 'sess_gt_103');
+var activeStatus103 = goalTracker103.getStatusReport('sess_gt_103');
+assert.ok(activeStatus103.includes('Step 1') && activeStatus103.includes('in_progress'), 'goalTracker surfaces in_progress subgoals');
+planGt103.phases[0].tasks[0].status = 'completed';
+var doneStatus103 = goalTracker103.getStatusReport('sess_gt_103');
+assert.ok(doneStatus103.length > 0 && doneStatus103.toLowerCase().includes('all tasks completed'), 'goalTracker emits summary when all tasks completed');
+
+// 7. observationEngine null args & read_file false positive + executionTrace circular redaction
+var obsRead103 = obsEng103.generateObservation('read_file', null, { success: true, content: 'Error: simulated text inside file' }, 5, 'sess_obs_103');
+assert.strictEqual(obsRead103.errors.length, 0, 'observationEngine does not flag file contents of successful read_file as errors');
+var circ103 = { token: 'ghp_1234567890123456789012345' };
+circ103.self = circ103;
+execTrace103.startRun('sess_circ_103', 'run_circ_103', 'Prompt', {}, 'm', 'ollama', false);
+execTrace103.recordToolCall('sess_circ_103', 1, { id: 'tc_circ_103', toolName: 'read_file', input: circ103, output: 'ok', success: true, durationMs: 1 });
+var tr103 = execTrace103.getActiveTrace('sess_circ_103');
+assert.ok(tr103 && tr103.steps.length === 1, 'executionTrace handles circular objects without stack overflow');
+
+console.log('✓ Vector 103 Passed: Batch 4 agents, context, compaction & execution fixes verified.');
+
+// --- TEST 104: Batch 5-7 Handlers, Markdown, UI State, Shortcuts & Manifest Integrity ---
+console.log('\n--- TEST 104: Batch 5-7 Handlers, Markdown, UI State, Shortcuts & Manifest Integrity ---');
+
+// 1. Extension handlers & keybindingsManager
+var kbThrow104 = false;
+try {
+  await keybindingsManager.resetKeybindingsPayload({
+    globalState: { get: function get104() { return undefined; }, update: async function upd104() {} }
+  }, 'nonexistent.action.104');
+} catch (kbErr104) {
+  kbThrow104 = Boolean(kbErr104 && kbErr104.message && kbErr104.message.includes('Unknown'));
+}
+assert.strictEqual(kbThrow104, true, 'keybindingsManager rejects unknown non-empty actionId instead of wiping all bindings');
+
+var termHandlerSrc104 = fs.readFileSync(path.resolve('src/extension/manager/terminalhandler.js'), 'utf-8');
+assert.ok(!termHandlerSrc104.includes('executeCommandLegacy'), 'terminalhandler does not reference dead executeCommandLegacy');
+assert.ok(termHandlerSrc104.includes('terminalManager.executeCommand'), 'terminalhandler delegates to terminalManager.executeCommand');
+
+var gsStore104 = {
+  coderun_selected_provider: 'ollama',
+  coderun_selected_model: 'llama3',
+  coderun_provider_configs: '{}'
+};
+var secStore104 = {};
+var mockCtx104 = {
+  globalState: {
+    get: function getGs104(k, d) { return Object.prototype.hasOwnProperty.call(gsStore104, k) ? gsStore104[k] : d; },
+    update: async function updGs104(k, v) { gsStore104[k] = v; }
+  },
+  secrets: {
+    get: async function getSec104(k) { return secStore104[k] || ''; },
+    store: async function setSec104(k, v) { secStore104[k] = v; },
+    delete: async function delSec104(k) { delete secStore104[k]; }
+  }
+};
+var vscodeMod104 = await import('vscode');
+var origGetConfig104 = vscodeMod104.workspace.getConfiguration;
+var cfgStore104 = {
+  provider: 'ollama',
+  baseUrl: 'http://127.0.0.1:1/v1',
+  model: 'llama3',
+  enableTools: true,
+  subagentMaxDepth: 1
+};
+vscodeMod104.workspace.getConfiguration = function mockGetCfg104() {
+  return {
+    get: function getMock104(k, d) {
+      return Object.prototype.hasOwnProperty.call(cfgStore104, k) ? cfgStore104[k] : d;
+    },
+    update: async function updMock104(k, v) {
+      cfgStore104[k] = v;
+    }
+  };
+};
+try {
+  var sentMsgs104 = [];
+  var mockWv104 = { postMessage: function post104(m) { sentMsgs104.push(m); } };
+  await handleSaveSettings({
+    settings: {
+      provider: 'ollama',
+      baseUrl: 'http://127.0.0.1:1/v1',
+      model: 'llama3',
+      enableTools: false,
+      subagentMaxDepth: 0
+    }
+  }, mockWv104, mockCtx104, { text: '', tooltip: '' });
+  var curSet104 = sentMsgs104.find(function isCs104(m) { return m.type === 'currentSettings'; });
+  assert.ok(curSet104 && curSet104.settings, 'handleSaveSettings emits currentSettings');
+  assert.strictEqual(curSet104.settings.enableTools, false, 'settingshandler preserves enableTools: false');
+  assert.strictEqual(curSet104.settings.subagentMaxDepth, 0, 'settingshandler preserves subagentMaxDepth: 0');
+} finally {
+  vscodeMod104.workspace.getConfiguration = origGetConfig104;
+}
+
+// 2. modelshandler does not cache offline failures
+invalidateHealthCache();
+var healthRes104a = await checkProviderHealth(null, { provider: 'ollama', baseUrl: 'http://127.0.0.1:1', model: 'm' }, mockCtx104, null);
+var healthRes104b = await checkProviderHealth(null, { provider: 'ollama', baseUrl: 'http://127.0.0.1:1', model: 'm' }, mockCtx104, null);
+assert.strictEqual(healthRes104a.webviewPayload.online, false, 'checkProviderHealth reports offline for unreachable port');
+assert.strictEqual(healthRes104b.webviewPayload.online, false, 'modelshandler retries and reports offline without returning cached stale online');
+var modelsHandlerSrc104 = fs.readFileSync(path.resolve('src/extension/manager/modelshandler.js'), 'utf-8');
+assert.ok(modelsHandlerSrc104.includes('delete healthCacheByKey[cacheKey]'), 'modelshandler clears cache entry instead of caching offline failures');
+
+// 3. MarkdownRenderer & webview-shared hardening
+var md104 = globalThis.renderMarkdown || (global.window && global.window.renderMarkdown);
+assert.strictEqual(typeof md104, 'function', 'MarkdownRenderer exposes renderMarkdown');
+var dollarOut104 = md104('Inline `$&` and `$$` and **$`test`**');
+assert.ok(dollarOut104.includes('$&amp;') || dollarOut104.includes('$&'), 'MarkdownRenderer preserves literal $& placeholder safety');
+assert.ok(dollarOut104.includes('$$'), 'MarkdownRenderer preserves literal $$ without collapsing replacement pattern');
+var svgOut104 = md104('![bad](data:image/svg+xml;base64,PHN2Zz4=)');
+assert.ok(!svgOut104.includes('data:image/svg+xml'), 'MarkdownRenderer blocks data:image/svg+xml XSS vector');
+var jsLinkOut104 = md104('[click](ja\tvascript:alert(1))');
+assert.ok(!jsLinkOut104.includes('javascript:'), 'MarkdownRenderer strips control chars before neutralizing javascript: scheme');
+var queryOut104 = md104('[q](https://example.com/?a=1&b=2)');
+assert.ok(queryOut104.includes('href="https://example.com/?a=1&amp;b=2"'), 'MarkdownRenderer avoids double-escaping query ampersands');
+
+if (typeof global.window === 'undefined') global.window = {};
+await import('../src/UI/chats/webview-shared.js');
+assert.strictEqual(global.window.sharedTruncate(null, 10), '', 'sharedTruncate handles null input safely');
+assert.strictEqual(global.window.sharedTruncate('abcdef', NaN), 'abcdef', 'sharedTruncate handles NaN limit safely');
+
+// 4. Chats, Dashboard, Host Controller & Orphan Removal Contracts
+var chatsSrc104 = fs.readFileSync(path.resolve('src/UI/chats/chats.js'), 'utf-8');
+var dashSrc104 = fs.readFileSync(path.resolve('src/UI/dashboard/dashboard.js'), 'utf-8');
+var hostSrc104 = fs.readFileSync(path.resolve('src/UI/controller/host-controller.js'), 'utf-8');
+var htmlMgrSrc104 = fs.readFileSync(path.resolve('src/extension/main/html-manager.js'), 'utf-8');
+assert.ok(chatsSrc104.includes('isTerminalCardStatus'), 'chats.js uses isTerminalCardStatus for completed/failed preservation');
+assert.ok(chatsSrc104.includes('window._chatCtxRegistry') && chatsSrc104.includes('activeCtx.convId === message.conversationId'), 'chats.js uses _chatCtxRegistry and scopes compactCheckpointResult to active conversationId');
+assert.ok(dashSrc104.includes('message.type === "subagent_event"'), 'dashboard.js handles extension subagent_event envelope');
+assert.ok(dashSrc104.includes('parseMcpArgsString') && dashSrc104.includes('currentEditingMcpServer'), 'dashboard.js preserves MCP server identity and parses quoted args');
+assert.ok(!dashSrc104.includes('onerror="'), 'dashboard.js removes inline onerror HTML attributes');
+assert.ok(!hostSrc104.includes('alert(message.message)'), 'host-controller.js replaces blocking alert() with toast notification');
+assert.ok(!htmlMgrSrc104.includes('permission-card.js') && !htmlMgrSrc104.includes('logo-manager.js'), 'html-manager.js drops deleted orphaned UI modules');
+assert.strictEqual(fs.existsSync(path.resolve('src/UI/index.html')), false, 'Unused src/UI/index.html orphan removed');
+
+// 5. Shortcuts, Manifest & Cross-Platform Scripts
+assert.strictEqual(shortcutsManager.normalizeComboString('Alt++'), 'Alt++', 'normalizeComboString parses trailing literal plus in Alt++');
+assert.strictEqual(shortcutsManager.normalizeComboString('Mod++'), 'Mod++', 'normalizeComboString parses trailing literal plus in Mod++');
+assert.strictEqual(shortcutsManager.findVsCodeConflicts('Mod+Alt+N').length, 0, 'Default Mod+Alt+N allowed on nav.newChat');
+assert.ok(shortcutsManager.findVsCodeConflicts('Mod+Alt+N', 'perm.allow').length > 0, 'findVsCodeConflicts warns other actions binding Mod+Alt+N');
+shortcutsHandler.handleKeybindingsMessage({ type: 'keybindingsSaved', success: false, error: 'Disk read-only 104' });
+assert.strictEqual(shortcutsManager.getLastSaveError(), 'Disk read-only 104', 'shortcutsHandler surfaces save error state');
+shortcutsManager.clearLastSaveError();
+
+var pkg104 = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8'));
+assert.strictEqual(pkg104.version, '1.8.3', 'package.json version is 1.8.3');
+assert.strictEqual(pkg104.contributes.configuration.properties['coderun.provider'].enum, undefined, 'coderun.provider omits strict enum so compatible:<name> validates');
+
+var inspectDbSrc104 = fs.readFileSync(path.resolve('scripts/inspect-db.js'), 'utf-8');
+var mockScriptSrc104 = fs.readFileSync(path.resolve('scripts/ensure-vscode-mock.js'), 'utf-8');
+assert.ok(inspectDbSrc104.includes('resolveAppDataDir') && inspectDbSrc104.includes('tables[0].values'), 'inspect-db.js supports cross-platform paths and iterates all tables');
+assert.ok(mockScriptSrc104.includes('fileURLToPath(import.meta.url)'), 'ensure-vscode-mock.js resolves ROOT_DIR from script URL');
+
+// 6. End-to-end executeSingleToolCall (list_directory) & planningEngine formatPlanContext regression guard
+var toolExecMod104 = await import('../src/extension/tools/toolExecutor.js');
+var planEngMod104 = await import('../src/extension/context/planningEngine.js');
+var tmpExecDir104 = fs.mkdtempSync(path.join(path.resolve('scratch'), 'exec104-'));
+try {
+  fs.writeFileSync(path.join(tmpExecDir104, 'sample.txt'), 'hello', 'utf-8');
+  var execEvents104 = [];
+  var execOut104 = await toolExecMod104.executeSingleToolCall(
+    tmpExecDir104,
+    'sess_exec_104',
+    1,
+    function onExecEv104(ev) { execEvents104.push(ev); },
+    async function onExecPerm104() { return true; },
+    'List workspace files',
+    [],
+    { config: {} },
+    { id: 'tc_exec_104', function: { name: 'list_directory', arguments: JSON.stringify({ folder_path: '.' }) } },
+    0,
+    null
+  );
+  assert.ok(execOut104 && execOut104.result && execOut104.result.success !== false, 'executeSingleToolCall(list_directory) succeeds without eventCount ReferenceError');
+  assert.ok(String(execOut104.formattedResult || '').includes('sample.txt'), 'executeSingleToolCall returns formatted directory listing');
+} finally {
+  fs.rmSync(tmpExecDir104, { recursive: true, force: true });
+}
+var fmtPlanOut104 = planEngMod104.formatPlanContext({
+  id: 'plan_104',
+  goal: 'Verify formatting',
+  status: 'active',
+  phases: [{ order: 1, name: 'Phase 1', status: 'active', tasks: [{ id: '1', description: 'Check', status: 'pending', dependsOn: [] }] }]
+});
+assert.ok(fmtPlanOut104.includes('Execution Plan: Verify formatting'), 'formatPlanContext formats plans without undefined graph ReferenceError');
+
+console.log('✓ Vector 104 Passed: Batch 5-7 handlers, markdown, UI state, shortcuts & manifest integrity verified.');
+
 // Teardown
 try {
   terminalManager.dispose();
@@ -5946,7 +6572,7 @@ try {
 } catch (_) {}
 
 console.log('\n================================================================');
-console.log('=== ALL 99 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
+console.log('=== ALL 104 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
 console.log('================================================================\n');
 
 process.exit(0);

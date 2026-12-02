@@ -6,8 +6,11 @@
 function initializeChatSpace() {
   'use strict';
 
+  var rawBotAvatar = (typeof window !== 'undefined' && window.CODERUN_BOT_AVATAR) ? String(window.CODERUN_BOT_AVATAR) : 'bot-avatar.jpg';
+  var escapedBotAvatar = rawBotAvatar.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
   var I = {
-    bot:    '<img class="cr-bot-avatar-img" src="' + (window.CODERUN_BOT_AVATAR || 'bot-avatar.jpg') + '" alt="Bot" onerror="this.outerHTML=\'<svg class=\\\'cr-icon\\\' viewBox=\\\'0 0 24 24\\\' fill=\\\'currentColor\\\'><path d=\\\'M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7H4a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2zM7 14v2a1 1 0 1 0 2 0v-2H7zm8 0v2a1 1 0 1 0 2 0v-2h-2zM5 20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1H5v1z\\\'/></svg>\'"/>',
+    bot:    '<img class="cr-bot-avatar-img" src="' + escapedBotAvatar + '" alt="Bot" onerror="this.outerHTML=\'<svg class=\\\'cr-icon\\\' viewBox=\\\'0 0 24 24\\\' fill=\\\'currentColor\\\'><path d=\\\'M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7H4a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2zM7 14v2a1 1 0 1 0 2 0v-2H7zm8 0v2a1 1 0 1 0 2 0v-2h-2zM5 20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1H5v1z\\\'/></svg>\'"/>',
     send:   '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>',
     mic:    '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>',
     volumeOn: '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>',
@@ -354,6 +357,25 @@ function initializeChatSpace() {
     return '🛠️';
   }
 
+  function escapeAttrVal(value) {
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      return CSS.escape(String(value == null ? '' : value));
+    }
+    return String(value == null ? '' : value).replace(/["\\]/g, '\\$&');
+  }
+
+  function escapeIdSelector(prefix, rawId) {
+    var full = prefix + String(rawId == null ? '' : rawId);
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      return '#' + CSS.escape(full);
+    }
+    return '[id="' + escapeAttrVal(full) + '"]';
+  }
+
+  function isTerminalCardStatus(status) {
+    return status === 'success' || status === 'completed' || status === 'error' || status === 'failed';
+  }
+
   function noop() {}
 
   function clearStatusLines(S) {
@@ -370,7 +392,12 @@ function initializeChatSpace() {
     var S = chatCtx.S;
     if (_renderTimer) { clearTimeout(_renderTimer); _renderTimer = null; }
     if (_scrollRAF) { cancelAnimationFrame(_scrollRAF); _scrollRAF = null; }
+    clearTodosAutoHideTimer();
     removeCallingIndicator(S);
+    S.callingIndicator = null;
+    S.media = null;
+    S.fullResponse = '';
+    S.thinkingKey = 'reasoning_content';
     S.thinkBlock = null; S.iterationThinkBlock = null; S.thinkPre = null; S.thinkText = '';
     S.fullThinking = ''; S.iterationThinking = '';
     S.contentDiv = null; S.contentText = '';
@@ -679,7 +706,7 @@ function initializeChatSpace() {
       }
       chatCtx.permissionQueue = nextQueue;
     }
-    var actionsEl = chatCtx.msgList ? chatCtx.msgList.querySelector('#actions-' + id) : null;
+    var actionsEl = chatCtx.msgList ? chatCtx.msgList.querySelector(escapeIdSelector('actions-', id)) : null;
     if (actionsEl && actionsEl.querySelector('button[data-action]')) {
       actionsEl.innerHTML = '<span class="cr-permission-status denied">' + esc(statusLabel || '✗ Denied') + '</span>';
     }
@@ -694,7 +721,7 @@ function initializeChatSpace() {
       for (var qi = 0; qi < queueCopy.length; qi++) {
         var qItem = queueCopy[qi];
         if (qItem && qItem.id && chatCtx.msgList) {
-          var actionsEl = chatCtx.msgList.querySelector('#actions-' + qItem.id);
+          var actionsEl = chatCtx.msgList.querySelector(escapeIdSelector('actions-', qItem.id));
           if (actionsEl && actionsEl.querySelector('button[data-action]')) {
             actionsEl.innerHTML = '<span class="cr-permission-status denied">' + esc(statusLabel || '✗ Cancelled') + '</span>';
           }
@@ -719,16 +746,21 @@ function initializeChatSpace() {
     var qIndex = -1;
     if (chatCtx.permissionQueue && chatCtx.permissionQueue.length) {
       for (var qi = 0; qi < chatCtx.permissionQueue.length; qi++) {
-        if (chatCtx.permissionQueue[qi].id === id) {
+        if (id && chatCtx.permissionQueue[qi].id === id) {
           item = chatCtx.permissionQueue[qi];
           qIndex = qi;
           break;
         }
       }
     }
-    if (!item && chatCtx.permissionQueue && chatCtx.permissionQueue.length) {
+    if (!item && !id && chatCtx.permissionQueue && chatCtx.permissionQueue.length) {
       item = chatCtx.permissionQueue[0];
       qIndex = 0;
+    }
+    var lookupId = (item && item.id) || id;
+    var actionsEl = (chatCtx.msgList && lookupId) ? chatCtx.msgList.querySelector(escapeIdSelector('actions-', lookupId)) : null;
+    if (id && !item && !actionsEl) {
+      return;
     }
     if (qIndex !== -1) {
       chatCtx.permissionQueue.splice(qIndex, 1);
@@ -739,19 +771,17 @@ function initializeChatSpace() {
       ? (isAllow ? '✓ Always Allowed' : '✗ Always Denied')
       : (isAllow ? '✓ Allowed' : '✗ Denied');
 
-    var actionsEl = chatCtx.msgList ? chatCtx.msgList.querySelector('#actions-' + id) : null;
     if (actionsEl) {
       actionsEl.innerHTML = '<span class="cr-permission-status ' + (isAllow ? 'allowed' : 'denied') + '">' + label + '</span>';
     }
 
-    if (window.VSCODE_API) {
+    if (window.VSCODE_API && lookupId) {
       var resolvedTool = (item && item.tool) || (actionsEl && actionsEl.dataset.tool) || toolFallback || '';
       var resolvedOwner = (item && item.ownerSessionId) || (chatCtx && chatCtx.convId) || 'default';
-      var resolvedId = (item && item.id) || id;
       window.VSCODE_API.postMessage({
         type: 'permissionResponse',
         approved: isAllow,
-        toolCallId: resolvedId,
+        toolCallId: lookupId,
         always: isAlways,
         tool: resolvedTool,
         sessionId: resolvedOwner
@@ -1127,7 +1157,7 @@ function initializeChatSpace() {
         '<div class="cr-welcome-hero">' +
           '<div class="cr-welcome-avatar-wrapper">' +
             '<div class="cr-welcome-avatar-glow"></div>' +
-            '<img class="cr-welcome-avatar-img" src="' + botAvatarSrc + '" alt="CodeRun Logo"/>' +
+            '<img class="cr-welcome-avatar-img" src="' + esc(botAvatarSrc) + '" alt="CodeRun Logo"/>' +
           '</div>' +
           '<h1 class="cr-welcome-title">Welcome to <span class="cr-welcome-brand">CodeRun</span></h1>' +
           '<p class="cr-welcome-subtitle">Your intelligent coding companion</p>' +
@@ -1303,6 +1333,7 @@ function initializeChatSpace() {
       if (turn.botMessages && turn.botMessages.length) {
         var body = appendBotWrapper(msgList);
         var combinedBotResponse = '';
+        var matchedToolMsgSet = {};
         for (var mi = 0; mi < turn.botMessages.length; mi++) {
           msgIndexTracker++;
           var m = turn.botMessages[mi];
@@ -1356,10 +1387,12 @@ function initializeChatSpace() {
                   m.tool_calls = extractedCalls;
                   content = '';
                 }
-              } catch (_) {
-                if (cleanJson.indexOf('"tool_calls"') !== -1) {
+              } catch (parseCallErr) {
+                var trimmedRaw = content.trim();
+                if ((cleanJson.charAt(0) === '{' || trimmedRaw.indexOf('```') === 0) && cleanJson.indexOf('"tool_calls"') !== -1) {
                   content = '';
                 }
+                console.debug('[LOAD_HISTORY] Skipping non-JSON tool_calls text fallback:', parseCallErr ? parseCallErr.message : parseCallErr);
               }
             }
 
@@ -1408,6 +1441,8 @@ function initializeChatSpace() {
                 var status = 'success';
                 var resultObj = null;
                 if (matchingResultMsg) {
+                  var matchedIdx = turn.botMessages.indexOf(matchingResultMsg);
+                  if (matchedIdx !== -1) matchedToolMsgSet[matchedIdx] = true;
                   var resContent = matchingResultMsg.content || '';
                   if (resContent.startsWith('Error:') || resContent.includes('Permission denied') || resContent.includes('rejected by user')) {
                     status = 'error';
@@ -1442,6 +1477,17 @@ function initializeChatSpace() {
                 }
               }
             }
+          } else if (m.role === 'tool' && m.tool_name === 'subagent_response' && !matchedToolMsgSet[mi]) {
+            var standaloneSrRes = m.result || { content: m.content || '', output: m.content || '', success: true };
+            var standaloneStatus = standaloneSrRes.status === 'failed' || standaloneSrRes.success === false ? 'error' : 'success';
+            var standaloneArgs = {
+              id: standaloneSrRes.subagent_id || standaloneSrRes.agentId || m.tool_call_id || 'subagent',
+              name: standaloneSrRes.name || standaloneSrRes.subagentName || '',
+              role: standaloneSrRes.role || standaloneSrRes.subagentRole || 'coder'
+            };
+            var srCardKey = 'card_sr_' + (m.tool_call_id || mi) + '_' + Date.now();
+            var srCard = appendToolCard(chatCtx.S, msgList, body, srCardKey, 'subagent_response', standaloneArgs, standaloneStatus, standaloneSrRes);
+            if (srCard) srCard.open = false;
           }
         }
         if (combinedBotResponse || body.querySelector('.cr-content-block')) {
@@ -1464,6 +1510,9 @@ function initializeChatSpace() {
 
     var allHistoryDetails = msgList.querySelectorAll('details');
     for (var ahd = 0; ahd < allHistoryDetails.length; ahd++) {
+      if (allHistoryDetails[ahd].classList && allHistoryDetails[ahd].classList.contains('cr-checkpoint-bubble')) {
+        continue;
+      }
       allHistoryDetails[ahd].open = false;
       delete allHistoryDetails[ahd].dataset.userOpened;
       delete allHistoryDetails[ahd].dataset.userClosed;
@@ -1847,14 +1896,34 @@ function initializeChatSpace() {
         }
       }
       scrollBottomSmooth(msgList);
-      window.activeChatStreamCallback = null;
+      var stillStreaming = false;
+      var regEnd = window._chatCtxRegistry || {};
+      for (var rKeyEnd in regEnd) {
+        if (regEnd[rKeyEnd] && regEnd[rKeyEnd] !== chatCtx && regEnd[rKeyEnd].S && regEnd[rKeyEnd].S.isStreaming) {
+          stillStreaming = true;
+          break;
+        }
+      }
+      if (!stillStreaming) {
+        window.activeChatStreamCallback = null;
+      }
       return;
     }
     if (ev.type === 'stream_error' || ev.type === 'agent_error' || ev.type === 'error') {
       var streamErr = ev.error || ev.message;
       handleStreamError(chatCtx, streamErr, ev);
       chatCtx.onStreamError(streamErr);
-      window.activeChatStreamCallback = null;
+      var stillStreamingErr = false;
+      var regErr = window._chatCtxRegistry || {};
+      for (var rKeyErr in regErr) {
+        if (regErr[rKeyErr] && regErr[rKeyErr] !== chatCtx && regErr[rKeyErr].S && regErr[rKeyErr].S.isStreaming) {
+          stillStreamingErr = true;
+          break;
+        }
+      }
+      if (!stillStreamingErr) {
+        window.activeChatStreamCallback = null;
+      }
       return;
     }
     handleEvent(chatCtx, ev, S);
@@ -2028,8 +2097,15 @@ function initializeChatSpace() {
 
       if (window.VSCODE && window.VSCODE_API) {
         onStreamStart();
-        function onActiveStream(ev) { handleActiveChatStream(chatCtx, ev); }
-        window.activeChatStreamCallback = onActiveStream;
+        if (!window._chatCtxRegistry) window._chatCtxRegistry = {};
+        window._chatCtxRegistry[chatCtx.convId] = chatCtx;
+        function routeActiveChatEvent(ev) {
+          var targetId = (ev && (ev.sessionId || ev.conversationId || ev.parentSessionId || ev.rootSessionId)) || '';
+          var reg = window._chatCtxRegistry || {};
+          var resolvedCtx = (targetId && reg[targetId]) || window._activeChatCtx || chatCtx;
+          handleActiveChatStream(resolvedCtx, ev);
+        }
+        window.activeChatStreamCallback = routeActiveChatEvent;
 
         var startPayload = {
           type: "startChat",
@@ -2142,8 +2218,15 @@ function initializeChatSpace() {
 
       if (window.VSCODE && window.VSCODE_API) {
         onStreamStart();
-        function onActiveStream(ev) { handleActiveChatStream(chatCtx, ev); }
-        window.activeChatStreamCallback = onActiveStream;
+        if (!window._chatCtxRegistry) window._chatCtxRegistry = {};
+        window._chatCtxRegistry[chatCtx.convId] = chatCtx;
+        function routeActiveChatEvent(ev) {
+          var targetId = (ev && (ev.sessionId || ev.conversationId || ev.parentSessionId || ev.rootSessionId)) || '';
+          var reg = window._chatCtxRegistry || {};
+          var resolvedCtx = (targetId && reg[targetId]) || window._activeChatCtx || chatCtx;
+          handleActiveChatStream(resolvedCtx, ev);
+        }
+        window.activeChatStreamCallback = routeActiveChatEvent;
 
         var continuePayload = {
           type: "startChat",
@@ -2512,7 +2595,7 @@ function initializeChatSpace() {
             for (var tk in S.toolCards) {
               if (Object.prototype.hasOwnProperty.call(S.toolCards, tk)) {
                 var tcCand = S.toolCards[tk];
-                if (tcCand && tcCand.dataset && tcCand.dataset.status !== 'success' && tcCand.dataset.status !== 'error') {
+                if (tcCand && tcCand.dataset && !isTerminalCardStatus(tcCand.dataset.status)) {
                   if (tk.indexOf('Generating image') === 0 || (tcCand.dataset.toolName && tcCand.dataset.toolName.indexOf('Generating image') === 0)) {
                     cardToUpdate = tcCand;
                     break;
@@ -2525,7 +2608,7 @@ function initializeChatSpace() {
             var domCards = S.botBody.querySelectorAll('.cr-tool-card');
             for (var dci = domCards.length - 1; dci >= 0; dci--) {
               var cand = domCards[dci];
-              if (cand && cand.dataset && cand.dataset.status !== 'success' && cand.dataset.status !== 'error') {
+              if (cand && cand.dataset && !isTerminalCardStatus(cand.dataset.status)) {
                 var cName = (cand.dataset.toolName || '').toLowerCase();
                 var rName = (resTool || '').toLowerCase();
                 if (cName === rName ||
@@ -2938,14 +3021,13 @@ function initializeChatSpace() {
           var runningCards = S.botBody ? S.botBody.querySelectorAll('.cr-tool-card') : [];
           for (var rci = 0; rci < runningCards.length; rci++) {
             var rCard = runningCards[rci];
-            if (rCard && rCard.dataset && rCard.dataset.status !== 'success' && rCard.dataset.status !== 'error') {
+            if (rCard && rCard.dataset && !isTerminalCardStatus(rCard.dataset.status)) {
               updateToolCard(chatCtx, rCard, 'success', { result: 'Completed' });
               rCard.dataset.status = 'success';
             }
           }
           S.toolCards = {};
           S._seenToolIds = {};
-          S._toolCalls = [];
           S._toolQueue = [];
           S._toolIdCounter = 0;
           break;
@@ -2960,7 +3042,7 @@ function initializeChatSpace() {
           var unclosedCards = S.botBody ? S.botBody.querySelectorAll('.cr-tool-card') : [];
           for (var uci = 0; uci < unclosedCards.length; uci++) {
             var uCard = unclosedCards[uci];
-            if (uCard && uCard.dataset && uCard.dataset.status !== 'success' && uCard.dataset.status !== 'error') {
+            if (uCard && uCard.dataset && !isTerminalCardStatus(uCard.dataset.status)) {
               updateToolCard(chatCtx, uCard, 'success', { result: 'Completed' });
               uCard.dataset.status = 'success';
             }
@@ -3941,7 +4023,6 @@ function initializeChatSpace() {
       copyBtn.setAttribute('aria-label', 'Copy message');
       copyBtn.setAttribute('data-copy-text', text);
       copyBtn.innerHTML = I.copy + '<span class="cr-copy-btn-label">Copy</span>';
-      copyBtn.addEventListener('click', handleCopyButtonClick);
       footer.appendChild(copyBtn);
     }
 
@@ -3999,7 +4080,6 @@ function initializeChatSpace() {
       copyBtn.setAttribute('data-copy-text', text);
     }
     copyBtn.innerHTML = I.copy + '<span class="cr-copy-btn-label">Copy</span>';
-    copyBtn.addEventListener('click', handleCopyButtonClick);
     footer.appendChild(copyBtn);
 
     var ts = mk('span', 'cr-msg-time cr-bot-time');
@@ -4253,12 +4333,12 @@ function initializeChatSpace() {
           '</div>' +
           (subtitle ? '<div class="cr-permission-prompt-desc">' + esc(subtitle) + '</div>' : '<div class="cr-permission-prompt-desc">Allow agent to execute this tool?</div>') +
         '</div>' +
-        '<div class="cr-permission-actions" id="actions-' + id + '">' +
-          '<button class="cr-btn cr-btn-allow" data-action="allow" data-id="' + id + '" title="Allow this single call">Allow</button>' +
-          '<button class="cr-btn cr-btn-deny" data-action="deny" data-id="' + id + '" title="Deny this single call">Deny</button>' +
+        '<div class="cr-permission-actions" id="actions-' + esc(id) + '">' +
+          '<button class="cr-btn cr-btn-allow" data-action="allow" data-id="' + esc(id) + '" title="Allow this single call">Allow</button>' +
+          '<button class="cr-btn cr-btn-deny" data-action="deny" data-id="' + esc(id) + '" title="Deny this single call">Deny</button>' +
           '<span class="cr-permission-divider"></span>' +
-          '<button class="cr-btn cr-btn-always-allow" data-action="always-allow" data-id="' + id + '" title="Allow this tool for the rest of the session, and remember the choice">Always Allow</button>' +
-          '<button class="cr-btn cr-btn-always-deny" data-action="always-deny" data-id="' + id + '" title="Deny this tool for the rest of the session, and remember the choice">Always Deny</button>' +
+          '<button class="cr-btn cr-btn-always-allow" data-action="always-allow" data-id="' + esc(id) + '" title="Allow this tool for the rest of the session, and remember the choice">Always Allow</button>' +
+          '<button class="cr-btn cr-btn-always-deny" data-action="always-deny" data-id="' + esc(id) + '" title="Deny this tool for the rest of the session, and remember the choice">Always Deny</button>' +
         '</div>';
     } else {
       d = mk('div', 'cr-permission-card');
@@ -4275,17 +4355,17 @@ function initializeChatSpace() {
           (subtitle ? '<div class="cr-permission-target">' + esc(subtitle) + '</div>' : '') +
           (argsStr && argsStr !== '{}' ? '<pre class="cr-permission-args"><code>' + esc(argsStr) + '</code></pre>' : '') +
         '</div>' +
-        '<div class="cr-permission-actions" id="actions-' + id + '">' +
-          '<button class="cr-btn cr-btn-allow" data-action="allow" data-id="' + id + '" title="Allow this single call">Allow</button>' +
-          '<button class="cr-btn cr-btn-deny" data-action="deny" data-id="' + id + '" title="Deny this single call">Deny</button>' +
+        '<div class="cr-permission-actions" id="actions-' + esc(id) + '">' +
+          '<button class="cr-btn cr-btn-allow" data-action="allow" data-id="' + esc(id) + '" title="Allow this single call">Allow</button>' +
+          '<button class="cr-btn cr-btn-deny" data-action="deny" data-id="' + esc(id) + '" title="Deny this single call">Deny</button>' +
           '<span class="cr-permission-divider"></span>' +
-          '<button class="cr-btn cr-btn-always-allow" data-action="always-allow" data-id="' + id + '" title="Allow this tool for the rest of the session, and remember the choice">Always Allow</button>' +
-          '<button class="cr-btn cr-btn-always-deny" data-action="always-deny" data-id="' + id + '" title="Deny this tool for the rest of the session, and remember the choice">Always Deny</button>' +
+          '<button class="cr-btn cr-btn-always-allow" data-action="always-allow" data-id="' + esc(id) + '" title="Allow this tool for the rest of the session, and remember the choice">Always Allow</button>' +
+          '<button class="cr-btn cr-btn-always-deny" data-action="always-deny" data-id="' + esc(id) + '" title="Deny this tool for the rest of the session, and remember the choice">Always Deny</button>' +
         '</div>';
     }
 
     targetParent.appendChild(d);
-    var actions = d.querySelector('[id="actions-' + id + '"]');
+    var actions = d.querySelector('.cr-permission-actions');
     if (actions) {
       actions.dataset.tool = tool;
       actions.dataset.toolDisplayName = displayName;
@@ -4634,7 +4714,8 @@ function initializeChatSpace() {
               var df = item.diffs[d];
               if (!df) continue;
               var dfFile = String(df.file_path || '').replace(/\\/g, '/').toLowerCase();
-              if ((checkpointId && df.checkpointId === checkpointId) || (normFile && dfFile && (dfFile === normFile || normFile.endsWith(dfFile) || dfFile.endsWith(normFile)))) {
+              var dfMatch = checkpointId ? (df.checkpointId === checkpointId) : (normFile && dfFile && (dfFile === normFile || normFile.endsWith(dfFile) || dfFile.endsWith(normFile)));
+              if (dfMatch) {
                 df.undone = true;
                 df.restored = true;
                 df.status = 'restored';
@@ -4647,7 +4728,8 @@ function initializeChatSpace() {
               var tdf = item.trace.diffs[td];
               if (!tdf) continue;
               var tdfFile = String(tdf.file_path || '').replace(/\\/g, '/').toLowerCase();
-              if ((checkpointId && tdf.checkpointId === checkpointId) || (normFile && tdfFile && (tdfFile === normFile || normFile.endsWith(tdfFile) || tdfFile.endsWith(normFile)))) {
+              var tdfMatch = checkpointId ? (tdf.checkpointId === checkpointId) : (normFile && tdfFile && (tdfFile === normFile || normFile.endsWith(tdfFile) || tdfFile.endsWith(normFile)));
+              if (tdfMatch) {
                 tdf.undone = true;
                 tdf.restored = true;
                 tdf.status = 'restored';
@@ -4660,7 +4742,8 @@ function initializeChatSpace() {
               var tCall = item.trace.toolCalls[tc];
               if (!tCall) continue;
               var tcFile = String(tCall.filePath || '').replace(/\\/g, '/').toLowerCase();
-              if ((checkpointId && tCall.checkpointId === checkpointId) || (normFile && tcFile && (tcFile === normFile || normFile.endsWith(tcFile) || tcFile.endsWith(normFile)))) {
+              var tcMatch = checkpointId ? (tCall.checkpointId === checkpointId) : (normFile && tcFile && (tcFile === normFile || normFile.endsWith(tcFile) || tcFile.endsWith(normFile)));
+              if (tcMatch) {
                 tCall.undone = true;
                 tCall.restored = true;
                 changed = true;
@@ -4677,7 +4760,8 @@ function initializeChatSpace() {
                   var toolCallItem = stTools[stc];
                   if (!toolCallItem) continue;
                   var tciFile = String(toolCallItem.filePath || (toolCallItem.input && (toolCallItem.input.file_path || toolCallItem.input.folder_path)) || '').replace(/\\/g, '/').toLowerCase();
-                  if ((checkpointId && toolCallItem.checkpointId === checkpointId) || (normFile && tciFile && (tciFile === normFile || normFile.endsWith(tciFile) || tciFile.endsWith(normFile)))) {
+                  var tciMatch = checkpointId ? (toolCallItem.checkpointId === checkpointId) : (normFile && tciFile && (tciFile === normFile || normFile.endsWith(tciFile) || tciFile.endsWith(normFile)));
+                  if (tciMatch) {
                     toolCallItem.undone = true;
                     toolCallItem.restored = true;
                     changed = true;
@@ -4697,27 +4781,34 @@ function initializeChatSpace() {
 
   function updateActionsBarStatus(filePath, statusText, checkpointId) {
     var normTarget = String(filePath || '').replace(/\\/g, '/').toLowerCase();
+    var isFailedStatus = statusText === 'Failed';
     var btns = document.querySelectorAll('.cr-action-undo');
     for (var bj = 0; bj < btns.length; bj++) {
       var btn = btns[bj];
       var btnFile = String(btn.dataset.filePath || btn.getAttribute('data-file-path') || '').replace(/\\/g, '/').toLowerCase();
       var btnCp = btn.dataset.cpId || btn.getAttribute('data-cp-id');
       var matches = false;
-      if (checkpointId && btnCp && btnCp === checkpointId) {
-        matches = true;
+      if (checkpointId) {
+        matches = Boolean(btnCp && btnCp === checkpointId);
       } else if (btnFile && normTarget && (btnFile === normTarget || normTarget.endsWith(btnFile) || btnFile.endsWith(normTarget))) {
         matches = true;
       }
       if (matches) {
-        btn.disabled = true;
-        btn.innerHTML = '✓ ' + statusText;
-        btn.classList.add('cr-action-done');
-        var parentCard = btn.closest('.cr-diff-card');
-        if (parentCard) {
-          var statusSpan = parentCard.querySelector('.cr-diff-status');
-          if (statusSpan) {
-            statusSpan.textContent = '✓ ' + statusText.toUpperCase();
-            statusSpan.className = 'cr-diff-status cr-permission-status allowed cr-diff-status--restored';
+        if (isFailedStatus) {
+          btn.disabled = false;
+          btn.innerHTML = '↩ Undo';
+          btn.classList.remove('cr-action-done');
+        } else {
+          btn.disabled = true;
+          btn.innerHTML = '✓ ' + esc(statusText);
+          btn.classList.add('cr-action-done');
+          var parentCard = btn.closest('.cr-diff-card');
+          if (parentCard) {
+            var statusSpan = parentCard.querySelector('.cr-diff-status');
+            if (statusSpan) {
+              statusSpan.textContent = '✓ ' + statusText.toUpperCase();
+              statusSpan.className = 'cr-diff-status cr-permission-status allowed cr-diff-status--restored';
+            }
           }
         }
       }
@@ -4887,23 +4978,72 @@ function initializeChatSpace() {
   window.setSubagentDiffCheckpoint = setSubagentDiffCheckpoint;
 
   function buildDiffLines(originalText, modifiedText) {
-    var origLines = originalText.split('\n');
-    var modLines = modifiedText.split('\n');
-    var maxLength = Math.max(origLines.length, modLines.length);
+    var origLines = String(originalText || '').split('\n');
+    var modLines = String(modifiedText || '').split('\n');
+    var m = origLines.length;
+    var n = modLines.length;
     var diffLines = [];
-    for (var lineIndex = 0; lineIndex < maxLength; lineIndex++) {
-      var oldLineText = origLines[lineIndex] || '';
-      var newLineText = modLines[lineIndex] || '';
-      if (oldLineText === newLineText) {
-        diffLines.push({ type: 'context', oldLine: lineIndex + 1, newLine: lineIndex + 1, text: oldLineText });
-      } else if (!oldLineText && newLineText) {
-        diffLines.push({ type: 'add', oldLine: null, newLine: lineIndex + 1, text: newLineText });
-      } else if (oldLineText && !newLineText) {
-        diffLines.push({ type: 'del', oldLine: lineIndex + 1, newLine: null, text: oldLineText });
-      } else {
-        diffLines.push({ type: 'del', oldLine: lineIndex + 1, newLine: null, text: oldLineText });
-        diffLines.push({ type: 'add', oldLine: null, newLine: lineIndex + 1, text: newLineText });
+    if (m === 0 && n === 0) return diffLines;
+    if (m * n > 250000) {
+      var prefix = 0;
+      while (prefix < m && prefix < n && origLines[prefix] === modLines[prefix]) {
+        diffLines.push({ type: 'context', oldLine: prefix + 1, newLine: prefix + 1, text: origLines[prefix] });
+        prefix++;
       }
+      var suffix = 0;
+      while (suffix < (m - prefix) && suffix < (n - prefix) && origLines[m - 1 - suffix] === modLines[n - 1 - suffix]) {
+        suffix++;
+      }
+      for (var oi = prefix; oi < m - suffix; oi++) {
+        diffLines.push({ type: 'del', oldLine: oi + 1, newLine: null, text: origLines[oi] });
+      }
+      for (var mi = prefix; mi < n - suffix; mi++) {
+        diffLines.push({ type: 'add', oldLine: null, newLine: mi + 1, text: modLines[mi] });
+      }
+      for (var si = 0; si < suffix; si++) {
+        var oIdx = m - suffix + si;
+        var mIdx = n - suffix + si;
+        diffLines.push({ type: 'context', oldLine: oIdx + 1, newLine: mIdx + 1, text: origLines[oIdx] });
+      }
+      return diffLines;
+    }
+
+    var dp = [];
+    for (var i = 0; i <= m; i++) {
+      dp[i] = new Array(n + 1).fill(0);
+    }
+    for (var r = m - 1; r >= 0; r--) {
+      for (var c = n - 1; c >= 0; c--) {
+        if (origLines[r] === modLines[c]) {
+          dp[r][c] = dp[r + 1][c + 1] + 1;
+        } else {
+          dp[r][c] = dp[r + 1][c] >= dp[r][c + 1] ? dp[r + 1][c] : dp[r][c + 1];
+        }
+      }
+    }
+
+    var iPos = 0;
+    var jPos = 0;
+    while (iPos < m && jPos < n) {
+      if (origLines[iPos] === modLines[jPos]) {
+        diffLines.push({ type: 'context', oldLine: iPos + 1, newLine: jPos + 1, text: origLines[iPos] });
+        iPos++;
+        jPos++;
+      } else if (dp[iPos + 1][jPos] >= dp[iPos][jPos + 1]) {
+        diffLines.push({ type: 'del', oldLine: iPos + 1, newLine: null, text: origLines[iPos] });
+        iPos++;
+      } else {
+        diffLines.push({ type: 'add', oldLine: null, newLine: jPos + 1, text: modLines[jPos] });
+        jPos++;
+      }
+    }
+    while (iPos < m) {
+      diffLines.push({ type: 'del', oldLine: iPos + 1, newLine: null, text: origLines[iPos] });
+      iPos++;
+    }
+    while (jPos < n) {
+      diffLines.push({ type: 'add', oldLine: null, newLine: jPos + 1, text: modLines[jPos] });
+      jPos++;
     }
     return diffLines;
   }
@@ -5100,7 +5240,7 @@ function initializeChatSpace() {
     function onDiffAccept() {
       handleDiffAcceptClick(diffId, card, chatCtx.controlsPanel, chatCtx.msgList, ev.sessionId || chatCtx.convId);
       try {
-        var subCard = document.querySelector('#subagents-area-container .cr-diff-card[data-diff-id="' + diffId + '"]');
+        var subCard = document.querySelector('#subagents-area-container .cr-diff-card[data-diff-id="' + escapeAttrVal(diffId) + '"]');
         if (subCard) {
           setDiffCardStatus(subCard, 'approved');
         }
@@ -5109,7 +5249,7 @@ function initializeChatSpace() {
     function onDiffReject() {
       handleDiffRejectClick(diffId, card, chatCtx.controlsPanel, chatCtx.msgList, ev.sessionId || chatCtx.convId);
       try {
-        var subCard = document.querySelector('#subagents-area-container .cr-diff-card[data-diff-id="' + diffId + '"]');
+        var subCard = document.querySelector('#subagents-area-container .cr-diff-card[data-diff-id="' + escapeAttrVal(diffId) + '"]');
         if (subCard) {
           setDiffCardStatus(subCard, 'rejected');
         }
@@ -5137,13 +5277,13 @@ function initializeChatSpace() {
     if (!window.VSCODE_API) return;
     window.VSCODE_API.postMessage({ type: 'acceptDiff', diffId: diffId, sessionId: sessionId });
     setDiffCardStatus(card, 'approved');
-    var chatCtx = { controlsPanel: controlsPanel, msgList: msgList };
-    updateAgentControlsPanel(chatCtx);
+    var activeCtx = window._activeChatCtx || { controlsPanel: controlsPanel, msgList: msgList, convId: sessionId };
+    updateAgentControlsPanel(activeCtx);
     if (typeof updateSubagentDiffStatus === 'function') {
       updateSubagentDiffStatus(sessionId, diffId, 'approved');
     }
     try {
-      var allCards = document.querySelectorAll('.cr-diff-card[data-diff-id="' + diffId + '"]');
+      var allCards = document.querySelectorAll('.cr-diff-card[data-diff-id="' + escapeAttrVal(diffId) + '"]');
       for (var ci = 0; ci < allCards.length; ci++) {
         setDiffCardStatus(allCards[ci], 'approved');
       }
@@ -5154,13 +5294,13 @@ function initializeChatSpace() {
     if (!window.VSCODE_API) return;
     window.VSCODE_API.postMessage({ type: 'rejectDiff', diffId: diffId, sessionId: sessionId });
     setDiffCardStatus(card, 'rejected');
-    var chatCtx = { controlsPanel: controlsPanel, msgList: msgList };
-    updateAgentControlsPanel(chatCtx);
+    var activeCtx = window._activeChatCtx || { controlsPanel: controlsPanel, msgList: msgList, convId: sessionId };
+    updateAgentControlsPanel(activeCtx);
     if (typeof updateSubagentDiffStatus === 'function') {
       updateSubagentDiffStatus(sessionId, diffId, 'rejected');
     }
     try {
-      var allCards = document.querySelectorAll('.cr-diff-card[data-diff-id="' + diffId + '"]');
+      var allCards = document.querySelectorAll('.cr-diff-card[data-diff-id="' + escapeAttrVal(diffId) + '"]');
       for (var ci = 0; ci < allCards.length; ci++) {
         setDiffCardStatus(allCards[ci], 'rejected');
       }
@@ -5249,7 +5389,7 @@ function initializeChatSpace() {
     for (var i = S._toolQueue.length - 1; i >= 0; i--) {
       var entry = S._toolQueue[i];
       var card = S.toolCards[entry.key];
-      if (card && card.dataset.status !== 'success' && card.dataset.status !== 'error') {
+      if (card && !isTerminalCardStatus(card.dataset.status)) {
         return card;
       }
     }
@@ -5260,7 +5400,7 @@ function initializeChatSpace() {
     for (var cardKey in S.toolCards) {
       var card = S.toolCards[cardKey];
       if (card && card.dataset && card.dataset.toolName === toolName &&
-          card.dataset.status !== 'success' && card.dataset.status !== 'error') {
+          !isTerminalCardStatus(card.dataset.status)) {
         var cid = card.dataset.toolCallId;
         var pid = card.dataset.permissionId;
         var isTemp = cid && (cid.indexOf('tool_') === 0 || cid.indexOf('term_') === 0 || cid.indexOf('perm_') === 0);
@@ -5279,8 +5419,10 @@ function initializeChatSpace() {
       } catch (_) { console.debug('[CHATSPACE] Non-fatal error:', _); }
     }
     var iter = S.iterationCount || 0;
-    var indexKey = 'iter_' + iter + '_' + toolName + '_idx_' + (toolIndex != null ? toolIndex : '?');
     var idKey = toolId || '';
+    var indexKey = (toolIndex !== undefined && toolIndex !== null)
+      ? ('iter_' + iter + '_' + toolName + '_idx_' + toolIndex)
+      : (idKey || ('iter_' + iter + '_' + toolName + '_anon_' + (++S._toolIdCounter)));
 
     var card = (idKey && S.toolCards[idKey]) || S.toolCards[indexKey];
     if (card) {
@@ -5331,8 +5473,10 @@ function initializeChatSpace() {
       } catch (_) { console.debug('[CHATSPACE] Non-fatal error:', _); }
     }
     var iter = S.iterationCount || 0;
-    var indexKey = 'iter_' + iter + '_' + toolName + '_idx_' + (toolIndex != null ? toolIndex : '?');
     var idKey = toolId || '';
+    var indexKey = (toolIndex !== undefined && toolIndex !== null)
+      ? ('iter_' + iter + '_' + toolName + '_idx_' + toolIndex)
+      : (idKey || ('iter_' + iter + '_' + toolName + '_anon_' + (++S._toolIdCounter)));
 
     var card = (idKey && S.toolCards[idKey]) || S.toolCards[indexKey];
     if (card) {
@@ -6132,8 +6276,13 @@ function initializeChatSpace() {
     try {
       if (!container || !conversation) return;
       options = options || {};
+      if (_renderTimer) { clearTimeout(_renderTimer); _renderTimer = null; }
+      if (_scrollRAF) { cancelAnimationFrame(_scrollRAF); _scrollRAF = null; }
+      clearTodosAutoHideTimer();
+      if (!window._chatCtxRegistry) window._chatCtxRegistry = {};
 
       var convId = conversation.id;
+      var prevStreamCtx = window._chatCtxRegistry[convId] || null;
       var baseUrl = options.baseUrl || (window.getDashboardBaseUrl ? window.getDashboardBaseUrl() : 'http://localhost:11434/v1');
       var model = options.model || (window.getDashboardModel ? window.getDashboardModel() : '');
       var workspace = options.workspaceFolder || (window.getDashboardWorkspace ? window.getDashboardWorkspace() : '');
@@ -6392,21 +6541,24 @@ function initializeChatSpace() {
         }
       }
 
-      function handleDocClickCloseUsage(evt) {
-        if (usageCard && usageCard.classList.contains('cr-usage-card--open')) {
-          if (!usageCard.contains(evt.target) && !usageBadge.contains(evt.target)) {
-            usageCard.classList.remove('cr-usage-card--open');
-          }
-        }
-      }
-
       if (usageBadge && usageCard) {
         usageBadge.addEventListener('click', handleBadgeClick);
       }
       if (usageCloseBtn) {
         usageCloseBtn.addEventListener('click', handleCloseUsageCard);
       }
-      document.addEventListener('click', handleDocClickCloseUsage);
+      if (!window._crUsageDocListenerAttached) {
+        window._crUsageDocListenerAttached = true;
+        document.addEventListener('click', function handleGlobalUsageOutsideClick(evt) {
+          var openCard = document.querySelector('.cr-usage-card.cr-usage-card--open');
+          if (!openCard) return;
+          var wrapper = openCard.closest('.cr-usage-wrapper');
+          var badge = wrapper ? wrapper.querySelector('.cr-usage-badge') : null;
+          if (!openCard.contains(evt.target) && (!badge || !badge.contains(evt.target))) {
+            openCard.classList.remove('cr-usage-card--open');
+          }
+        });
+      }
 
       var compactBtn = container.querySelector('#cr-compact-btn');
       if (compactBtn) {
@@ -6456,10 +6608,41 @@ function initializeChatSpace() {
         compactBtn.addEventListener('click', handleCompactClick);
       }
 
-      if (window.activeChatStreamCallback && window._activeChatCtx && window._activeChatCtx.convId === conversation.id && window._activeChatCtx.S && window._activeChatCtx.S.isStreaming) {
+      if (prevStreamCtx && prevStreamCtx.S && prevStreamCtx.S.isStreaming) {
+        S.fullThinking = prevStreamCtx.S.fullThinking || '';
+        S.thinkText = prevStreamCtx.S.thinkText || '';
+        S.fullResponse = prevStreamCtx.S.fullResponse || '';
+        S.contentText = prevStreamCtx.S.contentText || '';
+        S.iterationCount = prevStreamCtx.S.iterationCount || 0;
+        S._toolCalls = Array.isArray(prevStreamCtx.S._toolCalls) ? prevStreamCtx.S._toolCalls.slice() : [];
+        S.media = prevStreamCtx.S.media || null;
+        if (Array.isArray(prevStreamCtx.permissionQueue) && prevStreamCtx.permissionQueue.length) {
+          chatCtx.permissionQueue = prevStreamCtx.permissionQueue.slice();
+        }
+        S.botBody = appendBotWrapper(msgList);
+        if (S.thinkText) {
+          ensureThinkBlock(S);
+          if (S.thinkPre) S.thinkPre.textContent = S.thinkText;
+        }
+        if (S.fullResponse) {
+          var restoredContentDiv = appendContentBlock(S.botBody);
+          restoredContentDiv.innerHTML = md(S.fullResponse);
+          restoredContentDiv.dataset.rawContent = S.fullResponse;
+          S.contentDiv = S.contentText ? restoredContentDiv : null;
+        }
+        showCallingIndicator(S, resolveCurrentModel(chatCtx, {}));
         setStreaming(chatCtx, true);
+        updateAgentControlsPanel(chatCtx);
+        function routeReboundChatEvent(ev) {
+          var targetId = (ev && (ev.sessionId || ev.conversationId || ev.parentSessionId || ev.rootSessionId)) || '';
+          var reg = window._chatCtxRegistry || {};
+          var resolvedCtx = (targetId && reg[targetId]) || window._activeChatCtx || chatCtx;
+          handleActiveChatStream(resolvedCtx, ev);
+        }
+        window.activeChatStreamCallback = routeReboundChatEvent;
       }
 
+      window._chatCtxRegistry[convId] = chatCtx;
       window._activeChatCtx = chatCtx;
       syncShortcutHints(container);
     } catch (e) {
@@ -6501,7 +6684,10 @@ function initializeChatSpace() {
     if (typeof window.getDashboardConversations === 'function') {
       var convs = window.getDashboardConversations() || [];
       for (var ci = 0; ci < convs.length; ci++) {
-        if (convs[ci].id === message.conversationId || (window.getDashboardActiveConversationId && convs[ci].id === window.getDashboardActiveConversationId())) {
+        var matchesTargetConv = message.conversationId
+          ? convs[ci].id === message.conversationId
+          : Boolean(window.getDashboardActiveConversationId && convs[ci].id === window.getDashboardActiveConversationId());
+        if (matchesTargetConv) {
           convMsgsForEst = Array.isArray(convs[ci].messages) ? convs[ci].messages : convMsgsForEst;
           if (typeof message.keptTailCount === 'number' && message.keptTailCount >= 0 && convMsgsForEst.length > 0) {
             cpData.compactedUpTo = Math.max(-1, convMsgsForEst.length - message.keptTailCount - 1);
@@ -6524,7 +6710,8 @@ function initializeChatSpace() {
       }
     }
 
-    if (activeCtx && activeCtx.conversation) {
+    var cpTargetsActive = !activeCtx || !message.conversationId || !activeCtx.convId || activeCtx.convId === message.conversationId;
+    if (cpTargetsActive && activeCtx && activeCtx.conversation) {
       activeCtx.conversation.compactCheckpoint = cpData;
     }
 
@@ -6532,30 +6719,32 @@ function initializeChatSpace() {
       ? message.estimatedTokens
       : computePostCompactContextEstimate(cpData, convMsgsForEst);
 
-    var msgListEl = (activeCtx && activeCtx.msgList) || document.querySelector('.cr-msg-list');
-    if (msgListEl) {
-      appendCompactCheckpoint(msgListEl, cpData);
-      msgListEl.scrollTop = msgListEl.scrollHeight;
-    }
+    if (cpTargetsActive) {
+      var msgListEl = (activeCtx && activeCtx.msgList) || document.querySelector('.cr-msg-list');
+      if (msgListEl) {
+        appendCompactCheckpoint(msgListEl, cpData);
+        msgListEl.scrollTop = msgListEl.scrollHeight;
+      }
 
-    if (activeCtx && activeCtx.S) {
-      var activeS = activeCtx.S;
-      activeS.latestContextTokens = compactEstTokens;
-      activeS.latestContextApproximate = true;
-      if (!activeS.sessionUsage) {
-        activeS.sessionUsage = updatedCompactUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
-      }
-      activeS.sessionUsage.context_tokens = compactEstTokens;
-      activeS.sessionUsage.context_tokens_estimated = true;
-      if (activeS.turnStartUsage) {
-        activeS.turnStartUsage.context_tokens = compactEstTokens;
-      }
-      updateUsageDisplay(activeCtx, activeS.sessionUsage);
-    } else {
-      var valContextEl = document.querySelector('.cr-usage-val-context');
-      if (valContextEl && cpData && cpData.content) {
-        var estDisplay = compactEstTokens >= 1000 ? (compactEstTokens / 1000).toFixed(1) + 'K' : String(compactEstTokens);
-        valContextEl.textContent = '~' + estDisplay + ' (compacted)';
+      if (activeCtx && activeCtx.S) {
+        var activeS = activeCtx.S;
+        activeS.latestContextTokens = compactEstTokens;
+        activeS.latestContextApproximate = true;
+        if (!activeS.sessionUsage) {
+          activeS.sessionUsage = updatedCompactUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
+        }
+        activeS.sessionUsage.context_tokens = compactEstTokens;
+        activeS.sessionUsage.context_tokens_estimated = true;
+        if (activeS.turnStartUsage) {
+          activeS.turnStartUsage.context_tokens = compactEstTokens;
+        }
+        updateUsageDisplay(activeCtx, activeS.sessionUsage);
+      } else {
+        var valContextEl = document.querySelector('.cr-usage-val-context');
+        if (valContextEl && cpData && cpData.content) {
+          var estDisplay = compactEstTokens >= 1000 ? (compactEstTokens / 1000).toFixed(1) + 'K' : String(compactEstTokens);
+          valContextEl.textContent = '~' + estDisplay + ' (compacted)';
+        }
       }
     }
 
@@ -6587,7 +6776,7 @@ function initializeChatSpace() {
 
     if (message.type === 'diffResult' && message.diffId) {
       var diffStat = message.result && message.result.success ? 'accepted' : 'rejected';
-      var allDiffCards = document.querySelectorAll('.cr-diff-card[data-diff-id="' + message.diffId + '"]');
+      var allDiffCards = document.querySelectorAll('.cr-diff-card[data-diff-id="' + escapeAttrVal(message.diffId) + '"]');
       for (var dci = 0; dci < allDiffCards.length; dci++) {
         if (typeof window.setDiffCardStatus === 'function') {
           window.setDiffCardStatus(allDiffCards[dci], diffStat);
@@ -6606,7 +6795,7 @@ function initializeChatSpace() {
         var r = message.results[dr];
         if (r.diffId) {
           var rStat = r.success ? 'accepted' : 'rejected';
-          var allDiffCards2 = document.querySelectorAll('.cr-diff-card[data-diff-id="' + r.diffId + '"]');
+          var allDiffCards2 = document.querySelectorAll('.cr-diff-card[data-diff-id="' + escapeAttrVal(r.diffId) + '"]');
           for (var dci2 = 0; dci2 < allDiffCards2.length; dci2++) {
             if (typeof window.setDiffCardStatus === 'function') {
               window.setDiffCardStatus(allDiffCards2[dci2], rStat);
@@ -6622,9 +6811,9 @@ function initializeChatSpace() {
       }
     }
 
-    if (message.type === 'undoCheckpointResult' && message.filePath) {
+    if (message.type === 'undoCheckpointResult' && (message.filePath || message.checkpointId)) {
       if (window.updateActionsBarStatus) {
-        window.updateActionsBarStatus(message.filePath, message.success ? 'Restored' : 'Failed', message.checkpointId);
+        window.updateActionsBarStatus(message.filePath || '', message.success ? 'Restored' : 'Failed', message.checkpointId);
       }
     }
 
@@ -6644,21 +6833,26 @@ function initializeChatSpace() {
       if (message.success && message.dataUri) {
         var cleanTarget = String(message.path || '').split('?')[0].split('#')[0];
         var targetBase = cleanTarget.split('/').pop().split('\\').pop();
+        var nextPendingMedia = [];
         for (var pmi = 0; pmi < pendingChatMediaImages.length; pmi++) {
           var pItem = pendingChatMediaImages[pmi];
-          if (pItem && pItem.element) {
-            var itemClean = String(pItem.src || '').split('?')[0].split('#')[0];
-            var itemBase = itemClean.split('/').pop().split('\\').pop();
-            if (itemClean === cleanTarget || itemBase === targetBase || (message.resolvedPath && itemClean.indexOf(targetBase) !== -1)) {
-              if (pItem.element.tagName === 'IMG') {
-                pItem.element.src = message.dataUri;
-              } else if (pItem.element.tagName === 'VIDEO') {
-                pItem.element.src = message.dataUri;
-                pItem.element.load();
-              }
+          if (!pItem || !pItem.element || (pItem.element.isConnected === false)) {
+            continue;
+          }
+          var itemClean = String(pItem.src || '').split('?')[0].split('#')[0];
+          var itemBase = itemClean.split('/').pop().split('\\').pop();
+          if (itemClean === cleanTarget || itemBase === targetBase || (message.resolvedPath && itemClean.indexOf(targetBase) !== -1)) {
+            if (pItem.element.tagName === 'IMG') {
+              pItem.element.src = message.dataUri;
+            } else if (pItem.element.tagName === 'VIDEO') {
+              pItem.element.src = message.dataUri;
+              pItem.element.load();
             }
+          } else {
+            nextPendingMedia.push(pItem);
           }
         }
+        pendingChatMediaImages = nextPendingMedia;
         var allImgs = document.querySelectorAll('img[data-media-raw-src], img[data-media-src], video[data-media-raw-src], video[data-media-src]');
         for (var ai = 0; ai < allImgs.length; ai++) {
           var el = allImgs[ai];

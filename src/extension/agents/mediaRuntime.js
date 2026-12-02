@@ -105,7 +105,9 @@ async function handleImageGeneration(
 
   } catch (imgErr) {
     console.error('[MEDIA RUNTIME] Image generation error:', imgErr);
-    agentState.transition('failed', sessionId);
+    if (!agentState.isTerminal(sessionId)) {
+      agentState.transition('failed', sessionId);
+    }
     executionTrace.finishRun(sessionId, 'failed', { error: imgErr.message });
     sendEvent({
       type: EVENT_TYPES.AGENT_ERROR,
@@ -186,7 +188,9 @@ async function handleVideoGeneration(
 
   } catch (vidErr) {
     console.error('[MEDIA RUNTIME] Video generation error:', vidErr);
-    agentState.transition('failed', sessionId);
+    if (!agentState.isTerminal(sessionId)) {
+      agentState.transition('failed', sessionId);
+    }
     executionTrace.finishRun(sessionId, 'failed', { error: vidErr.message });
     sendEvent({
       type: EVENT_TYPES.AGENT_ERROR,

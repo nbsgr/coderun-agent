@@ -354,19 +354,23 @@ export function spawnSubagent(options, parentContext) {
       if (record) record.trace = event.trace;
     }
     if (record && event.type === 'agent_status' && event.status) {
+      var isTerminalStatus = record.status === 'completed' || record.status === 'failed' || record.status === 'stopped' || record.status === 'interrupted';
       if (event.status === 'paused') {
-        record.safePaused = true;
-        record.status = 'paused';
-        events.emit('subagent_status', {
-          type: 'subagent_status',
-          agentId: identity.agentId,
-          subagentId: identity.id,
-          sessionId: subagentSessionId,
-          parentSessionId: parentSessionId,
-          status: 'paused'
-        });
+        if (!isTerminalStatus) {
+          record.safePaused = true;
+          record.status = 'paused';
+          events.emit('subagent_status', {
+            type: 'subagent_status',
+            agentId: identity.agentId,
+            subagentId: identity.id,
+            sessionId: subagentSessionId,
+            parentSessionId: parentSessionId,
+            status: 'paused'
+          });
+        }
+      } else if ((event.status === 'thinking' || event.status === 'executing_tools') && !isTerminalStatus && record.status !== 'paused') {
+        record.status = 'running';
       }
-      else if (event.status === 'thinking' || event.status === 'executing_tools') record.status = 'running';
     }
 
     if (event.type === 'subagent_spawned' || event.type === 'subagent_completed' ||
@@ -559,7 +563,7 @@ export function spawnSubagent(options, parentContext) {
         if (typeof parentCtx.askPermission === 'function') {
           return parentCtx.askPermission(toolName, args, tcId, sendEv, sid, parentSessionId);
         }
-        return permissions.requestPermission(toolName, args, tcId, null, sid, parentSessionId);
+        return permissions.requestPermission(toolName, args, tcId, subagentSendEvent, sid, parentSessionId);
       }
 
       var loopOptions = {
@@ -584,6 +588,9 @@ export function spawnSubagent(options, parentContext) {
       var targetModel = (opt && opt.model) || (defaults && defaults.model) || '';
 
       if (targetProvider) {
+        if (!targetModel) {
+          childConfig.model = '';
+        }
         try {
           var provCfg = await config.getProviderConfigByName(_storageContext, targetProvider);
           if (provCfg) {
@@ -697,11 +704,16 @@ export function spawnSubagent(options, parentContext) {
       persistRecord(record);
       return record.result;
     } catch (err) {
-      if (record.timeoutTimer) clearTimeout(record.timeoutTimer);
+      if (record.timeoutTimer) {
+        clearTimeout(record.timeoutTimer);
+        record.timeoutTimer = null;
+      }
+      var wasStoppedOrAborted = Boolean(abortController.stopped || (err && err.name === 'AbortError'));
+      var catchTerminalStatus = wasStoppedOrAborted ? 'stopped' : 'failed';
       record.completedAt = Date.now();
-      record.error = err;
-      record.status = 'failed';
-      executionTrace.finishRun(subagentSessionId, 'failed', {
+      record.error = wasStoppedOrAborted ? null : err;
+      record.status = catchTerminalStatus;
+      executionTrace.finishRun(subagentSessionId, catchTerminalStatus, {
         error: err && err.message ? err.message : String(err),
         filesTouched: memoryManager.getFilesModified(subagentSessionId)
       });
@@ -724,7 +736,7 @@ export function spawnSubagent(options, parentContext) {
       } catch (catchErr) { console.debug('[SUBAGENT] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
       persistRecord(record);
       try {
-        agentState.transition('failed', subagentSessionId);
+        agentState.transition(catchTerminalStatus, subagentSessionId);
       } catch (catchErr) { console.debug('[SUBAGENT] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
       record.result = {
         success: false,
@@ -732,11 +744,11 @@ export function spawnSubagent(options, parentContext) {
         agentId: agentId,
         name: identity.name,
         role: identity.role,
-        status: 'failed',
+        status: catchTerminalStatus,
         failure: {
-          type: err && err.name ? err.name : 'subagent_error',
+          type: wasStoppedOrAborted ? 'stopped' : (err && err.name ? err.name : 'subagent_error'),
           message: err && err.message ? err.message : String(err),
-          recoverable: true
+          recoverable: !wasStoppedOrAborted
         },
         files_modified: memoryManager.getFilesModified(subagentSessionId),
         files_created: memoryManager.getFilesCreated(subagentSessionId),
@@ -744,7 +756,7 @@ export function spawnSubagent(options, parentContext) {
         duration_ms: record.completedAt - record.startedAt
       };
       subagentSendEvent({
-        type: 'subagent_failed',
+        type: wasStoppedOrAborted ? 'subagent_stopped' : 'subagent_failed',
         subagent_id: identity.id,
         agentId: agentId,
         id: identity.id,
@@ -830,6 +842,10 @@ export function resumeSubagent(subagentId, parentSessionId) {
 export function stopSubagent(subagentId, parentSessionId, reason) {
   var rec = getSubagent(subagentId, parentSessionId);
   if (!rec) throw new Error("Subagent '" + subagentId + "' not found.");
+  if (rec.timeoutTimer) {
+    clearTimeout(rec.timeoutTimer);
+    rec.timeoutTimer = null;
+  }
   rec.abortController.stopped = true;
       try {
         rec.abortController.abort();
@@ -909,11 +925,12 @@ export function reconcileOnStartup(parentSessionId) {
   var sid = parentSessionId || 'default';
   var list = listSubagents(sid);
   for (var i = 0; i < list.length; i++) {
-    if (list[i].status === 'running' || list[i].status === 'starting') {
+    if (list[i].status === 'running' || list[i].status === 'starting' || list[i].status === 'paused' || list[i].status === 'pausing') {
       list[i].status = 'interrupted';
       var key = sid + ':' + (list[i].agentId || list[i].id);
       if (_subagents[key]) {
         _subagents[key].status = 'interrupted';
+        persistRecord(_subagents[key]);
       }
     }
   }
@@ -922,10 +939,17 @@ export function reconcileOnStartup(parentSessionId) {
 
 export function disposeSubagents(parentSessionId) {
   var sid = parentSessionId || 'default';
-  var ids = _subagentsByParent[sid] || [];
+  var ids = (_subagentsByParent[sid] || []).slice();
+  var persisted = getPersistedStorage();
+  var persistedChanged = false;
   for (var i = 0; i < ids.length; i++) {
-    var rec = _subagents[sid + ':' + ids[i]];
+    var recKey = sid + ':' + ids[i];
+    var rec = _subagents[recKey];
     if (rec) {
+      if (rec.timeoutTimer) {
+        clearTimeout(rec.timeoutTimer);
+        rec.timeoutTimer = null;
+      }
       rec.abortController.stopped = true;
       try {
         rec.abortController.abort();
@@ -941,7 +965,21 @@ export function disposeSubagents(parentSessionId) {
       permissions.cancelSessionPending(rec.sessionId);
       diffManager.cancelSession(rec.sessionId);
       questionManager.cancelSessionQuestions(rec.sessionId);
-      delete _subagents[sid + ':' + ids[i]];
+      delete _subagents[recKey];
+    }
+    if (_persistedSubagents && _persistedSubagents[recKey]) {
+      delete _persistedSubagents[recKey];
+    }
+    if (persisted && persisted[recKey]) {
+      delete persisted[recKey];
+      persistedChanged = true;
+    }
+  }
+  if (persistedChanged && _storageContext && _storageContext.globalState) {
+    try {
+      _storageContext.globalState.update(SUBAGENT_STORAGE_KEY, persisted);
+    } catch (persErr) {
+      console.debug('[SUBAGENT] Failed to purge persisted subagents on dispose:', persErr ? persErr.message : persErr);
     }
   }
   delete _subagentsByParent[sid];

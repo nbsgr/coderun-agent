@@ -9,7 +9,7 @@ var TIMELINE_KEY = 'timeline_data';
 var MAX_ENTRIES = 50;
 
 function getSessionTimelineKey(sessionId) {
-  return TIMELINE_KEY + (sessionId ? '_' + sessionId : '');
+  return TIMELINE_KEY + '_' + (sessionId || 'default');
 }
 
 // ========================================================
@@ -117,7 +117,13 @@ export function getRecent(limit, sessionId) {
  * Clear all timeline entries for a session.
  */
 export function clearAll(sessionId) {
-  projectKnowledge.setSetting(getSessionTimelineKey(sessionId), '[]');
+  var sid = sessionId || 'default';
+  delete _sessionCache[sid];
+  projectKnowledge.setSetting(getSessionTimelineKey(sid), '[]');
+}
+
+export function clearTimeline(sessionId) {
+  clearAll(sessionId);
 }
 
 /**

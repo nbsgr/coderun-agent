@@ -14,7 +14,16 @@ export function setRecordingPaused(paused) {
 
 export function handleKeybindingsMessage(message) {
   if (!message || typeof message !== 'object') return;
+  if (message.type === 'keybindingsSaved' && message.success === false) {
+    if (typeof shortcutsManager.reportSaveError === 'function') {
+      shortcutsManager.reportSaveError(message.error || 'Failed to save keyboard shortcuts.');
+    }
+    return;
+  }
   if (message.type === 'keybindingsLoaded' || message.type === 'keybindingsSaved') {
+    if (typeof shortcutsManager.clearLastSaveError === 'function') {
+      shortcutsManager.clearLastSaveError();
+    }
     shortcutsManager.applyServerState({
       bindings: message.bindings,
       prefs: message.prefs,
