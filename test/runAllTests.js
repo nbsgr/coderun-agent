@@ -6217,7 +6217,8 @@ var toolExec102 = await import('../src/extension/tools/toolExecutor.js');
 var subagentTools102 = await import('../src/extension/tools/subagentTools.js');
 
 // 1. terminalManager: requestedCwd outside workspace rejects cleanly instead of fallback
-var badCwdRes102 = await terminalManager.executeCommand('echo ok', 5, false, false, 'sess_bad_cwd_102', testDir, 'C:\\Windows\\System32');
+var outsideCwd102 = process.platform === 'win32' ? 'C:\\Windows\\System32' : '/etc';
+var badCwdRes102 = await terminalManager.executeCommand('echo ok', 5, false, false, 'sess_bad_cwd_102', testDir, outsideCwd102);
 assert.strictEqual(badCwdRes102.success, false, 'Rejects unsafe requestedCwd outside workspace/sandbox');
 assert.ok(String(badCwdRes102.stderr || '').includes('Security error'), 'Reports explicit security error on unsafe requestedCwd');
 
