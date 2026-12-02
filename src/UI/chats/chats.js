@@ -87,43 +87,119 @@ function initializeChatSpace() {
     return el;
   }
 
-  function scrollBottom(el) {
+  function isNearBottom(el) {
+    if (!el) return true;
+    var scrollHeight = Number(el.scrollHeight) || 0;
+    var clientHeight = Number(el.clientHeight) || 0;
+    var scrollTop = Number(el.scrollTop) || 0;
+    if (!clientHeight || scrollHeight <= clientHeight) return true;
+    return (scrollHeight - scrollTop - clientHeight) <= 60;
+  }
+
+  function updateScrollBottomButton(el) {
+    if (!el || !el._scrollBottomBtn) return;
+    var shouldShow = Boolean(el._autoScrollPaused && !isNearBottom(el));
+    el._scrollBottomBtn.style.display = shouldShow ? 'flex' : 'none';
+  }
+
+  function handleMsgListScroll(el) {
     if (!el) return;
-    var lastChild = el.lastElementChild;
-    var hasPendingPermissions = lastChild && lastChild.querySelector('.cr-permission-actions button') !== null;
-    if (hasPendingPermissions) {
-      return;
+    var currentTop = Number(el.scrollTop) || 0;
+    var prevTop = Number(el._lastScrollTop) || 0;
+    if (isNearBottom(el)) {
+      el._autoScrollPaused = false;
+    } else if (!el._programmaticScroll && currentTop < prevTop - 2) {
+      el._autoScrollPaused = true;
     }
+    el._lastScrollTop = currentTop;
+    updateScrollBottomButton(el);
+  }
+
+  function clearProgrammaticScrollFlag(el) {
+    if (!el) return;
+    el._programmaticScroll = false;
+    el._lastScrollTop = Number(el.scrollTop) || 0;
+    updateScrollBottomButton(el);
+  }
+
+  function performScrollBottom(el) {
+    if (!el) return;
+    el._programmaticScroll = true;
     if (typeof el.scrollTo === 'function') {
       el.scrollTo({ top: el.scrollHeight, behavior: 'auto' });
-    } else {
-      el.scrollTop = el.scrollHeight;
     }
+    el.scrollTop = el.scrollHeight;
+    el._lastScrollTop = Number(el.scrollTop) || 0;
+    el._autoScrollPaused = false;
+    updateScrollBottomButton(el);
+    function onClearProgrammatic() { clearProgrammaticScrollFlag(el); }
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(onClearProgrammatic);
+    } else {
+      setTimeout(onClearProgrammatic, 0);
+    }
+  }
+
+  function scrollBottom(el, force) {
+    if (!el) return;
+    if (force) {
+      el._autoScrollPaused = false;
+    }
+    if (el._autoScrollPaused) {
+      updateScrollBottomButton(el);
+      return;
+    }
+    if (_scrollRAF && _scrollTargetEl === el) {
+      cancelAnimationFrame(_scrollRAF);
+      _scrollRAF = null;
+      _scrollTargetEl = null;
+    }
+    performScrollBottom(el);
   }
 
   // ── RAF-coalesced scroll (always targets latest height) ───
   var _scrollRAF = null;
+  var _scrollTargetEl = null;
   function handleScrollRAF(el) {
     _scrollRAF = null;
-    if (typeof el.scrollTo === 'function') {
-      el.scrollTo({ top: el.scrollHeight, behavior: 'auto' });
-    } else {
-      el.scrollTop = el.scrollHeight;
+    _scrollTargetEl = null;
+    if (!el) return;
+    if (el._scrollForce) {
+      el._autoScrollPaused = false;
+      el._scrollForce = false;
     }
+    if (el._autoScrollPaused) {
+      updateScrollBottomButton(el);
+      return;
+    }
+    performScrollBottom(el);
   }
 
-  function scrollBottomSmooth(el) {
+  function scrollBottomSmooth(el, force) {
     if (!el) return;
-    var lastChild = el.lastElementChild;
-    var hasPendingPermissions = lastChild && lastChild.querySelector('.cr-permission-actions button') !== null;
-    if (hasPendingPermissions) return;
-    // Cancel any stale pending RAF so we always scroll to the LATEST height
+    if (force) {
+      el._scrollForce = true;
+      el._autoScrollPaused = false;
+    }
+    if (el._autoScrollPaused && !el._scrollForce) {
+      updateScrollBottomButton(el);
+      return;
+    }
+    if (_scrollRAF && _scrollTargetEl === el) {
+      return;
+    }
     if (_scrollRAF) {
       cancelAnimationFrame(_scrollRAF);
       _scrollRAF = null;
+      _scrollTargetEl = null;
     }
+    _scrollTargetEl = el;
     function onScrollRAF() { handleScrollRAF(el); }
-    _scrollRAF = requestAnimationFrame(onScrollRAF);
+    if (typeof requestAnimationFrame === 'function') {
+      _scrollRAF = requestAnimationFrame(onScrollRAF);
+    } else {
+      handleScrollRAF(el);
+    }
   }
 
   // ── Close all open dropdowns (thinking + tool/terminal cards) ──
@@ -391,7 +467,7 @@ function initializeChatSpace() {
   function clearStreamTurn(chatCtx) {
     var S = chatCtx.S;
     if (_renderTimer) { clearTimeout(_renderTimer); _renderTimer = null; }
-    if (_scrollRAF) { cancelAnimationFrame(_scrollRAF); _scrollRAF = null; }
+    if (_scrollRAF) { cancelAnimationFrame(_scrollRAF); _scrollRAF = null; _scrollTargetEl = null; }
     clearTodosAutoHideTimer();
     removeCallingIndicator(S);
     S.callingIndicator = null;
@@ -632,6 +708,9 @@ function initializeChatSpace() {
       }
       _todosAutoHideTimer = setTimeout(onAutoHideTick, 5000);
     }
+    if (chatCtx.msgList && !chatCtx.msgList._autoScrollPaused) {
+      scrollBottomSmooth(chatCtx.msgList);
+    }
   }
 
   function handleTodosHeaderClick(chatCtx, plan) {
@@ -693,6 +772,9 @@ function initializeChatSpace() {
       }
       links[li].onclick = onRunningSubLinkClick;
     }
+    if (chatCtx.msgList && !chatCtx.msgList._autoScrollPaused) {
+      scrollBottomSmooth(chatCtx.msgList);
+    }
   }
 
   function settlePendingPermissionById(chatCtx, id, statusLabel) {
@@ -735,6 +817,10 @@ function initializeChatSpace() {
         if (actBox) {
           actBox.innerHTML = '<span class="cr-permission-status denied">' + esc(statusLabel || '✗ Cancelled') + '</span>';
         }
+      }
+      var leftoverDiffCards = chatCtx.msgList.querySelectorAll('.cr-diff-card[data-diff-status="pending"]');
+      for (var ldi = 0; ldi < leftoverDiffCards.length; ldi++) {
+        setDiffCardStatus(leftoverDiffCards[ldi], 'rejected');
       }
     }
     updateAgentControlsPanel(chatCtx);
@@ -915,6 +1001,9 @@ function initializeChatSpace() {
     } else {
       controlsPanel.style.display = 'none';
       controlsPanel.innerHTML = '';
+    }
+    if (msgList && !msgList._autoScrollPaused) {
+      scrollBottomSmooth(msgList);
     }
   }
 
@@ -1500,7 +1589,7 @@ function initializeChatSpace() {
       delete allHistoryDetails[ahd].dataset.userClosed;
     }
 
-    scrollBottom(msgList);
+    scrollBottom(msgList, true);
   }
 
   function handleInputTextChange(input, charCount, sendBtn) {
@@ -1909,7 +1998,9 @@ function initializeChatSpace() {
       return;
     }
     handleEvent(chatCtx, ev, S);
-    scrollBottomSmooth(msgList);
+    if (ev.type !== 'keepalive' && ev.type !== 'usage' && ev.type !== 'context_estimate' && ev.type !== 'chat_history_update') {
+      scrollBottomSmooth(msgList);
+    }
   }
 
   function pumpStream(streamCtx) {
@@ -2045,14 +2136,14 @@ function initializeChatSpace() {
       }
 
       appendUserBubble(msgList, text, imgB64);
-      scrollBottom(msgList);
+      scrollBottom(msgList, true);
 
       clearStreamTurn(chatCtx);
       S.fullResponse = '';
       S.botBody = appendBotWrapper(msgList);
       showCallingIndicator(S, currentModel);
       setStreaming(chatCtx, true);
-      scrollBottom(msgList);
+      scrollBottom(msgList, true);
 
       var history = [];
       if (conversation.messages && conversation.messages.length) {
@@ -2174,7 +2265,7 @@ function initializeChatSpace() {
       }
       showCallingIndicator(S, currentModel);
       setStreaming(chatCtx, true);
-      scrollBottom(msgList);
+      scrollBottom(msgList, true);
 
       var history = [];
       if (conversation.messages) {
@@ -5336,17 +5427,30 @@ function initializeChatSpace() {
     var fullBtn = card.querySelector('.cr-diff-full-btn');
     var divider = card.querySelector('.cr-permission-divider');
     var statusEl = card.querySelector('.cr-diff-status');
-    if (acceptBtn) acceptBtn.style.display = 'none';
-    if (rejectBtn) rejectBtn.style.display = 'none';
-    if (fullBtn) fullBtn.style.display = 'none';
-    if (divider) divider.style.display = 'none';
+    var actionsContainer = card.querySelector('.cr-diff-actions');
+    if (acceptBtn) {
+      if (typeof acceptBtn.remove === 'function') acceptBtn.remove();
+      else acceptBtn.style.display = 'none';
+    }
+    if (rejectBtn) {
+      if (typeof rejectBtn.remove === 'function') rejectBtn.remove();
+      else rejectBtn.style.display = 'none';
+    }
+    if (fullBtn) {
+      if (typeof fullBtn.remove === 'function') fullBtn.remove();
+      else fullBtn.style.display = 'none';
+    }
+    if (divider) {
+      if (typeof divider.remove === 'function') divider.remove();
+      else divider.style.display = 'none';
+    }
+    if (actionsContainer && actionsContainer.classList && typeof actionsContainer.classList.remove === 'function') {
+      actionsContainer.classList.remove('cr-permission-actions');
+    }
     var isOk = (status === 'accepted' || status === 'approved' || status === 'applied');
-    if (!statusEl) {
-      var actionsContainer = card.querySelector('.cr-diff-actions');
-      if (actionsContainer) {
-        statusEl = document.createElement('span');
-        actionsContainer.appendChild(statusEl);
-      }
+    if (!statusEl && actionsContainer) {
+      statusEl = document.createElement('span');
+      actionsContainer.appendChild(statusEl);
     }
     if (statusEl) {
       statusEl.style.display = 'inline-block';
@@ -6153,7 +6257,12 @@ function initializeChatSpace() {
           '<span class="cr-header-avatar">' + I.bot + '</span>' +
           '<span class="cr-header-title">' + esc(title) + '</span>' +
         '</div>' +
-        '<div class="cr-msg-list"></div>' +
+        '<div class="cr-msg-list-wrap">' +
+          '<div class="cr-msg-list"></div>' +
+          '<button type="button" class="cr-scroll-bottom-btn" title="Scroll to bottom" aria-label="Scroll to bottom" style="display:none">' +
+            '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>' +
+          '</button>' +
+        '</div>' +
         '<div class="cr-composer">' +
           '<div class="cr-todos-panel" style="display:none"></div>' +
           '<div class="cr-running-subagents-panel" style="display:none"></div>' +
@@ -6259,7 +6368,7 @@ function initializeChatSpace() {
       if (!container || !conversation) return;
       options = options || {};
       if (_renderTimer) { clearTimeout(_renderTimer); _renderTimer = null; }
-      if (_scrollRAF) { cancelAnimationFrame(_scrollRAF); _scrollRAF = null; }
+      if (_scrollRAF) { cancelAnimationFrame(_scrollRAF); _scrollRAF = null; _scrollTargetEl = null; }
       clearTodosAutoHideTimer();
       if (!window._chatCtxRegistry) window._chatCtxRegistry = {};
 
@@ -6275,6 +6384,7 @@ function initializeChatSpace() {
       container.innerHTML = buildShell(conversation.title || 'Chat');
 
       var msgList    = container.querySelector('.cr-msg-list');
+      var scrollBottomBtn = container.querySelector('.cr-scroll-bottom-btn');
       var input      = container.querySelector('.cr-textarea');
       var micBtn     = container.querySelector('.cr-mic-btn');
       var ttsBanner  = container.querySelector('.cr-tts-banner');
@@ -6385,6 +6495,24 @@ function initializeChatSpace() {
         updateAgentControlsPanel(chatCtx);
       }
       window.refreshActiveAgentControls = onRefreshActiveAgentControls;
+
+      if (msgList) {
+        msgList._scrollBottomBtn = scrollBottomBtn;
+        msgList._autoScrollPaused = false;
+        msgList._programmaticScroll = false;
+        msgList._scrollForce = false;
+        msgList._lastScrollTop = msgList.scrollTop || 0;
+        function onMsgListScroll() {
+          handleMsgListScroll(msgList);
+        }
+        msgList.addEventListener('scroll', onMsgListScroll, { passive: true });
+      }
+      if (scrollBottomBtn && msgList) {
+        function onScrollBottomBtnClick() {
+          scrollBottom(msgList, true);
+        }
+        scrollBottomBtn.addEventListener('click', onScrollBottomBtnClick);
+      }
 
       if (conversation.plan) {
         renderTodos(chatCtx, conversation.plan);
@@ -6622,6 +6750,7 @@ function initializeChatSpace() {
           handleActiveChatStream(resolvedCtx, ev);
         }
         window.activeChatStreamCallback = routeReboundChatEvent;
+        scrollBottom(msgList, true);
       }
 
       window._chatCtxRegistry[convId] = chatCtx;
@@ -6705,7 +6834,7 @@ function initializeChatSpace() {
       var msgListEl = (activeCtx && activeCtx.msgList) || document.querySelector('.cr-msg-list');
       if (msgListEl) {
         appendCompactCheckpoint(msgListEl, cpData);
-        msgListEl.scrollTop = msgListEl.scrollHeight;
+        scrollBottom(msgListEl, true);
       }
 
       if (activeCtx && activeCtx.S) {

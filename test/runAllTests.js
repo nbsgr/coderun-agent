@@ -6762,6 +6762,131 @@ assert.ok(chHandlerSrc104.includes("type: 'subagentCountsLoaded'"), 'handleWebvi
 var chatsFastSrc104 = fs.readFileSync(path.join(process.cwd(), 'src', 'UI', 'chats', 'chats.js'), 'utf-8');
 assert.ok(!chatsFastSrc104.includes('[LOAD_HISTORY] ═══ LOADING') && !chatsFastSrc104.includes('[LOAD_HISTORY] ═══ END DUMP'), 'chats.js removes synchronous per-message LOAD_HISTORY console dumps');
 assert.ok(chatsFastSrc104.includes('createDocumentFragment'), 'chats.js batches loadHistory DOM insertion using DocumentFragment');
+assert.ok(!chatsFastSrc104.includes("querySelector('.cr-permission-actions button')"), 'chats.js does not block scrollBottom via stale .cr-permission-actions button selector');
+assert.ok(chatsFastSrc104.includes('cr-scroll-bottom-btn'), 'chats.js provides floating scroll-to-bottom button');
+
+// Real chats.js VM scroll-to-bottom verification during active agent iterations
+var scrollBtnMock104 = createVmMockElement90('button', 'cr-scroll-bottom-btn');
+scrollBtnMock104.style.display = 'none';
+var scrollMsgList104 = createVmMockElement90('div', 'cr-msg-list');
+scrollMsgList104.clientHeight = 300;
+scrollMsgList104.scrollHeight = 1200;
+scrollMsgList104.scrollTop = 0;
+var scrollListeners104 = {};
+scrollMsgList104.addEventListener = function addScrollEv104(type, fn) {
+  scrollListeners104[type] = fn;
+};
+var scrollBtnListeners104 = {};
+scrollBtnMock104.addEventListener = function addBtnEv104(type, fn) {
+  scrollBtnListeners104[type] = fn;
+};
+var scrollContainer104 = createVmMockElement90('div', 'chat-area-container');
+scrollContainer104._selectorMap['.cr-msg-list'] = scrollMsgList104;
+scrollContainer104._selectorMap['.cr-scroll-bottom-btn'] = scrollBtnMock104;
+scrollContainer104._selectorMap['.cr-textarea'] = createVmMockElement90('textarea', 'cr-textarea');
+scrollContainer104._selectorMap['.cr-send-btn'] = createVmMockElement90('button', 'cr-send-btn');
+scrollContainer104._selectorMap['.cr-stop-btn'] = createVmMockElement90('button', 'cr-stop-btn');
+scrollContainer104._selectorMap['.cr-attach-btn'] = createVmMockElement90('button', 'cr-attach-btn');
+scrollContainer104._selectorMap['.cr-file-input'] = createVmMockElement90('input', 'cr-file-input');
+scrollContainer104._selectorMap['.cr-img-preview'] = createVmMockElement90('div', 'cr-img-preview');
+scrollContainer104._selectorMap['.cr-preview-img'] = createVmMockElement90('img', 'cr-preview-img');
+scrollContainer104._selectorMap['.cr-clear-img-btn'] = createVmMockElement90('button', 'cr-clear-img-btn');
+scrollContainer104._selectorMap['.cr-char-count'] = createVmMockElement90('span', 'cr-char-count');
+scrollContainer104._selectorMap['.cr-todos-panel'] = createVmMockElement90('div', 'cr-todos-panel');
+scrollContainer104._selectorMap['.cr-running-subagents-panel'] = createVmMockElement90('div', 'cr-running-subagents-panel');
+scrollContainer104._selectorMap['.cr-agent-controls-panel'] = createVmMockElement90('div', 'cr-agent-controls-panel');
+scrollContainer104._selectorMap['.cr-question-banner'] = createVmMockElement90('div', 'cr-question-banner');
+
+var scrollSandbox104 = {
+  window: {
+    VSCODE: true,
+    VSCODE_API: { postMessage: function postScroll104() {} },
+    CODERUN_BOT_AVATAR: 'bot.jpg',
+    CODERUN_USER_AVATAR: 'user.svg',
+    addEventListener: function addWinEv104() {},
+    subscribeToHostMessages: function subWinEv104() {}
+  },
+  document: {
+    createElement: function createEl104(tag) { return createVmMockElement90(tag, ''); },
+    querySelector: function qDoc104() { return null; },
+    querySelectorAll: function qDocAll104() { return []; },
+    addEventListener: function addDocEv104() {}
+  },
+  CSS: { escape: function escCss104(s) { return String(s); } },
+  navigator: {},
+  requestAnimationFrame: function rafSync104(fn) { fn(); return 1; },
+  cancelAnimationFrame: function cafSync104() {},
+  setTimeout: setTimeout,
+  clearTimeout: clearTimeout,
+  console: console,
+  Date: Date,
+  Math: Math,
+  JSON: JSON,
+  Object: Object,
+  Array: Array,
+  Number: Number,
+  String: String,
+  Boolean: Boolean,
+  Error: Error
+};
+scrollSandbox104.window.window = scrollSandbox104.window;
+vmModule90.runInNewContext(chatsFastSrc104, scrollSandbox104);
+
+scrollSandbox104.window.renderChatSpace(scrollContainer104, {
+  id: 'conv_scroll_104',
+  title: 'Scroll Test',
+  messages: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }]
+}, { model: 'llama3', baseUrl: 'http://localhost:11434/v1', workspaceFolder: process.cwd() });
+
+// 1. After loadHistory, scrollTop is pinned to scrollHeight and button is hidden
+assert.strictEqual(scrollMsgList104.scrollTop, 1200, 'loadHistory scrolls to bottom');
+assert.strictEqual(scrollBtnMock104.style.display, 'none', 'scroll-to-bottom button hidden when at bottom');
+
+// 2. Simulate active agent iteration with permission block + diff approval + content streaming
+var chatCtx104 = scrollSandbox104.window._activeChatCtx;
+chatCtx104.S.botBody = scrollContainer104;
+scrollMsgList104.scrollHeight = 1600;
+scrollSandbox104.window.activeChatStreamCallback = null;
+scrollContainer104._selectorMap['.cr-msg-list'] = scrollMsgList104;
+if (scrollListeners104.scroll) {
+  // User manually scrolls up far from bottom
+  scrollMsgList104.scrollTop = 400;
+  scrollListeners104.scroll();
+}
+assert.strictEqual(scrollMsgList104._autoScrollPaused, true, 'scrolling up pauses auto-scroll');
+assert.strictEqual(scrollBtnMock104.style.display, 'flex', 'scroll-to-bottom button shows when scrolled up');
+
+// Clicking scroll-to-bottom resumes auto-scroll and jumps to bottom
+if (scrollBtnListeners104.click) {
+  scrollBtnListeners104.click();
+}
+assert.strictEqual(scrollMsgList104._autoScrollPaused, false, 'clicking scroll-to-bottom unpauses auto-scroll');
+assert.strictEqual(scrollMsgList104.scrollTop, 1600, 'clicking scroll-to-bottom scrolls to latest scrollHeight');
+assert.strictEqual(scrollBtnMock104.style.display, 'none', 'scroll-to-bottom button hides after jumping to bottom');
+
+// setDiffCardStatus removes permission buttons & cr-permission-actions class cleanly
+var diffAccept104 = createVmMockElement90('button', 'cr-diff-accept');
+var diffReject104 = createVmMockElement90('button', 'cr-diff-reject');
+var diffFull104 = createVmMockElement90('button', 'cr-diff-full-btn');
+var diffActions104 = createVmMockElement90('div', 'cr-diff-actions cr-permission-actions');
+var removedClass104 = '';
+diffActions104.classList = {
+  add: function addCls104() {},
+  remove: function remCls104(cls) { removedClass104 = cls; },
+  toggle: function togCls104() {}
+};
+var diffCard104 = createVmMockElement90('div', 'cr-permission-card cr-diff-card');
+diffCard104._selectorMap['.cr-diff-accept'] = diffAccept104;
+diffCard104._selectorMap['.cr-diff-reject'] = diffReject104;
+diffCard104._selectorMap['.cr-diff-full-btn'] = diffFull104;
+diffCard104._selectorMap['.cr-diff-actions'] = diffActions104;
+diffCard104.appendChild(diffActions104);
+diffActions104.appendChild(diffAccept104);
+diffActions104.appendChild(diffReject104);
+diffActions104.appendChild(diffFull104);
+scrollSandbox104.window.setDiffCardStatus(diffCard104, 'approved');
+assert.strictEqual(diffActions104.children.length, 1, 'setDiffCardStatus removes action buttons and leaves only status badge');
+assert.strictEqual(removedClass104, 'cr-permission-actions', 'setDiffCardStatus removes cr-permission-actions class');
 
 console.log('✓ Vector 104 Passed: Batch 5-7 handlers, markdown, UI state, shortcuts & manifest integrity verified.');
 

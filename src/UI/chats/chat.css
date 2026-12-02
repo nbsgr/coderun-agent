@@ -158,9 +158,19 @@ select {
 .cr-header-title  { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── Message list ──────────────────────────────────────── */
+.cr-msg-list-wrap {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .cr-msg-list {
   flex: 1 1 0%;
   min-height: 0;
+  width: 100%;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 16px 16px 40px;
@@ -171,6 +181,36 @@ select {
   flex-direction: column;
   gap: 12px;
   background: var(--vscode-sideBar-background, var(--vscode-editor-background, transparent)) !important;
+}
+
+.cr-scroll-bottom-btn {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  z-index: 25;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--vscode-widget-border, rgba(148, 163, 184, 0.28));
+  background: var(--vscode-editorWidget-background, #252526);
+  color: var(--vscode-foreground, #e2e8f0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.cr-scroll-bottom-btn:hover {
+  background: var(--vscode-button-secondaryBackground, #334155);
+  border-color: var(--vscode-focusBorder, #38bdf8);
+  transform: translateY(-1px);
+}
+
+.cr-scroll-bottom-btn .cr-icon {
+  width: 16px;
+  height: 16px;
 }
 
 .cr-row,
