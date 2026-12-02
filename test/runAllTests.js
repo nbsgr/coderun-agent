@@ -6517,7 +6517,7 @@ assert.strictEqual(shortcutsManager.getLastSaveError(), 'Disk read-only 104', 's
 shortcutsManager.clearLastSaveError();
 
 var pkg104 = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8'));
-assert.strictEqual(pkg104.version, '1.8.3', 'package.json version is 1.8.3');
+assert.strictEqual(pkg104.version, '1.8.4', 'package.json version is 1.8.4');
 assert.strictEqual(pkg104.contributes.configuration.properties['coderun.provider'].enum, undefined, 'coderun.provider omits strict enum so compatible:<name> validates');
 
 var inspectDbSrc104 = fs.readFileSync(path.resolve('scripts/inspect-db.js'), 'utf-8');
@@ -6547,6 +6547,50 @@ try {
   );
   assert.ok(execOut104 && execOut104.result && execOut104.result.success !== false, 'executeSingleToolCall(list_directory) succeeds without eventCount ReferenceError');
   assert.ok(String(execOut104.formattedResult || '').includes('sample.txt'), 'executeSingleToolCall returns formatted directory listing');
+
+  // Verify idempotent storePatch + write_file accept flow (no self-superseding rejection)
+  var chHandler104 = await import('../src/extension/manager/chatshandler.js');
+  var writePromise104 = toolExecMod104.executeSingleToolCall(
+    tmpExecDir104,
+    'sess_write_104',
+    1,
+    function onWriteEv104(ev) {
+      chHandler104.handleAgentEvent(null, ev, null);
+      if (ev && ev.type === 'request_diff' && ev.id) {
+        setTimeout(function acceptWriteDiff104() {
+          diffManager.applyPatch(ev.id, tmpExecDir104, 'sess_write_104');
+        }, 10);
+      }
+    },
+    async function onWritePerm104() { return true; },
+    'Write demo file',
+    [],
+    { config: {} },
+    { id: 'tc_write_104', function: { name: 'write_file', arguments: JSON.stringify({ file_path: 'demo_sub/created.txt', content: 'hello-write-104' }) } },
+    0,
+    null
+  );
+  var writeOut104 = await writePromise104;
+  assert.ok(writeOut104 && writeOut104.result && writeOut104.result.success === true, 'write_file + duplicate storePatch completes cleanly after applyPatch without self-rejection');
+  assert.strictEqual(fs.readFileSync(path.join(tmpExecDir104, 'demo_sub', 'created.txt'), 'utf-8'), 'hello-write-104', 'write_file persists file contents after approval');
+
+  // Verify search_files works end-to-end with exported pathSecurity.compareCanonicalPaths
+  assert.strictEqual(typeof pathSecurity.compareCanonicalPaths, 'function', 'pathSecurity exports compareCanonicalPaths');
+  var searchOut104 = await toolExecMod104.executeSingleToolCall(
+    tmpExecDir104,
+    'sess_search_104',
+    1,
+    function onSearchEv104() {},
+    async function onSearchPerm104() { return true; },
+    'Search txt files',
+    [],
+    { config: {} },
+    { id: 'tc_search_104', function: { name: 'search_files', arguments: JSON.stringify({ glob_pattern: '*.txt', folder_path: '.' }) } },
+    0,
+    null
+  );
+  assert.ok(searchOut104 && searchOut104.result && searchOut104.result.success === true, 'search_files executes without compareCanonicalPaths TypeError');
+  assert.ok(Array.isArray(searchOut104.result.matches) && searchOut104.result.matches.some(function isMatch104(m) { return String(m).includes('sample.txt'); }), 'search_files returns matching sample.txt');
 } finally {
   fs.rmSync(tmpExecDir104, { recursive: true, force: true });
 }
@@ -6557,6 +6601,113 @@ var fmtPlanOut104 = planEngMod104.formatPlanContext({
   phases: [{ order: 1, name: 'Phase 1', status: 'active', tasks: [{ id: '1', description: 'Check', status: 'pending', dependsOn: [] }] }]
 });
 assert.ok(fmtPlanOut104.includes('Execution Plan: Verify formatting'), 'formatPlanContext formats plans without undefined graph ReferenceError');
+
+// Verify root agentIdentity (agentType: 'root', role: 'Root Agent') uses root SYSTEM_PROMPT, not SUBAGENT_SYSTEM_PROMPT
+var rootMsgs104 = await buildMessages('Hello', {
+  workspace: process.cwd(),
+  agentType: 'root',
+  agentIdentity: { agentType: 'root', role: 'Root Agent', name: 'Main Agent', parentAgentId: null }
+});
+assert.ok(
+  rootMsgs104[0] && rootMsgs104[0].content.includes('## SUBAGENTS AND DELEGATION RULES') && !rootMsgs104[0].content.includes('You DO NOT have access to subagent management tools'),
+  'Root agent with role Root Agent receives root SYSTEM_PROMPT instead of SUBAGENT_SYSTEM_PROMPT'
+);
+var subMsgs104 = await buildMessages('Do subtask', {
+  workspace: process.cwd(),
+  agentType: 'subagent',
+  agentIdentity: { agentType: 'subagent', role: 'coder', parentAgentId: 'root' }
+});
+assert.ok(
+  subMsgs104[0] && subMsgs104[0].content.includes('You DO NOT have access to subagent management tools'),
+  'Child subagent receives SUBAGENT_SYSTEM_PROMPT'
+);
+
+// Verify SubagentPanel + executionTrace + dashboard subagent visibility fixes
+var prevLocalStorage104 = globalThis.localStorage;
+var prevDocument104 = globalThis.document;
+try {
+  function mockGetItem104() { return null; }
+  function mockSetItem104() { throw new Error('QuotaExceededError'); }
+  globalThis.localStorage = {
+    getItem: mockGetItem104,
+    setItem: mockSetItem104
+  };
+  function mockQuerySelectorNull104() { return null; }
+  function mockQuerySelectorAllEmpty104() { return []; }
+  var subContainerMock104 = {
+    style: { display: 'flex' },
+    innerHTML: '',
+    querySelector: mockQuerySelectorNull104,
+    querySelectorAll: mockQuerySelectorAllEmpty104
+  };
+  function mockGetElementById104(elId) {
+    return elId === 'subagents-area-container' ? subContainerMock104 : null;
+  }
+  globalThis.document = {
+    getElementById: mockGetElementById104
+  };
+  var parentChatId104 = 'chat_parent_104_' + Date.now();
+  subagentPanel.handleSubagentEvent({
+    type: 'subagent_spawned',
+    sessionId: 'session_sub_104_child',
+    parentSessionId: parentChatId104,
+    agentId: 'demo-sync-104',
+    subagent: {
+      id: 'demo-sync-104',
+      agentId: 'demo-sync-104',
+      name: 'Sync Mode Demo Agent',
+      role: 'coder',
+      task: 'Write demo sync file',
+      status: 'running'
+    }
+  });
+  var subList104 = subagentPanel.getSubagentListForSession(parentChatId104);
+  assert.strictEqual(subList104.length, 1, 'handleSubagentEvent indexes child session_sub_* under parentSessionId even when localStorage throws QuotaExceededError');
+  assert.strictEqual(subList104[0].name, 'Sync Mode Demo Agent', 'handleSubagentEvent preserves nested event.subagent.name');
+  assert.strictEqual(subList104[0].task, 'Write demo sync file', 'handleSubagentEvent preserves nested event.subagent.task');
+  assert.strictEqual(subContainerMock104.innerHTML.includes('Sync Mode Demo Agent'), true, 'renderSubagentsView renders subagent card when localStorage quota is exhausted');
+  assert.strictEqual(subContainerMock104.innerHTML.includes('No subagents are created in this chat'), false, 'renderSubagentsView does not show empty state when subagents exist in memory fallback');
+} finally {
+  if (prevLocalStorage104 === undefined) {
+    delete globalThis.localStorage;
+  } else {
+    globalThis.localStorage = prevLocalStorage104;
+  }
+  if (prevDocument104 === undefined) {
+    delete globalThis.document;
+  } else {
+    globalThis.document = prevDocument104;
+  }
+}
+
+var osMod104 = await import('os');
+var tmpSubTraceDirA104 = fs.mkdtempSync(path.join(osMod104.tmpdir(), 'coderun-subtrace-a-'));
+var tmpSubTraceDirB104 = fs.mkdtempSync(path.join(osMod104.tmpdir(), 'coderun-subtrace-b-'));
+var prevDefTracePath104 = executionTrace.getDefaultStoragePath();
+try {
+  var traceParentSid104 = 'parent_trace_104_' + Date.now();
+  fs.mkdirSync(path.join(tmpSubTraceDirA104, 'traces'), { recursive: true });
+  fs.mkdirSync(path.join(tmpSubTraceDirB104, 'traces'), { recursive: true });
+  fs.writeFileSync(path.join(tmpSubTraceDirA104, 'traces', 'trace_sub_a.json'), JSON.stringify([
+    { id: 'tr_sub_a_104', parentSessionId: traceParentSid104, agentId: 'demo-sync', agentType: 'subagent', startedAt: 100 }
+  ]), 'utf-8');
+  fs.writeFileSync(path.join(tmpSubTraceDirB104, 'traces', 'trace_sub_b.json'), JSON.stringify([
+    { id: 'tr_sub_b_104', parentSessionId: traceParentSid104, agentId: 'demo-wait', agentType: 'subagent', startedAt: 200 }
+  ]), 'utf-8');
+  executionTrace.setDefaultStoragePath(tmpSubTraceDirB104);
+  var diskMergedSubTraces104 = await executionTrace.loadSubagentTracesFromDisk(tmpSubTraceDirA104, traceParentSid104);
+  assert.strictEqual(diskMergedSubTraces104.length, 2, 'loadSubagentTracesFromDisk scans all searchDirs without stopping at first non-empty directory');
+} finally {
+  executionTrace.setDefaultStoragePath(prevDefTracePath104);
+  fs.rmSync(tmpSubTraceDirA104, { recursive: true, force: true });
+  fs.rmSync(tmpSubTraceDirB104, { recursive: true, force: true });
+}
+
+var dashSrc104 = fs.readFileSync(path.join(process.cwd(), 'src', 'UI', 'dashboard', 'dashboard.js'), 'utf-8');
+assert.ok(dashSrc104.includes('readDashboardSubagentStorage') && dashSrc104.includes('writeDashboardSubagentStorage'), 'dashboard.js uses memory-backed subagent storage helpers');
+assert.ok(dashSrc104.includes('message.event.type.indexOf("subagent_") === 0'), 'dashboard.js routes subagent_* lifecycle events wrapped inside agentEvent');
+var subMgrSrc104 = fs.readFileSync(path.join(process.cwd(), 'src', 'extension', 'agents', 'subagentManager.js'), 'utf-8');
+assert.ok(subMgrSrc104.includes('parentSessionId: sid'), 'subagentManager.listSubagents includes parentSessionId on live entries');
 
 console.log('✓ Vector 104 Passed: Batch 5-7 handlers, markdown, UI state, shortcuts & manifest integrity verified.');
 

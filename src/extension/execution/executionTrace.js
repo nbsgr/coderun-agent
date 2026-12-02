@@ -354,22 +354,21 @@ export function getSubagentTraces(parentSessionId) {
 
 export async function loadSubagentTracesFromDisk(globalStoragePath, parentSessionId) {
   if (!parentSessionId) return [];
-  var searchDirs = [];
+  var primaryDirs = [];
   if (globalStoragePath) {
-    searchDirs.push(path.join(globalStoragePath, 'traces'));
+    primaryDirs.push(path.join(globalStoragePath, 'traces'));
   }
   if (_defaultStoragePath && _defaultStoragePath !== globalStoragePath) {
-    searchDirs.push(path.join(_defaultStoragePath, 'traces'));
+    primaryDirs.push(path.join(_defaultStoragePath, 'traces'));
   }
-  searchDirs.push(path.join(os.homedir(), '.coderun', 'traces'));
+  var fallbackHomeDir = path.join(os.homedir(), '.coderun', 'traces');
 
   var result = [];
-  var seenIds = {};
+  var seenIdxById = {};
 
-  for (var d = 0; d < searchDirs.length; d++) {
-    var targetDir = searchDirs[d];
+  async function scanDirForSubagentTraces(targetDir) {
     try {
-      if (!existsSync(targetDir)) continue;
+      if (!existsSync(targetDir)) return;
       var filenames = await fs.readdir(targetDir);
       for (var i = 0; i < filenames.length; i++) {
         if (!filenames[i].startsWith('trace_') || !filenames[i].endsWith('.json')) continue;
@@ -380,9 +379,17 @@ export async function loadSubagentTracesFromDisk(globalStoragePath, parentSessio
           for (var t = 0; t < parsed.length; t++) {
             var item = parsed[t];
             if (item && item.parentSessionId === parentSessionId) {
-              if (item.id && !seenIds[item.id]) {
-                seenIds[item.id] = true;
+              if (item.id && seenIdxById[item.id] === undefined) {
+                seenIdxById[item.id] = result.length;
                 result.push(item);
+              } else if (item.id && seenIdxById[item.id] !== undefined) {
+                var prevIdx = seenIdxById[item.id];
+                var prevItem = result[prevIdx];
+                var prevSteps = (prevItem && Array.isArray(prevItem.steps)) ? prevItem.steps.length : 0;
+                var nextSteps = Array.isArray(item.steps) ? item.steps.length : 0;
+                if ((!prevItem.completedAt && item.completedAt) || nextSteps > prevSteps) {
+                  result[prevIdx] = item;
+                }
               }
             }
           }
@@ -390,12 +397,16 @@ export async function loadSubagentTracesFromDisk(globalStoragePath, parentSessio
           // Ignore an individual malformed trace file.
         }
       }
-      if (result.length > 0) {
-        break;
-      }
     } catch (_) {
       // Ignore unreadable directory
     }
+  }
+
+  for (var d = 0; d < primaryDirs.length; d++) {
+    await scanDirForSubagentTraces(primaryDirs[d]);
+  }
+  if (result.length === 0 && primaryDirs.indexOf(fallbackHomeDir) === -1) {
+    await scanDirForSubagentTraces(fallbackHomeDir);
   }
   return result;
 }

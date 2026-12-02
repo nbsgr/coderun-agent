@@ -12,7 +12,7 @@ export function normalizeSeparators(p) {
   return String(p || '').replace(/\\/g, '/');
 }
 
-function compareCanonicalPaths(childPath, parentPath) {
+export function compareCanonicalPaths(childPath, parentPath) {
   var normChild = normalizeSeparators(childPath);
   var normParent = normalizeSeparators(parentPath);
   if (process.platform === 'win32') {

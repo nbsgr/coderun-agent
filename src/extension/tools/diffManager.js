@@ -33,11 +33,14 @@ export function storePatch(event) {
   var diffId = event.id;
   var existing = _pendingPatches[diffId];
   if (existing) {
+    if (existing.status === 'pending' && event && event.deferred && existing.deferred === event.deferred) {
+      return existing;
+    }
     if (existing.timer) {
       clearTimeout(existing.timer);
       existing.timer = null;
     }
-    if (existing.status === 'pending' && existing.deferred && existing.deferred.resolve) {
+    if (existing.status === 'pending' && existing.deferred && existing.deferred !== (event && event.deferred) && existing.deferred.resolve) {
       existing.deferred.resolve({ accepted: false, superseded: true });
     }
   }

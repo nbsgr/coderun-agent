@@ -449,8 +449,11 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       var obs = observationEngine.generateObservation(toolName, args, lastResult, Date.now() - startTime, sessionId);
       executionTrace.recordObservation(sessionId, obs);
 
-      if (!verification.verified) {
-        var actualErrorMsg = (verification.issues && verification.issues.length ? verification.issues.join('; ') : '') || (lastResult && (lastResult.error || lastResult.message)) || verification.summary || 'Verification failed';
+      if (!verification.verified && !(lastResult && lastResult.rejected)) {
+        var actualErrorMsg = (lastResult && lastResult.success === false && (lastResult.error || lastResult.message))
+          || (verification.issues && verification.issues.length ? verification.issues.join('; ') : '')
+          || verification.summary
+          || 'Verification failed';
         var recovery = await recoveryEngine.diagnoseAndRecover(toolName, actualErrorMsg, {
           workspace: workspace,
           command: args.command || '',

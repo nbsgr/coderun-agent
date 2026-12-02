@@ -1797,15 +1797,56 @@ function initializeDashboard() {
     );
   }
 
+  var fallbackSubagentMemData = {};
+  var fallbackSubagentMemDirty = {};
+
+  function readDashboardSubagentStorage(key) {
+    if (typeof window !== 'undefined' && window.SubagentPanel && typeof window.SubagentPanel.getStorageItem === 'function') {
+      return window.SubagentPanel.getStorageItem(key);
+    }
+    if (fallbackSubagentMemDirty[key]) {
+      return fallbackSubagentMemData[key] || null;
+    }
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function') {
+        var val = localStorage.getItem(key);
+        if (val !== null && val !== undefined) return val;
+      }
+    } catch (readErr) {
+      console.debug('[DASHBOARD] Non-fatal subagent storage read fallback:', readErr ? readErr.message : readErr);
+    }
+    return fallbackSubagentMemData[key] || null;
+  }
+
+  function writeDashboardSubagentStorage(key, val) {
+    var strVal = String(val);
+    if (typeof window !== 'undefined' && window.SubagentPanel && typeof window.SubagentPanel.setStorageItem === 'function') {
+      window.SubagentPanel.setStorageItem(key, strVal);
+      return;
+    }
+    fallbackSubagentMemData[key] = strVal;
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.setItem === 'function') {
+        localStorage.setItem(key, strVal);
+        delete fallbackSubagentMemDirty[key];
+        return;
+      }
+    } catch (writeErr) {
+      console.debug('[DASHBOARD] Non-fatal subagent storage write fallback:', writeErr ? writeErr.message : writeErr);
+    }
+    fallbackSubagentMemDirty[key] = true;
+  }
+
   function renderSubagentTracesView(container, targetSubagentId) {
     if (!container) return;
     var activeId = state.activeConversationId;
     var traces = [];
     try {
       if (activeId) {
-        traces = JSON.parse(localStorage.getItem("coderun_subagent_traces_" + activeId) || "[]");
+        traces = JSON.parse(readDashboardSubagentStorage("coderun_subagent_traces_" + activeId) || "[]");
       }
-    } catch (_) {
+    } catch (parseErr) {
+      console.debug('[DASHBOARD] Non-fatal subagent traces parse error:', parseErr ? parseErr.message : parseErr);
       traces = [];
     }
 
@@ -1921,22 +1962,24 @@ function initializeDashboard() {
     if (!sessionId) return [];
     var list = [];
     try {
-      var raw = localStorage.getItem('coderun_subagents_' + sessionId);
+      var raw = readDashboardSubagentStorage('coderun_subagents_' + sessionId);
       if (raw) {
         list = JSON.parse(raw);
       }
-    } catch (_) {
+    } catch (parseErr) {
+      console.debug('[DASHBOARD] Non-fatal subagents parse error:', parseErr ? parseErr.message : parseErr);
       list = [];
     }
     if (!Array.isArray(list)) list = [];
 
     var subTraces = [];
     try {
-      var rawTraces = localStorage.getItem('coderun_subagent_traces_' + sessionId);
+      var rawTraces = readDashboardSubagentStorage('coderun_subagent_traces_' + sessionId);
       if (rawTraces) {
         subTraces = JSON.parse(rawTraces);
       }
-    } catch (_) {
+    } catch (parseTrErr) {
+      console.debug('[DASHBOARD] Non-fatal subagent traces parse error:', parseTrErr ? parseTrErr.message : parseTrErr);
       subTraces = [];
     }
     if (Array.isArray(subTraces)) {
@@ -2601,22 +2644,37 @@ function initializeDashboard() {
 
   function handleSubagentEvent(event) {
     if (!event) return;
-    var sId = event.sessionId || event.parentSessionId || state.activeConversationId;
+    var subPayload = event.subagent || {};
+    var sId = event.parentSessionId ||
+      event.rootSessionId ||
+      (event.data && event.data.parentSessionId) ||
+      subPayload.parentSessionId ||
+      event.sessionId ||
+      state.activeConversationId;
     if (!sId) return;
     var subagents = getSubagentsForCurrentSession(sId);
-    var agentId = event.agentId || event.subagent_id || (event.data && event.data.agentId);
+    var agentId = event.agentId || event.subagent_id || event.subagentId || subPayload.agentId || subPayload.id || (event.data && event.data.agentId);
     if (!agentId) return;
-    var effStatus = event.status || (event.result && event.result.status) || (event.data && event.data.status) || (event.type === 'subagent_completed' ? 'completed' : event.type === 'subagent_failed' ? 'failed' : 'running');
+    var effStatus = event.status ||
+      subPayload.status ||
+      (event.result && event.result.status) ||
+      (event.data && event.data.status) ||
+      (event.type === 'subagent_completed' ? 'completed' : event.type === 'subagent_failed' ? 'failed' : event.type === 'subagent_paused' ? 'paused' : event.type === 'subagent_stopped' ? 'stopped' : 'running');
+    var effName = event.name || event.subagentName || subPayload.name || (event.result && event.result.name) || (event.data && event.data.name) || agentId;
+    var effRole = event.role || event.subagentRole || subPayload.role || (event.result && event.result.role) || (event.data && event.data.role) || 'coder';
+    var effTask = event.task || subPayload.task || (event.data && event.data.task) || '';
 
     var found = false;
     for (var i = 0; i < subagents.length; i++) {
       if (subagents[i].agentId === agentId || subagents[i].id === agentId) {
         found = true;
         if (effStatus) subagents[i].status = effStatus;
-        if (event.name) subagents[i].name = event.name;
-        if (event.role) subagents[i].role = event.role;
-        if (event.task) subagents[i].task = event.task;
+        if (effName) subagents[i].name = effName;
+        if (effRole) subagents[i].role = effRole;
+        if (effTask) subagents[i].task = effTask;
+        if (event.subagentSessionId) subagents[i].sessionId = event.subagentSessionId;
         if (event.result) subagents[i].result = event.result;
+        if (event.trace) subagents[i].trace = event.trace;
         if (event.data) {
           for (var k in event.data) {
             subagents[i][k] = event.data[k];
@@ -2629,19 +2687,26 @@ function initializeDashboard() {
     if (!found) {
       subagents.push({
         agentId: agentId,
-        id: event.id || agentId,
-        name: event.name || (event.result && event.result.name) || agentId,
-        role: event.role || (event.data && event.data.role) || 'coder',
+        id: event.id || subPayload.id || agentId,
+        name: effName,
+        role: effRole,
         status: effStatus,
-        task: event.task || (event.data && event.data.task) || '',
+        task: effTask,
+        sessionId: event.subagentSessionId || subPayload.sessionId || '',
+        parentSessionId: sId,
         result: event.result || null,
+        trace: event.trace || null,
         startedAt: Date.now()
       });
     }
 
+    if (event.trace) {
+      saveSubagentTraceToLocalStorage(sId, event.trace);
+    }
+
     try {
-      localStorage.setItem('coderun_subagents_' + sId, JSON.stringify(subagents));
-    } catch (_) { console.debug('[DASHBOARD] Non-fatal error:', _); }
+      writeDashboardSubagentStorage('coderun_subagents_' + sId, JSON.stringify(subagents));
+    } catch (storeErr) { console.debug('[DASHBOARD] Non-fatal error:', storeErr); }
 
     var subContainer = document.getElementById('subagents-area-container');
     if (subContainer && subContainer.style.display !== 'none' && state.activeConversationId === sId) {
@@ -2946,7 +3011,7 @@ function initializeDashboard() {
   function saveSubagentTraceToLocalStorage(parentSessionId, trace) {
     if (!parentSessionId || !trace) return;
     try {
-      var traces = JSON.parse(localStorage.getItem('coderun_subagent_traces_' + parentSessionId) || '[]');
+      var traces = JSON.parse(readDashboardSubagentStorage('coderun_subagent_traces_' + parentSessionId) || '[]');
       var foundIndex = -1;
       for (var i = 0; i < traces.length; i++) {
         if (traces[i].id === trace.id) {
@@ -2956,9 +3021,9 @@ function initializeDashboard() {
       }
       if (foundIndex >= 0) traces[foundIndex] = trace;
       else traces.push(trace);
-      localStorage.setItem('coderun_subagent_traces_' + parentSessionId, JSON.stringify(traces));
-    } catch (_) {
-      // Intentionally ignore storage write errors
+      writeDashboardSubagentStorage('coderun_subagent_traces_' + parentSessionId, JSON.stringify(traces));
+    } catch (saveTrErr) {
+      console.debug('[DASHBOARD] Non-fatal subagent trace save error:', saveTrErr ? saveTrErr.message : saveTrErr);
     }
   }
 
@@ -6129,14 +6194,21 @@ function initializeDashboard() {
       var evTrace = message.event.trace;
       var evSessionId = message.event.sessionId || (evTrace && evTrace.sessionId);
       if (evTrace && evSessionId) {
-        var parentSessionId = evTrace.parentSessionId || '';
-        if (evTrace.agentType === 'subagent' && parentSessionId) {
-          saveSubagentTraceToLocalStorage(parentSessionId, evTrace);
+        var parentSessionId = (evTrace && (evTrace.parentSessionId || evTrace.rootSessionId)) || message.event.parentSessionId || message.event.rootSessionId || '';
+        var isSubTrace = Boolean(
+          (evTrace && evTrace.agentType === 'subagent') ||
+          message.event.agentType === 'subagent' ||
+          message.event.subagentId ||
+          (parentSessionId && evSessionId !== parentSessionId)
+        );
+        var resolvedSubParentId = isSubTrace ? (parentSessionId || state.activeConversationId) : '';
+        if (isSubTrace && resolvedSubParentId) {
+          saveSubagentTraceToLocalStorage(resolvedSubParentId, evTrace);
         } else {
           saveTraceToLocalStorage(evSessionId, evTrace);
         }
         var tracesContainer = document.getElementById("traces-area-container");
-        if (tracesContainer && tracesContainer.style.display !== "none" && state.activeConversationId === evSessionId) {
+        if (!isSubTrace && tracesContainer && tracesContainer.style.display !== "none" && state.activeConversationId === evSessionId) {
           try {
             var allSessionTraces = JSON.parse(localStorage.getItem("coderun_traces_" + evSessionId) || "[]");
             if (allSessionTraces.length > 0) {
@@ -6147,7 +6219,7 @@ function initializeDashboard() {
           }
           renderTracesView(tracesContainer);
         }
-        if (evTrace.agentType === 'subagent' && parentSessionId && state.activeConversationId === parentSessionId) {
+        if (isSubTrace && resolvedSubParentId && state.activeConversationId === resolvedSubParentId) {
           var subagentsContainer = document.getElementById('subagents-area-container');
           var subagentTracesContainer = document.getElementById('subagent-traces-area-container');
           if (subagentsContainer && subagentsContainer.style.display !== 'none') renderSubagentsView(subagentsContainer);
@@ -6240,7 +6312,7 @@ function initializeDashboard() {
       if (message.sessionId && message.subagents && Array.isArray(message.subagents)) {
         try {
           var incSubs = message.subagents;
-          var curSubs = JSON.parse(localStorage.getItem("coderun_subagents_" + message.sessionId) || "[]");
+          var curSubs = JSON.parse(readDashboardSubagentStorage("coderun_subagents_" + message.sessionId) || "[]");
           var mergedSubs = curSubs.slice();
           for (var is = 0; is < incSubs.length; is++) {
             var incSub = incSubs[is];
@@ -6284,13 +6356,13 @@ function initializeDashboard() {
               mergedSubs.push(incSub);
             }
           }
-          localStorage.setItem("coderun_subagents_" + message.sessionId, JSON.stringify(mergedSubs));
+          writeDashboardSubagentStorage("coderun_subagents_" + message.sessionId, JSON.stringify(mergedSubs));
           var subContainer = document.getElementById("subagents-area-container");
           if (subContainer && subContainer.style.display !== "none" && state.activeConversationId === message.sessionId) {
             renderSubagentsView(subContainer);
           }
-        } catch (_) {
-          // Intentionally ignore storage write errors
+        } catch (loadSubErr) {
+          console.debug('[DASHBOARD] Non-fatal loadedSubagents merge error:', loadSubErr ? loadSubErr.message : loadSubErr);
         }
       }
     }
@@ -6298,7 +6370,7 @@ function initializeDashboard() {
       if (message.sessionId && message.traces && Array.isArray(message.traces)) {
         try {
           var incTraces = message.traces;
-          var curSubTraces = JSON.parse(localStorage.getItem("coderun_subagent_traces_" + message.sessionId) || "[]");
+          var curSubTraces = JSON.parse(readDashboardSubagentStorage("coderun_subagent_traces_" + message.sessionId) || "[]");
           var mergedSubTraces = curSubTraces.slice();
           for (var st = 0; st < incTraces.length; st++) {
             var incT = incTraces[st];
@@ -6315,7 +6387,7 @@ function initializeDashboard() {
               mergedSubTraces.push(incT);
             }
           }
-          localStorage.setItem("coderun_subagent_traces_" + message.sessionId, JSON.stringify(mergedSubTraces));
+          writeDashboardSubagentStorage("coderun_subagent_traces_" + message.sessionId, JSON.stringify(mergedSubTraces));
           var subTracesContainer = document.getElementById("subagent-traces-area-container");
           if (subTracesContainer && subTracesContainer.style.display !== "none" && state.activeConversationId === message.sessionId) {
             renderSubagentTracesView(subTracesContainer);
@@ -6324,13 +6396,16 @@ function initializeDashboard() {
           if (subagentsArea && subagentsArea.style.display !== "none" && state.activeConversationId === message.sessionId) {
             renderSubagentsView(subagentsArea);
           }
-        } catch (_) {
-          // Intentionally ignore storage write errors
+        } catch (loadTrErr) {
+          console.debug('[DASHBOARD] Non-fatal loadedSubagentTraces merge error:', loadTrErr ? loadTrErr.message : loadTrErr);
         }
       }
     }
     if (message.type === "subagent_event" || message.type === "subagentEvent") {
       handleSubagentEvent(message.event || message);
+    }
+    if (message.type === "agentEvent" && message.event && typeof message.event.type === "string" && message.event.type.indexOf("subagent_") === 0) {
+      handleSubagentEvent(message.event);
     }
     if (message.type === "rulesLoaded") {
       var globalEl = document.getElementById("rulesGlobalTextarea");

@@ -154,7 +154,17 @@ export async function buildMessages(userPrompt, options) {
   var messages = [];
 
   // 1. System prompt
-  var isSubagent = !!(options && ((options.agentIdentity && (options.agentIdentity.agentType === 'subagent' || options.agentIdentity.parentAgentId || options.agentIdentity.role)) || options.agentType === 'subagent'));
+  var idObj = options && options.agentIdentity;
+  var hasSubagentIdentity = Boolean(
+    idObj &&
+    idObj.agentType !== 'root' &&
+    (
+      idObj.agentType === 'subagent' ||
+      Boolean(idObj.parentAgentId) ||
+      (idObj.role && idObj.role !== 'Root Agent')
+    )
+  );
+  var isSubagent = Boolean(hasSubagentIdentity || (options && options.agentType === 'subagent'));
   var systemContent = isSubagent ? SUBAGENT_SYSTEM_PROMPT : SYSTEM_PROMPT;
   if (!isSubagent && options.enableTts !== false) {
     systemContent += '\n\n' + TTS_SYSTEM_GUIDANCE;

@@ -173,6 +173,8 @@ export function listSubagents(parentSessionId) {
         status: lifecycle,
         state: liveState,
         sessionId: rec.sessionId,
+        parentSessionId: sid,
+        rootSessionId: (rec.identity && rec.identity.rootSessionId) || sid,
         startedAt: rec.startedAt,
         completedAt: rec.completedAt,
         filesModified: memoryManager.getFilesModified(rec.sessionId),
@@ -482,8 +484,15 @@ export function spawnSubagent(options, parentContext) {
     type: 'subagent_spawned',
     sessionId: parentSessionId,
     parentSessionId: parentSessionId,
+    subagentSessionId: subagentSessionId,
     subagent_id: identity.id,
+    id: identity.id,
     agentId: agentId,
+    name: identity.name,
+    role: identity.role,
+    task: identity.task,
+    execution: identity.execution,
+    status: 'running',
     subagent: {
       id: identity.id,
       agentId: agentId,
@@ -698,6 +707,7 @@ export function spawnSubagent(options, parentContext) {
         parentSessionId: parentSessionId,
         subagentSessionId: subagentSessionId,
         args: record.args || opt,
+        trace: finalSubTrace || record.trace || null,
         result: record.result,
         error: wasSuccessful ? null : record.result.failure
       });

@@ -117,24 +117,51 @@ function formatStatus(status) {
 }
 
 var _subagentMemoryStorage = {};
+var _subagentMemoryDirty = {};
 
-function getStorageItem(key) {
-  try {
-    if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function') {
-      return localStorage.getItem(key);
-    }
-  } catch (catchErr) { console.debug('[SUBAGENT_PANEL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
-  return _subagentMemoryStorage[key] || null;
+function getSharedMemStore() {
+  if (typeof window !== 'undefined') {
+    if (!window._coderunSubagentMemStore) window._coderunSubagentMemStore = {};
+    if (!window._coderunSubagentMemDirty) window._coderunSubagentMemDirty = {};
+    return {
+      data: window._coderunSubagentMemStore,
+      dirty: window._coderunSubagentMemDirty
+    };
+  }
+  return {
+    data: _subagentMemoryStorage,
+    dirty: _subagentMemoryDirty
+  };
 }
 
-function setStorageItem(key, val) {
+export function getStorageItem(key) {
+  var store = getSharedMemStore();
+  if (store.dirty[key]) {
+    return store.data[key] || null;
+  }
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function') {
+      var stored = localStorage.getItem(key);
+      if (stored !== null && stored !== undefined) {
+        return stored;
+      }
+    }
+  } catch (catchErr) { console.debug('[SUBAGENT_PANEL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
+  return store.data[key] || null;
+}
+
+export function setStorageItem(key, val) {
+  var strVal = String(val);
+  var store = getSharedMemStore();
+  store.data[key] = strVal;
   try {
     if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.setItem === 'function') {
-      localStorage.setItem(key, val);
+      localStorage.setItem(key, strVal);
+      delete store.dirty[key];
       return;
     }
   } catch (catchErr) { console.debug('[SUBAGENT_PANEL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
-  _subagentMemoryStorage[key] = String(val);
+  store.dirty[key] = true;
 }
 
 export function getSubagentListForSession(sessionId) {
@@ -1168,18 +1195,38 @@ function handleViewTraceClick(event) {
 }
 
 export function handleSubagentEvent(event) {
-  if (!event || !event.sessionId) return;
-  var subagents = getSubagentListForSession(event.sessionId);
-  var agentId = event.agentId || (event.data && event.data.agentId);
+  if (!event) return;
+  var subPayload = event.subagent || {};
+  var targetSessionId = event.parentSessionId ||
+    event.rootSessionId ||
+    (event.data && event.data.parentSessionId) ||
+    subPayload.parentSessionId ||
+    event.sessionId ||
+    (typeof window !== 'undefined' && typeof window.getDashboardActiveConversationId === 'function' ? window.getDashboardActiveConversationId() : '');
+  if (!targetSessionId) return;
+  var subagents = getSubagentListForSession(targetSessionId);
+  var agentId = event.agentId || event.subagent_id || event.subagentId || subPayload.agentId || subPayload.id || (event.data && event.data.agentId);
   if (!agentId) return;
+
+  var effStatus = event.status ||
+    subPayload.status ||
+    (event.result && event.result.status) ||
+    (event.data && event.data.status) ||
+    (event.type === 'subagent_completed' ? 'completed' : event.type === 'subagent_failed' ? 'failed' : event.type === 'subagent_paused' ? 'paused' : event.type === 'subagent_stopped' ? 'stopped' : 'running');
+  var effName = event.name || event.subagentName || subPayload.name || (event.result && event.result.name) || (event.data && event.data.name) || agentId;
+  var effRole = event.role || event.subagentRole || subPayload.role || (event.result && event.result.role) || (event.data && event.data.role) || 'coder';
+  var effTask = event.task || subPayload.task || (event.data && event.data.task) || '';
 
   var found = false;
   for (var i = 0; i < subagents.length; i++) {
     if (subagents[i].agentId === agentId || subagents[i].id === agentId) {
       found = true;
-      if (event.status) subagents[i].status = event.status;
-      if (event.role) subagents[i].role = event.role;
-      if (event.task) subagents[i].task = event.task;
+      if (effStatus) subagents[i].status = effStatus;
+      if (effName) subagents[i].name = effName;
+      if (effRole) subagents[i].role = effRole;
+      if (effTask) subagents[i].task = effTask;
+      if (event.result) subagents[i].result = event.result;
+      if (event.trace) subagents[i].trace = event.trace;
       if (event.data) {
         for (var k in event.data) {
           subagents[i][k] = event.data[k];
@@ -1192,18 +1239,22 @@ export function handleSubagentEvent(event) {
   if (!found) {
     subagents.push({
       agentId: agentId,
-      role: event.role || (event.data && event.data.role) || 'coder',
-      status: event.status || (event.data && event.data.status) || 'running',
-      task: event.task || (event.data && event.data.task) || '',
+      id: event.id || subPayload.id || agentId,
+      name: effName,
+      role: effRole,
+      status: effStatus,
+      task: effTask,
+      result: event.result || null,
+      trace: event.trace || null,
       startedAt: Date.now()
     });
   }
 
-  saveSubagentListForSession(event.sessionId, subagents);
+  saveSubagentListForSession(targetSessionId, subagents);
 
   var subContainer = document.getElementById('subagents-area-container');
   if (subContainer && subContainer.style.display !== 'none') {
-    renderSubagentsView(subContainer);
+    renderSubagentsView(subContainer, null, targetSessionId);
   }
 }
 
