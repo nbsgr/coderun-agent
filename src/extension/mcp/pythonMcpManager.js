@@ -45,7 +45,8 @@ export function getVenvPipPath(venvDir) {
 export function isPythonCommand(cmd) {
   if (!cmd || typeof cmd !== 'string') return false;
   var lower = cmd.toLowerCase().trim();
-  var base = path.basename(lower);
+  var normalized = lower.replace(/\\/g, '/');
+  var base = path.posix.basename(normalized);
   return (
     base === 'python' ||
     base === 'python3' ||
