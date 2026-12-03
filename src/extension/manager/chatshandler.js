@@ -168,6 +168,10 @@ export async function handleStartChat(message, webview, extensionContext) {
     if (frontendModel && frontendModel.trim()) {
       providerConfig.model = frontendModel.trim();
     }
+    var modelContextWindow = Number(message.contextWindow);
+    if (Number.isFinite(modelContextWindow) && modelContextWindow > 0) {
+      providerConfig.contextLength = Math.floor(modelContextWindow);
+    }
 
     if (message.chatId) {
       providerConfig.chatId = message.chatId;

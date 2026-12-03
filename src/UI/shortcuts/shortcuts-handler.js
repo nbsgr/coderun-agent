@@ -195,7 +195,18 @@ function findMatchingActionForScope(evt, snap, allowedScopes, isTypingInField) {
   return null;
 }
 
-function executeShortcutAction(actionId, evt) {
+function ensureChatComposerVisible() {
+  var chatPanel = document.getElementById('panel-chat');
+  if (chatPanel && !isVisibleEl(chatPanel)) {
+    clickFirstVisible(['#rail-chat']);
+  }
+  var chatArea = document.getElementById('chat-area-container');
+  if (chatArea && !isVisibleEl(chatArea)) {
+    clickFirstVisible(['#viewNavChatsBtn']);
+  }
+}
+
+export function executeShortcutAction(actionId, evt) {
   if (!actionId) return false;
 
   if (actionId === 'perm.allow') {
@@ -267,23 +278,30 @@ function executeShortcutAction(actionId, evt) {
     }
     return false;
   }
-  if (actionId === 'chat.toggleDictation') return clickFirstVisible(['.cr-mic-btn']);
-  if (actionId === 'chat.attachImage') return clickFirstVisible(['.cr-attach-btn']);
+  if (actionId === 'chat.toggleDictation') {
+    ensureChatComposerVisible();
+    return clickFirstVisible(['.cr-mic-btn']);
+  }
+  if (actionId === 'chat.attachImage') {
+    ensureChatComposerVisible();
+    return clickFirstVisible(['.cr-attach-btn']);
+  }
   if (actionId === 'chat.clearAttachment') return clickFirstVisible(['.cr-clear-img-btn']);
-  if (actionId === 'chat.toggleUsageInfo') return clickFirstVisible(['.cr-usage-badge']);
+  if (actionId === 'chat.toggleUsageInfo') {
+    ensureChatComposerVisible();
+    return clickFirstVisible(['.cr-usage-badge']);
+  }
   if (actionId === 'chat.compact') {
-    var chatPanel = document.getElementById('panel-chat');
-    if (chatPanel && !isVisibleEl(chatPanel)) return false;
+    ensureChatComposerVisible();
     var compactBtn = document.querySelector('#cr-compact-btn');
-    if (compactBtn && !compactBtn.disabled) {
+    if (compactBtn && !compactBtn.disabled && isVisibleEl(compactBtn)) {
       compactBtn.click();
       return true;
     }
     return false;
   }
   if (actionId === 'chat.focusInput') {
-    clickFirstVisible(['#rail-chat']);
-    clickFirstVisible(['#viewNavChatsBtn']);
+    ensureChatComposerVisible();
     var textarea = document.querySelector('.cr-textarea');
     if (textarea && !textarea.disabled) {
       textarea.focus();
@@ -292,8 +310,21 @@ function executeShortcutAction(actionId, evt) {
     return false;
   }
 
-  if (actionId === 'nav.newChat') return clickFirstVisible(['#newChatBtn', '#newChatHeaderBtn']);
-  if (actionId === 'nav.toggleSidebar') return clickFirstVisible(['#rail-toggle']);
+  if (actionId === 'nav.newChat') {
+    if (typeof window !== 'undefined' && typeof window.createNewChat === 'function') {
+      window.createNewChat();
+      return true;
+    }
+    ensureChatComposerVisible();
+    return clickFirstVisible(['#newChatBtn', '#newChatHeaderBtn']);
+  }
+  if (actionId === 'nav.toggleSidebar') {
+    if (typeof window !== 'undefined' && typeof window.toggleSidebar === 'function') {
+      window.toggleSidebar();
+      return true;
+    }
+    return clickFirstVisible(['#rail-toggle']);
+  }
   if (actionId === 'nav.panelChat') return clickFirstVisible(['#rail-chat']);
   if (actionId === 'nav.panelSettings') return clickFirstVisible(['#rail-settings']);
   if (actionId === 'nav.panelRules') return clickFirstVisible(['#rail-rules']);

@@ -41,12 +41,15 @@ import {
   handleOpenSidebarCommand,
   handleOpenPanelCommand,
   handleNewChatCommand,
+  handleShortcutActionCommand,
+  registerShortcutActionCommands,
   handleUndoLastEditCommand
 } from './commands-manager.js';
 import {
   createAgentViewProvider,
   createOrShowPanel,
   getActiveWebview,
+  revealChatView,
   getAllActiveWebviews,
   broadcastToAllWebviews
 } from './agentview-manager.js';
@@ -208,7 +211,9 @@ export async function activate(context) {
   statusBarItem.show();
   context.subscriptions.push(statusBarItem);
 
-  context.subscriptions.push(vscode.commands.registerCommand('coderun.openSidebar', handleOpenSidebarCommand));
+  context.subscriptions.push(vscode.commands.registerCommand('coderun.openSidebar', function onOpenSidebar() {
+    handleOpenSidebarCommand(getActiveWebview());
+  }));
 
   context.subscriptions.push(vscode.commands.registerCommand('coderun.openPanel', function onOpenPanel() {
     handleOpenPanelCommand(context, function showPanel() {
@@ -217,8 +222,18 @@ export async function activate(context) {
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand('coderun.newChat', function onNewChat() {
-    handleNewChatCommand(getActiveWebview());
+    handleNewChatCommand(getActiveWebview(), revealChatView);
   }));
+
+  context.subscriptions.push(vscode.commands.registerCommand('coderun.toggleSidebar', function onToggleSidebar() {
+    handleShortcutActionCommand('nav.toggleSidebar', getActiveWebview(), revealChatView);
+  }));
+
+  context.subscriptions.push(vscode.commands.registerCommand('coderun.toggleDictation', function onToggleDictation() {
+    handleShortcutActionCommand('chat.toggleDictation', getActiveWebview(), revealChatView);
+  }));
+
+  registerShortcutActionCommands(context, getActiveWebview, revealChatView);
 
   context.subscriptions.push(vscode.commands.registerCommand('coderun.undoLastEdit', function onUndoLastEdit() {
     handleUndoLastEditCommand(getActiveWebview());

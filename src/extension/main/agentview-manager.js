@@ -10,8 +10,41 @@ var currentWebviewView = null;
 var currentWebviewPanel = null;
 var activeWebviews = [];
 
+function syncViewOpenContext() {
+  var isOpen = Boolean(
+    (currentWebviewPanel && currentWebviewPanel.visible !== false) ||
+    (currentWebviewView && currentWebviewView.visible !== false)
+  );
+  try {
+    vscode.commands.executeCommand('setContext', 'coderun.viewOpen', isOpen);
+  } catch (_) {
+    // Ignore mock environments without setContext
+  }
+}
+
 export function getActiveWebview() {
-  return currentWebviewView ? currentWebviewView.webview : (currentWebviewPanel ? currentWebviewPanel.webview : null);
+  if (currentWebviewPanel && currentWebviewPanel.active) {
+    return currentWebviewPanel.webview;
+  }
+  if (currentWebviewView && currentWebviewView.visible) {
+    return currentWebviewView.webview;
+  }
+  if (currentWebviewPanel) {
+    return currentWebviewPanel.webview;
+  }
+  return currentWebviewView ? currentWebviewView.webview : null;
+}
+
+export function revealChatView() {
+  if (currentWebviewPanel && currentWebviewPanel.active) {
+    currentWebviewPanel.reveal();
+    return;
+  }
+  if (currentWebviewView && typeof currentWebviewView.show === 'function') {
+    currentWebviewView.show(false);
+    return;
+  }
+  vscode.commands.executeCommand('coderun.chatView.focus');
 }
 
 export function getAllActiveWebviews() {
@@ -50,6 +83,13 @@ function handleResolveWebviewView(webviewView, context, statusBarItem) {
   uiresponse(webviewView, context, statusBarItem);
 
   webview.html = getWebviewHtml(webview, context.extensionUri, context);
+  syncViewOpenContext();
+
+  if (typeof webviewView.onDidChangeVisibility === 'function') {
+    webviewView.onDidChangeVisibility(function onSidebarVisibilityChange() {
+      syncViewOpenContext();
+    });
+  }
 
   webviewView.onDidDispose(function onDispose() {
     var idx = activeWebviews.indexOf(webview);
@@ -59,6 +99,7 @@ function handleResolveWebviewView(webviewView, context, statusBarItem) {
     if (currentWebviewView === webviewView) {
       currentWebviewView = null;
     }
+    syncViewOpenContext();
   });
 }
 
@@ -86,6 +127,13 @@ export function createOrShowPanel(context, statusBarItem) {
   uiresponse(panel, context, statusBarItem);
 
   webview.html = getWebviewHtml(webview, context.extensionUri, context);
+  syncViewOpenContext();
+
+  if (typeof panel.onDidChangeViewState === 'function') {
+    panel.onDidChangeViewState(function onPanelViewStateChange() {
+      syncViewOpenContext();
+    });
+  }
 
   panel.onDidDispose(function onPanelDispose() {
     var idx = activeWebviews.indexOf(webview);
@@ -93,5 +141,6 @@ export function createOrShowPanel(context, statusBarItem) {
       activeWebviews.splice(idx, 1);
     }
     currentWebviewPanel = null;
+    syncViewOpenContext();
   });
 }

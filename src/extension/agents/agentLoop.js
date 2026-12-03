@@ -19,6 +19,8 @@ import * as planningManager from '../context/planningManager.js';
 import * as diffManager from '../tools/diffManager.js';
 import * as mediaManager from '../media/mediaManager.js';
 import { extractModelModality } from '../providers/modelClassifier.js';
+import { getConfiguredOutputTokenLimit } from '../providers/providerUtils.js';
+import { createTokenManager, getContextUsage } from './tokenManager.js';
 // Phase 1 engines — extracted from agentLoop
 import * as contextEngine from './contextEngine.js';
 import * as mediaRuntime from './mediaRuntime.js';
@@ -76,6 +78,23 @@ function getEffectiveSessionUsage(sessionUsage, activeTrace) {
   return res;
 }
 
+function projectApiMessageForEstimate(msg) {
+  if (!msg || typeof msg !== 'object') return msg;
+  var wireMsg = {};
+  if (msg.role !== undefined) wireMsg.role = msg.role;
+  if (msg.content !== undefined) {
+    wireMsg.content = msg.content;
+  } else if (msg.role === 'assistant') {
+    wireMsg.content = null;
+  }
+  if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+    wireMsg.tool_calls = msg.tool_calls;
+  }
+  if (msg.tool_call_id !== undefined) wireMsg.tool_call_id = msg.tool_call_id;
+  if (msg.name !== undefined) wireMsg.name = msg.name;
+  return wireMsg;
+}
+
 function estimatePromptTokens(messages, toolDefinitions) {
   var list = messages || [];
   var imageTokenEstimate = 0;
@@ -86,67 +105,35 @@ function estimatePromptTokens(messages, toolDefinitions) {
       sanitizedMessages.push(msg);
       continue;
     }
+    var wireMsg = projectApiMessageForEstimate(msg);
     var hasImgs = (Array.isArray(msg.images) && msg.images.length > 0) || Boolean(msg.image);
-    if (!hasImgs) {
-      sanitizedMessages.push(msg);
-      continue;
+    if (hasImgs) {
+      var imgCount = Array.isArray(msg.images) ? msg.images.length : (msg.image ? 1 : 0);
+      imageTokenEstimate += imgCount * 1500;
     }
-    var cloneMsg = {};
-    for (var mk in msg) {
-      if (mk === 'images' || mk === 'image') continue;
-      cloneMsg[mk] = msg[mk];
-    }
-    var imgCount = Array.isArray(msg.images) ? msg.images.length : (msg.image ? 1 : 0);
-    imageTokenEstimate += imgCount * 1500;
-    sanitizedMessages.push(cloneMsg);
+    sanitizedMessages.push(wireMsg);
   }
-  var payload = {
-    messages: sanitizedMessages,
-    tools: toolDefinitions || []
-  };
-  // Use a conservative 2.6 chars/token divisor because ARIA snapshots, URLs, and JSON tokenize denser than English prose.
-  return Math.ceil(JSON.stringify(payload).length / 2.6) + imageTokenEstimate;
+  var msgsChars = JSON.stringify(sanitizedMessages).length;
+  var toolsList = Array.isArray(toolDefinitions) ? toolDefinitions : [];
+  var toolsChars = toolsList.length > 0 ? JSON.stringify(toolsList).length : 0;
+  // Use 3.8 chars/token for repetitive JSON tool schemas and conservative 2.6 chars/token for wire messages.
+  return Math.ceil(msgsChars / 2.6) + Math.ceil(toolsChars / 3.8) + imageTokenEstimate;
 }
 
-function applyIterationUsageChunk(sessionUsage, iterStartUsage, iterUsageState, chunkUsage, modelInputLimit) {
-  var usageObj = chunkUsage || {};
-  var inTok = Number(usageObj.prompt_tokens || usageObj.input_tokens || 0);
-  var outTok = Number(usageObj.completion_tokens || usageObj.output_tokens || 0);
-  var totTok = Number(usageObj.total_tokens || 0);
-  var reasTok = Number(usageObj.reasoning_tokens || 0);
+function calibratePromptEstimate(rawEstimate, lastActualPromptTokens, lastRawEstimate) {
+  var raw = Number(rawEstimate) || 0;
+  if (raw <= 0) return 0;
+  var prevActual = Number(lastActualPromptTokens) || 0;
+  var prevRaw = Number(lastRawEstimate) || 0;
+  if (prevActual > 0 && prevRaw > 0) {
+    var scale = Math.min(1.15, Math.max(0.5, prevActual / prevRaw));
+    return Math.max(1, Math.round(raw * scale));
+  }
+  return raw;
+}
 
-  if (inTok > iterUsageState.prompt_tokens) {
-    iterUsageState.prompt_tokens = inTok;
-  }
-  if (outTok > iterUsageState.completion_tokens) {
-    iterUsageState.completion_tokens = outTok;
-  }
-  if (totTok > iterUsageState.total_tokens) {
-    iterUsageState.total_tokens = totTok;
-  }
-  if (reasTok > iterUsageState.reasoning_tokens) {
-    iterUsageState.reasoning_tokens = reasTok;
-  }
-  if (iterUsageState.total_tokens < (iterUsageState.prompt_tokens + iterUsageState.completion_tokens)) {
-    iterUsageState.total_tokens = iterUsageState.prompt_tokens + iterUsageState.completion_tokens;
-  }
-
-  sessionUsage.prompt_tokens = (iterStartUsage.prompt_tokens || 0) + iterUsageState.prompt_tokens;
-  sessionUsage.completion_tokens = (iterStartUsage.completion_tokens || 0) + iterUsageState.completion_tokens;
-  sessionUsage.total_tokens = (iterStartUsage.total_tokens || 0) + iterUsageState.total_tokens;
-  var totalReason = (iterStartUsage.reasoning_tokens || 0) + iterUsageState.reasoning_tokens;
-  if (totalReason > 0) {
-    sessionUsage.reasoning_tokens = totalReason;
-  }
-  if (modelInputLimit && Number(modelInputLimit) > 0) {
-    sessionUsage.context_limit = Number(modelInputLimit);
-  }
-
-  return {
-    prompt_tokens: iterUsageState.prompt_tokens,
-    completion_tokens: iterUsageState.completion_tokens,
-    total_tokens: iterUsageState.total_tokens
-  };
+function getOutputTokenReservation(config) {
+  return getConfiguredOutputTokenLimit(config).limit;
 }
 
 function parseContextLimitErrorTokens(rawMsg) {
@@ -237,8 +224,9 @@ function tryAutoCompactInLoop(messages, activeToolDefinitions, limitTokens, send
   for (var i = list.length - 1; i >= 1; i--) {
     var msg = list[i];
     if (msg && msg.role === 'user') {
+      if (msg.isSystemFeedback || msg.source === 'runtime_feedback' || msg._isCompactedCheckpoint) continue;
       var uRaw = typeof msg.content === 'string' ? msg.content : '';
-      if (uRaw.startsWith('## COMPACTED CONTEXT CHECKPOINT')) continue;
+      if (uRaw.startsWith('## COMPACTED CONTEXT CHECKPOINT') || uRaw.startsWith('[SYSTEM RUNTIME NOTICE:')) continue;
       seenUsers++;
       if (seenUsers >= keepTurns) {
         splitEnd = i;
@@ -272,7 +260,7 @@ function tryAutoCompactInLoop(messages, activeToolDefinitions, limitTokens, send
     return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
   }
 
-  var hasExistingCpMsg = Boolean(list[1] && list[1].role === 'user' && typeof list[1].content === 'string' && list[1].content.startsWith('## COMPACTED CONTEXT CHECKPOINT'));
+  var hasExistingCpMsg = Boolean(list[1] && list[1].role === 'user' && (list[1]._isCompactedCheckpoint || (typeof list[1].content === 'string' && list[1].content.startsWith('## COMPACTED CONTEXT CHECKPOINT'))));
   var sliceStart = (prevCp && hasExistingCpMsg) ? 2 : 1;
   var sliceToCompact = list.slice(sliceStart, splitEnd);
   if (sliceToCompact.length < 2) {
@@ -294,25 +282,35 @@ function tryAutoCompactInLoop(messages, activeToolDefinitions, limitTokens, send
   var tailMessages = list.slice(splitEnd);
   var rebuilt = [list[0]];
   if (tailMessages.length > 0 && tailMessages[0] && tailMessages[0].role === 'user' && !String(tailMessages[0].content || '').startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+    var origTailUserContent = typeof tailMessages[0]._originalUserContent === 'string'
+      ? tailMessages[0]._originalUserContent
+      : String(tailMessages[0].content || '');
     var mergedUser = Object.assign({}, tailMessages[0], {
-      content: checkpoint.content + '\n\n' + String(tailMessages[0].content || '')
+      content: checkpoint.content + '\n\n' + origTailUserContent,
+      _hasCompactedCheckpointPrefix: true,
+      _originalUserContent: origTailUserContent
     });
     rebuilt.push(mergedUser);
     rebuilt = rebuilt.concat(tailMessages.slice(1));
   } else {
-    rebuilt.push({ role: 'user', content: checkpoint.content });
+    rebuilt.push({ role: 'user', content: checkpoint.content, _isCompactedCheckpoint: true });
     rebuilt = rebuilt.concat(tailMessages);
   }
   var cleanRebuilt = sanitizeMessageSequence(rebuilt);
+  var postCompactEst = estimatePromptTokens(cleanRebuilt, activeToolDefinitions);
+  if (prevCp && postCompactEst >= preEst && !overTurnThreshold) {
+    return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
+  }
   list.length = 0;
   for (var r = 0; r < cleanRebuilt.length; r++) {
     list.push(cleanRebuilt[r]);
   }
 
   var keptTailCount = tailMessages.length;
-  var postEst = estimatePromptTokens(list, activeToolDefinitions);
+  var postEst = postCompactEst;
   if (sessionCtx) {
     sessionCtx.compactCheckpoint = checkpoint;
+    sessionCtx.contextCompacted = true;
   }
   if (typeof sendEvent === 'function') {
     sendEvent({
@@ -416,6 +414,7 @@ function autoTrimMessagesForContextLimit(messages, activeToolDefinitions, limitT
     if (list.length > 1) {
       list.splice(1, 0, {
         role: 'system',
+        _isPreFlightNotice: true,
         content: '[Pre-flight Context Guard: Dropped ' + removedMiddle + ' older history message(s) to keep request under ' + effectiveLimit.toLocaleString() + ' token limit.]'
       });
     }
@@ -424,6 +423,7 @@ function autoTrimMessagesForContextLimit(messages, activeToolDefinitions, limitT
 
   return {
     trimmed: truncatedCount > 0,
+    evicted: removedMiddle > 0,
     estimatedTokens: estimate,
     truncatedCount: truncatedCount
   };
@@ -554,21 +554,60 @@ function emitAndForwardEvent(sendEventCallback, event) {
   sendEventCallback(event);
 }
 
-function forwardHistoryUpdate(messages, initialLength, sendEvent, sessionCtx, config) {
-  try {
-    var convMsgs = [];
-    for (var i = 0; i < messages.length; i++) {
-      if (messages[i].role !== 'system') {
-        var m = Object.assign({}, messages[i]);
-        if (!m.model && config && config.model) m.model = config.model;
-        if (!m.provider && config && config.provider) m.provider = config.provider;
-        convMsgs.push(m);
+function extractCleanUiMessagesForSync(messages, sessionCtx) {
+  var convMsgs = [];
+  var isPartialContext = Boolean(sessionCtx && (sessionCtx.contextCompacted || sessionCtx.contextEvicted));
+  for (var i = 0; i < messages.length; i++) {
+    var rawMsg = messages[i];
+    if (!rawMsg || rawMsg.role === 'system' || rawMsg._isPreFlightNotice) continue;
+    if (rawMsg.isSystemFeedback || rawMsg.source === 'runtime_feedback') continue;
+    var rawText = typeof rawMsg.content === 'string' ? rawMsg.content : '';
+    if (rawText.startsWith('[SYSTEM RUNTIME NOTICE:')) continue;
+    if (rawMsg._isCompactedCheckpoint || rawText.startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+      if (rawMsg._hasCompactedCheckpointPrefix && typeof rawMsg._originalUserContent === 'string') {
+        var restored = Object.assign({}, rawMsg, { content: rawMsg._originalUserContent });
+        delete restored._hasCompactedCheckpointPrefix;
+        delete restored._originalUserContent;
+        delete restored._isCompactedCheckpoint;
+        convMsgs.push(restored);
+      } else {
+        isPartialContext = true;
+      }
+      continue;
+    }
+    convMsgs.push(Object.assign({}, rawMsg));
+  }
+  if (isPartialContext && convMsgs.length > 0) {
+    var lastRealUserIdx = -1;
+    for (var u = convMsgs.length - 1; u >= 0; u--) {
+      if (convMsgs[u] && convMsgs[u].role === 'user') {
+        lastRealUserIdx = u;
+        break;
       }
     }
+    if (lastRealUserIdx !== -1) {
+      // Send only active-turn messages after the last user prompt so saveConversationMessageBatch preserves all prior user history intact.
+      convMsgs = convMsgs.slice(lastRealUserIdx + 1);
+    } else if (convMsgs[0] && convMsgs[0].role === 'user') {
+      convMsgs = convMsgs.slice(1);
+    }
+  }
+  return convMsgs;
+}
+
+function forwardHistoryUpdate(messages, initialLength, sendEvent, sessionCtx, config) {
+  try {
+    var convMsgs = extractCleanUiMessagesForSync(messages, sessionCtx);
+    for (var i = 0; i < convMsgs.length; i++) {
+      var m = convMsgs[i];
+      if (!m.model && config && config.model) m.model = config.model;
+      if (!m.provider && config && config.provider) m.provider = config.provider;
+    }
+    if (convMsgs.length === 0) return;
     sendEvent({
       type: 'chat_history_update',
       messages: convMsgs,
-      plan: sessionCtx.plan
+      plan: sessionCtx && sessionCtx.plan
     });
   } catch (_) {
     // Intentionally ignored to allow safe execution fallback
@@ -949,7 +988,10 @@ export async function runAgentLoop(userPrompt, config, options) {
   var loopExitReason = 'max_iterations';
   var fullThinking = '';
   var fullContent = '';
-  var sessionUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
+  var tokenManager = createTokenManager();
+  var sessionUsage = tokenManager.getSessionUsage();
+  var lastActualPromptTokens = 0;
+  var lastRawPromptEstimate = 0;
   var pendingSyncSubagents = [];
 
   var selectedModality = extractModelModality(config.model);
@@ -1029,6 +1071,9 @@ export async function runAgentLoop(userPrompt, config, options) {
 
       var iterationThinkingKey = null;
       var currentPromptEstimate = 0;
+      var currentOutputReservation = 0;
+      var requestUsageStarted = false;
+      var requestUsageFinalized = false;
 
       // Stream from provider
       try {
@@ -1042,34 +1087,36 @@ export async function runAgentLoop(userPrompt, config, options) {
         }
         var activeToolDefinitions = (config && config.enableTools === false) ? [] : getDefinitions({ agentType: (agentIdentity ? agentIdentity.agentType : 'root'), modelModality: extractModelModality(config && config.model), enableTts: Boolean(iterEnableTts) });
         var modelInputLimit = getExtensionModelInputLimit(config && config.model, config);
-        var autoCompactRes = tryAutoCompactInLoop(messages, activeToolDefinitions, modelInputLimit, sendEvent, sessionCtx, sessionId);
-        if (autoCompactRes.compacted) {
-          dbg('[AGENT LOOP] Auto-compacted older context (' + autoCompactRes.checkpoint.id + ') to ~' + autoCompactRes.estimatedTokens + ' tokens');
-          sendHistoryUpdate();
+        currentOutputReservation = getOutputTokenReservation(config);
+        var availableInputBudget = Math.max(1, modelInputLimit - currentOutputReservation);
+        // Never auto-compact mid-loop during active agent iterations; only check before iteration 1 executes.
+        if (iteration === 1) {
+          var autoCompactRes = tryAutoCompactInLoop(messages, activeToolDefinitions, availableInputBudget, sendEvent, sessionCtx, sessionId);
+          if (autoCompactRes.compacted) {
+            dbg('[AGENT LOOP] Auto-compacted older context (' + autoCompactRes.checkpoint.id + ') to ~' + autoCompactRes.estimatedTokens + ' tokens');
+            sendHistoryUpdate();
+          }
         }
-        var preflightTrim = autoTrimMessagesForContextLimit(messages, activeToolDefinitions, modelInputLimit);
+        var preflightTrim = autoTrimMessagesForContextLimit(messages, activeToolDefinitions, availableInputBudget);
+        if (preflightTrim.evicted && sessionCtx) {
+          sessionCtx.contextEvicted = true;
+        }
         if (preflightTrim.trimmed) {
           dbg('[AGENT LOOP] Pre-flight trimmed ' + preflightTrim.truncatedCount + ' oversized payload(s) to ~' + preflightTrim.estimatedTokens + ' tokens');
           sendHistoryUpdate();
         }
-        currentPromptEstimate = preflightTrim.estimatedTokens;
-        sessionUsage.requests = (sessionUsage.requests || 0) + 1;
+        var currentRawPromptEstimate = preflightTrim.estimatedTokens;
+        currentPromptEstimate = calibratePromptEstimate(currentRawPromptEstimate, lastActualPromptTokens, lastRawPromptEstimate);
+        tokenManager.beginRequest();
+        requestUsageStarted = true;
+        sessionUsage = tokenManager.getSessionUsage();
         sessionUsage.context_limit = modelInputLimit;
-        var iterStartUsage = {
-          prompt_tokens: sessionUsage.prompt_tokens || 0,
-          completion_tokens: sessionUsage.completion_tokens || 0,
-          total_tokens: sessionUsage.total_tokens || 0,
-          reasoning_tokens: sessionUsage.reasoning_tokens || 0
-        };
-        var iterUsageState = {
-          prompt_tokens: 0,
-          completion_tokens: 0,
-          total_tokens: 0,
-          reasoning_tokens: 0
-        };
+        var estimatedContextUsage = getContextUsage(modelInputLimit, currentPromptEstimate, currentOutputReservation);
         sendEvent({
           type: 'context_estimate',
-          context_tokens: currentPromptEstimate,
+          context_tokens: estimatedContextUsage.requiredTokens,
+          estimated_input_tokens: estimatedContextUsage.estimatedInput,
+          reserved_output_tokens: estimatedContextUsage.reservedOutput,
           context_limit: modelInputLimit,
           requests: sessionUsage.requests,
           model: (config && config.model) || ''
@@ -1080,14 +1127,22 @@ export async function runAgentLoop(userPrompt, config, options) {
             break;
           }
           dbg('[AGENT LOOP] AGENT RECEIVED =', JSON.stringify(chunk).substring(0, 500));
-          // Handle usage stats without double-counting repeated cumulative usage chunks inside a single API request
+          // Streaming usage may arrive in repeated cumulative chunks; the manager adds only each request's new peak.
           if (chunk.usage) {
-            var normalizedIterUsage = applyIterationUsageChunk(sessionUsage, iterStartUsage, iterUsageState, chunk.usage, modelInputLimit);
-            sendEvent({
-              type: 'usage',
-              usage: normalizedIterUsage,
-              totalUsage: sessionUsage
-            });
+            var usageUpdate = tokenManager.updateUsage(chunk.usage);
+            if (usageUpdate) {
+              sessionUsage = usageUpdate.sessionUsage;
+              sessionUsage.context_limit = modelInputLimit;
+              if (usageUpdate.currentUsage.prompt_tokens > 0 && currentRawPromptEstimate > 0) {
+                lastActualPromptTokens = usageUpdate.currentUsage.prompt_tokens;
+                lastRawPromptEstimate = currentRawPromptEstimate;
+              }
+              sendEvent({
+                type: 'usage',
+                usage: usageUpdate.currentUsage,
+                totalUsage: sessionUsage
+              });
+            }
           }
           // Handle thinking tokens
           if (chunk.thinking) {
@@ -1182,7 +1237,29 @@ export async function runAgentLoop(userPrompt, config, options) {
             sendEvent({ message: { role: 'assistant', tool_calls: streamingView } });
           }
         }
+        var requestOutputEstimate = Math.ceil((iterationContent.length + iterationThinking.length + streamBuffer.length) / 4);
+        var completedRequestUsage = tokenManager.endRequest(currentPromptEstimate, requestOutputEstimate);
+        requestUsageFinalized = true;
+        sessionUsage = completedRequestUsage.sessionUsage;
+        sessionUsage.context_limit = modelInputLimit;
+        sendEvent({
+          type: 'usage',
+          usage: completedRequestUsage.currentUsage,
+          totalUsage: sessionUsage
+        });
       } catch (err) {
+        if (requestUsageStarted && !requestUsageFinalized) {
+          var failedRequestOutputEstimate = Math.ceil((iterationContent.length + iterationThinking.length + streamBuffer.length) / 4);
+          var failedRequestUsage = tokenManager.endRequest(currentPromptEstimate, failedRequestOutputEstimate);
+          requestUsageFinalized = true;
+          sessionUsage = failedRequestUsage.sessionUsage;
+          sessionUsage.context_limit = getExtensionModelInputLimit(config && config.model, config);
+          sendEvent({
+            type: 'usage',
+            usage: failedRequestUsage.currentUsage,
+            totalUsage: sessionUsage
+          });
+        }
         var errMsg = (err && err.message) ? err.message : String(err);
         // Self-healing: if error states it is an image model, fallback to provider.images
         if (errMsg.indexOf('is an image model') !== -1 || errMsg.indexOf('/v1/images/generations') !== -1) {
@@ -1247,7 +1324,9 @@ export async function runAgentLoop(userPrompt, config, options) {
         if (effectiveErrorTokens > 0 || (sessionUsage && sessionUsage.requests > 0)) {
           sendEvent({
             type: 'context_estimate',
-            context_tokens: effectiveErrorTokens,
+            context_tokens: effectiveErrorTokens + currentOutputReservation,
+            estimated_input_tokens: effectiveErrorTokens,
+            reserved_output_tokens: currentOutputReservation,
             context_limit: effectiveErrorLimit,
             requests: (sessionUsage && sessionUsage.requests) || 0,
             model: (config && config.model) || ''
@@ -1896,13 +1975,14 @@ export {
   normalizeToolOutput,
   cleanToolArgs,
   estimatePromptTokens,
-  applyIterationUsageChunk,
+  calibratePromptEstimate,
   parseContextLimitErrorTokens,
   formatAgentApiError,
   getExtensionModelInputLimit,
   tryAutoCompactInLoop,
   evictOldestTurnOrToolGroup,
   autoTrimMessagesForContextLimit,
+  extractCleanUiMessagesForSync,
   getEffectiveSessionUsage
 };
 

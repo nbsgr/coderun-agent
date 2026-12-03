@@ -243,17 +243,20 @@ function convertMessages(messages) {
 function parseChunk(data, toolState) {
   var result = {};
   if (data.type === 'message_start' && data.message && data.message.usage) {
+    var antCached = Number(data.message.usage.cache_read_input_tokens || 0) + Number(data.message.usage.cache_creation_input_tokens || 0);
+    var antPromptTokens = Number(data.message.usage.input_tokens || 0) + antCached;
+    var antOutputTokens = Number(data.message.usage.output_tokens || 0);
     result.usage = {
-      prompt_tokens: data.message.usage.input_tokens || 0,
-      completion_tokens: data.message.usage.output_tokens || 0,
-      total_tokens: (data.message.usage.input_tokens || 0) + (data.message.usage.output_tokens || 0)
+      prompt_tokens: antPromptTokens,
+      completion_tokens: antOutputTokens,
+      total_tokens: antPromptTokens + antOutputTokens,
+      cached_input_tokens: antCached
     };
   } else if (data.type === 'message_delta' && data.usage) {
-    result.usage = {
-      prompt_tokens: 0,
-      completion_tokens: data.usage.output_tokens || 0,
-      total_tokens: data.usage.output_tokens || 0
-    };
+    result.usage = {};
+    if (typeof data.usage.output_tokens === 'number' && Number.isFinite(data.usage.output_tokens)) {
+      result.usage.completion_tokens = data.usage.output_tokens;
+    }
   }
   if (data.type === 'content_block_delta' && data.delta) {
     if (data.delta.thinking) {

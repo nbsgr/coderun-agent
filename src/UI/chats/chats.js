@@ -503,12 +503,18 @@ function initializeChatSpace() {
     chatCtx.permissionQueue = [];
     clearQuestionBanner(chatCtx);
 
-    var baseUsage = (chatCtx.conversation && chatCtx.conversation.usage) || S.sessionUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens: 0, context_limit: 0, requests: 0 };
+    var baseUsage = (chatCtx.conversation && chatCtx.conversation.usage) || S.sessionUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_limit: 0, requests: 0 };
     S.turnStartUsage = {
       prompt_tokens: baseUsage.prompt_tokens || 0,
       completion_tokens: baseUsage.completion_tokens || 0,
       total_tokens: baseUsage.total_tokens || 0,
-      context_tokens: baseUsage.context_tokens || 0,
+      estimated_prompt_tokens: baseUsage.estimated_prompt_tokens || 0,
+      estimated_completion_tokens: baseUsage.estimated_completion_tokens || 0,
+      cached_input_tokens: baseUsage.cached_input_tokens || 0,
+      unreported_calls: baseUsage.unreported_calls || 0,
+      context_tokens_total: typeof baseUsage.context_tokens_total === 'number'
+        ? baseUsage.context_tokens_total
+        : (baseUsage.prompt_tokens || 0) + (baseUsage.completion_tokens || 0),
       context_limit: baseUsage.context_limit || 0,
       requests: baseUsage.requests || 0
     };
@@ -516,6 +522,11 @@ function initializeChatSpace() {
       prompt_tokens: 0,
       completion_tokens: 0,
       total_tokens: 0,
+      estimated_prompt_tokens: 0,
+      estimated_completion_tokens: 0,
+      cached_input_tokens: 0,
+      unreported_calls: 0,
+      context_tokens_total: 0,
       requests: 0
     };
   }
@@ -1396,7 +1407,21 @@ function initializeChatSpace() {
       var turn = turns[ti];
       if (turn.user) {
         msgIndexTracker++;
-        appendUserBubble(targetListContainer, turn.user.content, turn.user.image || (turn.user.images ? turn.user.images[0] : null), turn.user.timestamp || turn.user.createdAt || turn.user.time);
+        var renderUserText = typeof turn.user.content === 'string' ? turn.user.content : '';
+        if (renderUserText.trim().startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+          var toolLogIdx = renderUserText.indexOf('### Tool Executions Log');
+          var searchFrom = toolLogIdx !== -1 ? toolLogIdx : 0;
+          var sepIdx = renderUserText.indexOf('\n\n', searchFrom);
+          if (toolLogIdx !== -1 && sepIdx !== -1) {
+            renderUserText = renderUserText.slice(sepIdx + 2).trim();
+          } else {
+            var promptMatch = renderUserText.match(/-\s*Prompt\s*1\s*:\s*"([^"]*)"/i);
+            renderUserText = (promptMatch && promptMatch[1]) ? promptMatch[1] : '';
+          }
+        }
+        if (renderUserText || turn.user.image || (turn.user.images && turn.user.images.length)) {
+          appendUserBubble(targetListContainer, renderUserText, turn.user.image || (turn.user.images ? turn.user.images[0] : null), turn.user.timestamp || turn.user.createdAt || turn.user.time);
+        }
       }
 
       if (turn.botMessages && turn.botMessages.length) {
@@ -1824,12 +1849,6 @@ function initializeChatSpace() {
     if (parsedErr.actualTokens <= 0 && parsedErr.limitTokens <= 0) return;
 
     var errUsage = S.sessionUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
-    if (parsedErr.actualTokens > 0) {
-      S.latestContextTokens = parsedErr.actualTokens;
-      S.latestContextApproximate = false;
-      errUsage.context_tokens = parsedErr.actualTokens;
-      errUsage.context_tokens_estimated = false;
-    }
     if (parsedErr.limitTokens > 0) {
       errUsage.context_limit = parsedErr.limitTokens;
     }
@@ -2187,6 +2206,7 @@ function initializeChatSpace() {
           message: text,
           image: imgB64,
           model: currentModel,
+          contextWindow: getModelContextMetadataLimit(currentModel),
           provider: currentProvider,
           history: history,
           compactCheckpoint: (conversation.messages && conversation.messages.length > 0) ? (conversation.compactCheckpoint || null) : null,
@@ -2309,6 +2329,7 @@ function initializeChatSpace() {
           isContinuation: true,
           image: null,
           model: currentModel,
+          contextWindow: getModelContextMetadataLimit(currentModel),
           provider: currentProvider,
           history: history,
           compactCheckpoint: conversation.compactCheckpoint || null,
@@ -3191,25 +3212,18 @@ function initializeChatSpace() {
           break;
         }
         case 'context_estimate': {
-          var estimatedContextTokens = Number(ev.context_tokens) || 0;
           var reportedContextLimit = Number(ev.context_limit) || 0;
           var reportedRequests = Number(ev.requests) || 0;
           if (!S.currentTurnUsage) {
-            S.currentTurnUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
+            S.currentTurnUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, estimated_prompt_tokens: 0, estimated_completion_tokens: 0, context_tokens_total: 0, requests: 0 };
           }
           if (reportedRequests > 0) {
             S.currentTurnUsage.requests = Math.max(S.currentTurnUsage.requests || 0, reportedRequests);
           }
-          var estBase = S.turnStartUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens: 0, requests: 0 };
+          var estBase = S.turnStartUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens_total: 0, requests: 0 };
           var prevEstUsage = S.sessionUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
           var nextEstRequests = Math.max((estBase.requests || 0) + (S.currentTurnUsage.requests || 0), prevEstUsage.requests || 0);
-          if (estimatedContextTokens > 0 || nextEstRequests > 0) {
-            if (estimatedContextTokens > 0) {
-              S.latestContextTokens = estimatedContextTokens;
-              S.latestContextApproximate = true;
-              prevEstUsage.context_tokens = estimatedContextTokens;
-              prevEstUsage.context_tokens_estimated = true;
-            }
+          if (nextEstRequests > 0 || reportedContextLimit > 0) {
             if (reportedContextLimit > 0) {
               prevEstUsage.context_limit = reportedContextLimit;
             }
@@ -3229,47 +3243,60 @@ function initializeChatSpace() {
         }
         case 'usage': {
           if (!S.currentTurnUsage) {
-            S.currentTurnUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
+            S.currentTurnUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, estimated_prompt_tokens: 0, estimated_completion_tokens: 0, context_tokens_total: 0, requests: 0 };
           }
           if (ev.totalUsage) {
             S.currentTurnUsage.prompt_tokens = ev.totalUsage.prompt_tokens || 0;
             S.currentTurnUsage.completion_tokens = ev.totalUsage.completion_tokens || 0;
             S.currentTurnUsage.total_tokens = ev.totalUsage.total_tokens || 0;
+            S.currentTurnUsage.estimated_prompt_tokens = ev.totalUsage.estimated_prompt_tokens || 0;
+            S.currentTurnUsage.estimated_completion_tokens = ev.totalUsage.estimated_completion_tokens || 0;
+            S.currentTurnUsage.cached_input_tokens = ev.totalUsage.cached_input_tokens || 0;
+            S.currentTurnUsage.unreported_calls = ev.totalUsage.unreportedCalls || 0;
             if (typeof ev.totalUsage.requests === 'number' && ev.totalUsage.requests > 0) {
               S.currentTurnUsage.requests = Math.max(S.currentTurnUsage.requests || 0, ev.totalUsage.requests);
+            }
+            if (typeof ev.totalUsage.context_tokens_total === 'number' && ev.totalUsage.context_tokens_total > 0) {
+              S.currentTurnUsage.context_tokens_total = Math.max(S.currentTurnUsage.context_tokens_total || 0, ev.totalUsage.context_tokens_total);
             }
           } else if (ev.usage) {
             S.currentTurnUsage.prompt_tokens += (ev.usage.prompt_tokens || 0);
             S.currentTurnUsage.completion_tokens += (ev.usage.completion_tokens || 0);
             S.currentTurnUsage.total_tokens += (ev.usage.total_tokens || 0);
+            S.currentTurnUsage.context_tokens_total += (ev.usage.prompt_tokens || 0) + (ev.usage.completion_tokens || 0);
           }
 
-          // Replace the request-size estimate when the provider reports exact prompt usage.
-          if (ev.usage && ev.usage.prompt_tokens && ev.usage.prompt_tokens > 0) {
-            S.latestContextTokens = ev.usage.prompt_tokens;
-            S.latestContextApproximate = false;
-          }
-
-          var base = S.turnStartUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens: 0, requests: 0 };
+          var base = S.turnStartUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens_total: 0, requests: 0 };
 
           var prevUsage = (chatCtx.conversation && chatCtx.conversation.usage) || S.sessionUsage || {};
           var prevPrompt = prevUsage.prompt_tokens || 0;
           var prevCompletion = prevUsage.completion_tokens || 0;
           var prevTotal = prevUsage.total_tokens || (prevPrompt + prevCompletion);
           var prevRequests = prevUsage.requests || 0;
+          var prevEstimatedPrompt = prevUsage.estimated_prompt_tokens || 0;
+          var prevEstimatedCompletion = prevUsage.estimated_completion_tokens || 0;
 
           var calcPrompt = (base.prompt_tokens || 0) + (S.currentTurnUsage.prompt_tokens || 0);
           var calcCompletion = (base.completion_tokens || 0) + (S.currentTurnUsage.completion_tokens || 0);
           var calcTotal = (base.total_tokens || 0) + (S.currentTurnUsage.total_tokens || 0);
+          var estimatedPrompt = (base.estimated_prompt_tokens || 0) + (S.currentTurnUsage.estimated_prompt_tokens || 0);
+          var estimatedCompletion = (base.estimated_completion_tokens || 0) + (S.currentTurnUsage.estimated_completion_tokens || 0);
           var calcRequests = (base.requests || 0) + (S.currentTurnUsage.requests || 0);
 
           var cumulative = {
             prompt_tokens: Math.max(calcPrompt, prevPrompt),
             completion_tokens: Math.max(calcCompletion, prevCompletion),
             total_tokens: Math.max(calcTotal, prevTotal),
-            context_tokens: S.latestContextTokens || 0,
-            context_tokens_estimated: Boolean(S.latestContextApproximate),
-            context_limit: (ev.totalUsage && ev.totalUsage.context_limit) || prevUsage.context_limit || 0,
+            estimated_prompt_tokens: Math.max(estimatedPrompt, prevEstimatedPrompt),
+            estimated_completion_tokens: Math.max(estimatedCompletion, prevEstimatedCompletion),
+            cached_input_tokens: (base.cached_input_tokens || 0) + (S.currentTurnUsage.cached_input_tokens || 0),
+            unreported_calls: (base.unreported_calls || 0) + (S.currentTurnUsage.unreported_calls || 0),
+            context_tokens_total: Math.max(
+              (base.context_tokens_total || 0) + (S.currentTurnUsage.context_tokens_total || 0),
+              prevUsage.context_tokens_total || ((prevUsage.prompt_tokens || 0) + (prevUsage.completion_tokens || 0))
+            ),
+            context_tokens_estimated: false,
+            context_limit: (ev.totalUsage && ev.totalUsage.context_limit) || (ev.usage && ev.usage.context_limit) || prevUsage.context_limit || getModelContextLimit(chatCtx.model) || 0,
             requests: Math.max(calcRequests, prevRequests)
           };
           S.sessionUsage = cumulative;
@@ -3539,11 +3566,17 @@ function initializeChatSpace() {
         prompt_tokens: S.sessionUsage.prompt_tokens || 0,
         completion_tokens: S.sessionUsage.completion_tokens || 0,
         total_tokens: S.sessionUsage.total_tokens || 0,
-        context_tokens: S.sessionUsage.context_tokens || 0,
+        estimated_prompt_tokens: S.sessionUsage.estimated_prompt_tokens || 0,
+        estimated_completion_tokens: S.sessionUsage.estimated_completion_tokens || 0,
+        cached_input_tokens: S.sessionUsage.cached_input_tokens || 0,
+        unreported_calls: S.sessionUsage.unreported_calls || 0,
+        context_tokens_total: typeof S.sessionUsage.context_tokens_total === 'number'
+          ? S.sessionUsage.context_tokens_total
+          : (S.sessionUsage.prompt_tokens || 0) + (S.sessionUsage.completion_tokens || 0),
         context_limit: S.sessionUsage.context_limit || 0,
         requests: S.sessionUsage.requests || 0
       };
-      S.currentTurnUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
+      S.currentTurnUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, estimated_prompt_tokens: 0, estimated_completion_tokens: 0, cached_input_tokens: 0, unreported_calls: 0, context_tokens_total: 0, requests: 0 };
     }
     if (S && S.botBody) {
       var wasAborted = Boolean(isStopped || (chatCtx && chatCtx.isUserStopped));
@@ -3703,7 +3736,25 @@ function initializeChatSpace() {
     try {
       if (!msgList || !checkpoint) return null;
 
+      var cpTurnRange = checkpoint.turnRange || 'Turns 1 - 1';
+      var cpId = checkpoint.id || '';
+      if (typeof msgList.querySelectorAll === 'function') {
+        var existingRows = msgList.querySelectorAll('.cr-row--checkpoint');
+        for (var exi = 0; exi < existingRows.length; exi++) {
+          var exRow = existingRows[exi];
+          var exId = exRow.getAttribute('data-checkpoint-id') || '';
+          var exRange = exRow.getAttribute('data-checkpoint-range') || '';
+          if ((cpId && exId === cpId) || (cpTurnRange && exRange === cpTurnRange)) {
+            if (exRow.parentNode) {
+              exRow.parentNode.removeChild(exRow);
+            }
+          }
+        }
+      }
+
       var row = mk('div', 'cr-row cr-row--checkpoint');
+      row.setAttribute('data-checkpoint-id', cpId);
+      row.setAttribute('data-checkpoint-range', cpTurnRange);
       var outerDetails = mk('details', 'cr-checkpoint-bubble');
       outerDetails.open = true;
 
@@ -6116,6 +6167,31 @@ function initializeChatSpace() {
     return 0;
   }
 
+  function getModelContextMetadataLimit(modelName) {
+    if (!modelName || typeof modelName !== 'string') return 0;
+    if (window.CODERUN_DYNAMIC_CONTEXT_LIMITS &&
+        typeof window.CODERUN_DYNAMIC_CONTEXT_LIMITS[modelName] === 'number' &&
+        window.CODERUN_DYNAMIC_CONTEXT_LIMITS[modelName] > 0) {
+      return window.CODERUN_DYNAMIC_CONTEXT_LIMITS[modelName];
+    }
+    if (typeof window.getModelContextWindow === 'function') {
+      var apiCtx = window.getModelContextWindow(modelName);
+      if (typeof apiCtx === 'number' && apiCtx > 0) return apiCtx;
+    }
+    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
+      try {
+        var stored = localStorage.getItem('coderun_model_context_windows');
+        var cachedMap = stored ? JSON.parse(stored) : null;
+        if (cachedMap && typeof cachedMap[modelName] === 'number' && cachedMap[modelName] > 0) {
+          return cachedMap[modelName];
+        }
+      } catch (err) {
+        console.debug('[CHATSPACE] Model context metadata unavailable:', err);
+      }
+    }
+    return 0;
+  }
+
   function getModelContextLimit(modelName) {
     if (!modelName || typeof modelName !== 'string') return 131072;
     var knownLimit = getKnownModelFamilyLimit(modelName);
@@ -6128,7 +6204,7 @@ function initializeChatSpace() {
       var apiCtx = window.getModelContextWindow(modelName);
       if (apiCtx && typeof apiCtx === 'number' && apiCtx > 0) cachedCtx = apiCtx;
     }
-    if (!cachedCtx) {
+    if (!cachedCtx && typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
       try {
         var cachedStr = localStorage.getItem('coderun_model_context_windows');
         if (cachedStr) {
@@ -6154,8 +6230,14 @@ function initializeChatSpace() {
     if (!chatCtx || !chatCtx.container || !usage) return;
     var promptTokens = usage.prompt_tokens || 0;
     var completionTokens = usage.completion_tokens || 0;
-    var totalTokens = usage.total_tokens || (promptTokens + completionTokens);
-    var contextTokens = usage.context_tokens || 0;
+    var estimatedPromptTokens = usage.estimated_prompt_tokens || 0;
+    var estimatedCompletionTokens = usage.estimated_completion_tokens || 0;
+    var totalTokens = (usage.total_tokens || (promptTokens + completionTokens)) + estimatedPromptTokens + estimatedCompletionTokens;
+    var inputTokens = promptTokens + estimatedPromptTokens;
+    var outputTokens = completionTokens + estimatedCompletionTokens;
+    var contextTokens = typeof usage.context_tokens_total === 'number'
+      ? usage.context_tokens_total
+      : (promptTokens + completionTokens);
 
     function fmtNum(n) {
       if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
@@ -6164,12 +6246,12 @@ function initializeChatSpace() {
     }
 
     var badgeText = chatCtx.container.querySelector('.cr-usage-text');
-    if (badgeText) badgeText.textContent = fmtNum(totalTokens) + ' tokens';
+    if (badgeText) badgeText.textContent = (usage.usage_estimated || estimatedPromptTokens || estimatedCompletionTokens ? '~' : '') + fmtNum(totalTokens) + ' tokens';
 
     var valTotal = chatCtx.container.querySelector('.cr-usage-val-total');
-    if (valTotal) valTotal.textContent = totalTokens.toLocaleString() + ' tokens';
+    if (valTotal) valTotal.textContent = (usage.usage_estimated || estimatedPromptTokens || estimatedCompletionTokens ? '~' : '') + totalTokens.toLocaleString() + ' tokens';
 
-    var currentModel = (window.getDashboardModel ? window.getDashboardModel() : '') || chatCtx.model || (chatCtx.conversation && chatCtx.conversation.model) || '';
+    var currentModel = chatCtx.model || (chatCtx.conversation && chatCtx.conversation.model) || (window.getDashboardModel ? window.getDashboardModel() : '') || '';
     var maxLimit = (usage.context_limit && Number(usage.context_limit) > 0) ? Number(usage.context_limit) : getModelContextLimit(currentModel);
     var rawPct = 0;
     var pct = 0;
@@ -6181,33 +6263,32 @@ function initializeChatSpace() {
     var valContext = chatCtx.container.querySelector('.cr-usage-val-context');
     if (valContext) {
       if (contextTokens > 0) {
-        valContext.textContent = (usage.context_tokens_estimated ? '~' : '') + fmtNum(contextTokens) + ' / ' + fmtNum(maxLimit);
-        valContext.title = usage.context_tokens_estimated
-          ? 'Estimated from the request payload; exact provider usage is not available yet.'
-          : 'Token count reported by the provider for the most recent request.';
+        valContext.textContent = fmtNum(contextTokens) + ' / ' + fmtNum(maxLimit);
+        valContext.title = 'Cumulative provider-reported input and output context across API requests. Repeated history is counted again.';
       } else {
-        valContext.textContent = '0 / ' + fmtNum(maxLimit);
-        valContext.title = '';
+        valContext.textContent = '— / ' + fmtNum(maxLimit);
+        valContext.title = 'Cumulative context appears as provider usage is reported for requests in this conversation.';
       }
     }
 
     var valContextPct = chatCtx.container.querySelector('.cr-context-pct-val');
     if (valContextPct) {
-      valContextPct.textContent = '(' + rawPct + '%' + (usage.context_tokens_estimated ? ' est.' : '') + ')';
+      valContextPct.textContent = contextTokens > 0 ? '(' + rawPct + '%)' : '(—)';
     }
 
     var fillBar = chatCtx.container.querySelector('.cr-context-bar-fill');
     if (fillBar) {
-      fillBar.style.width = pct + '%';
-      fillBar.classList.toggle('cr-context-bar-warn', pct >= 70 && pct < 90);
-      fillBar.classList.toggle('cr-context-bar-danger', pct >= 90);
+      var exactContextAvailable = contextTokens > 0;
+      fillBar.style.width = (exactContextAvailable ? pct : 0) + '%';
+      fillBar.classList.toggle('cr-context-bar-warn', exactContextAvailable && pct >= 70 && pct < 90);
+      fillBar.classList.toggle('cr-context-bar-danger', exactContextAvailable && pct >= 90);
     }
 
     var valInput = chatCtx.container.querySelector('.cr-usage-val-input');
-    if (valInput) valInput.textContent = promptTokens.toLocaleString();
+    if (valInput) valInput.textContent = (estimatedPromptTokens ? '~' : '') + inputTokens.toLocaleString();
 
     var valOutput = chatCtx.container.querySelector('.cr-usage-val-output');
-    if (valOutput) valOutput.textContent = completionTokens.toLocaleString();
+    if (valOutput) valOutput.textContent = (estimatedCompletionTokens ? '~' : '') + outputTokens.toLocaleString();
 
     var valRequests = chatCtx.container.querySelector('.cr-usage-val-requests');
     if (valRequests) {
@@ -6224,6 +6305,11 @@ function initializeChatSpace() {
         reqCount = chatCtx.S.requestCount;
       }
       valRequests.textContent = String(reqCount || 0);
+      if (usage.unreported_calls > 0) {
+        valRequests.title = usage.unreported_calls + ' API request(s) had no provider usage report; their token counts are estimated.';
+      } else {
+        valRequests.title = 'Total API requests in this conversation.';
+      }
     }
 
     var valDuration = chatCtx.container.querySelector('.cr-usage-val-duration');
@@ -6307,14 +6393,14 @@ function initializeChatSpace() {
                   '<button type="button" class="cr-usage-close-btn" title="Close">' + I.close + '</button>' +
                 '</div>' +
                 '<div class="cr-usage-card-section cr-usage-total-section">' +
-                  '<span class="cr-usage-label">Total Consumed</span>' +
+                  '<span class="cr-usage-label" title="Total provider-reported and estimated input/output token consumption across the conversation.">Total Consumed</span>' +
                   '<span class="cr-usage-val-total">0 tokens</span>' +
                 '</div>' +
                 '<div class="cr-usage-context-section">' +
                   '<div class="cr-usage-metric-row">' +
                     '<div class="cr-usage-metric-left">' +
                       '<span class="cr-usage-metric-icon cr-usage-icon--context">' + I.database + '</span>' +
-                      '<span class="cr-usage-metric-name">Context Window</span>' +
+                      '<span class="cr-usage-metric-name" title="Cumulative provider-reported input and output context across API requests. Repeated history is counted again; this may exceed the model’s per-request context limit.">Context Window</span>' +
                     '</div>' +
                     '<span class="cr-usage-val-context">—</span>' +
                   '</div>' +
@@ -6325,21 +6411,21 @@ function initializeChatSpace() {
                   '<div class="cr-usage-metric-row">' +
                     '<div class="cr-usage-metric-left">' +
                       '<span class="cr-usage-metric-icon cr-usage-icon--up">' + I.arrowUp + '</span>' +
-                      '<span class="cr-usage-metric-name">Input / System</span>' +
+                      '<span class="cr-usage-metric-name" title="Cumulative input tokens across all provider requests. Previous context is sent again on later requests, so this total can exceed the context window.">Input Consumed</span>' +
                     '</div>' +
                     '<span class="cr-usage-val-input">0</span>' +
                   '</div>' +
                   '<div class="cr-usage-metric-row">' +
                     '<div class="cr-usage-metric-left">' +
                       '<span class="cr-usage-metric-icon cr-usage-icon--down">' + I.arrowDown + '</span>' +
-                      '<span class="cr-usage-metric-name">Output / Response</span>' +
+                      '<span class="cr-usage-metric-name">Output Consumed</span>' +
                     '</div>' +
                     '<span class="cr-usage-val-output">0</span>' +
                   '</div>' +
                   '<div class="cr-usage-metric-row">' +
                     '<div class="cr-usage-metric-left">' +
                       '<span class="cr-usage-metric-icon cr-usage-icon--gear">' + I.gear + '</span>' +
-                      '<span class="cr-usage-metric-name">Requests</span>' +
+                      '<span class="cr-usage-metric-name">API Requests</span>' +
                     '</div>' +
                     '<span class="cr-usage-val-requests">0</span>' +
                   '</div>' +
@@ -6474,18 +6560,20 @@ function initializeChatSpace() {
       if (conversation.usage) {
         S.sessionUsage = conversation.usage;
       } else {
-        S.sessionUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens: 0, requests: 0 };
+        S.sessionUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens_total: 0, requests: 0 };
       }
       S.turnStartUsage = {
         prompt_tokens: S.sessionUsage.prompt_tokens || 0,
         completion_tokens: S.sessionUsage.completion_tokens || 0,
         total_tokens: S.sessionUsage.total_tokens || 0,
-        context_tokens: S.sessionUsage.context_tokens || 0,
+        context_tokens_total: typeof S.sessionUsage.context_tokens_total === 'number'
+          ? S.sessionUsage.context_tokens_total
+          : (S.sessionUsage.prompt_tokens || 0) + (S.sessionUsage.completion_tokens || 0),
         requests: S.sessionUsage.requests || 0
       };
-      S.currentTurnUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
-      S.latestContextTokens = S.sessionUsage.context_tokens || 0;
-      S.latestContextApproximate = Boolean(S.sessionUsage.context_tokens_estimated);
+      S.currentTurnUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, estimated_prompt_tokens: 0, estimated_completion_tokens: 0, cached_input_tokens: 0, unreported_calls: 0, context_tokens_total: 0, requests: 0 };
+      S.latestContextTokens = S.turnStartUsage.context_tokens_total;
+      S.latestContextApproximate = false;
       updateUsageDisplay(chatCtx, S.sessionUsage);
 
       function onStopStream() { stopCurrentChatStream(chatCtx); }
@@ -6769,22 +6857,6 @@ function initializeChatSpace() {
   }
   window.refreshActiveChatUsage = refreshActiveChatUsage;
 
-  function computePostCompactContextEstimate(cpData, messagesList) {
-    var cpLen = (cpData && cpData.content) ? cpData.content.length : 0;
-    var tailChars = 0;
-    if (Array.isArray(messagesList) && cpData && typeof cpData.compactedUpTo === 'number' && cpData.compactedUpTo >= -1) {
-      var tailMsgs = messagesList.slice(cpData.compactedUpTo + 1);
-      if (tailMsgs.length > 0) {
-        try {
-          tailChars = JSON.stringify(tailMsgs).length;
-        } catch (_) {
-          tailChars = 0;
-        }
-      }
-    }
-    return Math.ceil((cpLen + tailChars) / 2.6) + 6500;
-  }
-
   function applyCompactCheckpointMessage(message, targetChatCtx) {
     if (!message || !message.checkpoint) return;
     var cpData = Object.assign({}, message.checkpoint);
@@ -6805,13 +6877,8 @@ function initializeChatSpace() {
           }
           convs[ci].compactCheckpoint = cpData;
           if (!convs[ci].usage) {
-            convs[ci].usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens: 0, requests: 0 };
+            convs[ci].usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens_total: 0, requests: 0 };
           }
-          var estForConv = (typeof message.estimatedTokens === 'number' && message.estimatedTokens > 0)
-            ? message.estimatedTokens
-            : computePostCompactContextEstimate(cpData, convMsgsForEst);
-          convs[ci].usage.context_tokens = estForConv;
-          convs[ci].usage.context_tokens_estimated = true;
           updatedCompactUsage = convs[ci].usage;
           break;
         }
@@ -6826,10 +6893,6 @@ function initializeChatSpace() {
       activeCtx.conversation.compactCheckpoint = cpData;
     }
 
-    var compactEstTokens = (typeof message.estimatedTokens === 'number' && message.estimatedTokens > 0)
-      ? message.estimatedTokens
-      : computePostCompactContextEstimate(cpData, convMsgsForEst);
-
     if (cpTargetsActive) {
       var msgListEl = (activeCtx && activeCtx.msgList) || document.querySelector('.cr-msg-list');
       if (msgListEl) {
@@ -6839,23 +6902,10 @@ function initializeChatSpace() {
 
       if (activeCtx && activeCtx.S) {
         var activeS = activeCtx.S;
-        activeS.latestContextTokens = compactEstTokens;
-        activeS.latestContextApproximate = true;
         if (!activeS.sessionUsage) {
           activeS.sessionUsage = updatedCompactUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
         }
-        activeS.sessionUsage.context_tokens = compactEstTokens;
-        activeS.sessionUsage.context_tokens_estimated = true;
-        if (activeS.turnStartUsage) {
-          activeS.turnStartUsage.context_tokens = compactEstTokens;
-        }
         updateUsageDisplay(activeCtx, activeS.sessionUsage);
-      } else {
-        var valContextEl = document.querySelector('.cr-usage-val-context');
-        if (valContextEl && cpData && cpData.content) {
-          var estDisplay = compactEstTokens >= 1000 ? (compactEstTokens / 1000).toFixed(1) + 'K' : String(compactEstTokens);
-          valContextEl.textContent = '~' + estDisplay + ' (compacted)';
-        }
       }
     }
 

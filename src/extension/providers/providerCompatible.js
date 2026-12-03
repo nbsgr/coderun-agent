@@ -1,7 +1,7 @@
 import OpenAI from 'openai';
 import { safeReadJson } from '../agents/utils.js';
 import { extractModelModality, getProviderTimeout } from './modelClassifier.js';
-import { withStreamTimeout } from './providerUtils.js';
+import { applyConfiguredOutputTokenLimit, withStreamTimeout } from './providerUtils.js';
 
 function normalizeCompatibleBaseUrl(rawBaseUrl, defaultUrl) {
   var baseUrl = rawBaseUrl ? String(rawBaseUrl).trim().replace(/\/+$/, '') : (defaultUrl || '');
@@ -33,6 +33,7 @@ export async function* chat(config, messages, tools, reqOpts) {
     stream: true,
     stream_options: { include_usage: true }
   };
+  applyConfiguredOutputTokenLimit(body, config);
   var isInception = !!((config.baseUrl && config.baseUrl.toLowerCase().indexOf('inceptionlabs') !== -1) ||
                        (config.model && config.model.toLowerCase().indexOf('mercury') !== -1));
   if (isInception) {
@@ -526,13 +527,29 @@ function parseChunk(data) {
     return result;
   }
   if (data && data.usage) {
-    var compPromptTok = data.usage.prompt_tokens || data.usage.input_tokens || 0;
-    var compOutputTok = data.usage.completion_tokens || data.usage.output_tokens || 0;
-    result.usage = {
-      prompt_tokens: compPromptTok,
-      completion_tokens: compOutputTok,
-      total_tokens: data.usage.total_tokens || (compPromptTok + compOutputTok)
-    };
+    var compCached = Number(data.usage.cache_read_input_tokens || 0) + Number(data.usage.cache_creation_input_tokens || 0);
+    var hasPromptTokens = typeof data.usage.prompt_tokens === 'number' && Number.isFinite(data.usage.prompt_tokens);
+    var hasInputTokens = typeof data.usage.input_tokens === 'number' && Number.isFinite(data.usage.input_tokens);
+    var compPromptTok = hasPromptTokens ? data.usage.prompt_tokens : (hasInputTokens ? data.usage.input_tokens + compCached : null);
+    var compOutputTok = typeof data.usage.completion_tokens === 'number' && Number.isFinite(data.usage.completion_tokens)
+      ? data.usage.completion_tokens
+      : (typeof data.usage.output_tokens === 'number' && Number.isFinite(data.usage.output_tokens) ? data.usage.output_tokens : null);
+    result.usage = {};
+    if (compPromptTok !== null) result.usage.prompt_tokens = compPromptTok;
+    if (compOutputTok !== null) result.usage.completion_tokens = compOutputTok;
+    if (typeof data.usage.total_tokens === 'number' && Number.isFinite(data.usage.total_tokens)) {
+      result.usage.total_tokens = data.usage.total_tokens;
+    } else if (compPromptTok !== null && compOutputTok !== null) {
+      result.usage.total_tokens = compPromptTok + compOutputTok;
+    }
+    var compCachedInputTokens = Number(data.usage.cache_read_input_tokens || 0) +
+      Number(data.usage.cache_creation_input_tokens || 0);
+    if (data.usage.prompt_tokens_details && typeof data.usage.prompt_tokens_details.cached_tokens === 'number') {
+      compCachedInputTokens = data.usage.prompt_tokens_details.cached_tokens;
+    }
+    if (Number.isFinite(compCachedInputTokens) && compCachedInputTokens >= 0) {
+      result.usage.cached_input_tokens = compCachedInputTokens;
+    }
     if (data.usage.completion_tokens_details && typeof data.usage.completion_tokens_details.reasoning_tokens === 'number') {
       result.usage.reasoning_tokens = data.usage.completion_tokens_details.reasoning_tokens;
     }

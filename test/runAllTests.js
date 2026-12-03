@@ -53,6 +53,8 @@ import * as keybindingsHandler from '../src/extension/manager/keybindingshandler
 import * as shortcutsManager from '../src/UI/shortcuts/shortcuts-manager.js';
 import * as shortcutsHandler from '../src/UI/shortcuts/shortcuts-handler.js';
 import * as shortcutsPanel from '../src/UI/shortcuts/shortcuts-panel.js';
+import * as commandsManager from '../src/extension/main/commands-manager.js';
+import * as vscodeShortcutTest from 'vscode';
 import { handleWebviewReady } from '../src/extension/manager/chatshandler.js';
 import {
   checkProviderHealth,
@@ -4667,7 +4669,7 @@ var mockWebview93 = {
 keybindingsHandler.handleLoadKeybindings(mockWebview93, mockCtx93);
 assert.strictEqual(postedKb93.length, 1, 'handleLoadKeybindings posts initial payload');
 assert.strictEqual(postedKb93[0].type, 'keybindingsLoaded');
-assert.strictEqual(postedKb93[0].bindings['perm.allow'].chord, 'Alt+Y', 'Default allow chord is Alt+Y');
+assert.strictEqual(postedKb93[0].bindings['perm.allow'].chord, 'Alt+Shift+Y', 'Default allow chord is Alt+Shift+Y');
 assert.strictEqual(postedKb93[0].bindings['perm.allow'].bare, 'Y', 'Default allow bare key is Y');
 assert.strictEqual(postedKb93[0].prefs.allowBarePermissionKeys, true, 'Bare permission keys enabled by default');
 
@@ -4689,7 +4691,7 @@ assert.strictEqual(savedMsg93.prefs.showShortcutHints, false, 'showShortcutHints
 
 await keybindingsHandler.handleResetKeybindings({ actionId: 'perm.allow' }, mockWebview93, mockCtx93);
 var partialReset93 = postedKb93[postedKb93.length - 1];
-assert.strictEqual(partialReset93.bindings['perm.allow'].chord, 'Alt+Y', 'Single action reset restores perm.allow chord');
+assert.strictEqual(partialReset93.bindings['perm.allow'].chord, 'Alt+Shift+Y', 'Single action reset restores perm.allow chord');
 
 await keybindingsHandler.handleResetKeybindings({}, mockWebview93, mockCtx93);
 var fullReset93 = postedKb93[postedKb93.length - 1];
@@ -4704,8 +4706,8 @@ assert.strictEqual(shortcutsManager.isEditableTarget({ tagName: 'BUTTON' }), fal
 
 assert.strictEqual(shortcutsManager.comboMatchesEvent({ key: 'y', altKey: true, ctrlKey: false, shiftKey: false, metaKey: false }, 'Alt+Y'), true, 'Matches Alt+Y');
 assert.strictEqual(shortcutsManager.comboMatchesEvent({ key: 'l', ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }, 'Mod+L'), true, 'Mod+L matches Ctrl+L on non-Mac');
-var conflicts93 = shortcutsManager.findConflicts('Alt+Y', 'perm.deny', 'chord');
-assert.ok(conflicts93.length >= 1 && conflicts93[0].id === 'perm.allow', 'Conflict detection identifies duplicate Alt+Y in permission scope');
+var conflicts93 = shortcutsManager.findConflicts('Alt+Shift+Y', 'perm.deny', 'chord');
+assert.ok(conflicts93.length >= 1 && conflicts93[0].id === 'perm.allow', 'Conflict detection identifies duplicate Alt+Shift+Y in permission scope');
 
 // 3. shortcutsHandler DOM action dispatch & safety guards
 var origDoc93 = globalThis.document;
@@ -4778,17 +4780,18 @@ try {
   assert.strictEqual(blockedWhileTyping93, false, 'Bare permission shortcut does not fire while typing inside editable input');
   assert.strictEqual(allowClicked93, 0);
 
-  // Alt+Y fires Allow even when button bar is active
+  // Alt+Shift+Y fires Allow even when button bar is active
   var altYRes93 = shortcutsHandler.handleGlobalKeyDown({
-    key: 'y',
+    key: 'Y',
+    code: 'KeyY',
     ctrlKey: false,
     altKey: true,
-    shiftKey: false,
+    shiftKey: true,
     metaKey: false,
     target: { tagName: 'BODY' },
     preventDefault: preventDef93
   });
-  assert.strictEqual(altYRes93, true, 'Alt+Y dispatches perm.allow');
+  assert.strictEqual(altYRes93, true, 'Alt+Shift+Y dispatches perm.allow');
   assert.strictEqual(allowClicked93, 1);
 
   // Bare '2' selects second option in visible question banner
@@ -4878,30 +4881,30 @@ try {
     return origQSAll93(sel);
   };
   var altXHiddenRes93 = shortcutsHandler.handleGlobalKeyDown({
-    key: 'x',
+    key: 'X',
     code: 'KeyX',
     ctrlKey: false,
     altKey: true,
-    shiftKey: false,
+    shiftKey: true,
     metaKey: false,
     target: { tagName: 'BODY' },
     preventDefault: preventDef93
   });
-  assert.strictEqual(altXHiddenRes93, false, 'Alt+X does not fire on .cr-clear-img-btn when preview container is hidden');
+  assert.strictEqual(altXHiddenRes93, false, 'Alt+Shift+X does not fire on .cr-clear-img-btn when preview container is hidden');
   assert.strictEqual(clearImgClicked93, 0);
 
-  // Alt+K still triggers #cr-compact-btn while Session Info card is closed
+  // Alt+Shift+K still triggers #cr-compact-btn while Session Info card is closed
   var altKRes93 = shortcutsHandler.handleGlobalKeyDown({
-    key: 'k',
+    key: 'K',
     code: 'KeyK',
     ctrlKey: false,
     altKey: true,
-    shiftKey: false,
+    shiftKey: true,
     metaKey: false,
     target: { tagName: 'BODY' },
     preventDefault: preventDef93
   });
-  assert.strictEqual(altKRes93, true, 'Alt+K compacts conversation directly from chat composer');
+  assert.strictEqual(altKRes93, true, 'Alt+Shift+K compacts conversation directly from chat composer');
   assert.strictEqual(compactClicked93, 1);
 
   // Escape blurs active .cr-textarea when idle
@@ -4935,7 +4938,7 @@ assert.strictEqual(shortcutsManager.comboMatchesEvent({ key: '“', code: 'Brack
 var subPanelSrc93 = fs.readFileSync(path.resolve('src/UI/chats/SubagentPanel.js'), 'utf-8');
 assert.ok(subPanelSrc93.includes('applyShortcutHints(container)'), 'SubagentPanel applies shortcut badges to diff action buttons');
 var shortcutsPanelSrc93 = fs.readFileSync(path.resolve('src/UI/shortcuts/shortcuts-panel.js'), 'utf-8');
-assert.ok(shortcutsPanelSrc93.includes("combo: 'Mod+Alt+C'"), 'Global commands table displays platform-aware Mod+Alt combos');
+assert.ok(shortcutsPanelSrc93.includes("combo: 'Alt+Shift+C'") && shortcutsPanelSrc93.includes("combo: 'Alt+Shift+N'"), 'Global commands table displays VS Code compatible Alt+Shift combos');
 
 // 4. Mount check for shortcuts-panel & UI/manifest integration invariants
 var mountedPanelEl93 = {
@@ -4958,30 +4961,101 @@ assert.ok(htmlMgrSrc93.includes('shortcuts.css') && htmlMgrSrc93.includes('short
 var pkgJson93 = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8'));
 assert.ok(Array.isArray(pkgJson93.contributes && pkgJson93.contributes.keybindings) && pkgJson93.contributes.keybindings.length >= 4, 'package.json contributes extension keybindings');
 var newChatKb93 = pkgJson93.contributes.keybindings.find(function isNewChatKb(k) { return k.command === 'coderun.newChat'; });
-assert.strictEqual(newChatKb93 && newChatKb93.key, 'ctrl+alt+n', 'coderun.newChat avoids VS Code Ctrl+L clash');
+assert.strictEqual(newChatKb93 && newChatKb93.key, 'alt+shift+n', 'coderun.newChat avoids VS Code Ctrl+L and Windows AltGr Ctrl+Alt+N clashes');
+var shortcutSnapshot93 = shortcutsManager.getShortcutStateSnapshot();
+var shortcutCommandsSrc93 = fs.readFileSync(path.resolve('src/extension/main/extension.js'), 'utf-8');
+var shortcutCommandsPanelSrc93 = fs.readFileSync(path.resolve('src/UI/shortcuts/shortcuts-panel.js'), 'utf-8');
+var shortcutContributedCommands93 = pkgJson93.contributes.commands;
+var shortcutKeybindings93 = pkgJson93.contributes.keybindings;
+for (var hostShortcutIdx93 = 0; hostShortcutIdx93 < commandsManager.VSCODE_SHORTCUT_COMMANDS.length; hostShortcutIdx93++) {
+  var hostShortcut93 = commandsManager.VSCODE_SHORTCUT_COMMANDS[hostShortcutIdx93];
+  var catalogShortcut93 = shortcutSnapshot93.catalog.find(function findCatalogShortcut(item) {
+    return item.id === hostShortcut93.actionId;
+  });
+  var contributedShortcut93 = shortcutContributedCommands93.find(function findContributedCommand(item) {
+    return item.command === hostShortcut93.command;
+  });
+  var shortcutKeybinding93 = shortcutKeybindings93.find(function findShortcutKeybinding(item) {
+    return item.command === hostShortcut93.command;
+  });
+  assert.ok(catalogShortcut93, hostShortcut93.actionId + ' is present in the webview shortcut catalog');
+  assert.strictEqual(
+    shortcutsManager.normalizeComboString(catalogShortcut93.defaultChord),
+    shortcutsManager.normalizeComboString(hostShortcut93.key),
+    hostShortcut93.command + ' uses the same default chord as the webview action'
+  );
+  assert.ok(contributedShortcut93, hostShortcut93.command + ' is declared as a VS Code command');
+  assert.ok(shortcutKeybinding93, hostShortcut93.command + ' has a VS Code keybinding');
+  assert.strictEqual(shortcutKeybinding93.key, hostShortcut93.key, hostShortcut93.command + ' keybinding matches its shortcut definition');
+  assert.ok(shortcutKeybinding93.when.indexOf('coderun.viewOpen') !== -1, hostShortcut93.command + ' keybinding is scoped to CodeRun being open');
+  assert.ok(pkgJson93.activationEvents.indexOf('onCommand:' + hostShortcut93.command) !== -1, hostShortcut93.command + ' activates the extension');
+  assert.ok(shortcutCommandsPanelSrc93.indexOf("id: '" + hostShortcut93.command + "'") !== -1, hostShortcut93.command + ' appears in the shortcuts panel');
+}
+assert.ok(shortcutCommandsSrc93.includes('registerShortcutActionCommands(context, getActiveWebview, revealChatView)'), 'Extension activation registers host-level shortcut action commands');
 
-// 5. Legacy v1 -> v2 migration, VS Code conflict checks & capture-phase dispatch
+var originalShortcutRegisterCommand93 = vscodeShortcutTest.commands.registerCommand;
+var shortcutCommandHandlers93 = {};
+var shortcutCommandContext93 = { subscriptions: [] };
+var shortcutDispatchMessages93 = [];
+var shortcutRevealCount93 = 0;
+var shortcutDispatchWebview93 = {
+  postMessage: function postShortcutDispatch(message) {
+    shortcutDispatchMessages93.push(message);
+  }
+};
+vscodeShortcutTest.commands.registerCommand = function registerShortcutCommandForTest(command, callback) {
+  shortcutCommandHandlers93[command] = callback;
+  return { dispose: function disposeShortcutCommand() {} };
+};
+try {
+  commandsManager.registerShortcutActionCommands(
+    shortcutCommandContext93,
+    function getShortcutWebviewForTest() { return shortcutDispatchWebview93; },
+    function revealShortcutChatForTest() { shortcutRevealCount93++; }
+  );
+  assert.strictEqual(shortcutCommandContext93.subscriptions.length, commandsManager.VSCODE_SHORTCUT_COMMANDS.length, 'Every host shortcut command is added to extension subscriptions');
+  for (var registeredShortcutIdx93 = 0; registeredShortcutIdx93 < commandsManager.VSCODE_SHORTCUT_COMMANDS.length; registeredShortcutIdx93++) {
+    var registeredShortcut93 = commandsManager.VSCODE_SHORTCUT_COMMANDS[registeredShortcutIdx93];
+    assert.strictEqual(typeof shortcutCommandHandlers93[registeredShortcut93.command], 'function', registeredShortcut93.command + ' registers a command callback');
+  }
+  shortcutCommandHandlers93['coderun.shortcut.toggleUsageInfo']();
+  assert.deepStrictEqual(shortcutDispatchMessages93[0], {
+    type: 'shortcutAction',
+    actionId: 'chat.toggleUsageInfo'
+  }, 'Host-level Alt+Shift+U command dispatches the usage action to the webview');
+  assert.strictEqual(shortcutRevealCount93, 1, 'Host-level shortcut reveals the CodeRun view');
+} finally {
+  vscodeShortcutTest.commands.registerCommand = originalShortcutRegisterCommand93;
+}
+
+// 5. Legacy v1 -> v2 -> v3 migration, VS Code conflict checks & capture-phase dispatch
 var legacyPayload93 = {
+  version: 1,
   globalState: {
     get: function getLegacy93() {
       return {
+        version: 1,
         bindings: {
           'nav.newChat': { chord: 'Mod+L', bare: '' },
           'nav.toggleSidebar': { chord: 'Alt+S', bare: '' },
           'nav.panelChat': { chord: 'Alt+Shift+1', bare: '' },
-          'chat.compact': { chord: 'Alt+Shift+K', bare: '' }
+          'chat.compact': { chord: 'Alt+Shift+K', bare: '' },
+          'chat.toggleDictation': { chord: 'Ctrl+Shift+Y', bare: '' }
         }
       };
     }
   }
 };
 var migratedPayload93 = keybindingsManager.getKeybindingsPayload(legacyPayload93);
-assert.strictEqual(migratedPayload93.bindings['nav.newChat'].chord, 'Mod+Alt+N', 'Migrates clashing Mod+L default to Mod+Alt+N');
-assert.strictEqual(migratedPayload93.bindings['nav.toggleSidebar'].chord, 'Alt+B', 'Migrates clashing Alt+S menu mnemonic to Alt+B');
-assert.strictEqual(migratedPayload93.bindings['nav.panelChat'].chord, 'Mod+Alt+1', 'Migrates Alt+Shift+1 to Mod+Alt+1');
-assert.strictEqual(migratedPayload93.bindings['chat.compact'].chord, 'Alt+Shift+K', 'Preserves user-customized non-default bindings during migration');
+assert.strictEqual(migratedPayload93.bindings['nav.newChat'].chord, 'Alt+Shift+N', 'Migrates clashing Mod+L / Mod+Alt+N default to Alt+Shift+N');
+assert.strictEqual(migratedPayload93.bindings['nav.toggleSidebar'].chord, 'Alt+Shift+B', 'Migrates clashing Alt+S / Alt+B menu mnemonic to Alt+Shift+B');
+assert.strictEqual(migratedPayload93.bindings['nav.panelChat'].chord, 'Ctrl+Shift+1', 'Migrates Alt+Shift+1 / Mod+Alt+1 to Ctrl+Shift+1');
+assert.strictEqual(migratedPayload93.bindings['chat.compact'].chord, 'Alt+Shift+K', 'Preserves custom/matching Alt+Shift+K during migration');
+assert.strictEqual(migratedPayload93.bindings['chat.toggleDictation'].chord, 'Ctrl+Shift+Y', 'Preserves user-customized non-default bindings during migration');
 
 assert.ok(shortcutsManager.findVsCodeConflicts('Alt+S').length > 0, 'Detects Windows/Linux Selection menu mnemonic clash for Alt+S');
+assert.ok(shortcutsManager.findVsCodeConflicts('Alt+M').length > 0, 'Detects Windows Electron menu / Screen Reader clash for single Alt+M');
+assert.ok(shortcutsManager.findVsCodeConflicts('Mod+Alt+N', 'chat.compact').length > 0, 'Detects Windows AltGr / Code Runner clash for Ctrl+Alt+N');
 assert.ok(shortcutsManager.findVsCodeConflicts('Mod+L').length > 0, 'Detects VS Code Expand Line Selection clash for Mod+L');
 assert.ok(shortcutsManager.findVsCodeConflicts('Alt+Shift+1').length > 0, 'Detects Windows Alt+Shift+1 layout clash');
 
@@ -5023,31 +5097,31 @@ try {
   assert.strictEqual(captureRegistered93, true, 'Shortcut listener registers in capture phase on window');
 
   var modAlt2Res93 = shortcutsHandler.handleGlobalKeyDown({
-    key: '™',
+    key: '@',
     code: 'Digit2',
     ctrlKey: true,
-    altKey: true,
-    shiftKey: false,
+    altKey: false,
+    shiftKey: true,
     metaKey: false,
     target: { tagName: 'BODY' },
     preventDefault: function noopPd() {},
     stopPropagation: function countSp() { stopPropCount93++; }
   });
-  assert.strictEqual(modAlt2Res93, true, 'Ctrl+Alt+2 dispatches nav.panelSettings even with non-ASCII Alt char');
+  assert.strictEqual(modAlt2Res93, true, 'Ctrl+Shift+2 dispatches nav.panelSettings even with shifted Digit2 symbol');
   assert.strictEqual(settingsClicked93, 1);
 
   var altBRes93 = shortcutsHandler.handleGlobalKeyDown({
-    key: 'b',
+    key: 'B',
     code: 'KeyB',
     ctrlKey: false,
     altKey: true,
-    shiftKey: false,
+    shiftKey: true,
     metaKey: false,
     target: { tagName: 'BODY' },
     preventDefault: function noopPd() {},
     stopPropagation: function countSp() { stopPropCount93++; }
   });
-  assert.strictEqual(altBRes93, true, 'Alt+B dispatches nav.toggleSidebar cleanly');
+  assert.strictEqual(altBRes93, true, 'Alt+Shift+B dispatches nav.toggleSidebar cleanly');
   assert.strictEqual(sidebarToggled93, 1);
   assert.strictEqual(stopPropCount93, 2, 'Handled shortcuts stopPropagation so VS Code does not swallow or double-fire');
 } finally {
@@ -5768,13 +5842,17 @@ console.log('✓ Vector 98 Passed: Top-level array /models support & saved compa
 // 99. Current request context estimates, error token parsing, model limits, pre-flight trimming & real request counter
 console.log('\n--- TEST 99: Context Window Estimate and Failed Request Accuracy ---');
 var agentLoopMod99 = await import('../src/extension/agents/agentLoop.js');
+var tokenManagerMod99 = await import('../src/extension/agents/tokenManager.js');
+var providerUtils99 = await import('../src/extension/providers/providerUtils.js');
 var agentLoopCode99 = fs.readFileSync(path.resolve('src/extension/agents/agentLoop.js'), 'utf-8');
 var chatSpaceCode99 = fs.readFileSync(path.resolve('src/UI/chats/chats.js'), 'utf-8');
 var contextEstimateIndex99 = agentLoopCode99.indexOf("type: 'context_estimate'");
 var providerCallIndex99 = agentLoopCode99.indexOf('var stream = provider.chat(config, messages, activeToolDefinitions');
 assert.ok(contextEstimateIndex99 !== -1 && contextEstimateIndex99 < providerCallIndex99, 'Agent loop emits current request estimate before calling the provider');
 assert.ok(agentLoopCode99.includes('var estimatedTokens = currentPromptEstimate || estimatePromptTokens(messages, []);'), 'Context errors use current request estimate instead of cumulative token usage');
-assert.ok(agentLoopCode99.includes('sessionUsage.requests = (sessionUsage.requests || 0) + 1;'), 'Agent loop counts real API request attempts including failed calls');
+assert.ok(agentLoopCode99.includes('tokenManager.beginRequest();'), 'Agent loop counts real API request attempts including failed calls');
+assert.ok(agentLoopCode99.includes('getContextUsage(modelInputLimit, currentPromptEstimate, currentOutputReservation)'), 'Context utilization includes estimated input and any configured output reservation');
+assert.ok(agentLoopCode99.includes('Math.max(1, modelInputLimit - currentOutputReservation)'), 'Pre-flight context budget reserves configured output capacity');
 
 var sampleDenseEstimate99 = agentLoopMod99.estimatePromptTokens([{ role: 'tool', content: 'x'.repeat(26000) }], []);
 assert.ok(sampleDenseEstimate99 >= 10000, 'Dense payload estimate uses conservative <= 2.6 char/token ratio');
@@ -5807,22 +5885,62 @@ assert.ok(trimRes99.estimatedTokens < 272000 * 0.85, 'Pre-flight trimmed prompt 
 
 assert.ok(chatSpaceCode99.includes("case 'context_estimate':"), 'Chat UI handles pre-request context estimates');
 assert.ok(chatSpaceCode99.includes('estimatedUsage.requests') || chatSpaceCode99.includes('prevEstUsage.requests'), 'Chat UI persists real API request count across context estimates');
-assert.ok(chatSpaceCode99.includes('syncErrorContextAndUsage'), 'Chat UI synchronizes Context Window stats from 400 token-limit errors');
+assert.ok(chatSpaceCode99.includes('syncErrorContextAndUsage'), 'Chat UI still synchronizes model context limits from 400 token-limit errors');
 assert.ok(chatSpaceCode99.includes("m.indexOf('gpt-5') !== -1"), 'Chat UI maps gpt-5 family to 272K context limit');
 assert.ok(chatSpaceCode99.includes("m.indexOf('gpt-4.1') !== -1"), 'Chat UI maps gpt-4.1 to 1M context limit');
-assert.ok(chatSpaceCode99.includes("(usage.context_tokens_estimated ? '~' : '')"), 'Chat UI visibly marks approximate context counts');
+assert.ok(chatSpaceCode99.includes("var currentModel = chatCtx.model || (chatCtx.conversation && chatCtx.conversation.model) || (window.getDashboardModel ? window.getDashboardModel() : '') || '';"), 'Context window fallback uses the model for this chat before the globally selected model');
+assert.ok(chatSpaceCode99.includes('Context Window') && chatSpaceCode99.includes('Total Consumed'), 'Usage display labels cumulative consumption and context plainly');
+assert.strictEqual(chatSpaceCode99.includes('Per-request Context Window'), false, 'Usage display does not label the full chat context as per-request');
+assert.ok(chatSpaceCode99.includes('Input Consumed') && chatSpaceCode99.includes('Output Consumed'), 'Usage display retains cumulative input/output breakdown rows');
+assert.ok(chatSpaceCode99.includes('cr-usage-val-input') && chatSpaceCode99.includes('cr-usage-val-output'), 'Cumulative input and output values have UI targets');
+assert.ok(chatSpaceCode99.includes('typeof usage.context_tokens_total === \'number\''), 'Context window display uses cumulative actual input/output usage, excluding estimates');
+assert.ok(chatSpaceCode99.includes('context_tokens_total: Math.max(') && chatSpaceCode99.includes('(base.context_tokens_total || 0) + (S.currentTurnUsage.context_tokens_total || 0)'), 'Context Window accumulates provider-reported context across chat turns and API requests');
+assert.ok(chatSpaceCode99.includes('title="Cumulative provider-reported input and output context across API requests. Repeated history is counted again; this may exceed the model’s per-request context limit."'), 'Context Window explains cumulative counting of repeated history');
 
-// Repeated cumulative usage chunks inside one iteration do not double-count tokens, and input_tokens/output_tokens fallback works
-var sessU99 = { prompt_tokens: 10000, completion_tokens: 500, total_tokens: 10500, requests: 2 };
-var iterStart99 = { prompt_tokens: 10000, completion_tokens: 500, total_tokens: 10500, reasoning_tokens: 0 };
-var iterState99 = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, reasoning_tokens: 0 };
-agentLoopMod99.applyIterationUsageChunk(sessU99, iterStart99, iterState99, { input_tokens: 20000, output_tokens: 100 }, 272000);
-var normU99 = agentLoopMod99.applyIterationUsageChunk(sessU99, iterStart99, iterState99, { input_tokens: 20000, output_tokens: 350 }, 272000);
-assert.strictEqual(sessU99.prompt_tokens, 30000, 'Repeated prompt usage inside same API call does not multiply prompt_tokens');
-assert.strictEqual(sessU99.completion_tokens, 850, 'Repeated completion usage inside same API call tracks peak iteration output tokens');
-assert.strictEqual(sessU99.total_tokens, 30850, 'Cumulative total_tokens equals sum across iterations');
-assert.strictEqual(sessU99.context_limit, 272000, 'Authoritative model context_limit is attached to sessionUsage');
-assert.strictEqual(normU99.prompt_tokens, 20000, 'Normalized usage preserves latest context prompt_tokens even on delta updates');
+// Multiple API calls aggregate reported usage once per request, preserve cache stats and estimate unreported calls.
+var tokenManager99 = tokenManagerMod99.createTokenManager();
+tokenManager99.beginRequest();
+tokenManager99.updateUsage({ usage: { prompt_tokens: 10000, completion_tokens: 100, total_tokens: 10100, prompt_tokens_details: { cached_tokens: 250 } } });
+var usageUpdate99 = tokenManager99.updateUsage({ usage: { prompt_tokens: 10000, completion_tokens: 350, total_tokens: 10350, prompt_tokens_details: { cached_tokens: 250 } } });
+assert.strictEqual(usageUpdate99.currentUsage.prompt_tokens, 10000, 'Repeated cumulative stream chunks retain per-request input tokens without double counting');
+assert.strictEqual(usageUpdate99.currentUsage.completion_tokens, 350, 'Repeated cumulative stream chunks use the latest per-request output total');
+tokenManager99.endRequest(999, 999);
+tokenManager99.beginRequest();
+tokenManager99.updateUsage({ usage: { input_tokens: 20000, output_tokens: 100, total_tokens: 20100 } });
+tokenManager99.endRequest(999, 999);
+tokenManager99.beginRequest();
+var unreported99 = tokenManager99.endRequest(500, 100);
+assert.strictEqual(unreported99.sessionUsage.inputTokens, 30000, 'Session input is the sum of provider-reported input across requests');
+assert.strictEqual(unreported99.sessionUsage.outputTokens, 450, 'Session output is the sum of provider-reported output across requests');
+assert.strictEqual(unreported99.sessionUsage.cachedInputTokens, 250, 'Cached input token statistics are accumulated separately');
+assert.strictEqual(unreported99.sessionUsage.apiCalls, 3, 'Token manager counts every API call');
+assert.strictEqual(unreported99.sessionUsage.unreportedCalls, 1, 'Token manager tracks calls without provider usage');
+assert.strictEqual(unreported99.sessionUsage.estimatedInputTokens, 500, 'Unreported calls contribute a separate estimated input count');
+assert.strictEqual(unreported99.sessionUsage.context_tokens_total, 30450, 'Cumulative context is the sum of provider-reported input and output across requests, excluding estimates');
+tokenManager99.beginRequest();
+tokenManager99.updateUsage({ usage: { completion_tokens: 20, total_tokens: 20 } });
+var partialUsage99 = tokenManager99.endRequest(300, 10);
+assert.strictEqual(partialUsage99.currentUsage.context_tokens, 320, 'Missing input usage is estimated while provider-reported output remains actual');
+assert.strictEqual(partialUsage99.currentUsage.estimated_output_tokens, 0, 'Partial usage does not estimate a provider-reported output count');
+assert.strictEqual(partialUsage99.currentUsage.context_tokens_estimated, true, 'Partial provider usage is not presented as exact context occupancy');
+assert.strictEqual(partialUsage99.sessionUsage.total_tokens, 30470, 'Estimated missing dimensions are not added to provider-reported actual totals');
+assert.strictEqual(partialUsage99.sessionUsage.estimatedInputTokens, 800, 'Partial usage adds only missing input to the estimated session counter');
+var contextUsage99 = tokenManagerMod99.getContextUsage(128000, 20000, 8000);
+assert.strictEqual(contextUsage99.requiredTokens, 28000, 'Context requirement includes estimated input and reserved output');
+assert.strictEqual(contextUsage99.remainingTokens, 100000, 'Context calculation reports remaining capacity');
+assert.strictEqual(contextUsage99.utilization, 21.875, 'Context calculation reports utilization percent');
+assert.throws(function invalidContextUsage99() {
+  tokenManagerMod99.getContextUsage(0, 100, 50);
+}, /Invalid context usage parameters/, 'Invalid context calculation inputs fail explicitly');
+assert.deepStrictEqual(providerUtils99.getConfiguredOutputTokenLimit({ maxCompletionTokens: 4096 }), {
+  limit: 4096,
+  parameter: 'max_completion_tokens'
+}, 'Configured output reservation matches the max_completion_tokens request field');
+assert.deepStrictEqual(providerUtils99.getConfiguredOutputTokenLimit({ maxTokens: 2048 }), {
+  limit: 2048,
+  parameter: 'max_tokens'
+}, 'Configured output reservation matches the max_tokens request field');
+assert.strictEqual(providerUtils99.getConfiguredOutputTokenLimit({}).limit, 0, 'No output reservation is assumed without a configured API output cap');
 
 // Base64 image payloads are not overestimated as raw text characters
 var imgEst99 = agentLoopMod99.estimatePromptTokens([{ role: 'user', content: 'Describe', images: ['data:image/png;base64,' + 'A'.repeat(200000)] }], []);
@@ -5831,12 +5949,14 @@ assert.ok(imgEst99 < 5000, 'Image attachment uses bounded visual token estimate 
 // Compatible / OpenAI /models parsing does not confuse max_tokens (output cap) with context_window
 var compProvCode99 = fs.readFileSync(path.resolve('src/extension/providers/providerCompatible.js'), 'utf-8');
 var oaiProvCode99 = fs.readFileSync(path.resolve('src/extension/providers/providerOpenAI.js'), 'utf-8');
+assert.ok(compProvCode99.includes('cached_input_tokens = compCachedInputTokens'), 'Compatible provider preserves cached input usage metadata');
+assert.ok(oaiProvCode99.includes('cached_input_tokens = oaiCachedInputTokens'), 'OpenAI provider preserves cached input usage metadata');
 assert.strictEqual(compProvCode99.includes('rawM.max_tokens'), false, 'providerCompatible /models does not treat max_tokens as context_window');
 assert.strictEqual(oaiProvCode99.includes('m.max_tokens'), false, 'providerOpenAI /models does not treat max_tokens as context_window');
 
 // Chat UI preserves requests & context_limit on finishStream, prevents stale cache downgrade of >=200K models, and syncs compactCheckpoint
 var finishStreamIdx99 = chatSpaceCode99.indexOf('function finishStream(');
-var finishStreamBlock99 = chatSpaceCode99.slice(finishStreamIdx99, finishStreamIdx99 + 1200);
+var finishStreamBlock99 = chatSpaceCode99.slice(finishStreamIdx99, finishStreamIdx99 + 2400);
 assert.ok(finishStreamBlock99.includes('requests: S.sessionUsage.requests'), 'finishStream preserves cumulative requests in turnStartUsage');
 assert.ok(finishStreamBlock99.includes('context_limit: S.sessionUsage.context_limit'), 'finishStream preserves context_limit in turnStartUsage');
 assert.ok(chatSpaceCode99.includes('knownLimit >= 200000 && cachedCtx < knownLimit'), 'High-context model families are protected from stale low cached limits');
@@ -6512,8 +6632,8 @@ assert.strictEqual(fs.existsSync(path.resolve('src/UI/index.html')), false, 'Unu
 // 5. Shortcuts, Manifest & Cross-Platform Scripts
 assert.strictEqual(shortcutsManager.normalizeComboString('Alt++'), 'Alt++', 'normalizeComboString parses trailing literal plus in Alt++');
 assert.strictEqual(shortcutsManager.normalizeComboString('Mod++'), 'Mod++', 'normalizeComboString parses trailing literal plus in Mod++');
-assert.strictEqual(shortcutsManager.findVsCodeConflicts('Mod+Alt+N').length, 0, 'Default Mod+Alt+N allowed on nav.newChat');
-assert.ok(shortcutsManager.findVsCodeConflicts('Mod+Alt+N', 'perm.allow').length > 0, 'findVsCodeConflicts warns other actions binding Mod+Alt+N');
+assert.strictEqual(shortcutsManager.findVsCodeConflicts('Alt+Shift+N').length, 0, 'Default Alt+Shift+N allowed on nav.newChat');
+assert.ok(shortcutsManager.findVsCodeConflicts('Alt+Shift+N', 'perm.allow').length > 0, 'findVsCodeConflicts warns other actions binding Alt+Shift+N');
 shortcutsHandler.handleKeybindingsMessage({ type: 'keybindingsSaved', success: false, error: 'Disk read-only 104' });
 assert.strictEqual(shortcutsManager.getLastSaveError(), 'Disk read-only 104', 'shortcutsHandler surfaces save error state');
 shortcutsManager.clearLastSaveError();
@@ -6890,6 +7010,105 @@ assert.strictEqual(removedClass104, 'cr-permission-actions', 'setDiffCardStatus 
 
 console.log('✓ Vector 104 Passed: Batch 5-7 handlers, markdown, UI state, shortcuts & manifest integrity verified.');
 
+// --- TEST 105: Context Token Estimation Accuracy, No Mid-Loop Auto-Compact, History Integrity & Shortcut Routing ---
+console.log('\n--- TEST 105: Context Estimation, Loop Compaction Guard, Checkpoint Safety & Shortcut Routing ---');
+
+// 1. estimatePromptTokens ignores internal UI fields (result, thinking) so context isn't overestimated 3x
+var estWithUiMeta105 = agentLoopMod99.estimatePromptTokens([
+  {
+    role: 'assistant',
+    content: 'Calling fetch',
+    thinking: 'T'.repeat(30000),
+    model: 'mercury-3',
+    provider: 'compatible',
+    timestamp: 123456789,
+    tool_calls: [{ id: 'tc1', type: 'function', function: { name: 'fetch', arguments: '{}' } }]
+  },
+  {
+    role: 'tool',
+    tool_call_id: 'tc1',
+    content: 'Short ok',
+    result: { success: true, rawHtml: 'H'.repeat(80000) }
+  }
+], []);
+assert.ok(estWithUiMeta105 < 500, 'estimatePromptTokens excludes internal thinking/result bloat from context estimate (got ' + estWithUiMeta105 + ')');
+
+// 2. calibratePromptEstimate prevents mid-iteration spikes (~40.5K est. -> ~30K exact) once provider reports real prompt_tokens
+var calEst105 = agentLoopMod99.calibratePromptEstimate(41500, 29700, 40500);
+assert.ok(calEst105 >= 30000 && calEst105 <= 31500, 'calibratePromptEstimate scales pre-request estimate to actual model tokenizer ratio (got ' + calEst105 + ')');
+
+// 3. runAgentLoop never calls tryAutoCompactInLoop mid-loop on iteration > 1
+assert.ok(agentLoopCode99.includes('if (iteration === 1) {\r\n          var autoCompactRes = tryAutoCompactInLoop') ||
+  agentLoopCode99.includes('if (iteration === 1) {\n          var autoCompactRes = tryAutoCompactInLoop'),
+  'runAgentLoop restricts auto-compaction strictly to turn entry (iteration === 1)');
+
+// 4. Synthetic runtime_feedback messages are excluded from countUserTurns & extractCleanUiMessagesForSync restores original prompt
+var synTurnsCount105 = compactionMod99.countUserTurns([
+  { role: 'user', content: 'Real prompt 1' },
+  { role: 'user', source: 'runtime_feedback', isSystemFeedback: true, content: '[SYSTEM RUNTIME NOTICE: EXECUTION GUARD]\nRetry' },
+  { role: 'user', content: 'Real prompt 2' }
+]);
+assert.strictEqual(synTurnsCount105, 2, 'countUserTurns ignores synthetic runtime feedback notices');
+
+var cleanUiMsgs105 = agentLoopMod99.extractCleanUiMessagesForSync([
+  { role: 'system', content: 'System prompt' },
+  { role: 'user', content: '## COMPACTED CONTEXT CHECKPOINT (Turns 1 - 1)\n\n### User Intent History\n\nOriginal prompt', _hasCompactedCheckpointPrefix: true, _originalUserContent: 'Original prompt' },
+  { role: 'assistant', content: 'Final answer' }
+], { contextCompacted: true });
+assert.strictEqual(cleanUiMsgs105.length, 1, 'extractCleanUiMessagesForSync keeps only post-user tail when compacted');
+assert.strictEqual(cleanUiMsgs105[0].role, 'assistant', 'extractCleanUiMessagesForSync never emits checkpoint user message at index 0');
+
+// 5. dashboard.js & chats.js guard against replacing messages[0] with COMPACTED CONTEXT CHECKPOINT and strip legacy wrappers
+var dashFileCode105 = fs.readFileSync(path.resolve('src/UI/dashboard/dashboard.js'), 'utf-8');
+assert.ok(dashFileCode105.includes('isFirstNewSynthetic') && dashFileCode105.includes('canSafelyReplaceHistory'), 'dashboard.js saveConversationMessageBatch guards against replacing original user prompt with checkpoint');
+assert.ok(chatSpaceCode99.includes("if (renderUserText.trim().startsWith('## COMPACTED CONTEXT CHECKPOINT'))") && chatSpaceCode99.includes("msgList.querySelectorAll('.cr-row--checkpoint')"), 'chats.js strips legacy compacted checkpoint wrappers in user bubbles and deduplicates checkpoint pills');
+
+// 6. Execute global shortcut actions & VS Code IPC routing even from non-chat panels
+var clickedSelectors105 = [];
+var newChatViaGlobal105 = 0;
+var toggledSidebarViaGlobal105 = 0;
+var origDoc105 = globalThis.document;
+var origWin105 = globalThis.window;
+globalThis.window = {
+  getComputedStyle: function cs105() { return { display: 'flex', visibility: 'visible' }; },
+  createNewChat: function fnNew105() { newChatViaGlobal105++; },
+  toggleSidebar: function fnTog105() { toggledSidebarViaGlobal105++; }
+};
+globalThis.document = {
+  getElementById: function gid105(id) {
+    if (id === 'panel-chat') return { style: { display: 'none' }, parentElement: null };
+    if (id === 'chat-area-container') return { style: { display: 'none' }, parentElement: null };
+    return null;
+  },
+  querySelector: function qs105() { return null; },
+  querySelectorAll: function qsa105(sel) {
+    if (sel === '#rail-chat' || sel === '#viewNavChatsBtn' || sel === '.cr-mic-btn') {
+      return [{ disabled: false, style: {}, parentElement: null, click: function recClick105() { clickedSelectors105.push(sel); } }];
+    }
+    return [];
+  }
+};
+try {
+  assert.strictEqual(shortcutsHandler.executeShortcutAction('nav.newChat', null), true);
+  assert.strictEqual(newChatViaGlobal105, 1, 'nav.newChat works from non-chat panels via window.createNewChat');
+  assert.strictEqual(shortcutsHandler.executeShortcutAction('nav.toggleSidebar', null), true);
+  assert.strictEqual(toggledSidebarViaGlobal105, 1, 'nav.toggleSidebar invokes window.toggleSidebar reliably');
+  assert.strictEqual(shortcutsHandler.executeShortcutAction('chat.toggleDictation', null), true);
+  assert.ok(clickedSelectors105.includes('#rail-chat') && clickedSelectors105.includes('.cr-mic-btn'), 'chat.toggleDictation switches back to visible composer before clicking mic button');
+} finally {
+  globalThis.document = origDoc105;
+  globalThis.window = origWin105;
+}
+
+var extHostSrc105 = fs.readFileSync(path.resolve('src/extension/main/extension.js'), 'utf-8');
+var agentViewSrc105 = fs.readFileSync(path.resolve('src/extension/main/agentview-manager.js'), 'utf-8');
+var hostCtrlSrc105 = fs.readFileSync(path.resolve('src/UI/controller/host-controller.js'), 'utf-8');
+assert.ok(extHostSrc105.includes('coderun.toggleSidebar') && extHostSrc105.includes('coderun.toggleDictation'), 'extension.js registers toggleSidebar and toggleDictation VS Code commands');
+assert.ok(agentViewSrc105.includes('coderun.viewOpen') && agentViewSrc105.includes('currentWebviewPanel.active'), 'agentview-manager tracks coderun.viewOpen context and prefers active panel over hidden sidebar');
+assert.ok(hostCtrlSrc105.includes("msgType === 'shortcutAction'"), 'host-controller dispatches extension shortcutAction messages into shortcuts-handler');
+
+console.log('✓ Vector 105 Passed: Context estimation, compaction safety, checkpoint preservation & VS Code shortcuts verified.');
+
 // Teardown
 try {
   terminalManager.dispose();
@@ -6902,7 +7121,7 @@ try {
 } catch (_) {}
 
 console.log('\n================================================================');
-console.log('=== ALL 104 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
+console.log('=== ALL 105 ADVERSARIAL TEST GROUPS PASSED CLEANLY ===');
 console.log('================================================================\n');
 
 process.exit(0);

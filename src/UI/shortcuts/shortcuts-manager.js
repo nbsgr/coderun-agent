@@ -5,53 +5,81 @@
 import { vscode } from '../controller/vscode-api.js';
 
 var LOCAL_STORAGE_KEY = 'coderun_keybindings';
-var SHORTCUTS_SCHEMA_VERSION = 2;
+var SHORTCUTS_SCHEMA_VERSION = 3;
 
-var LEGACY_DEFAULT_MIGRATIONS = {
-  'diff.acceptAll': { from: 'Alt+Shift+A', to: 'Alt+A' },
-  'diff.rejectAll': { from: 'Alt+Shift+R', to: 'Alt+Shift+X' },
-  'chat.toggleUsageInfo': { from: 'Alt+T', to: 'Alt+U' },
-  'nav.newChat': { from: 'Mod+L', to: 'Mod+Alt+N' },
-  'nav.toggleSidebar': { from: 'Alt+S', to: 'Alt+B' },
-  'nav.panelChat': { from: 'Alt+Shift+1', to: 'Mod+Alt+1' },
-  'nav.panelSettings': { from: 'Alt+Shift+2', to: 'Mod+Alt+2' },
-  'nav.panelRules': { from: 'Alt+Shift+3', to: 'Mod+Alt+3' },
-  'nav.panelMcp': { from: 'Alt+Shift+4', to: 'Mod+Alt+4' },
-  'nav.panelSubagents': { from: 'Alt+Shift+5', to: 'Mod+Alt+5' },
-  'nav.panelShortcuts': { from: 'Alt+Shift+6', to: 'Mod+Alt+6' },
-  'nav.refreshModels': { from: 'Alt+R', to: 'Mod+Alt+R' }
-};
+var LEGACY_DEFAULT_MIGRATIONS = [
+  // v1 -> v2 migrations
+  { id: 'diff.acceptAll', from: 'Alt+Shift+A', to: 'Alt+A' },
+  { id: 'diff.rejectAll', from: 'Alt+Shift+R', to: 'Alt+Shift+X' },
+  { id: 'chat.toggleUsageInfo', from: 'Alt+T', to: 'Alt+U' },
+  { id: 'nav.newChat', from: 'Mod+L', to: 'Mod+Alt+N' },
+  { id: 'nav.toggleSidebar', from: 'Alt+S', to: 'Alt+B' },
+  { id: 'nav.panelChat', from: 'Alt+Shift+1', to: 'Mod+Alt+1' },
+  { id: 'nav.panelSettings', from: 'Alt+Shift+2', to: 'Mod+Alt+2' },
+  { id: 'nav.panelRules', from: 'Alt+Shift+3', to: 'Mod+Alt+3' },
+  { id: 'nav.panelMcp', from: 'Alt+Shift+4', to: 'Mod+Alt+4' },
+  { id: 'nav.panelSubagents', from: 'Alt+Shift+5', to: 'Mod+Alt+5' },
+  { id: 'nav.panelShortcuts', from: 'Alt+Shift+6', to: 'Mod+Alt+6' },
+  { id: 'nav.refreshModels', from: 'Alt+R', to: 'Mod+Alt+R' },
+  // v2 -> v3 migrations (avoid Windows AltGr Ctrl+Alt and Electron menu/screen-reader Alt+<letter>)
+  { id: 'perm.allow', from: 'Alt+Y', to: 'Alt+Shift+Y' },
+  { id: 'perm.deny', from: 'Alt+N', to: 'Alt+Shift+D' },
+  { id: 'perm.alwaysAllow', from: 'Alt+Shift+Y', to: 'Alt+Shift+L' },
+  { id: 'perm.alwaysDeny', from: 'Alt+Shift+N', to: 'Alt+Shift+S' },
+  { id: 'diff.acceptAll', from: 'Alt+A', to: 'Alt+Shift+E' },
+  { id: 'diff.rejectAll', from: 'Alt+Shift+X', to: 'Alt+Shift+J' },
+  { id: 'diff.openFull', from: 'Alt+O', to: 'Alt+Shift+V' },
+  { id: 'question.focusInput', from: 'Alt+Q', to: 'Alt+Shift+Q' },
+  { id: 'chat.toggleDictation', from: 'Alt+M', to: 'Alt+Shift+M' },
+  { id: 'chat.attachImage', from: 'Alt+I', to: 'Alt+Shift+T' },
+  { id: 'chat.clearAttachment', from: 'Alt+X', to: 'Alt+Shift+X' },
+  { id: 'chat.toggleUsageInfo', from: 'Alt+U', to: 'Alt+Shift+U' },
+  { id: 'chat.compact', from: 'Alt+K', to: 'Alt+Shift+K' },
+  { id: 'chat.focusInput', from: 'Alt+C', to: 'Alt+Shift+C' },
+  { id: 'nav.newChat', from: 'Mod+Alt+N', to: 'Alt+Shift+N' },
+  { id: 'nav.toggleSidebar', from: 'Alt+B', to: 'Alt+Shift+B' },
+  { id: 'nav.panelChat', from: 'Mod+Alt+1', to: 'Ctrl+Shift+1' },
+  { id: 'nav.panelSettings', from: 'Mod+Alt+2', to: 'Ctrl+Shift+2' },
+  { id: 'nav.panelRules', from: 'Mod+Alt+3', to: 'Ctrl+Shift+3' },
+  { id: 'nav.panelMcp', from: 'Mod+Alt+4', to: 'Ctrl+Shift+4' },
+  { id: 'nav.panelSubagents', from: 'Mod+Alt+5', to: 'Ctrl+Shift+5' },
+  { id: 'nav.panelShortcuts', from: 'Mod+Alt+6', to: 'Ctrl+Shift+6' },
+  { id: 'nav.prevSubView', from: 'Alt+[', to: 'Alt+Shift+[' },
+  { id: 'nav.nextSubView', from: 'Alt+]', to: 'Alt+Shift+]' },
+  { id: 'nav.openModelPicker', from: 'Alt+P', to: 'Alt+Shift+P' },
+  { id: 'nav.refreshModels', from: 'Mod+Alt+R', to: 'Alt+Shift+G' }
+];
 
 var FALLBACK_CATALOG = [
-  { id: 'perm.allow', category: 'permissions', scope: 'permission', label: 'Allow Tool Call', description: 'Approve the active pending permission request once', defaultChord: 'Alt+Y', defaultBare: 'Y' },
-  { id: 'perm.deny', category: 'permissions', scope: 'permission', label: 'Deny Tool Call', description: 'Deny the active pending permission request once', defaultChord: 'Alt+N', defaultBare: 'N' },
-  { id: 'perm.alwaysAllow', category: 'permissions', scope: 'permission', label: 'Always Allow Tool', description: 'Allow and remember approval for this tool in the active session', defaultChord: 'Alt+Shift+Y', defaultBare: 'A' },
-  { id: 'perm.alwaysDeny', category: 'permissions', scope: 'permission', label: 'Always Deny Tool', description: 'Deny and remember block for this tool in the active session', defaultChord: 'Alt+Shift+N', defaultBare: 'D' },
-  { id: 'diff.acceptAll', category: 'permissions', scope: 'diff', label: 'Accept Pending Diff(s)', description: 'Accept all queued pending file changes (or active diff)', defaultChord: 'Alt+A', defaultBare: 'Shift+Y' },
-  { id: 'diff.rejectAll', category: 'permissions', scope: 'diff', label: 'Reject Pending Diff(s)', description: 'Reject all queued pending file changes (or active diff)', defaultChord: 'Alt+Shift+X', defaultBare: 'Shift+N' },
-  { id: 'diff.openFull', category: 'permissions', scope: 'diff', label: 'Open Full Diff Editor', description: 'Open the first pending diff in the native VS Code diff viewer', defaultChord: 'Alt+O', defaultBare: 'O' },
+  { id: 'perm.allow', category: 'permissions', scope: 'permission', label: 'Allow Tool Call', description: 'Approve the active pending permission request once', defaultChord: 'Alt+Shift+Y', defaultBare: 'Y' },
+  { id: 'perm.deny', category: 'permissions', scope: 'permission', label: 'Deny Tool Call', description: 'Deny the active pending permission request once', defaultChord: 'Alt+Shift+D', defaultBare: 'N' },
+  { id: 'perm.alwaysAllow', category: 'permissions', scope: 'permission', label: 'Always Allow Tool', description: 'Allow and remember approval for this tool in the active session', defaultChord: 'Alt+Shift+L', defaultBare: 'A' },
+  { id: 'perm.alwaysDeny', category: 'permissions', scope: 'permission', label: 'Always Deny Tool', description: 'Deny and remember block for this tool in the active session', defaultChord: 'Alt+Shift+S', defaultBare: 'D' },
+  { id: 'diff.acceptAll', category: 'permissions', scope: 'diff', label: 'Accept Pending Diff(s)', description: 'Accept all queued pending file changes (or active diff)', defaultChord: 'Alt+Shift+E', defaultBare: 'Shift+Y' },
+  { id: 'diff.rejectAll', category: 'permissions', scope: 'diff', label: 'Reject Pending Diff(s)', description: 'Reject all queued pending file changes (or active diff)', defaultChord: 'Alt+Shift+J', defaultBare: 'Shift+N' },
+  { id: 'diff.openFull', category: 'permissions', scope: 'diff', label: 'Open Full Diff Editor', description: 'Open the first pending diff in the native VS Code diff viewer', defaultChord: 'Alt+Shift+V', defaultBare: 'O' },
   { id: 'question.prevOption', category: 'questions', scope: 'question', label: 'Previous Question Option', description: 'Highlight previous option in the clarification banner', defaultChord: 'ArrowUp', defaultBare: 'ArrowUp' },
   { id: 'question.nextOption', category: 'questions', scope: 'question', label: 'Next Question Option', description: 'Highlight next option in the clarification banner', defaultChord: 'ArrowDown', defaultBare: 'ArrowDown' },
-  { id: 'question.focusInput', category: 'questions', scope: 'question', label: 'Focus Custom Answer Input', description: 'Focus the custom write-in box inside the question banner', defaultChord: 'Alt+Q', defaultBare: 'C' },
+  { id: 'question.focusInput', category: 'questions', scope: 'question', label: 'Focus Custom Answer Input', description: 'Focus the custom write-in box inside the question banner', defaultChord: 'Alt+Shift+Q', defaultBare: 'C' },
   { id: 'chat.stopStream', category: 'composer', scope: 'global', label: 'Stop Generation / Close Popup', description: 'Close active overlay or abort streaming response', defaultChord: 'Escape', defaultBare: '' },
-  { id: 'chat.toggleDictation', category: 'composer', scope: 'global', label: 'Toggle Voice Dictation', description: 'Start or stop on-device microphone voice input', defaultChord: 'Alt+M', defaultBare: '' },
-  { id: 'chat.attachImage', category: 'composer', scope: 'global', label: 'Attach Image', description: 'Open image attachment picker in chat composer', defaultChord: 'Alt+I', defaultBare: '' },
-  { id: 'chat.clearAttachment', category: 'composer', scope: 'global', label: 'Clear Attached Image', description: 'Remove staged image preview from chat composer', defaultChord: 'Alt+X', defaultBare: '' },
-  { id: 'chat.toggleUsageInfo', category: 'composer', scope: 'global', label: 'Toggle Session Token Info', description: 'Open or close the context window & token stats popover', defaultChord: 'Alt+U', defaultBare: '' },
-  { id: 'chat.compact', category: 'composer', scope: 'global', label: 'Compact Conversation', description: 'Run deterministic 0ms conversation compaction', defaultChord: 'Alt+K', defaultBare: '' },
-  { id: 'chat.focusInput', category: 'composer', scope: 'global', label: 'Focus Chat Input', description: 'Switch to Chat panel and focus the message composer', defaultChord: 'Alt+C', defaultBare: '' },
-  { id: 'nav.newChat', category: 'navigation', scope: 'global', label: 'New Chat', description: 'Start a new conversation thread', defaultChord: 'Mod+Alt+N', defaultBare: '' },
-  { id: 'nav.toggleSidebar', category: 'navigation', scope: 'global', label: 'Toggle Chats Sidebar', description: 'Show or collapse the conversation history sidebar', defaultChord: 'Alt+B', defaultBare: '' },
-  { id: 'nav.panelChat', category: 'navigation', scope: 'global', label: 'Switch to Chat Panel', description: 'Activate the Chat view from anywhere in CodeRun', defaultChord: 'Mod+Alt+1', defaultBare: '' },
-  { id: 'nav.panelSettings', category: 'navigation', scope: 'global', label: 'Switch to Settings Panel', description: 'Open provider and agent settings from the rail', defaultChord: 'Mod+Alt+2', defaultBare: '' },
-  { id: 'nav.panelRules', category: 'navigation', scope: 'global', label: 'Switch to Rules Panel', description: 'Open global and workspace agent rules editor', defaultChord: 'Mod+Alt+3', defaultBare: '' },
-  { id: 'nav.panelMcp', category: 'navigation', scope: 'global', label: 'Switch to MCP Panel', description: 'Open MCP servers and built-in tools configuration', defaultChord: 'Mod+Alt+4', defaultBare: '' },
-  { id: 'nav.panelSubagents', category: 'navigation', scope: 'global', label: 'Switch to Subagent Settings', description: 'Open subagent model and concurrency settings', defaultChord: 'Mod+Alt+5', defaultBare: '' },
-  { id: 'nav.panelShortcuts', category: 'navigation', scope: 'global', label: 'Switch to Keyboard Shortcuts', description: 'Open this Keyboard Shortcuts customization panel', defaultChord: 'Mod+Alt+6', defaultBare: '' },
-  { id: 'nav.prevSubView', category: 'navigation', scope: 'global', label: 'Previous Chat Sub-View', description: 'Cycle backward across A-Chats, A-Traces, Subagents, and Sub-Traces', defaultChord: 'Alt+[', defaultBare: '' },
-  { id: 'nav.nextSubView', category: 'navigation', scope: 'global', label: 'Next Chat Sub-View', description: 'Cycle forward across A-Chats, A-Traces, Subagents, and Sub-Traces', defaultChord: 'Alt+]', defaultBare: '' },
-  { id: 'nav.openModelPicker', category: 'navigation', scope: 'global', label: 'Open Model Selector', description: 'Open and focus the searchable model combobox', defaultChord: 'Alt+P', defaultBare: '' },
-  { id: 'nav.refreshModels', category: 'navigation', scope: 'global', label: 'Refresh Models List', description: 'Re-fetch available models from the active provider', defaultChord: 'Mod+Alt+R', defaultBare: '' }
+  { id: 'chat.toggleDictation', category: 'composer', scope: 'global', label: 'Toggle Voice Dictation', description: 'Start or stop on-device microphone voice input', defaultChord: 'Alt+Shift+M', defaultBare: '' },
+  { id: 'chat.attachImage', category: 'composer', scope: 'global', label: 'Attach Image', description: 'Open image attachment picker in chat composer', defaultChord: 'Alt+Shift+T', defaultBare: '' },
+  { id: 'chat.clearAttachment', category: 'composer', scope: 'global', label: 'Clear Attached Image', description: 'Remove staged image preview from chat composer', defaultChord: 'Alt+Shift+X', defaultBare: '' },
+  { id: 'chat.toggleUsageInfo', category: 'composer', scope: 'global', label: 'Toggle Session Token Info', description: 'Open or close the context window & token stats popover', defaultChord: 'Alt+Shift+U', defaultBare: '' },
+  { id: 'chat.compact', category: 'composer', scope: 'global', label: 'Compact Conversation', description: 'Run deterministic 0ms conversation compaction', defaultChord: 'Alt+Shift+K', defaultBare: '' },
+  { id: 'chat.focusInput', category: 'composer', scope: 'global', label: 'Focus Chat Input', description: 'Switch to Chat panel and focus the message composer', defaultChord: 'Alt+Shift+C', defaultBare: '' },
+  { id: 'nav.newChat', category: 'navigation', scope: 'global', label: 'New Chat', description: 'Start a new conversation thread', defaultChord: 'Alt+Shift+N', defaultBare: '' },
+  { id: 'nav.toggleSidebar', category: 'navigation', scope: 'global', label: 'Toggle Chats Sidebar', description: 'Show or collapse the conversation history sidebar', defaultChord: 'Alt+Shift+B', defaultBare: '' },
+  { id: 'nav.panelChat', category: 'navigation', scope: 'global', label: 'Switch to Chat Panel', description: 'Activate the Chat view from anywhere in CodeRun', defaultChord: 'Ctrl+Shift+1', defaultBare: '' },
+  { id: 'nav.panelSettings', category: 'navigation', scope: 'global', label: 'Switch to Settings Panel', description: 'Open provider and agent settings from the rail', defaultChord: 'Ctrl+Shift+2', defaultBare: '' },
+  { id: 'nav.panelRules', category: 'navigation', scope: 'global', label: 'Switch to Rules Panel', description: 'Open global and workspace agent rules editor', defaultChord: 'Ctrl+Shift+3', defaultBare: '' },
+  { id: 'nav.panelMcp', category: 'navigation', scope: 'global', label: 'Switch to MCP Panel', description: 'Open MCP servers and built-in tools configuration', defaultChord: 'Ctrl+Shift+4', defaultBare: '' },
+  { id: 'nav.panelSubagents', category: 'navigation', scope: 'global', label: 'Switch to Subagent Settings', description: 'Open subagent model and concurrency settings', defaultChord: 'Ctrl+Shift+5', defaultBare: '' },
+  { id: 'nav.panelShortcuts', category: 'navigation', scope: 'global', label: 'Switch to Keyboard Shortcuts', description: 'Open this Keyboard Shortcuts customization panel', defaultChord: 'Ctrl+Shift+6', defaultBare: '' },
+  { id: 'nav.prevSubView', category: 'navigation', scope: 'global', label: 'Previous Chat Sub-View', description: 'Cycle backward across A-Chats, A-Traces, Subagents, and Sub-Traces', defaultChord: 'Alt+Shift+[', defaultBare: '' },
+  { id: 'nav.nextSubView', category: 'navigation', scope: 'global', label: 'Next Chat Sub-View', description: 'Cycle forward across A-Chats, A-Traces, Subagents, and Sub-Traces', defaultChord: 'Alt+Shift+]', defaultBare: '' },
+  { id: 'nav.openModelPicker', category: 'navigation', scope: 'global', label: 'Open Model Selector', description: 'Open and focus the searchable model combobox', defaultChord: 'Alt+Shift+P', defaultBare: '' },
+  { id: 'nav.refreshModels', category: 'navigation', scope: 'global', label: 'Refresh Models List', description: 'Re-fetch available models from the active provider', defaultChord: 'Alt+Shift+G', defaultBare: '' }
 ];
 
 var state = {
@@ -276,14 +304,12 @@ function migrateLegacyBindingsMap(rawBindings, storedVersion) {
   if (Number(storedVersion || 0) >= SHORTCUTS_SCHEMA_VERSION) {
     return next;
   }
-  var ids = Object.keys(LEGACY_DEFAULT_MIGRATIONS);
-  for (var i = 0; i < ids.length; i++) {
-    var actionId = ids[i];
-    var rule = LEGACY_DEFAULT_MIGRATIONS[actionId];
-    if (next[actionId] && next[actionId].chord === rule.from) {
-      next[actionId] = {
+  for (var i = 0; i < LEGACY_DEFAULT_MIGRATIONS.length; i++) {
+    var rule = LEGACY_DEFAULT_MIGRATIONS[i];
+    if (next[rule.id] && next[rule.id].chord === rule.from) {
+      next[rule.id] = {
         chord: rule.to,
-        bare: next[actionId].bare || ''
+        bare: next[rule.id].bare || ''
       };
     }
   }
@@ -521,9 +547,9 @@ var VSCODE_RESERVED_COMBOS = {
   'Alt+Shift+I': 'VS Code Add Cursors to Line Ends',
   'Alt+Shift+O': 'VS Code Organize Imports',
   'Alt+Shift+0': 'VS Code Toggle Editor Group Layout',
-  'Mod+Alt+C': 'CodeRun: Open Sidebar global command',
-  'Mod+Alt+P': 'CodeRun: Open Panel global command',
-  'Mod+Alt+Z': 'CodeRun: Undo Last Edit global command'
+  'Alt+Shift+W': 'CodeRun: Open Panel global command',
+  'Alt+Shift+Z': 'CodeRun: Undo Last Edit global command',
+  'Mod+Alt+N': 'Windows AltGr / Code Runner global shortcut conflict'
 };
 
 export function findVsCodeConflicts(candidateCombo, actionId) {
@@ -536,6 +562,12 @@ export function findVsCodeConflicts(candidateCombo, actionId) {
   if (!isMac && VSCODE_MENU_MNEMONICS[norm]) {
     issues.push(VSCODE_MENU_MNEMONICS[norm]);
   }
+  if (!isMac && /^Alt\+[A-Za-z\[\]]$/.test(norm)) {
+    issues.push('Windows Electron menu bar / Screen Reader Optimized may intercept single Alt+<key>');
+  }
+  if (!isMac && /^Mod\+Alt\+/.test(norm)) {
+    issues.push('Windows AltGr / International keyboard layout conflict with Ctrl+Alt');
+  }
   if (!isMac && /^Alt\+Shift\+[1-9]$/.test(norm)) {
     issues.push('Windows input-language switcher (Alt+Shift) may intercept this combo');
   }
@@ -546,8 +578,17 @@ export function findVsCodeConflicts(candidateCombo, actionId) {
       issues.push(VSCODE_RESERVED_COMBOS[reserved]);
     }
   }
-  if (actionId && actionId !== 'nav.newChat' && resolveEffectiveCombo('Mod+Alt+N') === eff) {
+  if (actionId && actionId !== 'nav.newChat' && resolveEffectiveCombo('Alt+Shift+N') === eff) {
     issues.push('CodeRun: New Chat global command');
+  }
+  if (actionId && actionId !== 'chat.focusInput' && resolveEffectiveCombo('Alt+Shift+C') === eff) {
+    issues.push('CodeRun: Open Sidebar global command');
+  }
+  if (actionId && actionId !== 'nav.toggleSidebar' && resolveEffectiveCombo('Alt+Shift+B') === eff) {
+    issues.push('CodeRun: Toggle Chats Sidebar global command');
+  }
+  if (actionId && actionId !== 'chat.toggleDictation' && resolveEffectiveCombo('Alt+Shift+M') === eff) {
+    issues.push('CodeRun: Toggle Voice Dictation global command');
   }
   return issues;
 }

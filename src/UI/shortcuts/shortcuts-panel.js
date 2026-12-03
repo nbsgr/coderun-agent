@@ -21,10 +21,26 @@ var CATEGORY_ORDER = [
 ];
 
 var VSCODE_GLOBAL_COMMANDS = [
-  { id: 'coderun.openSidebar', label: 'CodeRun: Open Sidebar', combo: 'Mod+Alt+C' },
-  { id: 'coderun.openPanel', label: 'CodeRun: Open Panel', combo: 'Mod+Alt+P' },
-  { id: 'coderun.newChat', label: 'CodeRun: New Chat (when view focused)', combo: 'Mod+Alt+N' },
-  { id: 'coderun.undoLastEdit', label: 'CodeRun: Undo Last Edit', combo: 'Mod+Alt+Z' }
+  { id: 'coderun.openSidebar', label: 'CodeRun: Open Sidebar & Focus Chat Input', combo: 'Alt+Shift+C' },
+  { id: 'coderun.openPanel', label: 'CodeRun: Open Panel', combo: 'Alt+Shift+W' },
+  { id: 'coderun.newChat', label: 'CodeRun: New Chat (when view open/focused)', combo: 'Alt+Shift+N' },
+  { id: 'coderun.toggleSidebar', label: 'CodeRun: Toggle Chats Sidebar (when view open/focused)', combo: 'Alt+Shift+B' },
+  { id: 'coderun.toggleDictation', label: 'CodeRun: Toggle Voice Dictation (when view open/focused)', combo: 'Alt+Shift+M' },
+  { id: 'coderun.shortcut.attachImage', label: 'CodeRun: Attach Image (when view open/focused)', combo: 'Alt+Shift+T' },
+  { id: 'coderun.shortcut.clearAttachment', label: 'CodeRun: Clear Attached Image (when view open/focused)', combo: 'Alt+Shift+X' },
+  { id: 'coderun.shortcut.toggleUsageInfo', label: 'CodeRun: Toggle Session Info (when view open/focused)', combo: 'Alt+Shift+U' },
+  { id: 'coderun.shortcut.compact', label: 'CodeRun: Compact Conversation (when view open/focused)', combo: 'Alt+Shift+K' },
+  { id: 'coderun.shortcut.panelChat', label: 'CodeRun: Switch to Chat (when view open/focused)', combo: 'Ctrl+Shift+1' },
+  { id: 'coderun.shortcut.panelSettings', label: 'CodeRun: Switch to Settings (when view open/focused)', combo: 'Ctrl+Shift+2' },
+  { id: 'coderun.shortcut.panelRules', label: 'CodeRun: Switch to Rules (when view open/focused)', combo: 'Ctrl+Shift+3' },
+  { id: 'coderun.shortcut.panelMcp', label: 'CodeRun: Switch to MCP (when view open/focused)', combo: 'Ctrl+Shift+4' },
+  { id: 'coderun.shortcut.panelSubagents', label: 'CodeRun: Switch to Subagents (when view open/focused)', combo: 'Ctrl+Shift+5' },
+  { id: 'coderun.shortcut.panelShortcuts', label: 'CodeRun: Switch to Shortcuts (when view open/focused)', combo: 'Ctrl+Shift+6' },
+  { id: 'coderun.shortcut.prevSubView', label: 'CodeRun: Previous Chat Sub-View (when view open/focused)', combo: 'Alt+Shift+[' },
+  { id: 'coderun.shortcut.nextSubView', label: 'CodeRun: Next Chat Sub-View (when view open/focused)', combo: 'Alt+Shift+]' },
+  { id: 'coderun.shortcut.openModelPicker', label: 'CodeRun: Open Model Selector (when view open/focused)', combo: 'Alt+Shift+P' },
+  { id: 'coderun.shortcut.refreshModels', label: 'CodeRun: Refresh Models (when view open/focused)', combo: 'Alt+Shift+G' },
+  { id: 'coderun.undoLastEdit', label: 'CodeRun: Undo Last Edit', combo: 'Alt+Shift+Z' }
 ];
 
 function escHtml(str) {

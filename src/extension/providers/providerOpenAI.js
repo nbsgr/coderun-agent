@@ -1,6 +1,6 @@
 import OpenAI from 'openai';
 import { extractModelModality, getProviderTimeout } from './modelClassifier.js';
-import { withStreamTimeout } from './providerUtils.js';
+import { applyConfiguredOutputTokenLimit, withStreamTimeout } from './providerUtils.js';
 
 function createClient(config) {
   var baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : 'https://api.openai.com/v1';
@@ -30,6 +30,7 @@ export async function* chat(config, messages, tools, reqOpts) {
     stream: true,
     stream_options: { include_usage: true }
   };
+  applyConfiguredOutputTokenLimit(body, config);
   var isInception = !!((config.baseUrl && config.baseUrl.toLowerCase().indexOf('inceptionlabs') !== -1) ||
                        (config.model && config.model.toLowerCase().indexOf('mercury') !== -1));
   if (isInception) {
@@ -409,13 +410,21 @@ function extractThinkingValue(val) {
 function parseChunk(data) {
   var result = {};
   if (data && data.usage) {
-    var oaiPromptTok = data.usage.prompt_tokens || data.usage.input_tokens || 0;
-    var oaiOutputTok = data.usage.completion_tokens || data.usage.output_tokens || 0;
-    result.usage = {
-      prompt_tokens: oaiPromptTok,
-      completion_tokens: oaiOutputTok,
-      total_tokens: data.usage.total_tokens || (oaiPromptTok + oaiOutputTok)
-    };
+    var oaiPromptTok = typeof data.usage.prompt_tokens === 'number' ? data.usage.prompt_tokens : data.usage.input_tokens;
+    var oaiOutputTok = typeof data.usage.completion_tokens === 'number' ? data.usage.completion_tokens : data.usage.output_tokens;
+    result.usage = {};
+    if (typeof oaiPromptTok === 'number' && Number.isFinite(oaiPromptTok)) result.usage.prompt_tokens = oaiPromptTok;
+    if (typeof oaiOutputTok === 'number' && Number.isFinite(oaiOutputTok)) result.usage.completion_tokens = oaiOutputTok;
+    if (typeof data.usage.total_tokens === 'number' && Number.isFinite(data.usage.total_tokens)) {
+      result.usage.total_tokens = data.usage.total_tokens;
+    } else if (typeof oaiPromptTok === 'number' && Number.isFinite(oaiPromptTok) &&
+      typeof oaiOutputTok === 'number' && Number.isFinite(oaiOutputTok)) {
+      result.usage.total_tokens = oaiPromptTok + oaiOutputTok;
+    }
+    var oaiCachedInputTokens = data.usage.prompt_tokens_details && data.usage.prompt_tokens_details.cached_tokens;
+    if (typeof oaiCachedInputTokens === 'number' && Number.isFinite(oaiCachedInputTokens)) {
+      result.usage.cached_input_tokens = oaiCachedInputTokens;
+    }
     if (data.usage.completion_tokens_details && typeof data.usage.completion_tokens_details.reasoning_tokens === 'number') {
       result.usage.reasoning_tokens = data.usage.completion_tokens_details.reasoning_tokens;
     }

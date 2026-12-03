@@ -6,7 +6,7 @@ import { handleDiffResult } from '../chats/chats-diff-manager.js';
 import { handleUndoComplete } from '../chats/chats-checkpoint-manager.js';
 import { handleMediaDataResult } from '../chats/chats-media-manager.js';
 import { handleVscodeBrowserMessage } from './browser-tools-handler.js';
-import { handleKeybindingsMessage } from '../shortcuts/shortcuts-handler.js';
+import { handleKeybindingsMessage, executeShortcutAction } from '../shortcuts/shortcuts-handler.js';
 
 var listeners = [];
 
@@ -56,6 +56,8 @@ function handlemessage(message) {
     handleVscodeBrowserMessage(message);
   } else if (msgType === 'keybindingsLoaded' || msgType === 'keybindingsSaved') {
     handleKeybindingsMessage(message);
+  } else if (msgType === 'shortcutAction' && message.actionId) {
+    executeShortcutAction(message.actionId, null);
   } else if (
     msgType === 'dictationStatus' ||
     msgType === 'dictationPartial' ||

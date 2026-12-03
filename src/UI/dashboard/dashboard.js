@@ -4908,7 +4908,11 @@ function initializeDashboard() {
     if (window.CODERUN_SHORTCUTS && typeof window.CODERUN_SHORTCUTS.handleGlobalKeyDown === "function") {
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && event.altKey && event.key && event.key.toLowerCase() === "n") {
+    var isNewChatKey = event.key && event.key.toLowerCase() === "n" && (
+      ((event.ctrlKey || event.metaKey) && event.altKey) ||
+      (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey)
+    );
+    if (isNewChatKey) {
       event.preventDefault();
       createNewChat();
     }
@@ -5762,6 +5766,13 @@ function initializeDashboard() {
     prefetchSubagentsAndTraces(id);
   }
 
+  function focusComposerTextareaLater() {
+    var ta = document.querySelector('.cr-textarea');
+    if (ta && !ta.disabled) {
+      ta.focus();
+    }
+  }
+
   function createNewChat() {
     var chatPanel = document.getElementById("panel-chat");
     if (chatPanel && !chatPanel.classList.contains("active")) {
@@ -5779,7 +5790,10 @@ function initializeDashboard() {
     state.conversations.unshift(conversation);
     saveConversations();
     selectConversation(conversation.id);
+    setTimeout(focusComposerTextareaLater, 20);
   }
+  window.createNewChat = createNewChat;
+  window.toggleSidebar = toggleSidebar;
 
   function startRename(id) {
     var conversation = null;
@@ -5975,9 +5989,42 @@ function initializeDashboard() {
     }
 
     if (newMessages && newMessages.length) {
-      if (newMessages[0] && newMessages[0].role === 'user') {
+      var firstNew = newMessages[0];
+      var firstNewText = firstNew && typeof firstNew.content === 'string' ? firstNew.content.trim() : '';
+      var isFirstNewSynthetic = Boolean(
+        firstNew && (
+          firstNew._isCompactedCheckpoint ||
+          firstNew.isSystemFeedback ||
+          firstNew.source === 'runtime_feedback' ||
+          firstNewText.startsWith('## COMPACTED CONTEXT CHECKPOINT') ||
+          firstNewText.startsWith('[SYSTEM RUNTIME NOTICE:')
+        )
+      );
+      var firstOld = (conversation.messages && conversation.messages[0]) ? conversation.messages[0] : null;
+      var firstOldText = firstOld && typeof firstOld.content === 'string' ? firstOld.content.trim() : '';
+      var canSafelyReplaceHistory = Boolean(
+        firstNew &&
+        firstNew.role === 'user' &&
+        !isFirstNewSynthetic &&
+        (
+          !firstOld ||
+          firstOld.role !== 'user' ||
+          newMessages.length >= conversation.messages.length ||
+          firstNewText === firstOldText
+        )
+      );
+      if (canSafelyReplaceHistory) {
         var mergedAll = [];
         for (var ma = 0; ma < newMessages.length; ma++) {
+          if (newMessages[ma] && (
+            newMessages[ma]._isCompactedCheckpoint ||
+            newMessages[ma].isSystemFeedback ||
+            newMessages[ma].source === 'runtime_feedback' ||
+            String(newMessages[ma].content || '').trim().startsWith('## COMPACTED CONTEXT CHECKPOINT') ||
+            String(newMessages[ma].content || '').trim().startsWith('[SYSTEM RUNTIME NOTICE:')
+          )) {
+            continue;
+          }
           var nMsg = Object.assign({}, newMessages[ma]);
           var oldMsg = (conversation.messages && conversation.messages[ma]) ? conversation.messages[ma] : null;
           if (!nMsg.model) {
@@ -6012,7 +6059,9 @@ function initializeDashboard() {
           }
           mergedAll.push(nMsg);
         }
-        conversation.messages = mergedAll;
+        if (mergedAll.length > 0) {
+          conversation.messages = mergedAll;
+        }
       } else {
         var lastUserIdx = -1;
         for (var i = conversation.messages.length - 1; i >= 0; i--) {
@@ -6024,21 +6073,27 @@ function initializeDashboard() {
 
         var msgsToAppend = [];
         for (var k = 0; k < newMessages.length; k++) {
-          if (newMessages[k]) {
-            var item = Object.assign({}, newMessages[k]);
-            if (!item.model) item.model = state.selectedModel || '';
-            if (!item.provider) item.provider = state.selectedProvider || '';
-            if (item.thinkingKey && item.thinking && !item[item.thinkingKey]) {
-              item[item.thinkingKey] = item.thinking;
-            }
-            msgsToAppend.push(item);
+          var cand = newMessages[k];
+          if (!cand) continue;
+          if (k === 0 && cand.role === 'user') continue;
+          if (cand._isCompactedCheckpoint || cand.isSystemFeedback || cand.source === 'runtime_feedback') continue;
+          var candText = typeof cand.content === 'string' ? cand.content.trim() : '';
+          if (candText.startsWith('## COMPACTED CONTEXT CHECKPOINT') || candText.startsWith('[SYSTEM RUNTIME NOTICE:')) continue;
+          var item = Object.assign({}, cand);
+          if (!item.model) item.model = state.selectedModel || '';
+          if (!item.provider) item.provider = state.selectedProvider || '';
+          if (item.thinkingKey && item.thinking && !item[item.thinkingKey]) {
+            item[item.thinkingKey] = item.thinking;
           }
+          msgsToAppend.push(item);
         }
 
-        if (lastUserIdx !== -1) {
-          conversation.messages = conversation.messages.slice(0, lastUserIdx + 1).concat(msgsToAppend);
-        } else {
-          conversation.messages = conversation.messages.concat(msgsToAppend);
+        if (msgsToAppend.length > 0) {
+          if (lastUserIdx !== -1) {
+            conversation.messages = conversation.messages.slice(0, lastUserIdx + 1).concat(msgsToAppend);
+          } else {
+            conversation.messages = conversation.messages.concat(msgsToAppend);
+          }
         }
       }
     }

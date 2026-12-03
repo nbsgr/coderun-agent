@@ -274,6 +274,29 @@ function detectThinkingKey(obj) {
   return 'thought';
 }
 
+export function getConfiguredOutputTokenLimit(config) {
+  if (!config || typeof config !== 'object') {
+    return { limit: 0, parameter: '' };
+  }
+  var completionLimit = Math.floor(Number(config.max_completion_tokens || config.maxCompletionTokens || 0));
+  if (Number.isFinite(completionLimit) && completionLimit > 0) {
+    return { limit: completionLimit, parameter: 'max_completion_tokens' };
+  }
+  var outputLimit = Math.floor(Number(config.max_output_tokens || config.maxOutputTokens || config.maxTokens || 0));
+  if (Number.isFinite(outputLimit) && outputLimit > 0) {
+    return { limit: outputLimit, parameter: 'max_tokens' };
+  }
+  return { limit: 0, parameter: '' };
+}
+
+export function applyConfiguredOutputTokenLimit(body, config) {
+  var outputLimit = getConfiguredOutputTokenLimit(config);
+  if (outputLimit.parameter) {
+    body[outputLimit.parameter] = outputLimit.limit;
+  }
+  return outputLimit.limit;
+}
+
 export function extractOpenAIStyleChunk(data) {
   var result = {};
   if (data && data.usage) {

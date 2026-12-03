@@ -139,6 +139,17 @@ function compactToolResult(toolName, toolMsg) {
   }
 }
 
+function isSyntheticFeedbackMessage(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (msg.isSystemFeedback || msg.source === 'runtime_feedback') return true;
+  if (msg._isCompactedCheckpoint) return true;
+  var raw = getMessageText(msg.content);
+  var trimmed = String(raw || '').trim();
+  if (trimmed.startsWith('[SYSTEM RUNTIME NOTICE:')) return true;
+  if (trimmed.startsWith('## COMPACTED CONTEXT CHECKPOINT')) return true;
+  return false;
+}
+
 // Extract user prompts from messages
 function extractUserPrompts(messages) {
   var prompts = [];
@@ -147,9 +158,12 @@ function extractUserPrompts(messages) {
 
   for (var i = 0; i < messages.length; i++) {
     if (messages[i] && messages[i].role === 'user') {
-      var raw = getMessageText(messages[i].content);
-      var text = String(raw || '').trim();
-      if (text.startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+      if (isSyntheticFeedbackMessage(messages[i])) {
+        continue;
+      }
+      var rawText = (typeof messages[i]._originalUserContent === 'string') ? messages[i]._originalUserContent : getMessageText(messages[i].content);
+      var text = String(rawText || '').trim();
+      if (!text || text.startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
         continue;
       }
       promptIndex++;
@@ -351,14 +365,13 @@ function formatCheckpointContent(checkpoint) {
   return lines.join('\n');
 }
 
-// Count user turns in messages
+// Count user turns in messages (ignoring checkpoints and internal runtime feedback nudges)
 function countUserTurns(messages) {
   var count = 0;
   if (!Array.isArray(messages)) return count;
   for (var i = 0; i < messages.length; i++) {
     if (messages[i] && messages[i].role === 'user') {
-      var raw = getMessageText(messages[i].content);
-      if (!String(raw || '').startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+      if (!isSyntheticFeedbackMessage(messages[i])) {
         count++;
       }
     }
@@ -375,7 +388,7 @@ function shouldAutoCompact(messages, checkpoint) {
   for (var k = messages.length - 1; k >= 0; k--) {
     if (messages[k] && messages[k].role === 'user') {
       var kRaw = getMessageText(messages[k].content);
-      if (String(kRaw || '').startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+      if (messages[k]._isCompactedCheckpoint || String(kRaw || '').startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
         lastCpIdx = k;
         break;
       }
@@ -392,8 +405,7 @@ function shouldAutoCompact(messages, checkpoint) {
   if (checkpoint && checkpoint.compactedUpTo >= 0) {
     for (var i = 0; i <= checkpoint.compactedUpTo && i < messages.length; i++) {
       if (messages[i] && messages[i].role === 'user') {
-        var rawCompacted = getMessageText(messages[i].content);
-        if (!String(rawCompacted || '').startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+        if (!isSyntheticFeedbackMessage(messages[i])) {
           compactedTurns++;
         }
       }

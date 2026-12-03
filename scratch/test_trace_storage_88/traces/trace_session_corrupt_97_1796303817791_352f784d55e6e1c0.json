@@ -1,0 +1,98 @@
+[
+  {
+    "id": "run_seed_corrupt_97",
+    "sessionId": "session_corrupt_97_1796303817791",
+    "agentId": "root",
+    "name": "",
+    "task": "Seed",
+    "parentAgentId": null,
+    "parentSessionId": null,
+    "depth": 0,
+    "role": "coder",
+    "agentType": "root",
+    "startedAt": 1796303817914,
+    "completedAt": 1796303817914,
+    "durationMs": 0,
+    "status": "completed",
+    "provider": "ollama",
+    "model": "qwen3",
+    "user": {
+      "query": "Seed",
+      "images": [],
+      "context": {
+        "workspaceFolder": "",
+        "openFiles": [],
+        "systemPromptTokens": 0
+      }
+    },
+    "steps": [],
+    "finalResponse": {
+      "text": "",
+      "thinking": "",
+      "durationMs": 0
+    },
+    "metrics": {
+      "totalDurationMs": 0,
+      "totalTokens": {
+        "input": 0,
+        "output": 0,
+        "total": 0
+      },
+      "toolsExecuted": 0,
+      "filesTouched": []
+    },
+    "transitions": [],
+    "events": [],
+    "observations": [],
+    "decisions": [],
+    "asciiTree": "Agent Run [qwen3 | COMPLETED | 0.0s]\n│\n├── User Input\n│   └── \"Seed\"\n│\n└── Final Response\n    └── (Completed)"
+  },
+  {
+    "id": "run_recovery_97",
+    "sessionId": "session_corrupt_97_1796303817791",
+    "agentId": "root",
+    "name": "",
+    "task": "Recover cleanly",
+    "parentAgentId": null,
+    "parentSessionId": null,
+    "depth": 0,
+    "role": "coder",
+    "agentType": "root",
+    "startedAt": 1796303817920,
+    "completedAt": 1796303817920,
+    "durationMs": 0,
+    "status": "completed",
+    "provider": "ollama",
+    "model": "qwen3",
+    "user": {
+      "query": "Recover cleanly",
+      "images": [],
+      "context": {
+        "workspaceFolder": "",
+        "openFiles": [],
+        "systemPromptTokens": 0
+      }
+    },
+    "steps": [],
+    "finalResponse": {
+      "text": "",
+      "thinking": "",
+      "durationMs": 0
+    },
+    "metrics": {
+      "totalDurationMs": 0,
+      "totalTokens": {
+        "input": 0,
+        "output": 0,
+        "total": 0
+      },
+      "toolsExecuted": 0,
+      "filesTouched": []
+    },
+    "transitions": [],
+    "events": [],
+    "observations": [],
+    "decisions": [],
+    "asciiTree": "Agent Run [qwen3 | COMPLETED | 0.0s]\n│\n├── User Input\n│   └── \"Recover cleanly\"\n│\n└── Final Response\n    └── (Completed)"
+  }
+]

@@ -23,7 +23,23 @@
     "onCommand:coderun.openSidebar",
     "onCommand:coderun.openPanel",
     "onCommand:coderun.newChat",
-    "onCommand:coderun.undoLastEdit"
+    "onCommand:coderun.toggleSidebar",
+    "onCommand:coderun.toggleDictation",
+    "onCommand:coderun.undoLastEdit",
+    "onCommand:coderun.shortcut.attachImage",
+    "onCommand:coderun.shortcut.clearAttachment",
+    "onCommand:coderun.shortcut.toggleUsageInfo",
+    "onCommand:coderun.shortcut.compact",
+    "onCommand:coderun.shortcut.panelChat",
+    "onCommand:coderun.shortcut.panelSettings",
+    "onCommand:coderun.shortcut.panelRules",
+    "onCommand:coderun.shortcut.panelMcp",
+    "onCommand:coderun.shortcut.panelSubagents",
+    "onCommand:coderun.shortcut.panelShortcuts",
+    "onCommand:coderun.shortcut.prevSubView",
+    "onCommand:coderun.shortcut.nextSubView",
+    "onCommand:coderun.shortcut.openModelPicker",
+    "onCommand:coderun.shortcut.refreshModels"
   ],
   "scripts": {
     "lint": "eslint -c eslint.config.cjs src/ test/ scripts/",
@@ -48,6 +64,70 @@
         "command": "coderun.newChat",
         "title": "CodeRun: New Chat",
         "icon": "$(add)"
+      },
+      {
+        "command": "coderun.toggleSidebar",
+        "title": "CodeRun: Toggle Chats Sidebar"
+      },
+      {
+        "command": "coderun.toggleDictation",
+        "title": "CodeRun: Toggle Voice Dictation"
+      },
+      {
+        "command": "coderun.shortcut.attachImage",
+        "title": "CodeRun: Attach Image"
+      },
+      {
+        "command": "coderun.shortcut.clearAttachment",
+        "title": "CodeRun: Clear Attached Image"
+      },
+      {
+        "command": "coderun.shortcut.toggleUsageInfo",
+        "title": "CodeRun: Toggle Session Info"
+      },
+      {
+        "command": "coderun.shortcut.compact",
+        "title": "CodeRun: Compact Conversation"
+      },
+      {
+        "command": "coderun.shortcut.panelChat",
+        "title": "CodeRun: Switch to Chat"
+      },
+      {
+        "command": "coderun.shortcut.panelSettings",
+        "title": "CodeRun: Switch to Settings"
+      },
+      {
+        "command": "coderun.shortcut.panelRules",
+        "title": "CodeRun: Switch to Rules"
+      },
+      {
+        "command": "coderun.shortcut.panelMcp",
+        "title": "CodeRun: Switch to MCP"
+      },
+      {
+        "command": "coderun.shortcut.panelSubagents",
+        "title": "CodeRun: Switch to Subagents"
+      },
+      {
+        "command": "coderun.shortcut.panelShortcuts",
+        "title": "CodeRun: Switch to Shortcuts"
+      },
+      {
+        "command": "coderun.shortcut.prevSubView",
+        "title": "CodeRun: Previous Chat Sub-View"
+      },
+      {
+        "command": "coderun.shortcut.nextSubView",
+        "title": "CodeRun: Next Chat Sub-View"
+      },
+      {
+        "command": "coderun.shortcut.openModelPicker",
+        "title": "CodeRun: Open Model Selector"
+      },
+      {
+        "command": "coderun.shortcut.refreshModels",
+        "title": "CodeRun: Refresh Models"
       },
       {
         "command": "coderun.undoLastEdit",
@@ -84,24 +164,120 @@
     "keybindings": [
       {
         "command": "coderun.openSidebar",
-        "key": "ctrl+alt+c",
-        "mac": "cmd+alt+c"
+        "key": "alt+shift+c",
+        "mac": "alt+shift+c"
       },
       {
         "command": "coderun.openPanel",
-        "key": "ctrl+alt+p",
-        "mac": "cmd+alt+p"
+        "key": "alt+shift+w",
+        "mac": "alt+shift+w"
       },
       {
         "command": "coderun.newChat",
-        "key": "ctrl+alt+n",
-        "mac": "cmd+alt+n",
-        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel'"
+        "key": "alt+shift+n",
+        "mac": "alt+shift+n",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.toggleSidebar",
+        "key": "alt+shift+b",
+        "mac": "alt+shift+b",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.toggleDictation",
+        "key": "alt+shift+m",
+        "mac": "alt+shift+m",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.attachImage",
+        "key": "alt+shift+t",
+        "mac": "alt+shift+t",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.clearAttachment",
+        "key": "alt+shift+x",
+        "mac": "alt+shift+x",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.toggleUsageInfo",
+        "key": "alt+shift+u",
+        "mac": "alt+shift+u",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.compact",
+        "key": "alt+shift+k",
+        "mac": "alt+shift+k",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.panelChat",
+        "key": "ctrl+shift+1",
+        "mac": "ctrl+shift+1",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.panelSettings",
+        "key": "ctrl+shift+2",
+        "mac": "ctrl+shift+2",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.panelRules",
+        "key": "ctrl+shift+3",
+        "mac": "ctrl+shift+3",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.panelMcp",
+        "key": "ctrl+shift+4",
+        "mac": "ctrl+shift+4",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.panelSubagents",
+        "key": "ctrl+shift+5",
+        "mac": "ctrl+shift+5",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.panelShortcuts",
+        "key": "ctrl+shift+6",
+        "mac": "ctrl+shift+6",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.prevSubView",
+        "key": "alt+shift+[",
+        "mac": "alt+shift+[",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.nextSubView",
+        "key": "alt+shift+]",
+        "mac": "alt+shift+]",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.openModelPicker",
+        "key": "alt+shift+p",
+        "mac": "alt+shift+p",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
+      },
+      {
+        "command": "coderun.shortcut.refreshModels",
+        "key": "alt+shift+g",
+        "mac": "alt+shift+g",
+        "when": "focusedView == coderun.chatView || activeWebviewPanelId == 'coderunPanel' || coderun.viewOpen"
       },
       {
         "command": "coderun.undoLastEdit",
-        "key": "ctrl+alt+z",
-        "mac": "cmd+alt+z"
+        "key": "alt+shift+z",
+        "mac": "alt+shift+z"
       }
     ],
     "configuration": {
