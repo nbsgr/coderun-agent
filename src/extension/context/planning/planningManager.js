@@ -65,7 +65,6 @@ planningEngine.setStorage({
 
 /**
  * Create a structured plan (legacy signature — delegates to engine).
- * @returns {Promise<object>} Plan
  */
 export async function createPlan(goal, context, sessionId) {
   var workspace = (context && context.workspace) || '';

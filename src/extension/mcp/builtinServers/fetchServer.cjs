@@ -184,7 +184,11 @@ async function fetchWithSsrfAndLimit(initialUrl, headersObj) {
       var buf = Buffer.from(step.value);
       total += buf.length;
       if (total > MAX_FETCH_BYTES) {
-        if (typeof reader.cancel === 'function') await reader.cancel().catch(function noopCancel() {});
+        if (typeof reader.cancel === 'function') {
+          await reader.cancel().catch(function logCancelErr(cancelErr) {
+            console.error('[FETCH] Reader cancel skipped:', cancelErr ? cancelErr.message : cancelErr);
+          });
+        }
         throw new Error('Response exceeds ' + MAX_FETCH_BYTES + ' byte limit');
       }
       chunks.push(buf);

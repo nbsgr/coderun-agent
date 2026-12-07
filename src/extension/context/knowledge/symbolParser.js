@@ -5,7 +5,6 @@ import * as path from 'path';
 
 /**
  * Extract code symbols from a file string based on language extension.
- * @returns {Array<{name: string, type: string, line: number}>}
  */
 export function parseSymbols(content, filePath) {
   if (!content || typeof content !== 'string') return [];

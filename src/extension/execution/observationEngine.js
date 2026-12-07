@@ -5,8 +5,6 @@ import * as runtime from '../agents/state/runtime.js';
 
 /**
  * Generate a structured observation from a completed tool execution.
- *
- * @returns {object} The structured Observation object
  */
 export function generateObservation(toolName, args, result, durationMs, sessionId) {
   args = args || {};

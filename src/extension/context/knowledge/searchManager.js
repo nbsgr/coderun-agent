@@ -1,3 +1,4 @@
+// ========================================================
 // searchManager.js — Search abstraction layer for the project index.
 // All search tools delegate here instead of accessing SQLite or filesystem directly.
 // Future: semantic_search, symbol_search, dependency_search all route through this.
@@ -6,11 +7,16 @@
 //                → projectKnowledge (SQLite) if index is ready
 //                → filesystem fallback if index is unavailable
 //                → schedules background re-index for files found via fallback
+// ========================================================
 
 import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import * as path from 'path';
 import * as projectKnowledge from './projectKnowledge.js';
+
+function normalizePathSlashes(p) {
+  return String(p || '').replace(/\\/g, '/');
+}
 
 // ========================================================
 // SEARCH FILES — glob-based filename search
@@ -19,13 +25,7 @@ import * as projectKnowledge from './projectKnowledge.js';
 /**
  * Search for files matching a glob pattern.
  * Uses SQLite index when ready, falls back to filesystem walk.
- *
- * @returns {Promise<string[]>} Array of relative paths
  */
-function normalizePathSlashes(p) {
-  return String(p || '').replace(/\\/g, '/');
-}
-
 export async function searchFiles(pattern, rootDir, subDir) {
   var safeRoot = typeof rootDir === 'string' ? rootDir : (rootDir && (rootDir.fsPath || rootDir.workspace || rootDir.path || '')) || '';
   if (!pattern || !safeRoot) return [];
@@ -83,8 +83,6 @@ export async function searchFiles(pattern, rootDir, subDir) {
 /**
  * Search file contents for a query string.
  * Uses SQLite chunks table when ready, falls back to filesystem grep.
- *
- * @returns {Promise<Array<{path: string, matches: number, snippet: string}>>}
  */
 export async function searchContent(query, rootDir) {
   var safeRoot = typeof rootDir === 'string' ? rootDir : (rootDir && (rootDir.fsPath || rootDir.workspace || rootDir.path || '')) || '';
@@ -283,7 +281,8 @@ async function walkGrepFallback(dir, lowerQuery, rootDir, results) {
         try {
           var real = await fs.realpath(fullPath);
           if (!isWithinBoundary(real, rootDir)) continue;
-        } catch (_) {
+        } catch (symErr) {
+          console.debug('[SEARCH] Grep symlink skipped:', symErr ? symErr.message : symErr);
           continue;
         }
       }
@@ -311,13 +310,13 @@ async function walkGrepFallback(dir, lowerQuery, rootDir, results) {
               snippet: '...' + snippet + '...'
             });
           }
-        } catch (_) {
-          // Intentionally ignored to allow safe execution fallback
+        } catch (readErr) {
+          console.debug('[SEARCH] Grep file read skipped:', readErr ? readErr.message : readErr);
         }
       }
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (dirErr) {
+    console.debug('[SEARCH] Grep directory skipped:', dirErr ? dirErr.message : dirErr);
   }
 }
 

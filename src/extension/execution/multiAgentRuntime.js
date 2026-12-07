@@ -34,8 +34,6 @@ var ROLES = {
 
 /**
  * Get system prompt instruction for a specialized role.
- *
- * @returns {string} The role system prompt snippet
  */
 export function getRolePrompt(roleName) {
   var role = ROLES[roleName] || ROLES.coding;
@@ -44,8 +42,6 @@ export function getRolePrompt(roleName) {
 
 /**
  * Map an agentState or active task action to a specialized agent role.
- *
- * @returns {string} Role name
  */
 export function mapStateToRole(state, taskAction) {
   if (state === 'planning') return 'planner';

@@ -26,8 +26,6 @@ var WORKFLOWS = {
 
 /**
  * Get workflow steps list by type.
- *
- * @returns {object[]} Workflow steps
  */
 export function getWorkflow(type) {
   return WORKFLOWS[type] || WORKFLOWS.generic;
@@ -35,8 +33,6 @@ export function getWorkflow(type) {
 
 /**
  * Get the next recommended state in a workflow sequence.
- *
- * @returns {string} The next target state, or 'completed' if at the end
  */
 export function getNextState(type, currentState) {
   var flow = getWorkflow(type);

@@ -30,8 +30,6 @@ import * as workspaceIntelligence from '../workspace/workspaceIntelligence.js';
 /**
  * Gather context for a user prompt.
  * This is the ONLY function callers need.
- *
- * @returns {Promise<ContextResult>} Structured context
  */
 export async function gatherContext(userPrompt, workspace, sessionId) {
   var intent = analyzeIntent(userPrompt);

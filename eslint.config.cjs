@@ -10,14 +10,51 @@ if (typeof util.styleText !== 'function') {
   util.styleText = polyfillStyleText;
 }
 
+var JSDOC_TAG_PATTERN = /@(?:param|returns?|typedef|type|property)\b/;
+
+function createNoJsdocTagsRule(context) {
+  var sourceCode = context.sourceCode || context.getSourceCode();
+  return {
+    Program: function checkProgramComments() {
+      var comments = sourceCode.getAllComments();
+      for (var i = 0; i < comments.length; i++) {
+        var comment = comments[i];
+        if (comment.type === 'Block' && comment.value.startsWith('*') && JSDOC_TAG_PATTERN.test(comment.value)) {
+          context.report({
+            loc: comment.loc,
+            message: 'JSDoc @param/@returns/@type tags are prohibited.'
+          });
+        }
+      }
+    }
+  };
+}
+
+var localPlugin = {
+  rules: {
+    'no-jsdoc-tags': {
+      meta: {
+        type: 'suggestion',
+        docs: { description: 'Disallow JSDoc @param/@returns/@type tags in docblocks' },
+        schema: []
+      },
+      create: createNoJsdocTagsRule
+    }
+  }
+};
+
 module.exports = [
   {
     files: ["src/**/*.js", "src/**/*.cjs", "test/**/*.js", "scripts/**/*.js"],
+    plugins: {
+      local: localPlugin
+    },
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: "module"
     },
     rules: {
+      "local/no-jsdoc-tags": "error",
       "no-restricted-syntax": [
         "error",
         {

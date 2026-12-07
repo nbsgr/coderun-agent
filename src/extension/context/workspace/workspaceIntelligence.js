@@ -19,8 +19,6 @@ var _scanInProgress = null;
  * Run a full workspace scan: triggers learningManager + additional discovery.
  * All results stored in SQLite via projectKnowledge. Idempotent — subsequent
  * calls within the same session skip if already scanned.
- *
- * @returns {Promise<boolean>} true if scan was performed
  */
 export async function scan(workspaceRoot) {
   if (!workspaceRoot) return false;

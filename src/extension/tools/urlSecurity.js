@@ -271,7 +271,9 @@ export async function readFetchBodyWithLimit(resp, maxBytes) {
       total += chunkBuf.length;
       if (total > limit) {
         if (typeof reader.cancel === 'function') {
-          await reader.cancel().catch(function noopCancel() {});
+          await reader.cancel().catch(function logCancelErr(cancelErr) {
+            console.debug('[URL_SECURITY] Reader cancel skipped:', cancelErr ? cancelErr.message : cancelErr);
+          });
         }
         throw new Error('Response body exceeds maximum allowed size (' + limit + ' bytes)');
       }
