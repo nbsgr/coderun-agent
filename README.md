@@ -75,7 +75,8 @@ function calculateDiffStats(originalText, modifiedText) {
 * **No Function Expressions Assigned to Variables:** Variable-assigned function expressions (`var foo = function() {}` or `const bar = function() {}`) are prohibited; use named function declarations instead.
 * **No `.bind()`:** Never use `Function.prototype.bind()`. Pass context or parameters explicitly. *(Intentional SQL.js driver exception: `stmt.bind(params)` in `projectKnowledge.js` is an external database driver parameter binding method, not JavaScript function binding).*
 * **No `class` Keyword:** Object factories, prototypes, and plain object literals are used instead of ES classes.
-* **No JSDoc `@param` tags:** Function contracts are self-documenting through clean parameters and inline commentary explaining *why*, not *what*.
+* **No JSDoc `@param` / `@returns` / `@type` tags:** Function contracts use concise plain-text docstrings directly above the matching function declaration (enforced via the `local/no-jsdoc-tags` ESLint rule).
+* **SRP & Open/Closed Structure:** Keep one primary function per file by default (at most 2–3 small, tightly coupled private helpers), use uppercase section banners (`// ==========================================`), clean two-letter module alias imports (`import * as xx from '...'`) without shadowing, and data-driven route/tool registries instead of expanding `if / else` chains.
 
 ### 🏷️ 4. Variables, Loops, and Comments
 * **Descriptive Variables:** Always use meaningful variable names (`conversation`, `selectedModel`, `providerConfig`, `workspaceFolder`) instead of opaque identifiers (`a`, `b`, `tmp`, `obj`).
@@ -99,21 +100,25 @@ function calculateDiffStats(originalText, modifiedText) {
   * `[MEDIA]`: Image/video endpoint routing and extraction errors.
   * `[TRACE]`: Trace recording and disk persistence errors.
 
-### 🏗️ 7. 3-Tier Modular Architecture (Controller → Handler → Manager)
+### 🏗️ 7. 3-Tier Backend & 2-Tier Frontend Modular Architecture
 The repository enforces strict physical and logical separation between the Backend Extension Host (`src/extension/`) and Frontend Webview (`src/UI/`):
 
 1. **Strict Separation of Concerns:**
-   * `src/UI/`: All Frontend Webview DOM rendering, styling, and UI controllers/managers. Zero VS Code API imports.
-   * `src/extension/`: All Backend Extension Host logic, commands, and host controllers/handlers/managers. Zero DOM / browser API usage.
-2. **Controller Tier (Pure Routers):**
-   * Backend: `src/extension/controller/UI-controller.js` routes `webview.onDidReceiveMessage`.
-   * Frontend: `src/UI/controller/host-controller.js` routes `window.addEventListener("message")`.
-   * **Strictly zero business logic in controllers.**
-3. **Handler Tier (Payload Coordinators):**
-   * Located in `src/extension/manager/*handler.js` (backend) and `src/UI/chats/chats-*-manager.js` (frontend).
-   * Validate incoming payloads, coordinate domain managers, and return formatted responses via IPC.
-4. **Manager Tier (Business Logic & Core Engines):**
-   * `src/extension/tools/tools.js` & `vscodeBrowserTools.js` (48 registered tool implementations across 10 categories), `agentLoop.js` (orchestration), `projectKnowledge.js` (SQLite AST indexer via `SQL.js`), `checkpointManager.js` (snapshots & rollbacks), `diffManager.js` (staged diffs), `terminalManager.js` (dual terminal lifecycle).
+   * `src/UI/`: Frontend Webview ES modules (`main.js`), modular feature stylesheets (`styles/base/` + `styles/<feature>/`), and UI `controller/` → `manager/` layers. Zero VS Code API imports and zero persistence `repository/` layer.
+   * `src/extension/`: Backend Extension Host logic (`main/`, `controller/<feature>/`, `manager/<feature>/`, `repository/<feature>/`, `agents/<domain>/`, `context/<domain>/`, `execution/`, `mcp/`, `media/`, `providers/`, `tools/<category>/`). Zero DOM / browser API usage.
+2. **Backend 3-Tier Flow (`Controller → Manager → Repository`):**
+   * **Controllers (`src/extension/controller/<feature>/` + `UI-controller.js` + `controller/ipc/routeRegistry.js`):** Pure Open/Closed IPC routers that unwrap message payloads and delegate immediately. Strictly zero business logic and zero persistence calls.
+   * **Managers (`src/extension/manager/<feature>/`):** Pure functional domain business logic, streaming orchestration, validation, and cross-repository coordination.
+   * **Repositories (`src/extension/repository/<feature>/`):** Pure disk, SQLite, JSON config, and `globalState` / `secrets` storage modules.
+3. **Frontend 2-Tier Flow (`Controller → Manager`) & Modular CSS:**
+   * **Bootstrap (`src/UI/main.js`):** Single ES module entry wiring controllers, panels, shortcuts, and theme state.
+   * **Controllers (`src/UI/controller/` + `controller/ipc/hostMessageRouter.js`):** Pure `window.addEventListener("message")` & Open/Closed message/shortcut routers with zero business logic.
+   * **Managers (`src/UI/manager/<feature>/`):** Modular UI state, DOM card renderers, media controls, and `postMessage` emitters.
+   * **Modular CSS (`src/UI/styles/base/` + `src/UI/styles/<feature>/`):** 15 single-feature stylesheets cleanly isolated from the shared reset and theme variables.
+4. **Core Subsystems (`agents/`, `context/`, `tools/`):**
+   * `src/extension/agents/{config,orchestration,prompt,state,subagents}/` coordinates the finite state machine, prompt builder, and subagent workers.
+   * `src/extension/context/{knowledge,planning,session,workspace}/` manages SQLite indexing (`projectKnowledge.js`), deterministic 0ms compaction (`compactionManager.js`), planning, and workspace/git intelligence.
+   * `src/extension/tools/{browser,fs,interaction,media,planning,registry,search,shared,subagent,terminal,utility}/` organizes tool implementations into single-purpose category modules.
 5. **Anti-Collision Namespacing:**
    * Isolate command names (`coderun.*`), view container IDs, terminal session names (`CodeRun(main)` and `CodeRun(BG)`), and storage under `context.globalStorageUri`.
 
@@ -121,8 +126,8 @@ The repository enforces strict physical and logical separation between the Backe
 * **Session Ownership:** Agent state, permissions, terminals, diffs, checkpoints, and traces are strictly isolated per conversation/session ID.
 * **Quality Gates:** Every commit must pass:
   1. `node --check <file>`: Strict JavaScript syntax verification.
-  2. `npm run lint`: ESLint with custom AST rules enforcing **0 errors**.
-  3. `npm test`: Full adversarial regression suite with **all 104 test groups passing cleanly**.
+  2. `npm run lint`: ESLint with custom AST rules (`local/no-jsdoc-tags`, no arrows, no anonymous functions, no `class`, no `.bind()`, no empty catches) enforcing **0 errors**.
+  3. `npm test`: Full adversarial regression suite with **all 105 test groups passing cleanly across 11 suites**.
 
 ---
 
@@ -224,7 +229,7 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 *   **Compiler & LSP Diagnostic Inspection (`src/extension/execution/reviewEngine.js`):**
     *   In the self-reflection review phase, `checkCompilerDiagnostics()` queries `vscode.languages.getDiagnostics(uri)` for modified files.
     *   Filters specifically for `DiagnosticSeverity.Error` (severity `0`), capturing file path, line number, source name, and error message to fail review audits if code modifications introduce syntax or compiler breaks.
-*   **Embedded SQLite Knowledge Base (`src/extension/context/projectKnowledge.js`):**
+*   **Embedded SQLite Knowledge Base (`src/extension/context/knowledge/projectKnowledge.js`):**
     *   Maintains a WebAssembly-based SQLite database (`index.db`) powered by `sql.js` in `globalStorageUri/projects/<Name_Hash>/` tracking indexed files, text chunks, metadata, and parsed symbols.
     *   **`query_project_db` Tool:** Allows executing read-only `SELECT` SQL queries against this local database (strictly rejects any mutation statements like `INSERT`, `UPDATE`, `DELETE`, `DROP`).
 
@@ -385,18 +390,18 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **On-Install Browser & Puppeteer MCP** | Embedded browser discovery in `src/extension/mcp/mcpManager.js` + Puppeteer MCP server | ✅ **Auto-detects Chrome/Edge/Brave** or installs Chromium with screenshot capture |
 | **Persistent Memory Graph MCP** | Built-in `memory` preset launching `@modelcontextprotocol/server-memory` (`src/extension/mcp/mcpManager.js`) | ✅ **Pre-configured built-in catalog** for cross-session entity & relation tracking |
 | **Media Model Routing & Persistence** | Dual-strategy classifier in `src/extension/providers/modelClassifier.js` + `src/extension/media/mediaManager.js` | ✅ **Automatic routing** to `/v1/images/generations` and `/v1/videos` with persistent disk storage in VS Code `globalStorage` |
-| **Deterministic Context Compaction** | Local 0ms checkpoint generator (`src/extension/context/compactionManager.js`) | ✅ **0ms Instant Local Checkpoints** with zero external API calls or token cost |
-| **Historical Tool Compaction** | Wire-protocol optimizer in `src/extension/context/contextManager.js` | ✅ **Automatic** reduction of old tool turns by up to 90% while retaining full active outputs & failure diffs |
-| **Local SQLite Codebase Index** | Embedded SQL.js database (`src/extension/context/projectKnowledge.js`) with serialized disk persistence | ✅ **Embedded SQL.js** for fast local symbol & file indexing with zero cloud upload |
+| **Deterministic Context Compaction** | Local 0ms checkpoint generator (`src/extension/context/session/compactionManager.js`) | ✅ **0ms Instant Local Checkpoints** with zero external API calls or token cost |
+| **Historical Tool Compaction** | Wire-protocol optimizer in `src/extension/context/session/contextManager.js` | ✅ **Automatic** reduction of old tool turns by up to 90% while retaining full active outputs & failure diffs |
+| **Local SQLite Codebase Index** | Embedded SQL.js database (`src/extension/context/knowledge/projectKnowledge.js`) with serialized disk persistence | ✅ **Embedded SQL.js** for fast local symbol & file indexing with zero cloud upload |
 | **Interactive Terminal REPLs** | VS Code Terminal API bridge with shell integration & prompt detection (`src/extension/tools/terminalManager.js`) | ✅ **Full lifecycle** (`terminal_input`, prompt detection, `stop_terminal` Ctrl+C) |
 | **Dynamic Card Error Containment** | Dynamic card sizing & auto-wrapping CSS (`overflow-wrap: anywhere`) | ✅ **Auto-wrapping & no boundary overflow** on long uninterrupted URLs and JSON payloads |
 | **Live Monotonic Token Tracking** | Real-time context window gauge with model limit store (`modelContextWindows`) | ✅ **Real-time saturation warnings** (proactive visual alerts at 70% and 90%) |
 | **Interactive User Questions** | Session-isolated question lifecycle manager (`src/extension/tools/questionManager.js`) | ✅ **`ask_question` with interactive option chips & custom write-in** |
 | **Model-Initiated OS Voice Output (TTS)** | OS built-in sequential speech queue (`src/extension/manager/ttsManager.js`) + `speak` tool | ✅ **Proactive conversational voice updates (`speak`)** mid-iteration & at completion, with **`AGENT SPEAKING`** Mute/Stop banner above chat input |
 | **Native VS Code LSP & Diagnostics** | Language Server Protocol integration in `src/extension/tools/tools.js` & `src/extension/execution/reviewEngine.js` | ✅ **Native LSP** (`get_definition`, `find_references`, `document_symbols`) + live compiler diagnostic self-healing |
-| **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/chats/chats.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation + automatic startup model preload |
-| **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
-| **Adversarial Regression Tests** | Standalone test harness (`test/runAllTests.js`) with 0 external dependencies | ✅ **104 Test Groups** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools, line-ranged reads, clash-free shortcuts, speech download consent & RAM lifecycle, health-check caching, OS TTS `speak`, atomic trace saving, compatible provider `/models` sync, token/context accuracy & full security/UI/handler hardening |
+| **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/manager/chats/chatStreamEngine.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation + automatic startup model preload |
+| **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
+| **Adversarial Regression Tests** | Modular unit & integration test harness (`test/runAllTests.js`, `test/unit/`, `test/integration/`) with 0 external dependencies | ✅ **105 Test Groups across 11 suites** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools, line-ranged reads, clash-free shortcuts, speech download consent & RAM lifecycle, health-check caching, OS TTS `speak`, atomic trace saving, compatible provider `/models` sync, token/context accuracy & full security/UI/controller hardening |
 
 
 ---
@@ -503,8 +508,9 @@ cd coderun-agent
 # Install dependencies
 npm install
 
-# Run the complete test suite
-node test/runAllTests.js
+# Run lint and the complete test suite (105 groups across 11 suites)
+npm run lint
+npm test
 
 # Launch Extension Host in VS Code: Press F5
 ```
@@ -521,7 +527,7 @@ node test/runAllTests.js
 
 ## 🧪 Adversarial Test Suite
 
-CodeRun features a comprehensive test harness (`test/runAllTests.js`) covering **104 adversarial test groups** with 0 external dependencies:
+CodeRun features a comprehensive modular test harness (`test/runAllTests.js` orchestrating 11 unit suites in `test/unit/`, plus dedicated suites in `test/integration/`) covering **105 adversarial test groups** with 0 external dependencies:
 * Session isolation across terminal instances and permission choices.
 * Concurrency protection via SHA-256 optimistic locking and hierarchical file locks.
 * SSRF protection blocking all private and loopback subnets.
@@ -577,173 +583,97 @@ node test/runAllTests.js
 
 ---
 
-## 📖 Deep Dive: CodeRun 3-Tier Architecture
+## 📖 Deep Dive: CodeRun Modular Architecture
 
-CodeRun's codebase strictly implements the **3-Tier Modular Pattern (Controller → Handler → Manager)** with complete physical and logical separation between the Backend Extension Host (`src/extension/`) and Frontend Webview (`src/UI/`):
+CodeRun strictly implements a **3-Tier Backend (`Controller → Manager → Repository`) & 2-Tier Frontend (`Controller → Manager`)** architecture with purpose-based feature directories across `src/extension/` and `src/UI/`:
 
 ```plaintext
-cline-ollama/
+coderun-ollama/
 ├── icons/                            ← Brand, logo, and avatar media assets
 │   ├── bot-avatar.jpg
 │   ├── logo.png
 │   ├── media-generation.png
 │   └── user-avatar.svg
 │
+├── test/                             ← Modular regression & integration suite (105 test groups)
+│   ├── runAllTests.js                ← Unified test orchestrator across 11 unit suites
+│   ├── unit/                         ← Domain suites (securityAndPaths, diffsAndCheckpoints, subagents, etc.)
+│   ├── integration/                  ← Standalone integration specs (binaryCheckpoint, mcpIntegration, qwenCleanup, traceConcurrentSave)
+│   ├── helpers/ & mocks/             ← Isolated test harness helpers & VS Code API mocks
+│   └── manual/                       ← Manual provider probing utilities
+│
 ├── src/
 │   ├── extension/                    ← 100% Backend Extension Host Logic
-│   │   ├── main/                     ← Extension lifecycle & activation root
-│   │   │   ├── extension.js          ← Main activation entry point (declared in package.json)
-│   │   │   ├── agentview-manager.js  ← Webview View / Panel registration & disposal
-│   │   │   ├── commands-manager.js   ← Command palette actions (openSidebar, newChat, undo)
-│   │   │   └── html-manager.js       ← Synchronous HTML loader, CSP injection & resource resolver
+│   │   ├── main/                     ← Lifecycle root (extension.js, agentview-manager.js, commands-manager.js, html-manager.js)
 │   │   │
-│   │   ├── controller/               ← Pure extension message routing
-│   │   │   └── UI-controller.js      ← Routes webview onDidReceiveMessage to domain handlers
+│   │   ├── controller/               ← Pure Open/Closed IPC routers (zero business/persistence logic)
+│   │   │   ├── UI-controller.js      ← Webview message bridge subscribing to routeRegistry
+│   │   │   ├── ipc/                  ← Open/Closed routeRegistry.js & webviewResponder.js
+│   │   │   └── <feature>/            ← 19 feature controllers (browser, chats, checkpoints, dictation, diffs, host, mcp, media, models, permissions, questions, rules, settings, shortcuts, subagents, terminal, traces, tts)
 │   │   │
-│   │   ├── manager/                  ← Domain request handlers & runtime managers
-│   │   │   ├── browserSettingsSetup.js ← First-install workbench.browser.enableChatTools setup
-│   │   │   ├── cdpBrowserManager.js  ← Dedicated CDP Chromium automation session manager
-│   │   │   ├── chatshandler.js       ← Chat messages, prompts, abort, and model streaming
-│   │   │   ├── dictationhandler.js   ← Voice dictation start/stop IPC handler
-│   │   │   ├── dictationManager.js   ← Audio capture & Foundry Local Nemotron ASR runtime
-│   │   │   ├── diffshandler.js       ← Diff acceptance, rejection, and subagent diff status sync
-│   │   │   ├── keybindingshandler.js ← IPC handler for loading, saving, and resetting shortcuts
-│   │   │   ├── mcphandler.js         ← MCP server discovery, restart, and tool invocation
-│   │   │   ├── mediahandler.js       ← Media resolution, base64 extraction & workspace saving
-│   │   │   ├── melSpectrogram.js     ← Audio feature extraction for local ASR pipeline
-│   │   │   ├── modelshandler.js      ← Dynamic model retrieval, classification & health checks
-│   │   │   ├── qwenCleanup.js        ← One-time purge of retired Qwen credentials & profiles
-│   │   │   ├── ruleshandler.js       ← User rules loading, saving & directory watching
-│   │   │   ├── settingshandler.js    ← Provider configs, API keys & user settings sync
-│   │   │   ├── keybindingsManager.js ← Persistent globalState manager & catalog for keyboard shortcuts
-│   │   │   ├── subagentshandler.js   ← Subagent status queries & lifecycle operations
-│   │   │   ├── terminalhandler.js    ← Terminal executions, shell input, and interrupts
-│   │   │   ├── traceshandler.js      ← Execution traces querying & disk exports
-│   │   │   ├── ttshandler.js         ← Voice output Mute/Stop & runtime state coordinator
-│   │   │   ├── ttsManager.js         ← OS built-in Text-to-Speech sequential queue & process lifecycle
-│   │   │   ├── vscodebrowserhandler.js ← Integrated browser state & open-page IPC handler
-│   │   │   └── vscodeBrowserToolsManager.js ← Dual-backend (VS Code LM / CDP) browser bridge
+│   │   ├── manager/                  ← Pure functional domain services & coordinators
+│   │   │   ├── agent/                ← Decomposed agent loop helpers (runAgentLoop, streamTurn, executeToolBatch, contextBudgetGuard, tokenEstimator, etc.)
+│   │   │   ├── browser/              ← Dual-backend VS Code LM & CDP browser services (cdpProtocol, cdpLifecycle, cdpPageManager, cdpDomOperations, browserInstaller, etc.)
+│   │   │   ├── chats/                ← Chat lifecycle, compaction, bootstrap, dialog & conversation services
+│   │   │   ├── checkpoints/          ← Undo & checkpoint restoration service
+│   │   │   ├── dictation/            ← ASR streaming session, Foundry model download & RAM preload coordinator
+│   │   │   ├── diffs/ & host/        ← Diff acceptance/rejection & VS Code host navigation
+│   │   │   ├── knowledge/            ← Workspace indexer, knowledge query service, DB state & checkpoint facade
+│   │   │   ├── mcp/                  ← MCP config, connection & tool registry services
+│   │   │   ├── media/ & models/      ← Media URI rewriting/access & model health/preference/refresh services
+│   │   │   ├── permissions/ & questions/ ← Permission & interactive question coordinators
+│   │   │   ├── planning/             ← Plan DAG, phase builder, intent analyzer, checklist parser & lifecycle
+│   │   │   ├── rules/ & settings/    ← Rules sync, credentials & provider settings read/save services
+│   │   │   ├── subagents/            ← Subagent control, diff tracker, event router, lifecycle & runner
+│   │   │   └── terminal/, traces/, tts/ ← Dual terminal runners, trace persistence/exports & OS TTS manager
 │   │   │
-│   │   ├── permission-manager/       ← Unified permission storage
-│   │   │   └── permission-store.js   ← Session-isolated async permission resolution callbacks
+│   │   ├── repository/               ← Pure persistence layer (disk, SQLite, globalState, SecretStorage)
+│   │   │   └── <feature>/            ← 13 stores/repos (chats, checkpoints, diffs, knowledge/sqliteDbRepo, mcp, media, models, permissions, rules, settings, shortcuts, subagents, traces)
 │   │   │
-│   │   ├── agents/                   ← Core agent orchestration & decomposed engines
-│   │   │   ├── agent.js              ← Public agent wrapper API
-│   │   │   ├── agentLoop.js          ← Core agentic loop (Think → Plan → Act → Verify)
-│   │   │   ├── agentState.js         ← Formal finite state machine for the agent loop
-│   │   │   ├── config.js             ← VS Code settings & encrypted secrets resolution
-│   │   │   ├── constants.js          ← Event types, provider defaults & system prompts
-│   │   │   ├── contextEngine.js      ← Context assembly engine for agentLoop
-│   │   │   ├── decisionEngine.js     ← Response/tool decision evaluator
-│   │   │   ├── delegationEngine.js   ← Subagent delegation & result harvesting engine
-│   │   │   ├── events.js             ← Internal pub/sub event bus
-│   │   │   ├── mediaRuntime.js       ← Direct image/video generation dispatch
-│   │   │   ├── promptBuilder.js      ← Assembles system prompt with workspace, plan & memory contexts
-│   │   │   ├── runtime.js            ← Execution session runtime, goals & plan counts
-│   │   │   ├── subagentLifecycle.js  ← Subagent transition rules & state validation
-│   │   │   ├── subagentManager.js    ← Autonomous subagent lifecycle manager (spawn, pause, resume, stop)
-│   │   │   ├── subagentTypes.js      ← Subagent role constants, normalization & state validators
-│   │   │   ├── toolContextBuilder.js ← Tool execution context, hygiene & loop failure checks
-│   │   │   └── utils.js              ← Shared formatting & HTTP error helpers
+│   │   ├── agents/                   ← Domain-grouped agent core
+│   │   │   ├── config/               ← config.js, constants.js, utils.js
+│   │   │   ├── orchestration/        ← agent.js, agentLoop.js, decisionEngine.js, mediaRuntime.js
+│   │   │   ├── prompt/               ← contextEngine.js, promptBuilder.js, toolContextBuilder.js
+│   │   │   ├── state/                ← agentState.js, events.js, runtime.js, tokenManager.js
+│   │   │   └── subagents/            ← delegationEngine.js, subagentLifecycle.js, subagentManager.js, subagentTypes.js
 │   │   │
-│   │   ├── context/                  ← Context extraction and knowledge systems
-│   │   │   ├── contextManager.js     ← Intent detection, active editor state & wire compaction
-│   │   │   ├── compactionManager.js  ← Local 0ms conversation compaction & checkpoint generator
-│   │   │   ├── gitIntelligence.js    ← Workspace git status, active branch & diff fragments
-│   │   │   ├── goalTracker.js        ← Tracks goals, subgoals & plan metrics
-│   │   │   ├── learningManager.js    ← Extracts repository conventions & user preferences
-│   │   │   ├── memoryManager.js      ← Session-scoped memory and key facts store
-│   │   │   ├── planningEngine.js     ← Generates structured multi-step execution plans
-│   │   │   ├── planningManager.js    ← Plan file management and execution status context
-│   │   │   ├── projectKnowledge.js   ← SQLite-backed project knowledge base (index.db via SQL.js)
-│   │   │   ├── rulesLoader.js        ← Loads user rules (~/.coderun/rules, .coderunrules)
-│   │   │   ├── searchManager.js      ← Disk-verified search indexing and query filters
-│   │   │   ├── symbolParser.js       ← AST/Regex parsing for classes, functions & symbols
-│   │   │   ├── workspaceContext.js   ← Active workspace directory resolution
-│   │   │   └── workspaceIntelligence.js ← Asynchronous repository profiling and language stats
+│   │   ├── context/                  ← Context extraction, compaction, planning & workspace intelligence
+│   │   │   ├── knowledge/            ← projectKnowledge.js (SQL.js), searchManager.js, symbolParser.js
+│   │   │   ├── planning/             ← planningEngine.js, planningManager.js
+│   │   │   ├── session/              ← compactionManager.js, contextManager.js, goalTracker.js, memoryManager.js
+│   │   │   └── workspace/            ← gitIntelligence.js, learningManager.js, rulesLoader.js, workspaceContext.js, workspaceIntelligence.js
 │   │   │
-│   │   ├── execution/                ← Execution diagnostics and verification
-│   │   │   ├── executionTrace.js     ← Real-time trace engine (LLM calls, tools, errors, persistence)
-│   │   │   ├── multiAgentRuntime.js  ← Role-based prompt mapping across execution states
-│   │   │   ├── observationEngine.js  ← Analyzes tool results to produce synthetic observations
-│   │   │   ├── recoveryEngine.js     ← Automatic error diagnosis, 1-retry cap & diagnostic advice
-│   │   │   ├── reviewEngine.js       ← Automated post-execution code review & compiler diagnostics
-│   │   │   ├── timelineManager.js    ← Logs chronological workspace events to timeline history
-│   │   │   ├── verificationManager.js ← Automated verification heuristics & empty file protection
-│   │   │   └── workflowEngine.js     ← Step sequence coordinator
-│   │   │
-│   │   ├── mcp/                      ← Model Context Protocol (MCP) subsystem
-│   │   │   ├── mcpClient.js          ← JSON-RPC stdio and HTTP client transport & handshake
-│   │   │   ├── mcpManager.js         ← Server catalog, lifecycle & browser detection (Chrome/Edge/Brave)
-│   │   │   ├── pythonMcpManager.js   ← Python virtualenv isolation, unbuffered stdio & error tips
-│   │   │   ├── pythonMcpTemplate.js  ← Multi-runtime template definitions across Node.js & Python
-│   │   │   └── builtinServers/       ← Built-in zero-config server (`fetchServer.cjs` for web-fetch)
-│   │   │
-│   │   ├── media/                    ← Media processing and persistence
-│   │   │   └── mediaManager.js       ← Image/video extraction, disk persistence & workspace copying
-│   │   │
-│   │   ├── providers/                ← Multi-provider LLM integrations
-│   │   │   ├── modelClassifier.js    ← Detects image/video models to prevent chat completion 400s
-│   │   │   ├── providerManager.js    ← Instantiates the active provider adapter SDK
-│   │   │   ├── providerOllama.js     ← Local Ollama streaming with model context length discovery
-│   │   │   ├── providerOpenAI.js     ← OpenAI Chat Completions with function calling & o3-mini support
-│   │   │   ├── providerAnthropic.js  ← Anthropic Claude Messages API with SSE buffer flushing
-│   │   │   ├── providerGemini.js     ← Native REST & OpenAI-compatible Gemini with Protobuf sanitization
-│   │   │   ├── providerGroq.js       ← Groq high-speed inference with dynamic context limit detection
-│   │   │   ├── providerOpenRouter.js ← OpenRouter API with dynamic model list & context window fetching
-│   │   │   ├── providerCompatible.js ← Custom OpenAI/Anthropic/Gemini compatible endpoints
-│   │   │   └── providerUtils.js      ← Shared error/stream extraction, context lookup & SSE helpers
-│   │   │
-│   │   └── tools/                    ← Core tool implementations and security
-│   │       ├── tools.js              ← 38 core async tool generators across 9 core categories
-│   │       ├── vscodeBrowserTools.js ← 10 integrated browser tools (48 registered tools across 10 categories)
-│   │       ├── vscodeBrowserToolsDefinitions.js ← Browser tool schemas and snake_case/camelCase aliases
-│   │       ├── toolDefinitions.js    ← Declares JSON schemas (functions, parameters) sent to the LLM
-│   │       ├── toolExecutor.js       ← Argument parsing, execution reporting & result formatting
-│   │       ├── toolRegistry.js       ← Unified tool registry with alias mapping & MCP registration
-│   │       ├── subagentTools.js      ← Subagent tool suite (spawn_subagent, status, list, stop, wait)
-│   │       ├── questionManager.js    ← Interactive user question lifecycle (ask_question)
-│   │       ├── terminalManager.js    ← VS Code Integrated Terminal API with dual sessions (main & BG),
-│   │       │                            pager suppression, ANSI escape stripping & REPL support
-│   │       ├── checkpointManager.js  ← SQLite-backed file backups, snapshots & rollback operations
-│   │       ├── diffManager.js        ← Staged diff patches with SHA-256 concurrency checks
-│   │       ├── fileLockManager.js    ← Hierarchical lock coordination for concurrent file mutations
-│   │       ├── permissions.js        ← Session-isolated permission management & security policies
-│   │       ├── approvalSystem.js     ← Dangerous command policy checks and approval workflows
-│   │       └── pathSecurity.js       ← Canonical path traversal guard & workspace boundary validation
+│   │   ├── execution/                ← Execution trace, multiAgentRuntime, observation, recovery, review, timeline & verification engines
+│   │   ├── mcp/                      ← mcpClient, mcpManager, pythonMcpManager, pythonMcpTemplate & builtinServers/fetchServer.cjs
+│   │   ├── media/                    ← mediaManager.js
+│   │   ├── providers/                ← 8 native LLM providers, modelClassifier.js & providerUtils.js
+│   │   └── tools/                    ← Tool facades, security guards & category modules
+│   │       ├── browser/              ← 10 integrated browser tool modules + helpers
+│   │       ├── fs/                   ← 10 filesystem tool modules (read, edit, patch, write, delete, folders, info)
+│   │       ├── interaction/ & media/ ← askQuestion, speak, generateImage, generateVideo
+│   │       ├── planning/ & registry/ ← createPlan, updatePlan & toolCatalog
+│   │       ├── search/ & shared/     ← LSP & workspace search tools, fuzzy matching, file locks & shared helpers
+│   │       └── subagent/, terminal/, utility/ ← Subagent lifecycle tools, dual terminal tools & utility/sandbox/DB tools
 │   │
-│   └── UI/                           ← 100% Frontend Webview DOM & Styling
-│       ├── controller/               ← Pure Webview message routing & VS Code API
-│       │   ├── vscode-api.js         ← Singleton acquireVsCodeApi export
-│       │   ├── host-controller.js    ← Pure event listener (window.addEventListener("message"))
-│       │   └── browser-tools-handler.js ← Routes VS Code browser state & events to chat UI
+│   └── UI/                           ← 100% Frontend Webview ES Modules & Modular CSS
+│       ├── main.js                   ← Unified ES module webview bootstrap entrypoint
+│       ├── controller/               ← Pure Webview message & shortcut dispatchers (zero business logic)
+│       │   ├── host-controller.js, vscode-api.js
+│       │   ├── ipc/                  ← Open/Closed hostMessageRouter.js & toastNotifier.js
+│       │   └── browser/, chats/, dashboard/, shortcuts/ ← Feature host controllers
 │       │
-│       ├── dashboard/                ← Shell layout, header status, navigation & settings coordinator
-│       │   ├── dashboard.js          ← Main dashboard, settings, MCP, rules & trace coordinator
-│       │   └── dashboard.css         ← Global layout, badges, video controls & light/dark theme
+│       ├── manager/                  ← Modular Webview state, DOM renderers & postMessage emitters
+│       │   ├── chats/                ← chatBubbles, chatContextState, chatHistoryLoader, chatStreamEngine, chatViewManager, markdownRenderer
+│       │   ├── dashboard/            ← conversationStore, dashboardState, shellLayout, sidebarThreads
+│       │   ├── diffs/ & tools/       ← checkpointRenderer, diffCardRenderer, checkpointResultHandler, diffResultHandler, toolCardRenderer, terminalCardRenderer
+│       │   ├── permissions/, planning/, browser/ ← permissionCardRenderer, questionBannerRenderer, todosPanelRenderer, chatBrowserManager
+│       │   ├── subagents/ & traces/  ← subagentCards, subagentPanelView, subagentStorage, dashboardSubagentsView, subagentSettingsView, tracesView, subagentTracesView
+│       │   ├── mcp/, models/, rules/, settings/ ← Panel & modal managers
+│       │   ├── shortcuts/, media/, voiceMedia/, shared/ ← Keycap panel/registry, media cards, dictation/TTS banners & webviewShared utilities
 │       │
-│       ├── chats/                    ← Chat rendering, timeline, tool cards & diffs
-│       │   ├── chats.js              ← Primary chat view container, streaming & tool/diff lifecycle
-│       │   ├── chat.css              ← Chat bubbles, cards, terminal cards & timeline styles
-│       │   ├── chats-browser-manager.js ← Integrated browser action feedback & status rendering
-│       │   ├── chats-checkpoint-manager.js ← Undo complete IPC updates & checkpoint status sync
-│       │   ├── chats-dictation-manager.js ← Voice dictation mic controls & live transcript input
-│       │   ├── chats-diff-manager.js ← Staged diff result handling & approvals
-│       │   ├── chats-media-manager.js ← Image/video card rendering, scrubber & export actions
-│       │   ├── chats-tts-manager.js  ← Top-of-input AGENT SPEAKING banner (Mute & Stop controls)
-│       │   ├── MarkdownRenderer.js   ← Client-side markdown processor with syntax highlighting
-│       │   ├── SubagentPanel.js      ← Collapsible subagent dropdown panel with timeline & LCS diffing
-│       │   ├── SubagentPanel.css     ← Subagent dropdown styling, tokens gauge & status dots
-│       │   └── webview-shared.js     ← Shared string sanitization, truncation & ANSI utilities
-│       │
-│       ├── shortcuts/                ← Customizable keyboard shortcuts, capture panel & hints
-│       │   ├── shortcuts-manager.js  ← Keymap state, normalization, conflicts & <kbd> hints
-│       │   ├── shortcuts-handler.js  ← Global keydown dispatcher & IPC handler
-│       │   ├── shortcuts-panel.js    ← Left-rail Keyboard Shortcuts UI & live key recorder
-│       │   └── shortcuts.css         ← Panel styling, <kbd> pills & conflict badges
-│       │
-│       └── settings/                 ← Settings & rules UI styling
-│           └── settings.css          ← Settings inputs, provider cards & tables
+│       └── styles/                   ← 15 modular feature CSS stylesheets
+│           ├── base/                 ← reset.css, theme.css (shared variables & light/dark/HC tokens)
+│           └── <feature>/            ← chats/, dashboard/, diffs/, mcp/, permissions/, rules/, settings/, shortcuts/, subagents/, tools/, traces/, voiceMedia/
 ```
 
 ---
