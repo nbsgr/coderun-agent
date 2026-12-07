@@ -2,6 +2,8 @@
 // Stores, validates, normalizes, and resets customizable keyboard shortcuts in VS Code globalState.
 // Pure module functions, traditional function declarations only.
 
+import * as ks from '../repository/shortcuts/keybindingsStore.js';
+
 export var KEYBINDINGS_STORAGE_KEY = 'coderun_keybindings';
 export var KEYBINDINGS_SCHEMA_VERSION = 3;
 
@@ -236,14 +238,7 @@ export function migrateLegacyBindings(bindings, storedVersion) {
 }
 
 export function getKeybindingsPayload(extensionContext) {
-  var stored = null;
-  if (extensionContext && extensionContext.globalState && typeof extensionContext.globalState.get === 'function') {
-    try {
-      stored = extensionContext.globalState.get(KEYBINDINGS_STORAGE_KEY, null);
-    } catch (err) {
-      console.warn('[KEYBINDINGS] Failed to read globalState keybindings:', err ? err.message : err);
-    }
-  }
+  var stored = ks.readStoredKeybindings(extensionContext);
 
   var sanitized = sanitizeBindingsPayload(stored && stored.bindings);
   var migrated = stored ? migrateLegacyBindings(sanitized, stored.version) : sanitized;
@@ -272,9 +267,7 @@ export async function saveKeybindingsPayload(extensionContext, rawBindings, rawP
     prefs: nextPrefs
   };
 
-  if (extensionContext && extensionContext.globalState && typeof extensionContext.globalState.update === 'function') {
-    await extensionContext.globalState.update(KEYBINDINGS_STORAGE_KEY, persisted);
-  }
+  await ks.writeStoredKeybindings(extensionContext, persisted);
 
   return {
     bindings: nextBindings,

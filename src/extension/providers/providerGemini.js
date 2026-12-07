@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { handleApiResponseError, safeReadJson, safeJsonParse } from '../agents/utils.js';
+import { handleApiResponseError, safeReadJson, safeJsonParse } from '../agents/config/utils.js';
 import { getProviderTimeout } from './modelClassifier.js';
 import { createCompositeTimeoutSignal, withStreamTimeout, iterSseJsonEvents, extractOpenAIStyleChunk, convertOpenAIStyleMessages } from './providerUtils.js';
 

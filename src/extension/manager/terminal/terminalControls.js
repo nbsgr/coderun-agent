@@ -1,0 +1,474 @@
+// terminalControls.js
+// Provides interactive terminal input, live output polling, state inspection, stop, and reset controls.
+// Pure functions, traditional function declarations only.
+
+import * as ss from './sessionStore.js';
+import * as sd from './shellDetector.js';
+import * as id from './interactiveDetector.js';
+
+// ==========================================
+// INPUT, POLLING, STATE & STOP CONTROLS
+// ==========================================
+
+export async function sendTerminalInput(text, sessionId, addNewLine) {
+  var sess = ss.getSession(sessionId);
+  var term = sd.getTerminal(sessionId);
+  term.show(true);
+
+  var rawText = String(text != null ? text : '');
+  var cleanText = rawText
+    .replace(/\\r\\n/g, '\r\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, '\t');
+
+  var shouldAddNewline = addNewLine !== false;
+  if (/[\r\n]+$/.test(cleanText)) {
+    cleanText = cleanText.replace(/[\r\n]+$/, '');
+    shouldAddNewline = true;
+  }
+
+  term.sendText(cleanText, shouldAddNewline);
+
+  function waitTimer(resolve) {
+    setTimeout(resolve, 350);
+  }
+  await new Promise(waitTimer);
+
+  var fullOutput = sess.lastSessionOutput || '';
+  var responseOutput = fullOutput.substring(sess.lastCheckedPosition);
+  sess.lastCheckedPosition = fullOutput.length;
+
+  var isExitCommand = /^\s*(\.exit|exit\(\)|quit\(\)|exit|quit)\s*$/i.test(cleanText);
+  if (isExitCommand) {
+    sess.lastSessionActive = false;
+    sess.activeExecId = null;
+  }
+
+  if (sess.lastMainExecution) {
+    sess.lastMainExecution.lastInput = cleanText;
+    if (responseOutput) {
+      sess.lastMainExecution.stdout = (sess.lastMainExecution.stdout ? (sess.lastMainExecution.stdout + '\n') : '') + responseOutput;
+    }
+    if (isExitCommand) {
+      sess.lastMainExecution.status = 'completed';
+      sess.lastMainExecution.exitCode = 0;
+      sess.lastMainExecution.success = true;
+      sess.lastMainExecution.endedAt = Date.now();
+    }
+  }
+
+  return {
+    success: true,
+    status: isExitCommand ? 'completed' : 'waiting_for_input',
+    stdout: responseOutput,
+    output: responseOutput,
+    interactive: !isExitCommand,
+    message: 'Input sent to terminal: ' + (cleanText || '(empty/newline)') + (responseOutput ? ('\nResponse output:\n' + responseOutput) : '')
+  };
+}
+
+export async function checkTerminalOutput(sessionId) {
+  var sess = ss.getSession(sessionId);
+
+  function waitTick(resolve) {
+    setTimeout(resolve, 250);
+  }
+  await new Promise(waitTick);
+
+  var fullOutput = sess.lastSessionOutput || '';
+  var shellName = sess.terminal ? sd.detectShellName(sess.terminal) : 'unknown';
+  var platformName = sd.getPlatformName();
+
+  var newOutput = fullOutput.substring(sess.lastCheckedPosition);
+  sess.lastCheckedPosition = fullOutput.length;
+
+  var isWaiting = sess.lastSessionActive;
+  var hasRunningBackground = false;
+  for (var bKey in sess.backgroundTasks) {
+    if (sess.backgroundTasks[bKey] && sess.backgroundTasks[bKey].status === 'running') {
+      hasRunningBackground = true;
+      break;
+    }
+  }
+  var hasActiveExecution = !!sess.activeExecId || !!sess.activeChildProcess || hasRunningBackground;
+  var promptCheck = id.detectPrompt(newOutput);
+  var currentStatus = (isWaiting || promptCheck.interactive) ? 'waiting_for_input' : (hasActiveExecution ? 'active' : 'completed');
+  return {
+    shell: shellName,
+    platform: platformName,
+    stdout: newOutput,
+    stderr: '',
+    exitCode: null,
+    durationMs: 0,
+    success: true,
+    status: currentStatus,
+    waitingForInput: isWaiting || promptCheck.interactive,
+    interactive: isWaiting || promptCheck.interactive,
+    promptDetected: promptCheck.promptDetected
+  };
+}
+
+function buildBackgroundTerminalState(sess, sessionId) {
+  var bgTerm = sess.backgroundTerminal;
+  var bgTermName = bgTerm ? bgTerm.name : ((sessionId && sessionId !== 'default') ? ('CodeRun(BG) (' + sessionId + ')') : 'CodeRun(BG)');
+  var shellNameBg = bgTerm ? sd.detectShellName(bgTerm) : sd.getShellName(sessionId);
+  var platformNameBg = sd.getPlatformName();
+  var lastBgExec = sess.lastBackgroundExecution;
+
+  var runningBgTask = null;
+  for (var bId in sess.backgroundTasks) {
+    var task = sess.backgroundTasks[bId];
+    if (task && (task.status === 'running' || task.status === 'submitted_to_terminal')) {
+      runningBgTask = task;
+      break;
+    }
+  }
+
+  var bgStatus = runningBgTask ? 'running' : (lastBgExec ? lastBgExec.status : 'idle');
+  var bgExitCode = runningBgTask ? null : (lastBgExec ? lastBgExec.exitCode : null);
+  var bgExitCodeZero = bgExitCode === 0;
+  var bgStdout = (lastBgExec && lastBgExec.stdout) || sess.lastBackgroundOutput || '';
+  var bgStderr = (lastBgExec && lastBgExec.stderr) || '';
+  var bgCommand = (lastBgExec && lastBgExec.command) || (runningBgTask && runningBgTask.command) || '';
+  var bgCwd = sess.backgroundCwd || (lastBgExec && lastBgExec.cwd) || '';
+
+  var crossReferencedFromMain = false;
+  if (!bgCommand && !lastBgExec && !runningBgTask && (sess.lastMainExecution || sess.lastSessionOutput)) {
+    var lastMain = sess.lastMainExecution;
+    var mainCmd = (lastMain && lastMain.command) || '';
+    bgCommand = mainCmd ? (mainCmd + ' (ran in Main Terminal)') : '';
+    bgStdout = (lastMain && lastMain.stdout) || sess.lastSessionOutput || '';
+    bgStderr = (lastMain && lastMain.stderr) || '';
+    bgExitCode = lastMain ? lastMain.exitCode : null;
+    bgExitCodeZero = bgExitCode === 0;
+    bgStatus = 'idle';
+    bgCwd = (lastMain && lastMain.cwd) || sess.currentCwd || bgCwd;
+    crossReferencedFromMain = true;
+  }
+
+  var bgMessage = '';
+  if (!bgCommand && !lastBgExec && !runningBgTask) {
+    bgMessage = 'Background terminal (' + bgTermName + ') is idle. No commands have been executed yet in this session.';
+  } else if (runningBgTask) {
+    bgMessage = 'Background terminal has an active running task (' + runningBgTask.id + '): `' + bgCommand + '`.' +
+      (runningBgTask.url ? (' Listening on ' + runningBgTask.url + '.') : '');
+  } else if (crossReferencedFromMain) {
+    bgMessage = 'Background terminal (' + bgTermName + ') is idle (no background commands executed).\n' +
+      'Note: Recent command ran in Main Terminal (' + (sess.terminal ? sess.terminal.name : 'CodeRun(main)') + '): `' + bgCommand + '`. Status: ' + (sess.lastMainExecution ? sess.lastMainExecution.status : 'completed') +
+      (bgExitCode != null ? (' (exit code: ' + bgExitCode + ', exited with zero: ' + bgExitCodeZero + ')') : '') +
+      (bgStdout ? ('\nOutput:\n' + bgStdout.substring(Math.max(0, bgStdout.length - 1000))) : '');
+  } else {
+    bgMessage = 'Background terminal last command: `' + bgCommand + '`. Status: ' + bgStatus +
+      (bgExitCode != null ? (' (exit code: ' + bgExitCode + ', exited with zero: ' + bgExitCodeZero + ')') : ' (running)') +
+      (bgStdout ? ('\nOutput:\n' + bgStdout.substring(Math.max(0, bgStdout.length - 1000))) : '');
+  }
+
+  return {
+    terminal: 'background',
+    terminalName: bgTermName,
+    has_executed_command: !!((lastBgExec && lastBgExec.command) || (runningBgTask && runningBgTask.command)),
+    cross_referenced: crossReferencedFromMain,
+    command: bgCommand,
+    stdout: bgStdout,
+    stderr: bgStderr,
+    output: bgStdout,
+    exit_code: bgExitCode,
+    exit_code_zero: bgExitCodeZero,
+    status: bgStatus,
+    waiting_for_input: false,
+    duration_ms: (lastBgExec && lastBgExec.durationMs) || (crossReferencedFromMain && sess.lastMainExecution ? sess.lastMainExecution.durationMs : 0),
+    working_directory: bgCwd,
+    cwd: bgCwd,
+    shell: shellNameBg,
+    platform: platformNameBg,
+    url: (runningBgTask && runningBgTask.url) || (lastBgExec && lastBgExec.url) || null,
+    message: bgMessage
+  };
+}
+
+function buildMainTerminalState(sess, sessionId) {
+  var mainTerm = sess.terminal;
+  var mainTermName = mainTerm ? mainTerm.name : ((sessionId && sessionId !== 'default') ? ('CodeRun(main) (' + sessionId + ')') : 'CodeRun(main)');
+  var shellNameMain = mainTerm ? sd.detectShellName(mainTerm) : sd.getShellName(sessionId);
+  var platformNameMain = sd.getPlatformName();
+  var lastMainExec = sess.lastMainExecution;
+
+  var mainOutput = sess.lastSessionOutput || (lastMainExec ? lastMainExec.stdout : '');
+  var mainStderr = (lastMainExec && lastMainExec.stderr) || '';
+  var mainCommand = (lastMainExec && lastMainExec.command) || '';
+  var mainCwd = sess.currentCwd || (lastMainExec && lastMainExec.cwd) || '';
+
+  var isWaiting = sess.lastSessionActive;
+  var hasActiveExecution = !!sess.activeExecId || !!sess.activeChildProcess;
+  var promptCheck = id.detectPrompt(mainOutput);
+  var isWaitingForInput = isWaiting || promptCheck.interactive || (lastMainExec && lastMainExec.waitingForInput);
+
+  var mainStatus = isWaitingForInput ? 'waiting_for_input' : (hasActiveExecution ? 'active' : (lastMainExec ? lastMainExec.status : 'idle'));
+  var mainExitCode = (hasActiveExecution || isWaitingForInput) ? null : (lastMainExec ? lastMainExec.exitCode : null);
+  var mainExitCodeZero = mainExitCode === 0;
+
+  var crossReferencedFromBg = false;
+  if (!mainCommand && !lastMainExec && !hasActiveExecution && (sess.lastBackgroundExecution || sess.lastBackgroundOutput)) {
+    var lastBg = sess.lastBackgroundExecution;
+    var bgCmd = (lastBg && lastBg.command) || '';
+    mainCommand = bgCmd ? (bgCmd + ' (ran in Background Terminal)') : '';
+    mainOutput = (lastBg && lastBg.stdout) || sess.lastBackgroundOutput || '';
+    mainStderr = (lastBg && lastBg.stderr) || '';
+    mainExitCode = lastBg ? lastBg.exitCode : null;
+    mainExitCodeZero = mainExitCode === 0;
+    mainStatus = 'idle';
+    mainCwd = (lastBg && lastBg.cwd) || sess.backgroundCwd || mainCwd;
+    crossReferencedFromBg = true;
+  }
+
+  var mainMessage = '';
+  if (!mainCommand && !lastMainExec && !hasActiveExecution) {
+    mainMessage = 'Main terminal (' + mainTermName + ') is idle. No commands have been executed yet in this session.';
+  } else if (isWaitingForInput) {
+    mainMessage = 'Main terminal is waiting for user/prompt input for command: `' + mainCommand + '`.' +
+      '\nUse `terminal_input` with text to respond, or `stop_terminal` to cancel.' +
+      (mainOutput ? ('\nLatest terminal output:\n' + mainOutput.substring(Math.max(0, mainOutput.length - 1000))) : '');
+  } else if (hasActiveExecution) {
+    mainMessage = 'Main terminal is actively executing command: `' + mainCommand + '`.' +
+      (mainOutput ? ('\nLatest terminal output:\n' + mainOutput.substring(Math.max(0, mainOutput.length - 1000))) : '');
+  } else if (crossReferencedFromBg) {
+    mainMessage = 'Main terminal (' + mainTermName + ') is idle (no main commands executed).\n' +
+      'Note: Recent command ran in Background Terminal (' + (sess.backgroundTerminal ? sess.backgroundTerminal.name : 'CodeRun(BG)') + '): `' + mainCommand + '`. Status: ' + (sess.lastBackgroundExecution ? sess.lastBackgroundExecution.status : 'completed') +
+      (mainExitCode != null ? (' (exit code: ' + mainExitCode + ', exited with zero: ' + mainExitCodeZero + ')') : '') +
+      (mainOutput ? ('\nOutput:\n' + mainOutput.substring(Math.max(0, mainOutput.length - 1000))) : '');
+  } else {
+    mainMessage = 'Main terminal last command: `' + mainCommand + '`. Status: ' + mainStatus +
+      (mainExitCode != null ? (' (exit code: ' + mainExitCode + ', exited with zero: ' + mainExitCodeZero + ')') : '') +
+      (mainOutput ? ('\nOutput:\n' + mainOutput.substring(Math.max(0, mainOutput.length - 1000))) : '');
+  }
+
+  return {
+    terminal: 'main',
+    terminalName: mainTermName,
+    has_executed_command: !!((lastMainExec && lastMainExec.command) || (sess.activeExecId && mainCommand)),
+    cross_referenced: crossReferencedFromBg,
+    command: mainCommand,
+    stdout: mainOutput,
+    stderr: mainStderr,
+    output: mainOutput,
+    exit_code: mainExitCode,
+    exit_code_zero: mainExitCodeZero,
+    status: mainStatus,
+    waiting_for_input: isWaitingForInput,
+    duration_ms: (lastMainExec && lastMainExec.durationMs) || (crossReferencedFromBg && sess.lastBackgroundExecution ? sess.lastBackgroundExecution.durationMs : 0),
+    working_directory: mainCwd,
+    cwd: mainCwd,
+    shell: shellNameMain,
+    platform: platformNameMain,
+    message: mainMessage
+  };
+}
+
+export async function getTerminalState(sessionId, options) {
+  var sess = ss.getSession(sessionId);
+  var isBackground = Boolean(options && (options.background === true || options.terminal === 'background' || options.terminal === 'bg'));
+  function waitTick(resolve) {
+    setTimeout(resolve, 200);
+  }
+  await new Promise(waitTick);
+  return isBackground ? buildBackgroundTerminalState(sess, sessionId) : buildMainTerminalState(sess, sessionId);
+}
+
+export async function stopTerminal(sessionId, target) {
+  var sess = ss.getSession(sessionId);
+  var normTarget = String(target || 'all').toLowerCase();
+  var stopMain = normTarget === 'all' || normTarget === 'foreground' || normTarget === 'main' || normTarget === 'direct';
+  var stopBg = normTarget === 'all' || normTarget === 'background' || normTarget === 'bg';
+  var hadMainProcess = false;
+  var hadBgProcess = false;
+
+  if (stopMain && sess.activeChildProcess) {
+    console.log('[TERMINAL] Stopping active child process for session', sess.id);
+    ss.killChildProcess(sess.activeChildProcess);
+    sess.activeChildProcess = null;
+    hadMainProcess = true;
+  }
+
+  if (stopBg) {
+    for (var bgId in sess.backgroundTasks) {
+      var bgTask = sess.backgroundTasks[bgId];
+      if (bgTask && bgTask.status === 'running') {
+        if (bgTask.childProcess) {
+          ss.killChildProcess(bgTask.childProcess);
+          bgTask.childProcess = null;
+        }
+        bgTask.status = 'cancelled';
+        hadBgProcess = true;
+      }
+    }
+    if (sess.lastBackgroundExecution && (sess.lastBackgroundExecution.status === 'running' || sess.lastBackgroundExecution.status === 'active')) {
+      sess.lastBackgroundExecution.status = 'stopped';
+      sess.lastBackgroundExecution.exitCode = 130;
+      sess.lastBackgroundExecution.success = false;
+      sess.lastBackgroundExecution.endedAt = Date.now();
+    }
+  }
+
+  if (stopBg && sess.backgroundTerminal && (sess.lastBackgroundActive || sess.activeBackgroundExecId || hadBgProcess)) {
+    try {
+      sess.backgroundTerminal.sendText('\u0003', false);
+    } catch (catchErr) {
+      console.debug('[TERMINAL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
+    }
+    sess.lastBackgroundActive = false;
+    sess.activeBackgroundExecId = null;
+    hadBgProcess = true;
+  }
+
+  if (stopMain && sess.terminal && (sess.lastSessionActive || sess.activeExecId || hadMainProcess)) {
+    hadMainProcess = true;
+    try {
+      sess.terminal.show(true);
+      sess.terminal.sendText('\u0003', false);
+    } catch (catchErr) {
+      console.debug('[TERMINAL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
+    }
+
+    if (sess.sendEventCallback) {
+      sess.sendEventCallback({
+        type: 'terminal_output',
+        terminalId: sess.activeExecId || ('term_stop_' + Date.now()),
+        chunk: '^C\n'
+      });
+    }
+
+    sess.lastSessionActive = false;
+    sess.activeExecId = null;
+    sess.pendingInteractiveReader = null;
+    sess.pendingInteractiveExecution = null;
+    sess.lastCheckedPosition = (sess.lastSessionOutput || '').length;
+
+    if (sess.lastMainExecution && (sess.lastMainExecution.status === 'running' || sess.lastMainExecution.status === 'active' || sess.lastMainExecution.status === 'waiting_for_input')) {
+      sess.lastMainExecution.status = 'stopped';
+      sess.lastMainExecution.exitCode = 130;
+      sess.lastMainExecution.success = false;
+      sess.lastMainExecution.endedAt = Date.now();
+    }
+
+    return {
+      success: true,
+      status: 'stopped',
+      target: normTarget,
+      message: 'Sent Ctrl+C to stop running process in CodeRun(main) terminal.'
+    };
+  }
+
+  if (hadMainProcess || hadBgProcess) {
+    if (stopMain) {
+      sess.lastSessionActive = false;
+      sess.activeExecId = null;
+      if (sess.lastMainExecution && (sess.lastMainExecution.status === 'running' || sess.lastMainExecution.status === 'active' || sess.lastMainExecution.status === 'waiting_for_input')) {
+        sess.lastMainExecution.status = 'stopped';
+        sess.lastMainExecution.exitCode = 130;
+        sess.lastMainExecution.success = false;
+        sess.lastMainExecution.endedAt = Date.now();
+      }
+    }
+    return {
+      success: true,
+      status: 'stopped',
+      target: normTarget,
+      message: stopBg && !stopMain
+        ? 'Stopped background process in CodeRun(BG) terminal.'
+        : 'Stopped running terminal process.'
+    };
+  }
+
+  return {
+    success: false,
+    status: 'not_running',
+    target: normTarget,
+    message: 'No active command or process was running in the requested terminal (' + normTarget + ').'
+  };
+}
+
+export function resetTerminal(sessionId) {
+  var sess = ss.getSession(sessionId);
+  if (sess.activeChildProcess) {
+    ss.killChildProcess(sess.activeChildProcess);
+    sess.activeChildProcess = null;
+  }
+  for (var resetBgId in sess.backgroundTasks) {
+    var resetTask = sess.backgroundTasks[resetBgId];
+    if (resetTask && resetTask.childProcess) {
+      ss.killChildProcess(resetTask.childProcess);
+      resetTask.childProcess = null;
+    }
+  }
+  if (sess.terminal) {
+    try {
+      sess.terminal.dispose();
+    } catch (dispErr) {
+      console.debug('[TERMINAL] Dispose main terminal on reset:', dispErr ? dispErr.message : dispErr);
+    }
+    sess.terminal = null;
+  }
+  if (sess.backgroundTerminal) {
+    try {
+      sess.backgroundTerminal.dispose();
+    } catch (dispBgErr) {
+      console.debug('[TERMINAL] Dispose bg terminal on reset:', dispBgErr ? dispBgErr.message : dispBgErr);
+    }
+    sess.backgroundTerminal = null;
+  }
+  sess.currentCwd = null;
+  sess.backgroundCwd = null;
+  sess.lastSessionOutput = '';
+  sess.lastBackgroundOutput = '';
+  sess.lastSessionActive = false;
+  sess.lastBackgroundActive = false;
+  sess.lastCheckedPosition = 0;
+  sess.lastBackgroundCheckedPosition = 0;
+  sess.activeExecId = null;
+  sess.activeBackgroundExecId = null;
+  sess.pendingInteractiveReader = null;
+  sess.pendingInteractiveExecution = null;
+  sess.backgroundTasks = {};
+  sess.lastMainExecution = null;
+  sess.lastBackgroundExecution = null;
+}
+
+export async function stopBackgroundTask(taskId, sessionId) {
+  var sess = ss.getSession(sessionId);
+  var task = sess.backgroundTasks[taskId];
+  if (!task) {
+    return { success: false, message: 'Background task not found: ' + taskId };
+  }
+  if (sess.activeBackgroundExecId === taskId) {
+    sess.activeBackgroundExecId = null;
+    sess.lastBackgroundActive = false;
+  }
+  if (sess.lastBackgroundExecution && sess.lastBackgroundExecution.taskId === taskId) {
+    sess.lastBackgroundExecution.status = 'stopped';
+    sess.lastBackgroundExecution.exitCode = 130;
+    sess.lastBackgroundExecution.success = false;
+    sess.lastBackgroundExecution.endedAt = Date.now();
+  }
+  if (task.childProcess) {
+    ss.killChildProcess(task.childProcess);
+    task.childProcess = null;
+    task.status = 'cancelled';
+    task.endedAt = Date.now();
+    return { success: true, message: 'Background task ' + taskId + ' cancelled.' };
+  }
+  task.status = 'cancel_requested';
+  if (sess.backgroundTerminal) {
+    try {
+      sess.backgroundTerminal.sendText('\u0003', false);
+    } catch (catchErr) {
+      console.debug('[TERMINAL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
+    }
+  } else if (sess.terminal) {
+    try {
+      sess.terminal.sendText('\u0003', false);
+    } catch (catchErr) {
+      console.debug('[TERMINAL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
+    }
+  }
+  return { success: true, message: 'Background task ' + taskId + ' cancellation requested.' };
+}

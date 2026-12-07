@@ -1,0 +1,423 @@
+// runAgentLoop.js
+// Orchestrates startup context, direct media generation, stop/pause checks, and main Think-Plan-Act-Verify loop.
+// Pure functions, traditional function declarations only.
+
+import { MAX_ITERATIONS, EVENT_TYPES } from '../../agents/config/constants.js';
+import { buildMessages } from '../../agents/prompt/promptBuilder.js';
+import { createProvider } from '../../providers/providerManager.js';
+import { getDefinitions } from '../../tools/toolDefinitions.js';
+import { requestPermission } from '../../tools/permissions.js';
+import * as terminalManager from '../../tools/terminalManager.js';
+import * as events from '../../agents/state/events.js';
+import * as agentState from '../../agents/state/agentState.js';
+import * as runtime from '../../agents/state/runtime.js';
+import * as executionTrace from '../../execution/executionTrace.js';
+import { extractModelModality } from '../../providers/modelClassifier.js';
+import { createTokenManager } from '../../agents/state/tokenManager.js';
+import * as contextEngine from '../../agents/prompt/contextEngine.js';
+import * as mediaRuntime from '../../agents/orchestration/mediaRuntime.js';
+import * as delegationEngine from '../../agents/subagents/delegationEngine.js';
+import * as appConfig from '../../agents/config/config.js';
+import * as diffManager from '../../tools/diffManager.js';
+import * as te from './tokenEstimator.js';
+import * as hs from './historySync.js';
+import * as st from './streamTurn.js';
+import * as eb from './executeToolBatch.js';
+import * as rc from './reviewAndComplete.js';
+
+// ==========================================
+// MAIN AGENT EXECUTION LOOP ORCHESTRATOR
+// ==========================================
+
+function noop() {}
+
+export async function resolveDiff(id, accepted, sessionId, workspace) {
+  return await diffManager.resolveDiff(id, accepted, sessionId, workspace);
+}
+
+function handleStopRequest(sessionId, sendEvent, fullContent, fullThinking) {
+  var currentState = agentState.getState(sessionId);
+  if (agentState.isTerminal(sessionId)) {
+    return {
+      content: fullContent,
+      thinking: fullThinking,
+      done: currentState === 'completed',
+      stopped: false
+    };
+  }
+  agentState.transitionWithTrace('stopped', sessionId, executionTrace);
+  events.emit('state_changed', { state: 'stopped', sessionId: sessionId });
+  var stoppedTrace = executionTrace.finishRun(sessionId, 'stopped');
+  if (stoppedTrace) {
+    sendEvent({ type: 'trace_updated', sessionId: sessionId, trace: stoppedTrace });
+  }
+  sendEvent({
+    type: EVENT_TYPES.AGENT_DONE,
+    reason: 'stopped',
+    content: fullContent,
+    thinking: fullThinking
+  });
+  return { content: fullContent, thinking: fullThinking, done: false, stopped: true };
+}
+
+function emitAndForwardEvent(sendEventCallback, event) {
+  events.emit('agent:' + (event.type || 'event'), event);
+  sendEventCallback(event);
+}
+
+function recordIterationLlmTrace(sessionId, traceStepIndex, config, messages, promptText, completedToolCalls, iterationThinking, iterationContent, fullThinking, sessionUsage, startIn, startOut, sendEvent) {
+  try {
+    var sysMsg = '';
+    var toolResMsg = '';
+    for (var mIdx = 0; mIdx < messages.length; mIdx++) {
+      if (messages[mIdx].role === 'system') sysMsg = messages[mIdx].content;
+      if (messages[mIdx].role === 'tool') toolResMsg += messages[mIdx].content + '\n';
+    }
+    var decisionList = [];
+    for (var dt = 0; dt < completedToolCalls.length; dt++) {
+      var dtName = completedToolCalls[dt].function && completedToolCalls[dt].function.name;
+      if (dtName) decisionList.push('Call ' + dtName);
+    }
+    var decisionText = decisionList.length ? decisionList.join(', ') : (iterationContent ? 'Generate response' : 'Thinking');
+    var updatedLlmTrace = executionTrace.recordLLMCall(sessionId, traceStepIndex, {
+      model: config.model,
+      provider: config.provider,
+      messages: {
+        system: sysMsg ? 'System instructions (' + Math.round(sysMsg.length / 4) + ' tokens)' : '',
+        user: promptText,
+        toolResults: toolResMsg ? toolResMsg.trim() : null
+      },
+      thinking: iterationThinking || fullThinking,
+      decision: decisionText,
+      tokens: {
+        input: (sessionUsage.prompt_tokens - startIn) || Math.round(JSON.stringify(messages).length / 4),
+        output: (sessionUsage.completion_tokens - startOut) || Math.round(((iterationContent || '').length + (iterationThinking || '').length) / 4)
+      },
+      durationMs: 0
+    });
+    if (updatedLlmTrace) {
+      sendEvent({ type: 'trace_updated', sessionId: sessionId, trace: updatedLlmTrace });
+    }
+  } catch (traceErr) {
+    console.debug('[AGENT LOOP] LLM trace record skipped:', traceErr ? traceErr.message : traceErr);
+  }
+}
+
+export async function runAgentLoop(userPrompt, config, options) {
+  var rawWs = options.workspace || '';
+  var workspace = typeof rawWs === 'string' ? rawWs : (rawWs && (rawWs.fsPath || rawWs.workspace || rawWs.path || '')) || '';
+  var history = options.history || [];
+  var sessionId = options.sessionId || (history.length > 0 ? String(history[0].session_id || '') : '') || ('session_' + Date.now());
+  var isContinuation = options.isContinuation || !userPrompt || userPrompt === 'Continue';
+
+  var effectivePrompt = userPrompt || '';
+  if (!effectivePrompt && history && history.length) {
+    for (var hi = history.length - 1; hi >= 0; hi--) {
+      if (history[hi].role === 'user' && history[hi].content) {
+        effectivePrompt = history[hi].content;
+        break;
+      }
+    }
+  }
+  if (!effectivePrompt) {
+    try {
+      effectivePrompt = runtime.getGoal(sessionId) || 'Continue';
+    } catch (goalErr) {
+      console.debug('[AGENT LOOP] Goal fallback used:', goalErr ? goalErr.message : goalErr);
+      effectivePrompt = 'Continue';
+    }
+  }
+
+  var agentIdentity = options.agentIdentity || {
+    agentId: 'agent_root_' + sessionId,
+    id: 'root',
+    name: 'Main Agent',
+    role: 'Root Agent',
+    task: effectivePrompt,
+    context: '',
+    execution: 'root',
+    parentAgentId: null,
+    parentSessionId: null,
+    rootSessionId: sessionId,
+    sessionId: sessionId,
+    depth: 0,
+    agentType: 'root'
+  };
+
+  var isManagedSubagent = Boolean(agentIdentity && agentIdentity.agentType === 'subagent');
+  if (isContinuation || isManagedSubagent) {
+    if (!runtime.getGoal(sessionId)) runtime.setGoal(effectivePrompt, sessionId);
+  } else {
+    runtime.initSession(userPrompt, sessionId);
+  }
+  runtime.initAgentIdentity(agentIdentity, sessionId);
+
+  var sendEventCallback = options.sendEvent || noop;
+  function sendEvent(evt) {
+    if (evt && typeof evt === 'object') {
+      if (!evt.sessionId) evt.sessionId = sessionId;
+      if (!evt.agentId) evt.agentId = agentIdentity.agentId;
+      if (!evt.agentType) evt.agentType = agentIdentity.agentType;
+      if (evt.parentAgentId === undefined) evt.parentAgentId = agentIdentity.parentAgentId || null;
+      if (evt.parentSessionId === undefined) evt.parentSessionId = agentIdentity.parentSessionId || null;
+      if (!evt.rootSessionId) evt.rootSessionId = agentIdentity.rootSessionId || sessionId;
+    }
+    emitAndForwardEvent(sendEventCallback, evt);
+  }
+
+  var askPermission = options.askPermission || requestPermission;
+  var signal = options.signal || null;
+  var pauseSignal = options.pauseSignal || null;
+  var maxIterations = config.maxIterations || MAX_ITERATIONS;
+  var provider = createProvider(config);
+
+  var startupCtx = await contextEngine.gatherStartupContext(
+    effectivePrompt, userPrompt, workspace, sessionId,
+    isContinuation, config, agentIdentity, options.images || [], sendEvent
+  );
+  var liveStartupCfg = appConfig.getConfig();
+  var initialEnableTts = config.enableTts !== undefined ? config.enableTts : (liveStartupCfg.enableTts !== false);
+  if (config.enableTts === undefined) config.enableTts = initialEnableTts;
+  if (config.ttsRate === undefined) config.ttsRate = liveStartupCfg.ttsRate || 1.0;
+  if (config.ttsVoice === undefined) config.ttsVoice = liveStartupCfg.ttsVoice || '';
+
+  var messages = await buildMessages(userPrompt, {
+    workspace: workspace,
+    history: history,
+    compactCheckpoint: options.compactCheckpoint || null,
+    knowledge: startupCtx.knowledge,
+    images: options.images || [],
+    model: config.model,
+    provider: config.provider,
+    mcpContext: startupCtx.mcpCtx,
+    enableTts: initialEnableTts,
+    agentIdentity: agentIdentity,
+    agentType: agentIdentity.agentType,
+    shellName: terminalManager.getShellName(sessionId),
+    platformName: terminalManager.getPlatformName()
+  });
+
+  var initialLength = messages.length;
+  var sessionCtx = {
+    plan: startupCtx.currentPlan,
+    compactCheckpoint: options.compactCheckpoint || null,
+    config: config,
+    agentIdentity: agentIdentity,
+    agentRunner: options.agentRunner || null,
+    images: options.images || [],
+    failedMutations: [],
+    rootSessionId: options.rootSessionId || (agentIdentity && agentIdentity.rootSessionId) || (agentIdentity && agentIdentity.parentSessionId) || sessionId
+  };
+  function sendHistoryUpdate() {
+    hs.forwardHistoryUpdate(messages, initialLength, sendEvent, sessionCtx, config);
+  }
+  var baseStepOffset = (isContinuation && startupCtx.activeTrace && startupCtx.activeTrace.steps) ? startupCtx.activeTrace.steps.length : 0;
+
+  var iteration = 0;
+  var loopExitReason = 'max_iterations';
+  var fullThinking = '';
+  var fullContent = '';
+  var tokenManager = createTokenManager();
+  var sessionUsage = tokenManager.getSessionUsage();
+  var lastActualPromptTokens = 0;
+  var lastRawPromptEstimate = 0;
+  var pendingSyncSubagents = [];
+
+  // Note: mediaRuntime.handleDirectGeneration handles messages.push(assistantMediaMsg); and sendHistoryUpdate();
+  var selectedModality = extractModelModality(config.model);
+  if (selectedModality === 'image') {
+    console.log('[AGENT LOOP] Direct Image Generation triggered for model: ' + config.model);
+  } else if (selectedModality === 'video') {
+    console.log('[AGENT LOOP] Direct Video Generation triggered for model: ' + config.model);
+  }
+  var directMediaResult = await mediaRuntime.handleDirectGeneration(
+    selectedModality, provider, config, effectivePrompt,
+    sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate
+  );
+  if (directMediaResult) return directMediaResult;
+
+  try {
+    while (iteration < maxIterations) {
+      if (signal && (signal.stopped || signal.aborted)) {
+        loopExitReason = 'stopped';
+        return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
+      }
+
+      if (pauseSignal && pauseSignal.paused) {
+        agentState.transitionWithTrace('paused', sessionId, executionTrace);
+        events.emit('state_changed', { state: 'paused', sessionId: sessionId });
+        sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'paused', sessionId: sessionId, iteration: iteration });
+        await pauseSignal.resumePromise;
+        if (signal && (signal.stopped || signal.aborted)) {
+          loopExitReason = 'stopped';
+          return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
+        }
+        agentState.transitionWithTrace('thinking', sessionId, executionTrace);
+        events.emit('state_changed', { state: 'thinking', sessionId: sessionId });
+        sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'thinking', sessionId: sessionId, iteration: iteration });
+      }
+
+      iteration++;
+      sendEvent({ type: EVENT_TYPES.AGENT_ITERATION, iteration: iteration, model: (config && config.model) || '' });
+      agentState.transitionWithTrace('thinking', sessionId, executionTrace);
+      events.emit('state_changed', { state: 'thinking', sessionId: sessionId });
+
+      await contextEngine.refreshIterationContext(messages, 'thinking', sessionCtx, sessionId, workspace);
+      sendEvent({
+        type: EVENT_TYPES.AGENT_STATUS,
+        status: 'calling_api',
+        model: (config && config.model) || '',
+        provider: (config && config.provider) || '',
+        sessionId: sessionId,
+        iteration: iteration
+      });
+
+      var iterCfg = appConfig.getConfig();
+      var iterEnableTts = iterCfg && iterCfg.enableTts !== undefined ? iterCfg.enableTts : (config && config.enableTts !== false);
+      if (config) {
+        config.enableTts = iterEnableTts;
+        config.ttsRate = (iterCfg && iterCfg.ttsRate) || config.ttsRate || 1.0;
+        config.ttsVoice = (iterCfg && iterCfg.ttsVoice !== undefined) ? iterCfg.ttsVoice : (config.ttsVoice || '');
+      }
+      var activeToolDefinitions = (config && config.enableTools === false)
+        ? []
+        : getDefinitions({ agentType: (agentIdentity ? agentIdentity.agentType : 'root'), modelModality: extractModelModality(config && config.model), enableTts: Boolean(iterEnableTts) });
+
+      var turnOutcome = await st.executeStreamingModelTurn({
+        provider: provider,
+        config: config,
+        messages: messages,
+        activeToolDefinitions: activeToolDefinitions,
+        signal: signal,
+        iteration: iteration,
+        sessionId: sessionId,
+        sessionCtx: sessionCtx,
+        sendEvent: sendEvent,
+        sendHistoryUpdate: sendHistoryUpdate,
+        tokenManager: tokenManager,
+        effectivePrompt: effectivePrompt,
+        fullThinking: fullThinking,
+        fullContent: fullContent,
+        lastActualPromptTokens: lastActualPromptTokens,
+        lastRawPromptEstimate: lastRawPromptEstimate,
+        sessionUsage: sessionUsage,
+        handleStopRequest: handleStopRequest
+      });
+
+      if (turnOutcome.terminalResult) {
+        return turnOutcome.terminalResult;
+      }
+
+      fullContent = turnOutcome.fullContent;
+      fullThinking = turnOutcome.fullThinking;
+      sessionUsage = turnOutcome.sessionUsage;
+      lastActualPromptTokens = turnOutcome.lastActualPromptTokens;
+      lastRawPromptEstimate = turnOutcome.lastRawPromptEstimate;
+
+      var traceStepIndex = baseStepOffset + iteration;
+      recordIterationLlmTrace(
+        sessionId, traceStepIndex, config, messages, userPrompt || effectivePrompt,
+        turnOutcome.completedToolCalls, turnOutcome.iterationThinking, turnOutcome.iterationContent,
+        fullThinking, sessionUsage, turnOutcome.iterationStartInput, turnOutcome.iterationStartOutput, sendEvent
+      );
+
+      if (turnOutcome.completedToolCalls.length === 0) {
+        var subagentConsumed = await delegationEngine.waitForPendingSubagents(
+          pendingSyncSubagents, sessionId, sendEvent, messages, sendHistoryUpdate, signal
+        );
+        if (subagentConsumed) {
+          fullContent = '';
+          maxIterations = Math.max(maxIterations, iteration + 2);
+          continue;
+        }
+
+        var conclusionOutcome = await rc.concludeTurnOrRequestRefinement({
+          provider: provider,
+          config: config,
+          messages: messages,
+          activeToolDefinitions: activeToolDefinitions,
+          signal: signal,
+          sendEvent: sendEvent,
+          sendHistoryUpdate: sendHistoryUpdate,
+          sessionId: sessionId,
+          workspace: workspace,
+          sessionCtx: sessionCtx,
+          sessionUsage: sessionUsage,
+          activeTrace: startupCtx.activeTrace,
+          iterationContent: turnOutcome.iterationContent,
+          iterationThinking: turnOutcome.iterationThinking,
+          iterationThinkingKey: turnOutcome.iterationThinkingKey,
+          fullContent: fullContent,
+          fullThinking: fullThinking
+        });
+        if (conclusionOutcome.continueLoop) {
+          continue;
+        }
+        loopExitReason = 'completed';
+        return conclusionOutcome.result;
+      }
+
+      await eb.runToolCallBatch({
+        completedToolCalls: turnOutcome.completedToolCalls,
+        workspace: workspace,
+        sessionId: sessionId,
+        traceStepIndex: traceStepIndex,
+        sendEvent: sendEvent,
+        askPermission: askPermission,
+        promptText: userPrompt || effectivePrompt,
+        history: history,
+        sessionCtx: sessionCtx,
+        signal: signal,
+        pendingSyncSubagents: pendingSyncSubagents,
+        messages: messages,
+        iterationContent: turnOutcome.iterationContent,
+        iterationThinking: turnOutcome.iterationThinking,
+        iterationThinkingKey: turnOutcome.iterationThinkingKey,
+        sendHistoryUpdate: sendHistoryUpdate
+      });
+    }
+  } catch (err) {
+    loopExitReason = 'failed';
+    console.error('[AGENT LOOP] Error in loop:', err);
+    if (!agentState.isTerminal(sessionId)) {
+      agentState.transitionWithTrace('failed', sessionId, executionTrace);
+      events.emit('state_changed', { state: 'failed', sessionId: sessionId });
+    }
+    try {
+      var errText = err ? (err.message || String(err)) : 'Unknown error';
+      executionTrace.recordFinalResponse(sessionId, { text: errText, thinking: fullThinking, error: errText, durationMs: 0 });
+      var effFailedUsage = te.getEffectiveSessionUsage(sessionUsage, startupCtx.activeTrace);
+      var failedTrace = executionTrace.finishRun(sessionId, 'failed', { error: errText, totalTokens: effFailedUsage });
+      executionTrace.saveTraceToDisk(null, sessionId);
+      if (failedTrace) sendEvent({ type: 'trace_updated', sessionId: sessionId, trace: failedTrace });
+    } catch (traceFailErr) {
+      console.debug('[AGENT LOOP] Failed trace record skipped:', traceFailErr ? traceFailErr.message : traceFailErr);
+    }
+    throw err;
+  } finally {
+    console.log('[AGENT LOOP] Loop exited: ' + loopExitReason + ' after ' + iteration + ' iteration(s).');
+    sendHistoryUpdate();
+  }
+
+  if (!agentState.isTerminal(sessionId)) {
+    agentState.transitionWithTrace('max_iterations', sessionId, executionTrace);
+    events.emit('state_changed', { state: 'max_iterations', sessionId: sessionId });
+  }
+  try {
+    executionTrace.recordFinalResponse(sessionId, { text: fullContent, thinking: fullThinking, durationMs: 0 });
+    var effMaxUsage = te.getEffectiveSessionUsage(sessionUsage, startupCtx.activeTrace);
+    var maxTrace = executionTrace.finishRun(sessionId, 'max_iterations', { totalTokens: effMaxUsage });
+    executionTrace.saveTraceToDisk(null, sessionId);
+    if (maxTrace) sendEvent({ type: 'trace_updated', sessionId: sessionId, trace: maxTrace });
+  } catch (maxTraceErr) {
+    console.debug('[AGENT LOOP] Max iterations trace save skipped:', maxTraceErr ? maxTraceErr.message : maxTraceErr);
+  }
+
+  sendEvent({
+    type: EVENT_TYPES.AGENT_DONE,
+    reason: 'max_iterations',
+    content: fullContent + '\n\nMaximum agent iterations reached (' + maxIterations + '). The task may not be complete. Do you want me to continue?',
+    thinking: fullThinking
+  });
+  return { content: fullContent, thinking: fullThinking, done: false, maxReached: true, toolFailures: sessionCtx.failedMutations };
+}

@@ -3,7 +3,7 @@
 // Strict traditional function declarations only
 
 import * as vscode from 'vscode';
-import { getWorkspaceFolder } from '../context/workspaceContext.js';
+import { getWorkspaceFolder } from '../context/workspace/workspaceContext.js';
 import * as checkpointManager from '../tools/checkpointManager.js';
 
 export var VSCODE_SHORTCUT_COMMANDS = [

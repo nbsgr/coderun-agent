@@ -1,0 +1,81 @@
+/* styles/base/theme.css — VS Code Theme Variables (Dark, Light, High Contrast) */
+
+/* Root theme tokens */
+:root {
+
+  color-scheme: dark;
+
+  --cr-scrollbar-thumb: var(--vscode-scrollbarSlider-background, rgba(148, 163, 184, 0.15));
+  --cr-scrollbar-thumb-hover: var(--vscode-scrollbarSlider-hoverBackground, rgba(148, 163, 184, 0.28));
+  --cr-select-arrow: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23cccccc' d='M8 11L3 6h10l-5 5z'/%3E%3C/svg%3E");
+  --cr-card-bg: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06));
+  --cr-card-head-bg: var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.08));
+  --cr-card-head-hover: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+  --cr-card-border: var(--vscode-widget-border, var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.18)));
+  --cr-card-body-bg: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.04));
+  --cr-card-pre-bg: var(--vscode-textCodeBlock-background, rgba(0, 0, 0, 0.2));
+  --cr-card-pre-border: var(--vscode-widget-border, rgba(128, 128, 128, 0.15));
+  --cr-card-pre-color: var(--vscode-editor-foreground, var(--vscode-foreground, #b0bec5));
+  --cr-card-title: var(--vscode-foreground, #e2e8f0);
+  --cr-card-args-bg: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.05));
+  --cr-code-wrap-bg: var(--vscode-textCodeBlock-background, rgba(0, 0, 0, 0.2));
+  --cr-code-wrap-border: var(--vscode-widget-border, rgba(128, 128, 128, 0.18));
+  --cr-code-head-bg: var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.08));
+  --cr-inline-code-bg: var(--vscode-textCodeBlock-background, rgba(148, 163, 184, 0.12));
+  --cr-inline-code-border: var(--vscode-widget-border, rgba(148, 163, 184, 0.16));
+  --cr-inline-code-color: var(--vscode-textPreformat-foreground, #9cdcfe);
+  --cr-user-bubble-bg: var(--vscode-chat-requestBackground, rgba(128, 128, 128, 0.1));
+  --cr-user-bubble-border: var(--vscode-chat-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.18)));
+  --cr-bot-body-bg: var(--vscode-chat-responseBackground, var(--vscode-editorWidget-background, rgba(255, 255, 255, 0.03)));
+  --cr-bot-body-border: var(--vscode-chat-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.18)));
+  --cr-diff-card-bg: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06));
+  --cr-diff-card-border: var(--vscode-widget-border, rgba(128, 128, 128, 0.18));
+  --cr-diff-head-bg: var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.08));
+  --cr-think-pre-bg: var(--vscode-textBlockQuote-background, rgba(128, 128, 128, 0.04));
+}
+
+body.vscode-light {
+
+  color-scheme: light;
+
+  background: var(--vscode-sideBar-background, #f3f3f3);
+
+  color: var(--vscode-foreground, #333333);
+
+  --cr-scrollbar-thumb: var(--vscode-scrollbarSlider-background, rgba(0, 0, 0, 0.18));
+  --cr-scrollbar-thumb-hover: var(--vscode-scrollbarSlider-hoverBackground, rgba(0, 0, 0, 0.35));
+  --cr-select-arrow: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23333333' d='M8 11L3 6h10l-5 5z'/%3E%3C/svg%3E");
+  --cr-card-bg: var(--vscode-editorWidget-background, #f8f9fa);
+  --cr-card-head-bg: var(--vscode-sideBarSectionHeader-background, #f0f2f5);
+  --cr-card-head-hover: var(--vscode-list-hoverBackground, #e6e9ee);
+  --cr-card-border: var(--vscode-widget-border, #d0d7de);
+  --cr-card-body-bg: var(--vscode-editorWidget-background, #ffffff);
+  --cr-card-pre-bg: var(--vscode-textCodeBlock-background, #f6f8fa);
+  --cr-card-pre-border: var(--vscode-widget-border, #d0d7de);
+  --cr-card-pre-color: var(--vscode-foreground, #24292f);
+  --cr-card-title: var(--vscode-foreground, #1f2328);
+  --cr-card-args-bg: var(--vscode-editorWidget-background, #eaeef2);
+  --cr-code-wrap-bg: var(--vscode-textCodeBlock-background, #f6f8fa);
+  --cr-code-wrap-border: var(--vscode-widget-border, #d0d7de);
+  --cr-code-head-bg: var(--vscode-sideBarSectionHeader-background, #eef1f5);
+  --cr-inline-code-bg: var(--vscode-textCodeBlock-background, rgba(175, 184, 193, 0.2));
+  --cr-inline-code-border: var(--vscode-widget-border, rgba(175, 184, 193, 0.3));
+  --cr-inline-code-color: var(--vscode-textPreformat-foreground, #0550ae);
+  --cr-user-bubble-bg: var(--vscode-chat-requestBackground, #f0f4f9);
+  --cr-user-bubble-border: var(--vscode-chat-border, var(--vscode-widget-border, #d0d7de));
+  --cr-bot-body-bg: var(--vscode-chat-responseBackground, transparent);
+  --cr-bot-body-border: var(--vscode-chat-border, transparent);
+  --cr-diff-card-bg: var(--vscode-editorWidget-background, #f8f9fa);
+  --cr-diff-card-border: var(--vscode-widget-border, #d0d7de);
+  --cr-diff-head-bg: var(--vscode-sideBarSectionHeader-background, #f0f2f5);
+  --cr-think-pre-bg: var(--vscode-textBlockQuote-background, rgba(0, 0, 0, 0.03));
+}
+
+body.vscode-high-contrast {
+
+  color-scheme: dark;
+
+  --cr-scrollbar-thumb: var(--vscode-scrollbarSlider-background, rgba(255, 255, 255, 0.3));
+  --cr-scrollbar-thumb-hover: var(--vscode-scrollbarSlider-hoverBackground, rgba(255, 255, 255, 0.5));
+  --cr-select-arrow: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23ffffff' d='M8 11L3 6h10l-5 5z'/%3E%3C/svg%3E");
+}

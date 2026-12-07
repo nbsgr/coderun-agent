@@ -1,15 +1,33 @@
 // html-manager.js (extension side)
 // Synchronously builds and returns the Webview HTML template with secure CSP,
-// resource root resolution, and bootstrap scripts.
-// Strict traditional function declarations only
+// modular CSS stylesheets, and unified ES module bootstrap.
+// Pure functions, traditional function declarations only.
 
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as os from 'os';
 import * as crypto from 'crypto';
-import { getWorkspaceFolder } from '../context/workspaceContext.js';
-import * as config from '../agents/config.js';
+import { getWorkspaceFolder } from '../context/workspace/workspaceContext.js';
+import * as config from '../agents/config/config.js';
 import * as mediaManager from '../media/mediaManager.js';
+
+var MODULAR_STYLE_PATHS = [
+  ['base', 'reset.css'],
+  ['base', 'theme.css'],
+  ['dashboard', 'shell.css'],
+  ['chats', 'messages.css'],
+  ['chats', 'welcomeScreen.css'],
+  ['voiceMedia', 'ttsAndMedia.css'],
+  ['permissions', 'permissionsAndQuestions.css'],
+  ['tools', 'toolAndTerminalCards.css'],
+  ['diffs', 'diffsAndCheckpoints.css'],
+  ['traces', 'traces.css'],
+  ['settings', 'settings.css'],
+  ['rules', 'rules.css'],
+  ['mcp', 'mcp.css'],
+  ['subagents', 'subagentPanel.css'],
+  ['shortcuts', 'shortcuts.css']
+];
 
 export function getNonce() {
   return crypto.randomBytes(16).toString('hex');
@@ -57,26 +75,19 @@ export function getWebviewLocalResourceRoots(extensionUri, ctx) {
 
 export function getWebviewHtml(webview, extensionUri, extensionContext) {
   var uiPath = path.join(extensionUri.fsPath, 'src', 'UI');
+  var stylesPath = path.join(uiPath, 'styles');
   var iconsPath = path.join(extensionUri.fsPath, 'icons');
   var nonce = getNonce();
   var cb = Date.now();
 
-  var dashboardCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'dashboard', 'dashboard.css'))).toString() + '?cb=' + cb;
-  var chatSpaceCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'chat.css'))).toString() + '?cb=' + cb;
-  var subagentPanelCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'SubagentPanel.css'))).toString() + '?cb=' + cb;
-  var settingsCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'settings', 'settings.css'))).toString() + '?cb=' + cb;
-  var shortcutsCss = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'shortcuts', 'shortcuts.css'))).toString() + '?cb=' + cb;
-  var markdownJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'MarkdownRenderer.js'))).toString() + '?cb=' + cb;
-  var webviewSharedJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'webview-shared.js'))).toString() + '?cb=' + cb;
-  var dashboardJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'dashboard', 'dashboard.js'))).toString() + '?cb=' + cb;
-  var dictationManagerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'chats-dictation-manager.js'))).toString() + '?cb=' + cb;
-  var ttsManagerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'chats-tts-manager.js'))).toString() + '?cb=' + cb;
-  var chatSpaceJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'chats.js'))).toString() + '?cb=' + cb;
-  var hostControllerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'controller', 'host-controller.js'))).toString() + '?cb=' + cb;
-  var subagentPanelJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'chats', 'SubagentPanel.js'))).toString() + '?cb=' + cb;
-  var shortcutsManagerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'shortcuts', 'shortcuts-manager.js'))).toString() + '?cb=' + cb;
-  var shortcutsHandlerJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'shortcuts', 'shortcuts-handler.js'))).toString() + '?cb=' + cb;
-  var shortcutsPanelJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'shortcuts', 'shortcuts-panel.js'))).toString() + '?cb=' + cb;
+  var styleLinks = [];
+  for (var i = 0; i < MODULAR_STYLE_PATHS.length; i++) {
+    var relSegs = MODULAR_STYLE_PATHS[i];
+    var cssUri = webview.asWebviewUri(vscode.Uri.file(path.join(stylesPath, relSegs[0], relSegs[1]))).toString() + '?cb=' + cb;
+    styleLinks.push('  <link rel="stylesheet" href="' + cssUri + '">');
+  }
+
+  var mainJs = webview.asWebviewUri(vscode.Uri.file(path.join(uiPath, 'main.js'))).toString() + '?cb=' + cb;
   var botAvatarUri = webview.asWebviewUri(vscode.Uri.file(path.join(iconsPath, 'bot-avatar.jpg'))).toString();
   var logoUri = webview.asWebviewUri(vscode.Uri.file(path.join(iconsPath, 'logo.png'))).toString();
   var userAvatarUri = webview.asWebviewUri(vscode.Uri.file(path.join(iconsPath, 'user-avatar.svg'))).toString();
@@ -117,11 +128,7 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
       box-sizing: border-box !important;
     }
   </style>
-  <link rel="stylesheet" href="${dashboardCss}">
-  <link rel="stylesheet" href="${chatSpaceCss}">
-  <link rel="stylesheet" href="${subagentPanelCss}">
-  <link rel="stylesheet" href="${settingsCss}">
-  <link rel="stylesheet" href="${shortcutsCss}">
+${styleLinks.join('\n')}
 </head>
 <body>
   <div id="app"></div>
@@ -146,70 +153,16 @@ export function getWebviewHtml(webview, extensionUri, extensionContext) {
   </script>
 
   <script nonce="${nonce}" type="module">
-    import { registerresponses, subscribeToHostMessages } from "${hostControllerJs}";
-    import * as SubagentPanel from "${subagentPanelJs}";
-    import * as ShortcutsManager from "${shortcutsManagerJs}";
-    import * as ShortcutsHandler from "${shortcutsHandlerJs}";
-    import * as ShortcutsPanel from "${shortcutsPanelJs}";
-
-    function loadClassicScript(src) {
-      return new Promise(function onScriptLoadPromise(resolve, reject) {
-        var el = document.createElement('script');
-        el.setAttribute('nonce', '${nonce}');
-        el.async = false;
-        el.src = src;
-        el.onload = function onScriptLoaded() { resolve(); };
-        el.onerror = function onScriptError() { reject(new Error('Failed to load UI script: ' + src)); };
-        document.body.appendChild(el);
-      });
-    }
-
-    function loadClassicScripts(urls, index) {
-      if (index >= urls.length) {
-        console.log("[CODERUN WEBVIEW] Scripts loaded, calling renderDashboard...");
-        if (typeof renderDashboard === 'function') {
-          renderDashboard(document.getElementById('app'));
-          ShortcutsManager.applyShortcutHints(document);
-        } else {
-          document.getElementById('app').innerHTML = '<div style="color:red;padding:20px;">Error: renderDashboard not found</div>';
-        }
-        return;
+    import { bootstrapWebview } from "${mainJs}";
+    try {
+      bootstrapWebview();
+    } catch (bootErr) {
+      console.error("[CODERUN WEBVIEW] Bootstrap error:", bootErr);
+      var appEl = document.getElementById('app');
+      if (appEl) {
+        appEl.innerHTML = '<div style="color:#f85149;padding:16px;font-family:monospace;">Error loading CodeRun UI: ' + String(bootErr && bootErr.message ? bootErr.message : bootErr) + '</div>';
       }
-      loadClassicScript(urls[index]).then(function onNextScript() {
-        loadClassicScripts(urls, index + 1);
-      }).catch(function onScriptLoadFail(err) {
-        console.error("[CODERUN WEBVIEW] UI bootstrap error:", err);
-        document.getElementById('app').innerHTML = '<div style="color:red;padding:20px;">Error loading UI scripts</div>';
-      });
     }
-
-    registerresponses();
-    ShortcutsHandler.registerShortcutListener();
-    window.SubagentPanel = SubagentPanel;
-    window.CODERUN_SHORTCUTS = {
-      manager: ShortcutsManager,
-      handler: ShortcutsHandler,
-      panel: ShortcutsPanel,
-      mountShortcutsPanel: ShortcutsPanel.mountShortcutsPanel,
-      applyShortcutHints: ShortcutsManager.applyShortcutHints,
-      handleGlobalKeyDown: ShortcutsHandler.handleGlobalKeyDown
-    };
-    window.CODERUN_UI_MODULES = {
-      subscribeToHostMessages: subscribeToHostMessages,
-      SubagentPanel: SubagentPanel,
-      ShortcutsManager: ShortcutsManager,
-      ShortcutsHandler: ShortcutsHandler,
-      ShortcutsPanel: ShortcutsPanel
-    };
-
-    loadClassicScripts([
-      "${markdownJs}",
-      "${webviewSharedJs}",
-      "${dashboardJs}",
-      "${dictationManagerJs}",
-      "${ttsManagerJs}",
-      "${chatSpaceJs}"
-    ], 0);
   </script>
 </body>
 </html>`;

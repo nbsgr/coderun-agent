@@ -1,0 +1,151 @@
+// ==========================================
+// SPAWN SUBAGENT TOOL
+// ==========================================
+
+import * as sm from '../../agents/subagents/subagentManager.js';
+import * as sr from '../shared/subagentResponseHelper.js';
+
+// Launch a child subagent either asynchronously or awaiting completion
+export async function* spawnSubagentTool(args, context) {
+  var role = (args && args.role) ? String(args.role).trim() : 'coder';
+  var task = (args && args.task) ? String(args.task).trim() : '';
+  var id = (args && (args.id || args.agentId || args.subagent_id))
+    ? String(args.id || args.agentId || args.subagent_id).trim()
+    : ('subagent_' + role + '_' + Date.now());
+  var name = (args && args.name) ? String(args.name).trim() : (role || id);
+  var subContext = (args && args.context) ? String(args.context) : '';
+  var rawExec = (args && args.execution) ? String(args.execution).trim().toLowerCase() : 'sync';
+  var execution = rawExec === 'wait' ? 'wait' : ((rawExec === 'sync' || rawExec === 'parallel' || rawExec === 'async') ? rawExec : 'sync');
+  var isWait = execution === 'wait';
+
+  if (!task) {
+    yield {
+      type: 'tool_result',
+      tool: 'spawn_subagent',
+      tool_name: 'spawn_subagent',
+      args: args,
+      success: false,
+      message: 'spawn_subagent requires a task description.'
+    };
+    return;
+  }
+
+  yield {
+    type: 'action',
+    action: 'spawn_subagent',
+    tool: 'spawn_subagent',
+    tool_name: 'spawn_subagent',
+    agentId: id,
+    subagent_id: id,
+    id: id,
+    role: role,
+    name: name,
+    task: task,
+    execution: execution
+  };
+
+  try {
+    var parentCtx = {
+      workspace: context ? context.workspace : '',
+      sessionId: context ? context.sessionId : 'default',
+      config: context ? context.config : {},
+      sendEvent: context ? context.sendEvent : null,
+      askPermission: context ? context.askPermission : null,
+      signal: context ? context.signal : null,
+      agentRunner: context ? context.agentRunner : null,
+      agentId: context ? context.agentId : null,
+      rootSessionId: context ? context.rootSessionId : null,
+      images: context ? context.images : []
+    };
+
+    sm.spawnSubagent({
+      id: id,
+      agentId: id,
+      subagent_id: id,
+      name: name,
+      role: role,
+      task: task,
+      context: subContext,
+      execution: execution
+    }, parentCtx);
+
+    if (isWait) {
+      var waitResult = await sm.waitForSubagent(id, parentCtx.sessionId);
+      var formatted = sr.formatAndEmitSubagentCompletion({
+        id: id,
+        name: name,
+        role: role,
+        task: task,
+        result: waitResult,
+        sendEvent: parentCtx.sendEvent
+      });
+
+      yield {
+        type: 'tool_result',
+        tool: 'spawn_subagent',
+        tool_name: 'spawn_subagent',
+        args: args,
+        success: waitResult && waitResult.success !== false,
+        agentId: id,
+        subagent_id: id,
+        id: id,
+        role: role,
+        name: name,
+        task: task,
+        execution: execution,
+        status: formatted.wsStatus,
+        result: waitResult,
+        output: formatted.finalOutputText,
+        summary: formatted.subSummary,
+        message: waitResult && waitResult.success !== false
+          ? "Subagent '" + name + "' completed task."
+          : "Subagent '" + name + "' ended with status " + formatted.wsStatus + "."
+      };
+      return;
+    }
+
+    yield {
+      type: 'tool_result',
+      tool: 'spawn_subagent',
+      tool_name: 'spawn_subagent',
+      args: args,
+      success: true,
+      agentId: id,
+      subagent_id: id,
+      id: id,
+      role: role,
+      name: name,
+      task: task,
+      execution: execution,
+      status: 'running',
+      output: "Subagent '" + name + "' is running on the assigned task and will return the response.",
+      message: "Subagent '" + name + "' (" + id + ") started successfully in " + execution + " mode. It is running on the assigned task and will return the response.",
+      result: {
+        agentId: id,
+        subagent_id: id,
+        id: id,
+        role: role,
+        name: name,
+        task: task,
+        execution: execution,
+        status: 'running',
+        summary: "Subagent '" + name + "' is running on the assigned task and will return the response.",
+        output: "Subagent '" + name + "' is running on the assigned task and will return the response."
+      }
+    };
+  } catch (err) {
+    yield {
+      type: 'tool_result',
+      tool: 'spawn_subagent',
+      tool_name: 'spawn_subagent',
+      args: args,
+      success: false,
+      agentId: id,
+      subagent_id: id,
+      id: id,
+      role: role,
+      name: name,
+      message: err && err.message ? err.message : String(err)
+    };
+  }
+}

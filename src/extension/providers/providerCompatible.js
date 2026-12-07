@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { safeReadJson } from '../agents/utils.js';
+import { safeReadJson } from '../agents/config/utils.js';
 import { extractModelModality, getProviderTimeout } from './modelClassifier.js';
 import { applyConfiguredOutputTokenLimit, withStreamTimeout } from './providerUtils.js';
 

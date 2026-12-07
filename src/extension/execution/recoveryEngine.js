@@ -4,7 +4,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import * as memoryManager from '../context/memoryManager.js';
+import * as memoryManager from '../context/session/memoryManager.js';
 
 var MAX_RETRIES = 1;
 

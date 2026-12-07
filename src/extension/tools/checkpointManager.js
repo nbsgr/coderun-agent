@@ -6,10 +6,10 @@
 import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import * as path from 'path';
-import * as projectKnowledge from '../context/projectKnowledge.js';
+import * as projectKnowledge from '../context/knowledge/projectKnowledge.js';
 import * as pathSecurity from './pathSecurity.js';
 import * as fileLockManager from './fileLockManager.js';
-import * as subagentManager from '../agents/subagentManager.js';
+import * as subagentManager from '../agents/subagents/subagentManager.js';
 
 var MAX_CHECKPOINTS = 100;
 

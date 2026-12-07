@@ -1,0 +1,525 @@
+// providerSettings.js
+// Applies VS Code settings, switches providers, saves profiles, and manages saved provider cards.
+// Pure functions, traditional function declarations only.
+
+import * as cs from '../dashboard/conversationStore.js';
+import * as ds from '../dashboard/dashboardState.js';
+import * as ms from '../models/modelSelector.js';
+import * as sa from '../subagents/subagentSettingsView.js';
+
+// ==========================================
+// PROVIDER CONFIGURATION & SAVED PROFILES MANAGER
+// ==========================================
+
+export function setDashboardWorkspace(folderPath) {
+  ds.state.workspaceFolder = folderPath || "";
+  var display = document.getElementById("cfgWorkspaceDisplay");
+  if (display) display.textContent = ds.state.workspaceFolder || "(not detected)";
+  cs.saveStateToVscode();
+}
+
+export function applyVscodeSettings(vscodeSettings) {
+  if (!vscodeSettings) return;
+  ds.state.settingsLoadedFromVscode = true;
+
+  if (vscodeSettings.provider !== undefined) {
+    ds.state.provider = vscodeSettings.provider;
+    ds.state.settings.provider = vscodeSettings.provider;
+  }
+  if (vscodeSettings.baseUrl !== undefined) {
+    ds.state.baseUrl = vscodeSettings.baseUrl;
+    ds.state.settings.baseUrl = vscodeSettings.baseUrl;
+  }
+  if (vscodeSettings.model !== undefined) {
+    ds.state.settings.model = vscodeSettings.model;
+    if (!ds.state.selectedModel && !ds.state.modelSelectionDirty) {
+      ds.state.selectedModel = vscodeSettings.model;
+    }
+  }
+  if (vscodeSettings.maxIterations !== undefined) ds.state.settings.maxIterations = vscodeSettings.maxIterations;
+  if (vscodeSettings.streaming !== undefined) ds.state.settings.streaming = vscodeSettings.streaming;
+  if (vscodeSettings.showThinking !== undefined) ds.state.settings.showThinking = vscodeSettings.showThinking;
+  if (vscodeSettings.confirmDangerous !== undefined) ds.state.settings.confirmDangerous = vscodeSettings.confirmDangerous;
+  if (vscodeSettings.enableTools !== undefined) ds.state.settings.enableTools = vscodeSettings.enableTools;
+  if (vscodeSettings.enableTts !== undefined) ds.state.settings.enableTts = vscodeSettings.enableTts;
+  if (vscodeSettings.ttsRate !== undefined) ds.state.settings.ttsRate = vscodeSettings.ttsRate;
+  if (vscodeSettings.ttsVoice !== undefined) ds.state.settings.ttsVoice = vscodeSettings.ttsVoice;
+  if (vscodeSettings.hasApiKey !== undefined) ds.state.hasApiKey = vscodeSettings.hasApiKey;
+
+  // Subagent settings
+  if (vscodeSettings.subagentProvider !== undefined) ds.state.settings.subagentProvider = vscodeSettings.subagentProvider;
+  if (vscodeSettings.subagentModel !== undefined) ds.state.settings.subagentModel = vscodeSettings.subagentModel;
+  if (vscodeSettings.subagentMaxConcurrent !== undefined) ds.state.settings.subagentMaxConcurrent = vscodeSettings.subagentMaxConcurrent;
+  if (vscodeSettings.subagentMaxIterations !== undefined) ds.state.settings.subagentMaxIterations = vscodeSettings.subagentMaxIterations;
+  if (vscodeSettings.subagentMaxDepth !== undefined) ds.state.settings.subagentMaxDepth = vscodeSettings.subagentMaxDepth;
+  if (vscodeSettings.apiType !== undefined) ds.state.settings.apiType = vscodeSettings.apiType;
+
+  updateSettingsUI();
+  ms.updateModelBadge();
+  ms.updateModelSelectValue();
+  sa.renderSubagentSettings();
+}
+
+export function updateSettingsUI() {
+  var providerEl = document.getElementById("cfgProvider");
+  var baseUrlEl = document.getElementById("cfgBaseUrl");
+  var apiKeyEl = document.getElementById("cfgApiKey");
+  var modelEl = document.getElementById("cfgModel");
+  var maxIterEl = document.getElementById("cfgMaxIterations");
+  var streamingEl = document.getElementById("cfgStreaming");
+  var showThinkingEl = document.getElementById("cfgShowThinking");
+  var confirmEl = document.getElementById("cfgConfirmDangerous");
+  var compNameGroup = document.getElementById("cfgCompatibleNameGroup");
+  var compNameEl = document.getElementById("cfgCompatibleName");
+  var compApiTypeGroup = document.getElementById("cfgCompatibleApiTypeGroup");
+  var compApiTypeEl = document.getElementById("cfgCompatibleApiType");
+
+  var currentProvider = ds.state.settings.provider || 'ollama';
+  var isCompatible = currentProvider === 'compatible' || currentProvider.startsWith('compatible:');
+
+  if (providerEl) {
+    // Re-populate dropdown dynamically
+    var configs = ds.state.savedProviderConfigs || {};
+    var keys = Object.keys(configs);
+    
+    var html = 
+      '<option value="ollama">Ollama</option>' +
+      '<option value="openai">OpenAI</option>' +
+      '<option value="anthropic">Anthropic</option>' +
+      '<option value="gemini">Google Gemini</option>' +
+      '<option value="openrouter">OpenRouter</option>' +
+      '<option value="xai">xAI (Grok)</option>' +
+      '<option value="groq">Groq</option>';
+
+    // Add custom compatible options
+    var hasCurrentAsCustom = false;
+    for (var i = 0; i < keys.length; i++) {
+      var key = keys[i];
+      if (key.startsWith('compatible:')) {
+        var name = key.substring(11);
+        var cfg = configs[key] || {};
+        var type = cfg.apiType || 'openai';
+        var typeLabel = type === 'anthropic' ? 'Anthropic' : (type === 'gemini' ? 'Gemini' : 'Compatible');
+        html += '<option value="' + ds.esc(key) + '">' + ds.esc(name) + ' (' + typeLabel + ')</option>';
+        if (key === currentProvider) {
+          hasCurrentAsCustom = true;
+        }
+      }
+    }
+    
+    // If the current provider is compatible:XYZ but not saved yet
+    if (currentProvider && currentProvider.startsWith('compatible:') && !hasCurrentAsCustom) {
+      var name = currentProvider.substring(11);
+      var type = ds.state.settings.apiType || 'openai';
+      var typeLabel = type === 'anthropic' ? 'Anthropic' : (type === 'gemini' ? 'Gemini' : 'Compatible');
+      html += '<option value="' + ds.esc(currentProvider) + '">' + ds.esc(name) + ' (' + typeLabel + ')</option>';
+    }
+    
+    html += '<option value="compatible">OpenAI/Anthropic/Gemini Compatible (New...)</option>';
+    providerEl.innerHTML = html;
+    providerEl.value = currentProvider;
+  }
+
+  if (compNameGroup && compNameEl && compApiTypeGroup && compApiTypeEl) {
+    if (isCompatible) {
+      compNameGroup.style.display = 'flex';
+      compApiTypeGroup.style.display = 'flex';
+      if (currentProvider.startsWith('compatible:')) {
+        compNameEl.value = currentProvider.substring(11);
+        var saved = (ds.state.savedProviderConfigs || {})[currentProvider] || {};
+        compApiTypeEl.value = ds.state.settings.apiType || saved.apiType || 'openai';
+      } else {
+        compNameEl.value = '';
+        compApiTypeEl.value = ds.state.settings.apiType || 'openai';
+      }
+    } else {
+      compNameGroup.style.display = 'none';
+      compApiTypeGroup.style.display = 'none';
+      compNameEl.value = '';
+      compApiTypeEl.value = 'openai';
+    }
+  }
+
+  var defaultUrl = ds.PROVIDER_DEFAULT_URLS[currentProvider] !== undefined ? ds.PROVIDER_DEFAULT_URLS[currentProvider] : '';
+  if (baseUrlEl) {
+    baseUrlEl.value = (ds.state.settings.baseUrl !== undefined && ds.state.settings.baseUrl !== null && ds.state.settings.baseUrl !== '') ? ds.state.settings.baseUrl : defaultUrl;
+  }
+
+  // Check if the current selected provider has a saved key, otherwise show empty
+  var configs = ds.state.savedProviderConfigs || {};
+  var keyMap = ds.state.providerHasKeyMap || {};
+  var hasApiKeyForCurrent = false;
+  if (configs[currentProvider] && configs[currentProvider].apiKey) {
+    hasApiKeyForCurrent = true;
+  } else if (keyMap[currentProvider]) {
+    hasApiKeyForCurrent = true;
+  } else if (currentProvider === ds.state.settings.provider && ds.state.hasApiKey) {
+    hasApiKeyForCurrent = true;
+  }
+  if (apiKeyEl) apiKeyEl.value = hasApiKeyForCurrent ? "••••••••" : "";
+
+  var apiKeyGroup = apiKeyEl ? apiKeyEl.closest('.cr-input-group') : null;
+  var baseUrlGroup = baseUrlEl ? baseUrlEl.closest('.cr-input-group') : null;
+  if (apiKeyGroup) apiKeyGroup.style.display = 'flex';
+  if (baseUrlGroup) baseUrlGroup.style.display = 'flex';
+
+  var modelVal = ds.state.settings.model || '';
+  if (!modelVal && configs[currentProvider] && configs[currentProvider].model) {
+    modelVal = configs[currentProvider].model;
+  } else if (!modelVal && ds.state.selectedProvider === currentProvider && ds.state.selectedModel) {
+    modelVal = ds.state.selectedModel;
+  }
+  if (modelEl) modelEl.value = modelVal;
+  if (maxIterEl) maxIterEl.value = ds.state.settings.maxIterations || 20;
+  if (streamingEl) streamingEl.checked = ds.state.settings.streaming !== false;
+  if (showThinkingEl) showThinkingEl.checked = ds.state.settings.showThinking !== false;
+  if (confirmEl) confirmEl.checked = ds.state.settings.confirmDangerous !== false;
+  var enableTtsEl = document.getElementById("cfgEnableTts");
+  var ttsRateEl = document.getElementById("cfgTtsRate");
+  var ttsVoiceEl = document.getElementById("cfgTtsVoice");
+  if (enableTtsEl) enableTtsEl.checked = ds.state.settings.enableTts !== false;
+  if (ttsRateEl) ttsRateEl.value = ds.state.settings.ttsRate || 1.0;
+  if (ttsVoiceEl) ttsVoiceEl.value = ds.state.settings.ttsVoice || '';
+  var globalToolsToggle = document.getElementById("mcpGlobalToolsToggle");
+  if (globalToolsToggle) globalToolsToggle.checked = ds.state.settings.enableTools !== false;
+}
+
+function handleLoadProviderBtnClick(e) {
+  e.stopPropagation();
+  var btn = e.currentTarget;
+  var item = btn.closest('.cr-saved-provider-item');
+  var prov = item ? item.dataset.provider : '';
+  var configs = ds.state.savedProviderConfigs || {};
+  if (prov && configs[prov]) {
+    loadProviderToForm(prov, configs[prov]);
+  }
+}
+
+function handleRemoveProviderBtnClick(e) {
+  e.stopPropagation();
+  var btn = e.currentTarget;
+  var item = btn.closest('.cr-saved-provider-item');
+  var prov = item ? item.dataset.provider : '';
+  var configs = ds.state.savedProviderConfigs || {};
+  if (prov) {
+    delete configs[prov];
+    ds.state.savedProviderConfigs = configs;
+    renderSavedProviders();
+    if (ds.state.isVsCode && window.VSCODE_API) {
+      window.VSCODE_API.postMessage({ type: 'removeProviderConfig', provider: prov });
+    }
+  }
+}
+
+export function renderSavedProviders() {
+  var section = document.getElementById("savedProvidersSection");
+  if (!section) return;
+  var configs = ds.state.savedProviderConfigs || {};
+  var keys = Object.keys(configs);
+  if (!keys.length) {
+    section.innerHTML = '';
+    return;
+  }
+  var html = '<div class="cr-saved-providers-heading">Saved Providers</div>';
+  for (var i = 0; i < keys.length; i++) {
+    var prov = keys[i];
+    var cfg = configs[prov] || {};
+    var label = prov;
+    if (prov.startsWith('compatible:')) {
+      var name = prov.substring(11);
+      var type = cfg.apiType || 'openai';
+      var typeLabel = type === 'anthropic' ? 'Anthropic' : (type === 'gemini' ? 'Gemini' : 'Compatible');
+      label = name + ' (' + typeLabel + ')';
+    } else {
+      label = prov.charAt(0).toUpperCase() + prov.slice(1);
+    }
+    var keyMap = ds.state.providerHasKeyMap || {};
+    var hasKey = keyMap[prov] ? '🔑' : '○';
+    var defaultUrl = ds.PROVIDER_DEFAULT_URLS[prov] || '';
+    var rawUrl = cfg.baseUrl || defaultUrl;
+    var url = rawUrl ? rawUrl.replace(/^https?:\/\//, '').substring(0, 30) : '(no URL)';
+    var provErr = (ds.state.providerErrors && ds.state.providerErrors[prov]) || '';
+    var errBadge = provErr ? ' <span class="cr-saved-provider-error" title="' + ds.esc(provErr) + '">⚠️</span>' : '';
+    var itemTitle = label + (provErr ? ' — Error: ' + provErr : '');
+    html += '<div class="cr-saved-provider-item" data-provider="' + ds.esc(prov) + '">' +
+      '<span class="cr-saved-provider-name" title="' + ds.esc(itemTitle) + '">' + hasKey + ' ' + ds.esc(label) + errBadge + '</span>' +
+      '<span class="cr-saved-provider-url" title="' + ds.esc(rawUrl || '') + '">' + ds.esc(url) + '</span>' +
+      '<button class="cr-saved-provider-load" title="Load this provider\'s settings">Load</button>' +
+      '<button class="cr-saved-provider-remove" title="Remove this provider config">✕</button>' +
+      '</div>';
+  }
+  section.innerHTML = html;
+
+  var loadBtns = section.querySelectorAll('.cr-saved-provider-load');
+  for (var li = 0; li < loadBtns.length; li++) {
+    loadBtns[li].onclick = handleLoadProviderBtnClick;
+  }
+
+  var removeBtns = section.querySelectorAll('.cr-saved-provider-remove');
+  for (var ri = 0; ri < removeBtns.length; ri++) {
+    removeBtns[ri].onclick = handleRemoveProviderBtnClick;
+  }
+
+  sa.renderSubagentSettings();
+}
+
+function loadProviderToForm(provider, cfg) {
+  if (!cfg) cfg = {};
+  var defaultUrl = ds.PROVIDER_DEFAULT_URLS[provider] !== undefined ? ds.PROVIDER_DEFAULT_URLS[provider] : '';
+  ds.state.provider = provider;
+  ds.state.settings.provider = provider;
+  ds.state.settings.baseUrl = cfg.baseUrl || defaultUrl;
+  ds.state.settings.apiKey = '';
+  var keyMap = ds.state.providerHasKeyMap || {};
+  ds.state.hasApiKey = !!keyMap[provider];
+  ds.state.settings.model = cfg.model || '';
+  ds.state.settings.apiType = cfg.apiType || 'openai';
+
+  if (cfg.model) {
+    ds.state.selectedModel = cfg.model;
+    ds.state.selectedProvider = provider;
+    ms.updateModelBadge();
+    ms.updateModelSelectValue();
+  }
+
+  updateSettingsUI();
+}
+
+export function removeRetiredQwenCookie() {
+  ds.state.qwenCookie = '';
+  if (ds.state.providerHasKeyMap) ds.state.providerHasKeyMap.qwen = false;
+  if (typeof window !== 'undefined') window.activeQwenCookie = '';
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem('coderun_qwen_cookie');
+  } catch (err) {
+    console.warn('[SETTINGS] Could not remove retired provider cookie from webview storage:', err.message);
+  }
+}
+
+export function loadStandaloneSettings() {
+  // Standalone fallback: read from localStorage or window.CODERUN_CONFIG
+  try {
+    var saved = JSON.parse(localStorage.getItem(ds.SETTINGS_KEY) || "{}");
+    if (saved.provider) ds.state.provider = ds.state.settings.provider = saved.provider;
+    if (saved.baseUrl) ds.state.baseUrl = ds.state.settings.baseUrl = saved.baseUrl;
+    if (saved.apiKey) ds.state.apiKey = ds.state.settings.apiKey = saved.apiKey;
+    if (saved.model) {
+      ds.state.settings.model = saved.model;
+      ds.state.selectedModel = saved.model;
+    } else {
+      var storedModel = localStorage.getItem(ds.MODEL_KEY);
+      if (storedModel && !ds.state.selectedModel) {
+        ds.state.selectedModel = storedModel;
+      }
+    }
+  } catch (_) {
+    // Intentionally ignore storage read/parse error to fall back to default settings
+  }
+
+  // Override with window.CODERUN_CONFIG if present
+  if (window.CODERUN_CONFIG) {
+    if (window.CODERUN_CONFIG.provider) ds.state.provider = ds.state.settings.provider = window.CODERUN_CONFIG.provider;
+    if (window.CODERUN_CONFIG.baseUrl) ds.state.baseUrl = ds.state.settings.baseUrl = window.CODERUN_CONFIG.baseUrl;
+    if (window.CODERUN_CONFIG.model) {
+      ds.state.settings.model = window.CODERUN_CONFIG.model;
+      if (!ds.state.selectedModel) ds.state.selectedModel = window.CODERUN_CONFIG.model;
+    }
+  }
+
+  updateSettingsUI();
+}
+
+export function handleCfgProviderFocus() {
+  updateSettingsUI();
+}
+
+export function handleCfgProviderChange() {
+  var providerEl = document.getElementById("cfgProvider");
+  var provider = providerEl ? providerEl.value : '';
+  var configs = ds.state.savedProviderConfigs || {};
+  var saved = configs[provider] || null;
+  var defaultUrl = ds.PROVIDER_DEFAULT_URLS[provider] !== undefined ? ds.PROVIDER_DEFAULT_URLS[provider] : '';
+
+  ds.state.settings.provider = provider;
+  ds.state.provider = provider;
+
+  if (saved) {
+    ds.state.settings.baseUrl = saved.baseUrl || defaultUrl;
+    ds.state.settings.apiKey = '';
+    ds.state.settings.model = saved.model || '';
+    ds.state.settings.apiType = saved.apiType || 'openai';
+    var keyMap = ds.state.providerHasKeyMap || {};
+    ds.state.hasApiKey = !!keyMap[provider];
+  } else {
+    ds.state.settings.baseUrl = defaultUrl;
+    ds.state.settings.apiKey = '';
+    ds.state.settings.model = '';
+    ds.state.settings.apiType = 'openai';
+    ds.state.hasApiKey = false;
+  }
+
+  updateSettingsUI();
+}
+
+export function handleCompApiTypeChange() {
+  var compApiTypeEl = document.getElementById("cfgCompatibleApiType");
+  if (!compApiTypeEl) return;
+  var newApiType = compApiTypeEl.value || 'openai';
+  ds.state.settings.apiType = newApiType;
+  var baseUrlEl = document.getElementById("cfgBaseUrl");
+  if (baseUrlEl) {
+    if (newApiType === 'anthropic') {
+      baseUrlEl.placeholder = 'https://api.anthropic.com/v1';
+    } else if (newApiType === 'gemini') {
+      baseUrlEl.placeholder = 'https://generativelanguage.googleapis.com/v1beta';
+    } else {
+      baseUrlEl.placeholder = 'https://api.openai.com/v1';
+    }
+  }
+}
+
+function deriveCompatibleNameFromUrl(baseUrl) {
+  if (!baseUrl) return '';
+  try {
+    var normalized = /^https?:\/\//i.test(baseUrl) ? baseUrl : ('https://' + baseUrl);
+    var parsedUrl = new URL(normalized);
+    var host = String(parsedUrl.hostname || '').replace(/^www\./i, '');
+    return host || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+export function handleSaveSettingsClick() {
+  var newProvider = document.getElementById("cfgProvider").value;
+  var compNameEl = document.getElementById("cfgCompatibleName");
+  var compApiTypeEl = document.getElementById("cfgCompatibleApiType");
+  var baseUrlInputEl = document.getElementById("cfgBaseUrl");
+  var typedBaseUrl = baseUrlInputEl ? baseUrlInputEl.value.trim() : '';
+  var customApiType = 'openai';
+  if (newProvider === 'compatible' || newProvider.startsWith('compatible:')) {
+    var customName = compNameEl ? compNameEl.value.trim() : '';
+    customApiType = compApiTypeEl ? compApiTypeEl.value : 'openai';
+    if (!customName && typedBaseUrl) {
+      customName = deriveCompatibleNameFromUrl(typedBaseUrl);
+      if (compNameEl && customName) {
+        compNameEl.value = customName;
+      }
+    }
+    if (customName) {
+      newProvider = 'compatible:' + customName;
+    } else {
+      newProvider = 'compatible';
+    }
+  }
+
+  var defaultUrl = ds.PROVIDER_DEFAULT_URLS[newProvider] !== undefined
+    ? ds.PROVIDER_DEFAULT_URLS[newProvider]
+    : (newProvider.indexOf('compatible:') === 0 ? '' : ds.DEFAULT_BASE_URL);
+  var newBaseUrl = document.getElementById("cfgBaseUrl").value.trim();
+  var newApiKey = document.getElementById("cfgApiKey").value.trim();
+  var newModel = document.getElementById("cfgModel").value.trim();
+  var parsedMaxIter = parseInt(document.getElementById("cfgMaxIterations").value, 10);
+  var newMaxIter = !isNaN(parsedMaxIter) ? parsedMaxIter : 20;
+  if (newMaxIter < 1) newMaxIter = 1;
+  if (newMaxIter > 100) newMaxIter = 100;
+  var newStreaming = document.getElementById("cfgStreaming").checked;
+  var newShowThinking = document.getElementById("cfgShowThinking").checked;
+  var newConfirm = document.getElementById("cfgConfirmDangerous").checked;
+  var enableTtsInput = document.getElementById("cfgEnableTts");
+  var ttsRateInput = document.getElementById("cfgTtsRate");
+  var ttsVoiceInput = document.getElementById("cfgTtsVoice");
+  var newEnableTts = enableTtsInput ? enableTtsInput.checked : true;
+  var parsedTtsRate = ttsRateInput ? parseFloat(ttsRateInput.value) : 1.0;
+  var newTtsRate = (!isNaN(parsedTtsRate) && parsedTtsRate >= 0.5 && parsedTtsRate <= 2.0) ? parsedTtsRate : 1.0;
+  var newTtsVoice = ttsVoiceInput ? ttsVoiceInput.value.trim() : "";
+
+  var prevSavedProvider = ds.state.settings.provider || ds.state.provider;
+  ds.state.provider = newProvider;
+  ds.state.baseUrl = newBaseUrl || defaultUrl;
+  ds.state.settings.provider = newProvider;
+  ds.state.settings.baseUrl = newBaseUrl || defaultUrl;
+  ds.state.settings.model = newModel;
+  ds.state.settings.maxIterations = newMaxIter;
+  ds.state.settings.streaming = newStreaming;
+  ds.state.settings.showThinking = newShowThinking;
+  ds.state.settings.confirmDangerous = newConfirm;
+  ds.state.settings.enableTts = newEnableTts;
+  ds.state.settings.ttsRate = newTtsRate;
+  ds.state.settings.ttsVoice = newTtsVoice;
+  ds.state.settings.apiType = customApiType;
+
+  ds.state.selectedProvider = newProvider;
+  ds.state.modelSelectionDirty = false;
+  if (newModel) {
+    ds.state.selectedModel = newModel;
+  } else if (prevSavedProvider !== newProvider && (!ds.state.modelsByProvider || !ds.state.modelsByProvider[newProvider] || !ds.state.modelsByProvider[newProvider].length)) {
+    ds.state.selectedModel = "";
+  }
+
+  if (ds.state.isVsCode && window.VSCODE_API) {
+    var apiKeyToSend = newApiKey;
+    var keyMap = ds.state.providerHasKeyMap || {};
+    var hasExistingKey = keyMap[newProvider];
+
+    if (hasExistingKey && newApiKey === "") {
+      apiKeyToSend = "";
+    } else if (hasExistingKey && newApiKey === "••••••••") {
+      apiKeyToSend = "••••••••";
+    }
+
+    window.VSCODE_API.postMessage({
+      type: "saveSettings",
+      settings: {
+        provider: newProvider,
+        baseUrl: newBaseUrl || defaultUrl,
+        model: newModel,
+        maxIterations: newMaxIter,
+        streaming: newStreaming,
+        showThinking: newShowThinking,
+        confirmDangerous: newConfirm,
+        enableTts: newEnableTts,
+        ttsRate: newTtsRate,
+        ttsVoice: newTtsVoice,
+        apiType: customApiType
+      },
+      apiKey: apiKeyToSend
+    });
+  } else {
+    try {
+      localStorage.setItem(ds.SETTINGS_KEY, JSON.stringify({
+        provider: newProvider,
+        baseUrl: newBaseUrl || defaultUrl,
+        apiKey: newApiKey,
+        model: newModel
+      }));
+    } catch (_) {
+      // Intentionally ignore localStorage quota/access restrictions when saving settings
+    }
+    ms.loadModels();
+  }
+
+  var button = document.getElementById("saveSettingsBtn");
+  if (button) {
+    button.textContent = "Saved";
+    setTimeout(resetSaveSettingsButton, 1200);
+  }
+  ms.updateModelBadge();
+  ms.updateModelSelectValue();
+}
+
+function resetSaveSettingsButton() {
+  var button = document.getElementById("saveSettingsBtn");
+  if (button) {
+    button.textContent = "Save Settings";
+  }
+}
+
+export function handleClearAllConvClick() {
+  if (ds.state.isVsCode && window.VSCODE_API) {
+    window.VSCODE_API.postMessage({ type: "confirmClearAll" });
+    return;
+  }
+  if (confirm("Delete all conversations?")) ds.hooks.performClearAll();
+}

@@ -3,9 +3,9 @@
 // decisions isolated per session.
 
 import * as toolRegistry from './toolRegistry.js';
+import * as ps from '../repository/permissions/permissionDecisionStore.js';
 
-var pendingPermissions = {}; // id -> { resolve, timer, sessionId, parentSessionId, toolName }
-var chatDecisions = {}; // { [sessionId]: { [toolName]: 'allow' | 'deny' } }
+var pendingPermissions = ps.getPendingPermissionsMap(); // id -> { resolve, timer, sessionId, parentSessionId, toolName }
 var PERMISSION_TIMEOUT_MS = 300000; // 5 minutes (300s) timeout to allow ample time for user review
 
 function canonicalizeToolName(toolName) {
@@ -29,11 +29,7 @@ export function setExtensionContext(context) {
 }
 
 function getSessionDecisions(sessionId) {
-  var sid = sessionId || 'default';
-  if (!chatDecisions[sid]) {
-    chatDecisions[sid] = {};
-  }
-  return chatDecisions[sid];
+  return ps.getSessionDecisionMap(sessionId);
 }
 
 // Remember a decision for a given tool in the specified chat session only.
@@ -46,14 +42,13 @@ export function setAlwaysDecision(toolName, decision, sessionId) {
 
 export function clearAlwaysDecision(toolName, sessionId) {
   var canonicalTool = canonicalizeToolName(toolName);
-  if (!sessionId) {
-    chatDecisions = {};
-  } else if (!canonicalTool) {
-    delete chatDecisions[sessionId];
-  } else if (chatDecisions[sessionId]) {
-    delete chatDecisions[sessionId][canonicalTool];
+  if (!sessionId || !canonicalTool) {
+    ps.clearSessionDecisionMap(sessionId);
+  } else if (ps.hasSessionDecisionMap(sessionId)) {
+    var sDecisions = getSessionDecisions(sessionId);
+    delete sDecisions[canonicalTool];
     if (toolName && toolName !== canonicalTool) {
-      delete chatDecisions[sessionId][toolName];
+      delete sDecisions[toolName];
     }
   }
 }
@@ -74,11 +69,7 @@ export function listAlwaysDecisions(sessionId) {
 }
 
 export function resetChatDecisions(sessionId) {
-  if (sessionId) {
-    delete chatDecisions[sessionId];
-  } else {
-    chatDecisions = {};
-  }
+  ps.clearSessionDecisionMap(sessionId);
 }
 
 // Request user permission with a 5-minute timeout.
@@ -184,6 +175,6 @@ export function cancelAllPending() {
     } catch (cancelAllErr) {
       console.debug('[PERMISSIONS] Cancel all fallback:', cancelAllErr ? cancelAllErr.message : cancelAllErr);
     }
+    delete pendingPermissions[id];
   }
-  pendingPermissions = {};
 }

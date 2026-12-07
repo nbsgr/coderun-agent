@@ -1,0 +1,182 @@
+// reviewAndComplete.js
+// Handles no-tool-call turn conclusion, self-reflection code review, completion evidence, and trace finish.
+// Pure functions, traditional function declarations only.
+
+import { EVENT_TYPES } from '../../agents/config/constants.js';
+import * as events from '../../agents/state/events.js';
+import * as agentState from '../../agents/state/agentState.js';
+import * as reviewEngine from '../../execution/reviewEngine.js';
+import * as executionTrace from '../../execution/executionTrace.js';
+import * as memoryManager from '../../context/session/memoryManager.js';
+import * as decisionEngine from '../../agents/orchestration/decisionEngine.js';
+import { formatExecutionReport } from '../../tools/toolExecutor.js';
+import * as te from './tokenEstimator.js';
+import * as hs from './historySync.js';
+import * as pp from './planProgressSync.js';
+
+// ==========================================
+// SELF-REFLECTION REVIEW & FINAL COMPLETION
+// ==========================================
+
+function formatReviewIssueItem(iss) {
+  return '- ' + iss;
+}
+
+export async function concludeTurnOrRequestRefinement(ctx) {
+  var provider = ctx.provider;
+  var config = ctx.config;
+  var messages = ctx.messages;
+  var activeToolDefinitions = ctx.activeToolDefinitions;
+  var signal = ctx.signal;
+  var sendEvent = ctx.sendEvent;
+  var sendHistoryUpdate = ctx.sendHistoryUpdate;
+  var sessionId = ctx.sessionId;
+  var workspace = ctx.workspace;
+  var sessionCtx = ctx.sessionCtx;
+  var sessionUsage = ctx.sessionUsage;
+  var activeTrace = ctx.activeTrace;
+  var iterationContent = ctx.iterationContent;
+  var iterationThinking = ctx.iterationThinking;
+  var iterationThinkingKey = ctx.iterationThinkingKey;
+  var fullContent = ctx.fullContent;
+  var fullThinking = ctx.fullThinking;
+
+  if (messages.length > 0 && messages[messages.length - 1].role === 'tool' && (!iterationContent || !iterationContent.trim()) && (!iterationThinking || !iterationThinking.trim())) {
+    var conclusion = await decisionEngine.forceConclusion(
+      provider, config, messages, activeToolDefinitions, signal, sendEvent
+    );
+    if (conclusion && conclusion.content && conclusion.content.trim()) {
+      iterationContent = conclusion.content;
+      fullContent += conclusion.content;
+      if (conclusion.thinking) {
+        iterationThinking += conclusion.thinking;
+        fullThinking += conclusion.thinking;
+      }
+    }
+  }
+
+  var hasReviewIssues = false;
+  var modifiedFiles = [];
+  try {
+    agentState.transitionWithTrace('reviewing', sessionId, executionTrace);
+    events.emit('state_changed', { state: 'reviewing', sessionId: sessionId });
+    modifiedFiles = memoryManager.getAllChangedFiles(sessionId);
+    var reviewReport = await reviewEngine.reviewChanges(workspace, modifiedFiles);
+    if (reviewReport && !reviewReport.passed) {
+      sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'reviewing' });
+      var limitExceeded = false;
+      var failedFiles = [];
+      for (var fi = 0; fi < reviewReport.issues.length; fi++) {
+        var issue = String(reviewReport.issues[fi] || '');
+        var issueMatch = issue.match(/^([a-zA-Z]:[\\/][^:\n]+|[^:\n]+)/);
+        var filePath = issueMatch ? issueMatch[1].trim() : issue.trim();
+        sessionCtx.reviewCounts = sessionCtx.reviewCounts || {};
+        sessionCtx.reviewCounts[filePath] = (sessionCtx.reviewCounts[filePath] || 0) + 1;
+        if (sessionCtx.reviewCounts[filePath] > 2) {
+          limitExceeded = true;
+          failedFiles.push(filePath);
+        }
+      }
+
+      if (!limitExceeded) {
+        hasReviewIssues = true;
+        messages.push({
+          role: 'user',
+          source: 'runtime_feedback',
+          feedbackType: 'verification_review',
+          isSystemFeedback: true,
+          content: '[SYSTEM RUNTIME NOTICE: CODE REVIEW FEEDBACK]\n## ⚠️ CODE REVIEW WARNING\nThe self-reflection check detected issues in your changes:\n' +
+            reviewReport.issues.map(formatReviewIssueItem).join('\n') +
+            '\n\nPlease address these issues (such as resolving compiler/diagnostic errors, fixing syntax, removing placeholders, resolving empty catch blocks, or correcting credential leaks) in the next iteration.'
+        });
+        sendHistoryUpdate();
+      } else {
+        console.warn('[AGENT LOOP] Fixation protection triggered for files: ' + failedFiles.join(', '));
+      }
+    }
+  } catch (revErr) {
+    console.debug('[AGENT LOOP] Self-reflection review skipped:', revErr ? revErr.message : revErr);
+  }
+
+  if (hasReviewIssues) {
+    return { continueLoop: true, fullContent: fullContent, fullThinking: fullThinking };
+  }
+
+  agentState.transitionWithTrace('completed', sessionId, executionTrace);
+  events.emit('state_changed', { state: 'completed', sessionId: sessionId });
+
+  var assistantMsg = { role: 'assistant', content: iterationContent || '' };
+  if (iterationThinking) {
+    assistantMsg.thinking = iterationThinking;
+  } else if (fullThinking && !hs.hasPriorThinkingInTurn(messages)) {
+    assistantMsg.thinking = fullThinking;
+  }
+  if (iterationThinkingKey) {
+    assistantMsg.thinkingKey = iterationThinkingKey;
+  }
+  messages.push(assistantMsg);
+  sendHistoryUpdate();
+
+  try {
+    executionTrace.recordFinalResponse(sessionId, { text: fullContent, thinking: fullThinking, durationMs: 0 });
+    var effUsage = te.getEffectiveSessionUsage(sessionUsage, activeTrace);
+    var finishedTrace = executionTrace.finishRun(sessionId, 'completed', { totalTokens: effUsage });
+    executionTrace.saveTraceToDisk(null, sessionId);
+    if (finishedTrace) {
+      sendEvent({ type: 'trace_updated', sessionId: sessionId, trace: finishedTrace });
+    }
+  } catch (traceErr) {
+    console.debug('[AGENT LOOP] Final trace record skipped:', traceErr ? traceErr.message : traceErr);
+  }
+
+  try {
+    pp.autoCompletePlanOnDone(sessionCtx, sessionId, sendEvent);
+  } catch (planDoneErr) {
+    console.debug('[AGENT LOOP] Plan auto-complete skipped:', planDoneErr ? planDoneErr.message : planDoneErr);
+  }
+
+  var modifiedCount = modifiedFiles ? modifiedFiles.length : 0;
+  var failedMutationsCount = (sessionCtx.failedMutations && sessionCtx.failedMutations.length) || 0;
+  var verificationRan = Boolean(sessionCtx.verificationRan);
+  var verificationPassed = Boolean(sessionCtx.verificationPassed);
+  var isTrulyVerified = (!hasReviewIssues) && (failedMutationsCount === 0) &&
+    (modifiedCount === 0 ? true : (verificationRan && verificationPassed));
+
+  var completionEvidence = {
+    modelCompleted: true,
+    reviewPassed: !hasReviewIssues,
+    modifiedFilesCount: modifiedCount,
+    failedMutationsCount: failedMutationsCount,
+    verification: {
+      required: modifiedCount > 0,
+      executed: verificationRan,
+      passed: verificationPassed
+    },
+    unverifiedChanges: modifiedCount > 0 && !verificationRan,
+    verified: isTrulyVerified
+  };
+
+  var executionReportText = formatExecutionReport();
+  sendEvent({
+    type: EVENT_TYPES.AGENT_DONE,
+    reason: 'completed',
+    content: fullContent,
+    thinking: fullThinking,
+    thinkingKey: iterationThinkingKey || 'reasoning_content',
+    report: executionReportText,
+    completionEvidence: completionEvidence
+  });
+
+  return {
+    continueLoop: false,
+    result: {
+      content: fullContent,
+      thinking: fullThinking,
+      done: true,
+      verified: completionEvidence.verified,
+      completionEvidence: completionEvidence,
+      report: executionReportText,
+      toolFailures: sessionCtx.failedMutations
+    }
+  };
+}

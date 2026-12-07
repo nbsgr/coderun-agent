@@ -1,0 +1,183 @@
+// executeToolBatch.js
+// Executes planned tool call batches (parallel read-only or sequential), tracks verification, and checks loop hygiene.
+// Pure functions, traditional function declarations only.
+
+import { EVENT_TYPES } from '../../agents/config/constants.js';
+import * as events from '../../agents/state/events.js';
+import * as agentState from '../../agents/state/agentState.js';
+import * as executionTrace from '../../execution/executionTrace.js';
+import * as delegationEngine from '../../agents/subagents/delegationEngine.js';
+import { executeSingleToolCall } from '../../tools/toolExecutor.js';
+import {
+  isReadOnlyTool,
+  checkLoopHygiene,
+  checkToolFailureRepetition
+} from '../../agents/prompt/toolContextBuilder.js';
+import * as pp from './planProgressSync.js';
+
+// ==========================================
+// TOOL BATCH EXECUTION & HYGIENE GUARDS
+// ==========================================
+
+export async function runToolCallBatch(batchCtx) {
+  var completedToolCalls = batchCtx.completedToolCalls;
+  var workspace = batchCtx.workspace;
+  var sessionId = batchCtx.sessionId;
+  var traceStepIndex = batchCtx.traceStepIndex;
+  var sendEvent = batchCtx.sendEvent;
+  var askPermission = batchCtx.askPermission;
+  var promptText = batchCtx.promptText;
+  var history = batchCtx.history;
+  var sessionCtx = batchCtx.sessionCtx;
+  var signal = batchCtx.signal;
+  var pendingSyncSubagents = batchCtx.pendingSyncSubagents;
+  var messages = batchCtx.messages;
+  var iterationContent = batchCtx.iterationContent;
+  var iterationThinking = batchCtx.iterationThinking;
+  var iterationThinkingKey = batchCtx.iterationThinkingKey;
+  var sendHistoryUpdate = batchCtx.sendHistoryUpdate;
+
+  agentState.transitionWithTrace('executing', sessionId, executionTrace);
+  events.emit('state_changed', { state: 'executing', sessionId: sessionId });
+  sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'executing_tools', count: completedToolCalls.length });
+
+  var allReadOnly = true;
+  for (var tpiCheck = 0; tpiCheck < completedToolCalls.length; tpiCheck++) {
+    var fnName = (completedToolCalls[tpiCheck].function && completedToolCalls[tpiCheck].function.name) || '';
+    if (!isReadOnlyTool(fnName)) {
+      allReadOnly = false;
+      break;
+    }
+  }
+
+  var results = [];
+  if (allReadOnly && completedToolCalls.length > 1) {
+    var parallelExecPromises = [];
+    for (var pIdx = 0; pIdx < completedToolCalls.length; pIdx++) {
+      parallelExecPromises.push(
+        executeSingleToolCall(
+          workspace, sessionId, traceStepIndex, sendEvent, askPermission,
+          promptText, history, sessionCtx, completedToolCalls[pIdx], pIdx, signal
+        )
+      );
+    }
+    results = await Promise.all(parallelExecPromises);
+  } else {
+    for (var tpi = 0; tpi < completedToolCalls.length; tpi++) {
+      var singleResult = await executeSingleToolCall(
+        workspace, sessionId, traceStepIndex, sendEvent, askPermission,
+        promptText, history, sessionCtx, completedToolCalls[tpi], tpi, signal
+      );
+      results.push(singleResult);
+    }
+  }
+
+  var toolResults = [];
+  var allCheckpoints = [];
+  for (var ri = 0; ri < results.length; ri++) {
+    toolResults.push({
+      tool_name: results[ri].tool_name,
+      tool_call_id: results[ri].tool_call_id,
+      formattedResult: results[ri].formattedResult,
+      result: results[ri].result
+    });
+    if (results[ri].checkpoints && results[ri].checkpoints.length) {
+      allCheckpoints = allCheckpoints.concat(results[ri].checkpoints);
+    }
+  }
+  if (allCheckpoints.length) {
+    sendEvent({ type: 'checkpoints_created', checkpoints: allCheckpoints });
+  }
+
+  for (var vrIdx = 0; vrIdx < results.length; vrIdx++) {
+    var rItem = results[vrIdx];
+    var tcItem = completedToolCalls[vrIdx];
+    var parsedArgs = (tcItem && tcItem.function && tcItem.function.arguments) || {};
+    if (pp.isVerificationToolOrCommand(rItem.tool_name, parsedArgs)) {
+      sessionCtx.verificationRan = true;
+      sessionCtx.verificationPassed = Boolean(rItem.result && rItem.result.success !== false && (rItem.result.exit_code === undefined || rItem.result.exit_code === 0));
+    }
+  }
+
+  try {
+    pp.autoUpdatePlanOnToolSuccess(sessionCtx, sessionId, results, sendEvent);
+  } catch (planErr) {
+    console.debug('[AGENT LOOP] Plan auto-update skipped:', planErr ? planErr.message : planErr);
+  }
+
+  var assistantToolCalls = [];
+  for (var atIndex = 0; atIndex < completedToolCalls.length; atIndex++) {
+    var tObj = completedToolCalls[atIndex];
+    var toolArgs = (tObj.function && tObj.function.arguments) || {};
+    var argsString = typeof toolArgs === 'string' ? toolArgs : JSON.stringify(toolArgs);
+    assistantToolCalls.push({
+      id: tObj.id,
+      type: tObj.type || 'function',
+      function: {
+        name: tObj.function && tObj.function.name,
+        arguments: argsString
+      }
+    });
+  }
+
+  delegationEngine.trackSpawnedSubagents(completedToolCalls, pendingSyncSubagents, results);
+  var finishedSubagents = delegationEngine.collectFinishedSubagents(pendingSyncSubagents, sessionId, sendEvent);
+  for (var faIdx = 0; faIdx < finishedSubagents.additionalToolCalls.length; faIdx++) {
+    assistantToolCalls.push(finishedSubagents.additionalToolCalls[faIdx]);
+    toolResults.push(finishedSubagents.additionalToolResults[faIdx]);
+  }
+
+  if (!iterationContent) {
+    var autoReason = delegationEngine.getDelegationReason(completedToolCalls);
+    if (autoReason) {
+      iterationContent = autoReason;
+      sendEvent({ message: { role: 'assistant', content: autoReason } });
+    }
+  }
+
+  var assistantMsg = { role: 'assistant', content: iterationContent || (assistantToolCalls.length ? null : '') };
+  if (iterationThinking) assistantMsg.thinking = iterationThinking;
+  if (iterationThinkingKey) assistantMsg.thinkingKey = iterationThinkingKey;
+  if (assistantToolCalls.length) assistantMsg.tool_calls = assistantToolCalls;
+  messages.push(assistantMsg);
+  sendHistoryUpdate();
+
+  for (var j = 0; j < toolResults.length; j++) {
+    messages.push({
+      role: 'tool',
+      tool_call_id: toolResults[j].tool_call_id,
+      content: toolResults[j].formattedResult,
+      tool_name: toolResults[j].tool_name,
+      result: toolResults[j].result
+    });
+  }
+
+  var repeatWarning = null;
+  for (var chkIdx = 0; chkIdx < results.length; chkIdx++) {
+    var resObj = results[chkIdx];
+    var chkItem = completedToolCalls[chkIdx];
+    var chkArgs = chkItem && chkItem.function ? chkItem.function.arguments : {};
+    var hygieneMsg = checkLoopHygiene(sessionCtx, resObj.tool_name, chkArgs, resObj.result, resObj.formattedResult);
+    if (hygieneMsg) {
+      repeatWarning = hygieneMsg;
+      break;
+    }
+    var failWarnMsg = checkToolFailureRepetition(sessionCtx, resObj.tool_name, chkArgs, resObj.result);
+    if (failWarnMsg) {
+      repeatWarning = failWarnMsg;
+      break;
+    }
+  }
+
+  if (repeatWarning) {
+    messages.push({
+      role: 'user',
+      source: 'runtime_feedback',
+      feedbackType: 'loop_hygiene',
+      isSystemFeedback: true,
+      content: '[SYSTEM RUNTIME NOTICE: EXECUTION GUARD]\n' + repeatWarning
+    });
+  }
+
+  sendHistoryUpdate();
+}

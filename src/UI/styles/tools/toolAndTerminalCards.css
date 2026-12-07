@@ -1,0 +1,820 @@
+/* styles/tools/toolAndTerminalCards.css — Tool Cards, Action Timeline & Inline Terminal Cards */
+
+/* ════════════════════════════════════════════════════
+   NEW: Terminal Streaming Block
+   ════════════════════════════════════════════════════ */
+
+.cr-terminal-details {
+  margin: 6px 0;
+  display: block;
+}
+
+.cr-terminal-summary-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 11.5px;
+  color: #858585;
+  padding: 4px 0;
+  list-style: none; /* Hide default triangle */
+}
+
+.cr-terminal-summary-trigger::-webkit-details-marker {
+  display: none; /* Hide default triangle */
+}
+
+.cr-terminal-trigger-cmd {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 10.5px;
+  background: #252526;
+  color: #cccccc;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid #2d2d2d;
+}
+
+.cr-terminal-summary-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  color: #666;
+  transition: transform 0.2s ease;
+}
+
+.cr-terminal-summary-chevron svg {
+  width: 8px;
+  height: 8px;
+}
+
+.cr-terminal-details[open] .cr-terminal-summary-chevron {
+  transform: rotate(90deg);
+}
+
+.cr-terminal-container {
+  border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.18));
+  border-radius: 8px;
+  background: var(--vscode-textCodeBlock-background, rgba(0, 0, 0, 0.2));
+  margin-top: 4px;
+  overflow: hidden;
+  font-family: var(--vscode-editor-font-family, 'Cascadia Code', Consolas, monospace);
+  animation: fadeIn 0.15s ease-in;
+  transition: border-color 0.15s ease;
+}
+
+.cr-terminal-container:hover {
+  border-color: var(--vscode-focusBorder, rgba(56, 139, 253, 0.45)) !important;
+}
+
+.cr-terminal-container--success {
+  border-color: var(--vscode-widget-border, rgba(128, 128, 128, 0.18));
+}
+
+.cr-terminal-container--error {
+  border-color: #3d1c1c;
+}
+
+.cr-terminal-container--running {
+  border-color: #332616;
+}
+
+.cr-terminal-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.08));
+  border-bottom: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.15));
+}
+
+.cr-terminal-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3b82f6; /* Blue dot from Copilot */
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.cr-terminal-container--running .cr-terminal-status-dot {
+  background: #cca700;
+  animation: cs-pulse 1.2s ease-in-out infinite;
+}
+
+.cr-terminal-container--error .cr-terminal-status-dot {
+  background: #f85149;
+}
+
+.cr-terminal-container--success .cr-terminal-status-dot {
+  background: #3b82f6; /* Standard Copilot blue dot on complete */
+}
+
+@keyframes cs-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.8); }
+}
+
+.cr-terminal-header-title {
+  color: #cca700; /* Yellow command color */
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11.5px;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cr-terminal-header-icon {
+  color: #666;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+}
+
+.cr-terminal-header-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+.cr-terminal-body {
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #cccccc;
+  max-height: 250px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #0f0f0f;
+}
+
+.cr-terminal-body::-webkit-scrollbar { width: 4px; }
+.cr-terminal-body::-webkit-scrollbar-track { background: transparent; }
+.cr-terminal-body::-webkit-scrollbar-thumb { background: #3e3e3e; border-radius: 2px; }
+
+.cr-terminal-line {
+  padding: 1px 0;
+  animation: fadeIn 0.05s ease-in;
+  font-family: 'Cascadia Code', Consolas, monospace;
+}
+
+.cr-terminal-line--cmd {
+  color: #4ec9b0;
+  font-weight: 500;
+}
+
+.cr-terminal-line--err {
+  color: #f48771;
+}
+
+.cr-terminal-line--out {
+  color: #cccccc;
+}
+
+.cr-terminal-line--prompt {
+  color: #569cd6;
+}
+
+/* ════════════════════════════════════════════════════
+   NEW: Tool Card (Collapsible)
+   ════════════════════════════════════════════════════ */
+
+.cr-tool-card {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--cr-card-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.18)));
+  border-radius: 10px;
+  background: var(--cr-card-bg, var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06)));
+  margin: 8px 0;
+  overflow: hidden;
+  animation: fadeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.cr-tool-card--success,
+.cr-tool-card--completed { border: 1px solid var(--cr-card-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.18))); }
+.cr-tool-card--error,
+.cr-tool-card--failed   { border: 1px solid #3d1c1c; }
+.cr-tool-card--running { border: 1px solid #332616; }
+.cr-tool-card--pending { border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.2)); }
+
+.cr-tool-card:hover {
+  border-color: var(--vscode-focusBorder, rgba(56, 139, 253, 0.45)) !important;
+}
+
+.cr-tool-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--cr-card-head-bg, var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.08)));
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  transition: background 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.cr-tool-card-head::-webkit-details-marker,
+.cr-tool-card-head::marker {
+  display: none !important;
+}
+
+.cr-tool-card-head:hover { background: var(--cr-card-head-hover, var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12))); }
+
+.cr-tool-card-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.cr-tool-card-icon--running {
+  animation: cs-rotate 0.8s linear infinite;
+  color: #cca700;
+}
+
+.cr-tool-card-icon--success,
+.cr-tool-card-icon--completed { color: #3fb950; }
+.cr-tool-card-icon--error,
+.cr-tool-card-icon--failed   { color: #f85149; }
+.cr-tool-card-icon--pending { color: #569cd6; }
+
+.cr-tool-card-title-group {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cr-tool-card-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.cr-tool-card-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--cr-card-title, #e2e8f0);
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cr-tool-card-title-row > .cr-tool-card-title {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.cr-term-badge-tag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 10px;
+  line-height: 1.25;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.cr-term-badge-tag--main {
+  background: rgba(59, 130, 246, 0.16);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+
+.cr-term-badge-tag--bg {
+  background: rgba(99, 102, 241, 0.18);
+  color: #818cf8;
+  border: 1px solid rgba(99, 102, 241, 0.35);
+}
+
+.cr-tool-card-subtitle {
+  font-size: 11px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cr-tool-card-status {
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.cr-tool-card-status--running,
+.cr-tool-card-status--pending {
+  color: #cca700;
+  background: rgba(204, 167, 0, 0.15);
+}
+
+.cr-tool-card-status--success,
+.cr-tool-card-status--completed {
+  color: #3fb950;
+  background: rgba(63, 185, 80, 0.15);
+}
+
+.cr-tool-card-status--error,
+.cr-tool-card-status--failed {
+  color: #f85149;
+  background: rgba(248, 81, 73, 0.15);
+}
+
+.cr-tool-card-chevron {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.cr-tool-card[open] .cr-tool-card-chevron { transform: rotate(90deg); }
+
+.cr-tool-card-body {
+  padding: 8px 12px;
+  border-top: 1px solid var(--cr-card-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.18)));
+  font-size: 11px;
+  color: var(--vscode-foreground, #9cdcfe);
+  background: var(--cr-card-body-bg, var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.04)));
+}
+
+.cr-tool-card-block-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+  padding: 4px 2px 4px;
+  letter-spacing: 0.02em;
+}
+
+.cr-tool-card-input-block,
+.cr-tool-card-output-block {
+  margin: 4px 0;
+}
+
+.cr-tool-card-body pre {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--cr-card-pre-bg, var(--vscode-textCodeBlock-background, rgba(0, 0, 0, 0.2)));
+  border-radius: 6px;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 250px;
+  overflow-y: auto;
+  color: var(--cr-card-pre-color, #b0bec5);
+  border: 1px solid var(--cr-card-pre-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.15)));
+}
+
+.cr-tool-card-body code {
+  background: transparent;
+  font-family: 'Cascadia Code', Consolas, monospace;
+}
+
+/* ── Tool card args badge ────────────────────────── */
+.cr-tool-card-args {
+  font-size: 10px;
+  color: #777;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+  flex-shrink: 1;
+  font-family: 'Cascadia Code', Consolas, monospace;
+}
+
+/* ── Tool card collapsible args block ────────────── */
+.cr-tool-card-args-block {
+  margin: 2px 0;
+  border: 1px solid var(--cr-card-border, #1c1c1c);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.cr-tool-card-args-summary {
+  font-size: 10.5px;
+  padding: 3px 6px;
+  background: var(--cr-card-args-bg, #121212);
+  cursor: pointer;
+  color: var(--vscode-descriptionForeground, #777);
+  user-select: none;
+}
+
+.cr-tool-card-args-summary:hover {
+  color: var(--vscode-foreground, #bbbbbb);
+}
+
+.cr-tool-card-args-pre {
+  margin: 0;
+  padding: 5px 6px;
+  font-size: 10px;
+  background: var(--cr-card-pre-bg, #070707);
+  color: var(--cr-card-pre-color, #9cdcfe);
+  max-height: 120px;
+  overflow-y: auto;
+  overflow-x: auto;
+  white-space: pre;
+  border-top: 1px solid var(--cr-card-pre-border, #1a1a1a);
+}
+
+/* ── Tool card action lines (live progress) ──────── */
+.cr-tool-card-actions {
+  margin: 4px 0;
+  padding: 4px 0;
+}
+
+.cr-tool-card-action-line {
+  font-size: 11px;
+  padding: 2px 4px;
+  color: var(--vscode-descriptionForeground, #b4b4b4);
+  font-family: 'Cascadia Code', Consolas, monospace;
+  animation: fadeIn 0.1s ease-in;
+}
+
+/* ── Tool card result section ────────────────────── */
+.cr-tool-card-result {
+  margin: 3px 0;
+}
+
+.cr-tool-card-result-pre {
+  margin: 0;
+  padding: 6px;
+  background: var(--cr-card-pre-bg, #070707);
+  border: 1px solid var(--cr-card-pre-border, #1a1a1a);
+  border-radius: 3px;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 10.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 250px;
+  overflow-y: auto;
+  color: var(--cr-card-pre-color, #bbbbbb);
+  line-height: 1.4;
+}
+
+.cr-tool-card-error-msg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  background: rgba(248, 81, 73, 0.1);
+  border: 1px solid rgba(248, 81, 73, 0.25);
+  border-radius: 4px;
+  color: #f48771;
+  font-size: 12px;
+}
+
+/* ════════════════════════════════════════════════════
+   NEW: Status Timeline
+   ════════════════════════════════════════════════════ */
+
+.cr-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 6px 0;
+  padding-left: 12px;
+  border-left: 2px solid #2d2d2d;
+}
+
+.cr-timeline-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 12px;
+  color: #888;
+  animation: cs-fadeIn 0.15s ease-in;
+}
+
+.cr-timeline-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3e3e3e;
+  flex-shrink: 0;
+}
+
+.cr-timeline-dot--active { background: #569cd6; animation: pulse 1.5s ease-in-out infinite; }
+.cr-timeline-dot--success { background: #3fb950; }
+.cr-timeline-dot--error   { background: #f85149; }
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.cr-timeline-text {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cr-timeline-time {
+  font-size: 10px;
+  color: #666;
+  font-family: monospace;
+  flex-shrink: 0;
+}
+
+/* ════════════════════════════════════════════════════
+   Inline Terminal Cards (per-execution, in chat)
+   ════════════════════════════════════════════════════ */
+
+/* Terminal card variant of tool card */
+.cr-terminal-card {
+  margin: 4px 0;
+}
+
+.cr-terminal-card .cr-tool-card-head {
+  border-bottom: 1px solid #2d2d2d;
+}
+
+.cr-terminal-card .cr-tool-card-body {
+  padding: 0;
+  border-top: none;
+}
+
+/* Duration badge in terminal card header summary line */
+.cr-terminal-card-duration-summary {
+  font-size: 10px;
+  color: #888;
+  font-family: monospace;
+  white-space: nowrap;
+  margin-right: 4px;
+}
+
+/* Shell badge in terminal card header */
+.cr-terminal-shell-badge {
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(86, 156, 214, 0.15);
+  color: #569cd6;
+  border: 1px solid rgba(86, 156, 214, 0.2);
+  white-space: nowrap;
+  font-family: var(--vscode-editor-font-family, 'Cascadia Code', Consolas, monospace);
+}
+
+.cr-tool-card--success .cr-terminal-shell-badge {
+  background: rgba(63, 185, 80, 0.12);
+  color: #3fb950;
+  border-color: rgba(63, 185, 80, 0.2);
+}
+
+.cr-tool-card--error .cr-terminal-shell-badge {
+  background: rgba(248, 81, 73, 0.12);
+  color: #f85149;
+  border-color: rgba(248, 81, 73, 0.2);
+}
+
+/* Terminal output area inside card */
+.cr-terminal-card-output {
+  background: #0d0d0d;
+  padding: 6px 10px;
+  font-family: var(--vscode-editor-font-family, 'Cascadia Code', Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* Metadata row (shell + platform) */
+.cr-terminal-card-meta {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 10px;
+  color: #666;
+}
+
+.cr-terminal-card-shell {
+  color: #888;
+}
+
+.cr-terminal-card-platform {
+  color: #666;
+  font-style: italic;
+}
+
+/* Command line */
+.cr-terminal-card-cmd {
+  color: #569cd6;
+  font-weight: 500;
+  padding: 2px 0 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  margin-bottom: 4px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* Streamed output lines — adaptive scroll:
+   - Small output: no internal scrollbar, grows naturally
+   - Large output: max-height with scrollbar */
+.cr-terminal-card-stream {
+  max-height: 320px;
+  overflow-y: auto;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cr-terminal-card-stream:empty {
+  max-height: none;
+}
+
+.cr-terminal-card-stream::-webkit-scrollbar { width: 4px; height: 4px; }
+.cr-terminal-card-stream::-webkit-scrollbar-track { background: transparent; }
+.cr-terminal-card-stream::-webkit-scrollbar-thumb { background: #3e3e3e; border-radius: 2px; }
+
+.cr-terminal-card-line {
+  padding: 0;
+  color: #cccccc;
+  min-height: 16px;
+  animation: fadeIn 0.03s ease-in;
+}
+
+/* Stderr lines */
+.cr-terminal-card-stderr {
+  margin-top: 4px;
+  padding: 4px 6px;
+  background: rgba(248, 81, 73, 0.08);
+  border-left: 2px solid #f85149;
+  border-radius: 2px;
+  color: #f48771;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Footer with duration + exit code */
+.cr-terminal-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 0;
+  margin-top: 4px;
+  font-size: 10px;
+  color: #888;
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.cr-terminal-card-duration {
+  color: #3fb950;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.cr-terminal-card-exitcode {
+  color: #888;
+  font-family: monospace;
+}
+
+.cr-terminal-card-error-msg {
+  color: #f48771;
+  font-size: 10px;
+  flex-basis: 100%;
+}
+
+
+/* Action items */
+body.vscode-light .cr-action-label {
+  color: var(--vscode-foreground, #24292f);
+}
+
+body.vscode-light .cr-action-name {
+  color: #0550ae;
+}
+
+body.vscode-light .cr-ak {
+  color: #953800;
+}
+
+body.vscode-light .cr-av {
+  color: #116329;
+}
+
+/* Action buttons */
+body.vscode-light .cr-action-btn {
+  border-color: #d0d7de;
+  color: #24292f;
+}
+
+body.vscode-light .cr-action-btn .cr-action-label {
+  color: #57606a;
+}
+
+body.vscode-light .cr-action-btn:hover:not(:disabled) {
+  background: rgba(46, 160, 67, 0.1);
+  border-color: #2da44e;
+  color: #1a7f37;
+}
+
+body.vscode-light .cr-term-badge-tag--main {
+  background: rgba(9, 105, 218, 0.1);
+  color: #0969da;
+  border-color: rgba(9, 105, 218, 0.3);
+}
+
+body.vscode-light .cr-term-badge-tag--bg {
+  background: rgba(130, 80, 223, 0.1);
+  color: #6639ba;
+  border-color: rgba(130, 80, 223, 0.3);
+}
+
+
+/* Terminal streaming block in light theme */
+body.vscode-light .cr-terminal-trigger-cmd {
+  background: #f0f2f5;
+  color: #24292f;
+  border-color: #d0d7de;
+}
+
+body.vscode-light .cr-terminal-container {
+  background: #f6f8fa;
+  border-color: #d0d7de;
+}
+
+body.vscode-light .cr-terminal-header {
+  background: #eef1f5;
+  border-bottom-color: #d0d7de;
+}
+
+body.vscode-light .cr-terminal-header-title {
+  color: #7d4e00;
+}
+
+body.vscode-light .cr-terminal-body {
+  background: #f6f8fa;
+  color: #24292f;
+}
+
+body.vscode-light .cr-terminal-line--cmd {
+  color: #116329;
+}
+
+body.vscode-light .cr-terminal-line--err {
+  color: #cf222e;
+}
+
+body.vscode-light .cr-terminal-line--out {
+  color: #24292f;
+}
+
+body.vscode-light .cr-terminal-line--prompt {
+  color: #0969da;
+}
+
+/* Terminal card in light theme */
+body.vscode-light .cr-terminal-card-output {
+  background: #f6f8fa;
+}
+
+body.vscode-light .cr-terminal-card-line {
+  color: #24292f;
+}
+
+body.vscode-light .cr-terminal-card-cmd {
+  color: #0969da;
+  border-bottom-color: rgba(0, 0, 0, 0.08);
+}
+
+body.vscode-light .cr-terminal-card-stderr {
+  background: rgba(207, 34, 46, 0.08);
+  border-left-color: #cf222e;
+  color: #cf222e;
+}
+

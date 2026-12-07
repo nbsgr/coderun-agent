@@ -7,6 +7,7 @@ import path from 'path';
 import crypto from 'crypto';
 import * as pathSecurity from '../tools/pathSecurity.js';
 import * as urlSecurity from '../tools/urlSecurity.js';
+import * as mf from '../repository/media/mediaFileRepo.js';
 
 var _defaultMediaStoragePath = null;
 var MAX_REMOTE_MEDIA_BYTES = 25 * 1024 * 1024;
@@ -31,14 +32,7 @@ export function getDefaultMediaStoragePath() {
 
 export async function ensureMediaDir(baseStoragePath) {
   var targetBase = baseStoragePath || _defaultMediaStoragePath;
-  if (!targetBase) return null;
-  var mediaDir = path.basename(targetBase) === 'media' ? targetBase : path.join(targetBase, 'media');
-  try {
-    await fs.promises.mkdir(mediaDir, { recursive: true });
-  } catch (err) {
-    if (err.code !== 'EEXIST') throw err;
-  }
-  return mediaDir;
+  return await mf.ensureMediaStorageDir(targetBase);
 }
 
 export async function saveMediaFromDataOrUrl(baseStoragePath, sessionId, dataOrUrl, defaultExt) {
@@ -78,7 +72,7 @@ export async function saveMediaFromDataOrUrl(baseStoragePath, sessionId, dataOrU
       var buf = Buffer.from(base64Data, 'base64');
       var filename = 'media_' + safeSession + '_' + uniqueTag + '.' + ext;
       var outPath = path.join(mediaDir, filename);
-      await fs.promises.writeFile(outPath, buf);
+      await mf.writeMediaBuffer(outPath, buf);
       return {
         filePath: outPath,
         filename: filename,
@@ -94,7 +88,7 @@ export async function saveMediaFromDataOrUrl(baseStoragePath, sessionId, dataOrU
       var rawBuf = Buffer.from(dataOrUrl, 'base64');
       var rawFilename = 'media_' + safeSession + '_' + uniqueTag + '.' + ext;
       var rawOutPath = path.join(mediaDir, rawFilename);
-      await fs.promises.writeFile(rawOutPath, rawBuf);
+      await mf.writeMediaBuffer(rawOutPath, rawBuf);
       return {
         filePath: rawOutPath,
         filename: rawFilename,
@@ -148,7 +142,7 @@ export async function saveMediaFromDataOrUrl(baseStoragePath, sessionId, dataOrU
     var downloadBuf = await urlSecurity.readFetchBodyWithLimit(resp, MAX_REMOTE_MEDIA_BYTES);
     var downloadFilename = 'media_' + safeSession + '_' + uniqueTag + '.' + ext;
     var downloadPath = path.join(mediaDir, downloadFilename);
-    await fs.promises.writeFile(downloadPath, downloadBuf);
+    await mf.writeMediaBuffer(downloadPath, downloadBuf);
     return {
       filePath: downloadPath,
       filename: downloadFilename,
@@ -182,8 +176,5 @@ export async function copyMediaToWorkspace(sourceFilePath, targetRelPath, worksp
     throw new Error(safeDest.error || 'Access denied: target path escapes workspace');
   }
   var destPath = safeDest.canonicalPath;
-  var destDir = path.dirname(destPath);
-  await fs.promises.mkdir(destDir, { recursive: true });
-  await fs.promises.copyFile(sourceFilePath, destPath);
-  return destPath;
+  return await mf.copyMediaFile(sourceFilePath, destPath);
 }

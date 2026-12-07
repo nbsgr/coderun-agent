@@ -1,0 +1,431 @@
+// conversationStore.js
+// Loads, saves, compares, and synchronizes dashboard conversations and usage metadata.
+// Pure functions, traditional function declarations only.
+
+import * as ds from './dashboardState.js';
+
+// ==========================================
+// DASHBOARD CONVERSATION STORE & SYNC
+// ==========================================
+
+export function saveStateToVscode() {
+  if (ds.state.isVsCode && window.VSCODE_API) {
+    try {
+      window.VSCODE_API.setState({
+        sidebarOpen: ds.state.sidebarOpen,
+        conversations: ds.state.conversations,
+        activeConversationId: ds.state.activeConversationId,
+        selectedModel: ds.state.selectedModel,
+        selectedProvider: ds.state.selectedProvider,
+        workspaceFolder: ds.state.workspaceFolder
+      });
+    } catch (e) {
+      // Intentionally ignore if VS Code state storage is restricted or errors
+    }
+  }
+}
+
+export function loadConversations() {
+  try {
+    ds.state.conversations = JSON.parse(localStorage.getItem(ds.STORAGE_KEY) || "[]");
+  } catch (_) {
+    // Intentionally fall back to empty list if localStorage access is disabled or parsing fails
+    ds.state.conversations = [];
+  }
+}
+
+export function saveConversations() {
+  var raw = JSON.stringify(ds.state.conversations);
+  saveStateToVscode();
+  try {
+    localStorage.setItem(ds.STORAGE_KEY, raw);
+  } catch (_) {
+    // Intentionally ignore if localStorage write access is restricted or quota exceeded
+  }
+  if (ds.state.isVsCode && window.VSCODE_API) {
+    window.VSCODE_API.postMessage({ type: "saveConversations", conversations: raw });
+  }
+}
+
+export function saveSelectedModel() {
+  saveStateToVscode();
+  try {
+    localStorage.setItem(ds.MODEL_KEY, ds.state.selectedModel);
+  } catch (_) {
+    // Intentionally ignore if localStorage write access is restricted
+  }
+  if (ds.state.isVsCode && window.VSCODE_API) {
+    window.VSCODE_API.postMessage({ type: "saveSelectedModel", model: ds.state.selectedModel, provider: ds.state.selectedProvider });
+  }
+  if (typeof window.refreshActiveChatUsage === 'function') {
+    window.refreshActiveChatUsage();
+  }
+}
+
+export function prefetchSubagentsAndTraces(sessionId) {
+  if (!sessionId || !ds.state.isVsCode || !window.VSCODE_API) return;
+  if (!ds.state.loadingSubagents[sessionId]) {
+    ds.state.loadingSubagents[sessionId] = true;
+    window.VSCODE_API.postMessage({ type: "getSubagents", sessionId: sessionId });
+  }
+  if (!ds.state.loadingSubagentTraces[sessionId]) {
+    ds.state.loadingSubagentTraces[sessionId] = true;
+    window.VSCODE_API.postMessage({ type: "getSubagentTraces", sessionId: sessionId });
+  }
+}
+
+function areConversationMessagesEqual(prevConv, nextConv) {
+  if (!prevConv || !nextConv || prevConv.id !== nextConv.id) return false;
+  var prevMsgs = Array.isArray(prevConv.messages) ? prevConv.messages : [];
+  var nextMsgs = Array.isArray(nextConv.messages) ? nextConv.messages : [];
+  if (prevMsgs.length !== nextMsgs.length) return false;
+  try {
+    return JSON.stringify(prevMsgs) === JSON.stringify(nextMsgs) &&
+      JSON.stringify(prevConv.plan || null) === JSON.stringify(nextConv.plan || null) &&
+      JSON.stringify(prevConv.compactCheckpoint || null) === JSON.stringify(nextConv.compactCheckpoint || null);
+  } catch (cmpErr) {
+    console.debug('[DASHBOARD] Conversation equality fallback:', cmpErr ? cmpErr.message : cmpErr);
+    return false;
+  }
+}
+
+export function loadConversationsFromExtension(conversationsJson, selectedModel, selectedProvider) {
+  var prevActiveId = ds.state.activeConversationId;
+  var prevActiveConv = null;
+  if (prevActiveId) {
+    for (var pIdx = 0; pIdx < ds.state.conversations.length; pIdx++) {
+      if (ds.state.conversations[pIdx] && ds.state.conversations[pIdx].id === prevActiveId) {
+        prevActiveConv = ds.state.conversations[pIdx];
+        break;
+      }
+    }
+  }
+
+  try {
+    var extConvs = typeof conversationsJson === "string" ? JSON.parse(conversationsJson || "[]") : Array.isArray(conversationsJson) ? conversationsJson : [];
+    if (extConvs && extConvs.length > 0) {
+      var cleanConvs = [];
+      for (var i = 0; i < extConvs.length; i++) {
+        if (extConvs[i]) {
+          var c = extConvs[i];
+          if (c.messages) {
+            var cleanMsgs = [];
+            for (var j = 0; j < c.messages.length; j++) {
+              if (c.messages[j]) cleanMsgs.push(c.messages[j]);
+            }
+            c.messages = cleanMsgs;
+          }
+          cleanConvs.push(c);
+        }
+      }
+      ds.state.conversations = cleanConvs;
+      saveStateToVscode();
+      try {
+        localStorage.setItem(ds.STORAGE_KEY, JSON.stringify(ds.state.conversations));
+      } catch (lsErr) {
+        console.debug('[DASHBOARD] Ignored localStorage quota/write error on loadConversations:', lsErr ? lsErr.message : lsErr);
+      }
+    }
+  } catch (loadErr) {
+    console.debug('[DASHBOARD] Ignored extension conversation parse error:', loadErr ? loadErr.message : loadErr);
+  }
+
+  try {
+    if (selectedModel) {
+      ds.state.selectedModel = selectedModel;
+      saveStateToVscode();
+      try {
+        localStorage.setItem(ds.MODEL_KEY, ds.state.selectedModel);
+      } catch (modelLsErr) {
+        console.debug('[DASHBOARD] Ignored model localStorage write error:', modelLsErr ? modelLsErr.message : modelLsErr);
+      }
+    }
+    if (selectedProvider) {
+      ds.state.selectedProvider = selectedProvider;
+    }
+  } catch (selErr) {
+    console.debug('[DASHBOARD] Ignored model selection load error:', selErr ? selErr.message : selErr);
+  }
+  ds.hooks.renderSidebar();
+
+  var hasActive = false;
+  var nextActiveConv = null;
+  if (ds.state.activeConversationId) {
+    for (var aIdx = 0; aIdx < ds.state.conversations.length; aIdx++) {
+      if (ds.state.conversations[aIdx].id === ds.state.activeConversationId) {
+        hasActive = true;
+        nextActiveConv = ds.state.conversations[aIdx];
+        break;
+      }
+    }
+  }
+  if (ds.state.activeConversationId && hasActive) {
+    var chatContainer = document.getElementById("chat-area-container");
+    var alreadyRenderedChat = Boolean(chatContainer && chatContainer.children && chatContainer.children.length > 0);
+    if (alreadyRenderedChat && areConversationMessagesEqual(prevActiveConv, nextActiveConv)) {
+      prefetchSubagentsAndTraces(ds.state.activeConversationId);
+    } else {
+      ds.hooks.selectConversation(ds.state.activeConversationId);
+    }
+  } else if (ds.state.conversations.length) {
+    ds.hooks.selectConversation(ds.state.conversations[0].id);
+  } else {
+    ds.hooks.selectConversation(null);
+  }
+  ds.hooks.updateModelSelectValue();
+  ds.hooks.updateModelBadge();
+}
+
+export function saveConversationMessage(convId, role, content, extra) {
+  extra = extra || {};
+  var conversation = null;
+  for (var i = 0; i < ds.state.conversations.length; i++) {
+    if (ds.state.conversations[i].id === convId) {
+      conversation = ds.state.conversations[i];
+      break;
+    }
+  }
+  if (!conversation) return;
+  if (!conversation.messages) conversation.messages = [];
+  if (!conversation.model && ds.state.selectedModel) conversation.model = ds.state.selectedModel;
+  if (!conversation.provider && ds.state.selectedProvider) conversation.provider = ds.state.selectedProvider;
+
+  var message = { 
+    role: role, 
+    content: content || "", 
+    timestamp: Date.now(),
+    model: extra.model || ds.state.selectedModel || '',
+    provider: extra.provider || ds.state.selectedProvider || ''
+  };
+  if (extra.thinking) message.thinking = extra.thinking;
+  if (extra.thinkingKey) message.thinkingKey = extra.thinkingKey;
+  if (extra.reasoning_content) message.reasoning_content = extra.reasoning_content;
+  if (extra.thought) message.thought = extra.thought;
+  if (extra.reasoning) message.reasoning = extra.reasoning;
+  if (extra.sources) message.sources = extra.sources;
+  if (extra.image) message.image = extra.image;
+  if (extra.images) message.images = extra.images;
+  if (extra.media) message.media = extra.media;
+  if (extra.tool_calls) message.tool_calls = extra.tool_calls;
+  if (extra.tool_call_id) message.tool_call_id = extra.tool_call_id;
+  if (extra.tool_name) message.tool_name = extra.tool_name;
+  if (extra.result) message.result = extra.result;
+  if (extra.error) message.error = extra.error;
+
+  var last = conversation.messages[conversation.messages.length - 1];
+  if (last && last.role === role) {
+    if (content) last.content = content;
+    if (message.thinking) last.thinking = message.thinking;
+    if (message.thinkingKey) last.thinkingKey = message.thinkingKey;
+    if (message.reasoning_content) last.reasoning_content = message.reasoning_content;
+    if (message.thought) last.thought = message.thought;
+    if (message.reasoning) last.reasoning = message.reasoning;
+    if (message.sources) last.sources = message.sources;
+    if (message.media) last.media = message.media;
+    if (message.tool_calls) last.tool_calls = message.tool_calls;
+    if (message.tool_name) last.tool_name = message.tool_name;
+    if (message.result) last.result = message.result;
+    if (message.error) last.error = message.error;
+  } else {
+    conversation.messages.push(message);
+  }
+
+  if (conversation.title === "New chat" && role === "user" && content) {
+    conversation.title = content.slice(0, 44) + (content.length > 44 ? "..." : "");
+  }
+
+  saveConversations();
+  ds.hooks.renderSidebar();
+}
+
+export function saveConversationMessageBatch(convId, newMessages, plan) {
+  var conversation = null;
+  for (var i = 0; i < ds.state.conversations.length; i++) {
+    if (ds.state.conversations[i].id === convId) {
+      conversation = ds.state.conversations[i];
+      break;
+    }
+  }
+  if (!conversation) return;
+  if (!conversation.messages) conversation.messages = [];
+  if (!conversation.model && ds.state.selectedModel) conversation.model = ds.state.selectedModel;
+  if (!conversation.provider && ds.state.selectedProvider) conversation.provider = ds.state.selectedProvider;
+
+  console.log('[SAVE_BATCH] convId:', convId, 'newMessages count:', newMessages ? newMessages.length : 0);
+  if (newMessages) {
+    for (var dbg = 0; dbg < newMessages.length; dbg++) {
+      var m = newMessages[dbg];
+      if (m.role === 'assistant') {
+        console.log('[SAVE_BATCH] assistant msg #' + dbg + ' has thinking:', !!m.thinking, 'content length:', (m.content || '').length, 'tool_calls:', !!(m.tool_calls && m.tool_calls.length));
+        if (m.thinking) console.log('[SAVE_BATCH] thinking preview:', String(m.thinking).substring(0, 100));
+      }
+    }
+  }
+
+  if (newMessages && newMessages.length) {
+    var firstNew = newMessages[0];
+    var firstNewText = firstNew && typeof firstNew.content === 'string' ? firstNew.content.trim() : '';
+    var isFirstNewSynthetic = Boolean(
+      firstNew && (
+        firstNew._isCompactedCheckpoint ||
+        firstNew.isSystemFeedback ||
+        firstNew.source === 'runtime_feedback' ||
+        firstNewText.startsWith('## COMPACTED CONTEXT CHECKPOINT') ||
+        firstNewText.startsWith('[SYSTEM RUNTIME NOTICE:')
+      )
+    );
+    var firstOld = (conversation.messages && conversation.messages[0]) ? conversation.messages[0] : null;
+    var firstOldText = firstOld && typeof firstOld.content === 'string' ? firstOld.content.trim() : '';
+    var canSafelyReplaceHistory = Boolean(
+      firstNew &&
+      firstNew.role === 'user' &&
+      !isFirstNewSynthetic &&
+      (
+        !firstOld ||
+        firstOld.role !== 'user' ||
+        newMessages.length >= conversation.messages.length ||
+        firstNewText === firstOldText
+      )
+    );
+    if (canSafelyReplaceHistory) {
+      var mergedAll = [];
+      for (var ma = 0; ma < newMessages.length; ma++) {
+        if (newMessages[ma] && (
+          newMessages[ma]._isCompactedCheckpoint ||
+          newMessages[ma].isSystemFeedback ||
+          newMessages[ma].source === 'runtime_feedback' ||
+          String(newMessages[ma].content || '').trim().startsWith('## COMPACTED CONTEXT CHECKPOINT') ||
+          String(newMessages[ma].content || '').trim().startsWith('[SYSTEM RUNTIME NOTICE:')
+        )) {
+          continue;
+        }
+        var nMsg = Object.assign({}, newMessages[ma]);
+        var oldMsg = (conversation.messages && conversation.messages[ma]) ? conversation.messages[ma] : null;
+        if (!nMsg.model) {
+          nMsg.model = (oldMsg && oldMsg.model) || (nMsg.role === 'user' ? ds.state.selectedModel : '') || '';
+        }
+        if (!nMsg.provider) {
+          nMsg.provider = (oldMsg && oldMsg.provider) || (nMsg.role === 'user' ? ds.state.selectedProvider : '') || '';
+        }
+        if (!nMsg.error && oldMsg && oldMsg.error) {
+          nMsg.error = oldMsg.error;
+        }
+        if (!nMsg.thinking && oldMsg && oldMsg.thinking) {
+          nMsg.thinking = oldMsg.thinking;
+        }
+        if (!nMsg.thinkingKey && oldMsg && oldMsg.thinkingKey) {
+          nMsg.thinkingKey = oldMsg.thinkingKey;
+        }
+        if (!nMsg.reasoning_content && oldMsg && oldMsg.reasoning_content) {
+          nMsg.reasoning_content = oldMsg.reasoning_content;
+        }
+        if (!nMsg.thought && oldMsg && oldMsg.thought) {
+          nMsg.thought = oldMsg.thought;
+        }
+        if (!nMsg.reasoning && oldMsg && oldMsg.reasoning) {
+          nMsg.reasoning = oldMsg.reasoning;
+        }
+        if (nMsg.thinkingKey && nMsg.thinking && !nMsg[nMsg.thinkingKey]) {
+          nMsg[nMsg.thinkingKey] = nMsg.thinking;
+        }
+        if (!nMsg.media && oldMsg && oldMsg.media) {
+          nMsg.media = oldMsg.media;
+        }
+        mergedAll.push(nMsg);
+      }
+      if (mergedAll.length > 0) {
+        conversation.messages = mergedAll;
+      }
+    } else {
+      var lastUserIdx = -1;
+      for (var i = conversation.messages.length - 1; i >= 0; i--) {
+        if (conversation.messages[i].role === 'user') {
+          lastUserIdx = i;
+          break;
+        }
+      }
+
+      var msgsToAppend = [];
+      for (var k = 0; k < newMessages.length; k++) {
+        var cand = newMessages[k];
+        if (!cand) continue;
+        if (k === 0 && cand.role === 'user') continue;
+        if (cand._isCompactedCheckpoint || cand.isSystemFeedback || cand.source === 'runtime_feedback') continue;
+        var candText = typeof cand.content === 'string' ? cand.content.trim() : '';
+        if (candText.startsWith('## COMPACTED CONTEXT CHECKPOINT') || candText.startsWith('[SYSTEM RUNTIME NOTICE:')) continue;
+        var item = Object.assign({}, cand);
+        if (!item.model) item.model = ds.state.selectedModel || '';
+        if (!item.provider) item.provider = ds.state.selectedProvider || '';
+        if (item.thinkingKey && item.thinking && !item[item.thinkingKey]) {
+          item[item.thinkingKey] = item.thinking;
+        }
+        msgsToAppend.push(item);
+      }
+
+      if (msgsToAppend.length > 0) {
+        if (lastUserIdx !== -1) {
+          conversation.messages = conversation.messages.slice(0, lastUserIdx + 1).concat(msgsToAppend);
+        } else {
+          conversation.messages = conversation.messages.concat(msgsToAppend);
+        }
+      }
+    }
+  }
+
+  var assistantMsgs = [];
+  for (var i = 0; i < conversation.messages.length; i++) {
+    if (conversation.messages[i].role === 'assistant') {
+      assistantMsgs.push(conversation.messages[i]);
+    }
+  }
+
+  var thinkingCount = 0;
+  for (var i = 0; i < assistantMsgs.length; i++) {
+    if (assistantMsgs[i].thinking) {
+      thinkingCount++;
+    }
+  }
+  console.log('[SAVE_BATCH] After merge: total messages:', conversation.messages.length, 'assistant:', assistantMsgs.length, 'with thinking:', thinkingCount);
+
+  if (plan !== undefined) {
+    conversation.plan = plan;
+  }
+
+  saveConversations();
+  ds.hooks.renderSidebar();
+}
+
+export function updateConversationUsage(convId, usage) {
+  if (!convId || !usage) return;
+  for (var i = 0; i < ds.state.conversations.length; i++) {
+    if (ds.state.conversations[i].id === convId) {
+      ds.state.conversations[i].usage = usage;
+      saveConversations();
+      break;
+    }
+  }
+}
+
+export function updateConversationTitle(convId, title) {
+  var conversation = null;
+  for (var i = 0; i < ds.state.conversations.length; i++) {
+    if (ds.state.conversations[i].id === convId) {
+      conversation = ds.state.conversations[i];
+      break;
+    }
+  }
+  if (conversation && title) {
+    conversation.title = title;
+    saveConversations();
+    ds.hooks.renderSidebar();
+  }
+}
+
+export function selectDashboardConversation(id) {
+  ds.hooks.selectConversation(id);
+}
+
+export function saveDashboardConversations(convs) {
+  if (convs) ds.state.conversations = convs;
+  saveConversations();
+}

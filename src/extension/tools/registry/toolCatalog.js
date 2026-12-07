@@ -1,0 +1,536 @@
+// ==========================================
+// DECLARATIVE TOOL DESCRIPTOR CATALOG (OCP)
+// ==========================================
+
+import { readFileTool } from '../fs/readFile.js';
+import { readFileLinesTool } from '../fs/readFileLines.js';
+import { writeFileTool } from '../fs/writeFile.js';
+import { editFileTool } from '../fs/editFile.js';
+import { patchFileTool } from '../fs/patchFile.js';
+import { deleteFileTool } from '../fs/deleteFile.js';
+import { createFolderTool } from '../fs/createFolder.js';
+import { deleteFolderTool } from '../fs/deleteFolder.js';
+import { listDirectoryTool } from '../fs/listDirectory.js';
+import { getFileInfoTool } from '../fs/getFileInfo.js';
+
+import { searchFilesTool } from '../search/searchFiles.js';
+import { findInFilesTool } from '../search/findInFiles.js';
+import { listSymbolsTool } from '../search/listSymbols.js';
+import { getDefinitionTool } from '../search/getDefinition.js';
+import { findReferencesTool } from '../search/findReferences.js';
+import { documentSymbolsTool } from '../search/documentSymbols.js';
+
+import { runTerminalTool } from '../terminal/runTerminal.js';
+import { terminalInputTool } from '../terminal/terminalInput.js';
+import { stopTerminalTool } from '../terminal/stopTerminal.js';
+import { checkTerminalStateTool } from '../terminal/checkTerminalState.js';
+
+import { getCurrentDatetimeTool } from '../utility/getCurrentDatetime.js';
+import { webRequestTool } from '../utility/webRequest.js';
+import { sandboxTool } from '../utility/sandbox.js';
+import { queryProjectDbTool } from '../utility/queryProjectDb.js';
+
+import { createPlanTool } from '../planning/createPlan.js';
+import { updatePlanTool } from '../planning/updatePlan.js';
+
+import { askQuestionTool } from '../interaction/askQuestion.js';
+import { speakTool } from '../interaction/speak.js';
+
+import { generateImageTool } from '../media/generateImage.js';
+import { generateVideoTool } from '../media/generateVideo.js';
+
+import { spawnSubagentTool } from '../subagent/spawnSubagent.js';
+import { subagentResponseTool } from '../subagent/subagentResponse.js';
+import { subagentStatusTool } from '../subagent/subagentStatus.js';
+import { subagentsListTool } from '../subagent/subagentsList.js';
+import { stopSubagentTool } from '../subagent/stopSubagent.js';
+import { waitForSubagentTool } from '../subagent/waitForSubagent.js';
+import { pauseSubagentTool } from '../subagent/pauseSubagent.js';
+import { resumeSubagentTool } from '../subagent/resumeSubagent.js';
+
+// Return the full list of built-in tool registration descriptors
+export function getBuiltinToolDescriptors() {
+  return [
+    // Filesystem
+    {
+      name: 'read_file',
+      handler: readFileTool,
+      aliases: ['read'],
+      category: 'filesystem',
+      readOnly: true,
+      description: 'Read the full contents of a file at the given relative path inside the workspace.',
+      parameters: { file_path: { type: 'string', description: "Relative path e.g. 'src/main.py'" } },
+      required: ['file_path'],
+      dangerous: true
+    },
+    {
+      name: 'read_file_lines',
+      handler: readFileLinesTool,
+      aliases: ['read_lines', 'read_file_range'],
+      category: 'filesystem',
+      readOnly: true,
+      description: 'Read a 1-based inclusive line range from a file (defaults to 200 lines; max 500 lines per call). Prefer this over read_file for large files.',
+      parameters: {
+        file_path: { type: 'string', description: "Relative path e.g. 'src/main.js'" },
+        start_line: { type: 'integer', description: '1-based inclusive start line number (>= 1)' },
+        end_line: { type: 'integer', description: '1-based inclusive end line number (optional; defaults to start_line + 199)' },
+        include_line_numbers: { type: 'boolean', description: 'Prefix each line with its 1-based line number (default: true)' }
+      },
+      required: ['file_path', 'start_line'],
+      dangerous: true
+    },
+    {
+      name: 'write_file',
+      handler: writeFileTool,
+      aliases: ['write'],
+      category: 'filesystem',
+      mutation: true,
+      description: 'Create a new file or completely overwrite an existing file.',
+      parameters: { file_path: { type: 'string', description: "Relative path e.g. 'src/app.js'" }, content: { type: 'string', description: 'The complete file content' } },
+      required: ['file_path', 'content'],
+      dangerous: true
+    },
+    {
+      name: 'edit_file',
+      handler: editFileTool,
+      aliases: ['edit'],
+      category: 'filesystem',
+      mutation: true,
+      description: 'Replace the first occurrence of an exact string in a file with a new string.',
+      parameters: { file_path: { type: 'string', description: 'Relative path' }, old_string: { type: 'string', description: 'The exact string to find' }, new_string: { type: 'string', description: 'The replacement string' } },
+      required: ['file_path', 'old_string', 'new_string'],
+      dangerous: true
+    },
+    {
+      name: 'delete_file',
+      handler: deleteFileTool,
+      category: 'filesystem',
+      mutation: true,
+      description: 'Permanently delete a file from the workspace.',
+      parameters: { file_path: { type: 'string', description: 'Relative path' } },
+      required: ['file_path'],
+      dangerous: true
+    },
+    {
+      name: 'create_folder',
+      handler: createFolderTool,
+      category: 'filesystem',
+      mutation: true,
+      description: 'Create a directory (and any parent directories) in the workspace.',
+      parameters: { folder_path: { type: 'string', description: "Relative path e.g. 'src/components'" } },
+      required: ['folder_path'],
+      dangerous: true
+    },
+    {
+      name: 'delete_folder',
+      handler: deleteFolderTool,
+      category: 'filesystem',
+      mutation: true,
+      description: 'Delete a folder and ALL its contents recursively.',
+      parameters: { folder_path: { type: 'string', description: 'Relative path to delete' } },
+      required: ['folder_path'],
+      dangerous: true
+    },
+    {
+      name: 'list_directory',
+      handler: listDirectoryTool,
+      category: 'filesystem',
+      readOnly: true,
+      description: 'List all files and folders in a directory.',
+      parameters: { folder_path: { type: 'string', description: "Relative path. Use '.' for root." } },
+      required: []
+    },
+    {
+      name: 'get_file_info',
+      handler: getFileInfoTool,
+      category: 'filesystem',
+      readOnly: true,
+      description: 'Get metadata about a file or folder (size, modified, type).',
+      parameters: { file_path: { type: 'string', description: 'Relative path' } },
+      required: ['file_path']
+    },
+    {
+      name: 'patch_file',
+      handler: patchFileTool,
+      category: 'filesystem',
+      mutation: true,
+      description: 'Apply multiple search-and-replace blocks to a single file at once.',
+      parameters: {
+        file_path: { type: 'string', description: 'Relative path' },
+        patches: { type: 'array', description: 'Search-replace blocks.', items: { type: 'object', properties: { find: { type: 'string' }, replace: { type: 'string' } }, required: ['find', 'replace'] } }
+      },
+      required: ['file_path', 'patches'],
+      dangerous: true
+    },
+
+    // Search
+    {
+      name: 'search_files',
+      handler: searchFilesTool,
+      category: 'search',
+      readOnly: true,
+      description: 'Recursively search for files matching a glob pattern.',
+      parameters: {
+        glob_pattern: { type: 'string', description: "Glob pattern e.g. '*.py' or '**/*.js'" },
+        folder_path: { type: 'string', description: 'Relative path to search in' }
+      },
+      required: ['glob_pattern']
+    },
+    {
+      name: 'find_in_files',
+      handler: findInFilesTool,
+      category: 'search',
+      readOnly: true,
+      description: 'Search file contents for a text query. Returns matching files with snippets.',
+      parameters: { query: { type: 'string', description: 'Text to search for' } },
+      required: ['query']
+    },
+    {
+      name: 'list_symbols',
+      handler: listSymbolsTool,
+      category: 'search',
+      readOnly: true,
+      description: 'Extract code symbols (classes, functions) defined in a file.',
+      parameters: { file_path: { type: 'string', description: "Relative path e.g. 'src/app.js'" } },
+      required: ['file_path']
+    },
+    {
+      name: 'get_definition',
+      handler: getDefinitionTool,
+      aliases: ['goto_definition', 'go_to_definition'],
+      category: 'search',
+      readOnly: true,
+      description: 'Jump directly to the definition of a symbol at the given file position using VS Code language intelligence (LSP).',
+      parameters: {
+        file_path: { type: 'string', description: 'Relative path to the source file' },
+        line: { type: 'integer', description: '1-based line number' },
+        character: { type: 'integer', description: '1-based column/character number' }
+      },
+      required: ['file_path', 'line']
+    },
+    {
+      name: 'find_references',
+      handler: findReferencesTool,
+      aliases: ['find_usages'],
+      category: 'search',
+      readOnly: true,
+      description: 'Find all references, usages, and call-sites of a symbol across the workspace using VS Code language intelligence (LSP).',
+      parameters: {
+        file_path: { type: 'string', description: 'Relative path to the source file' },
+        line: { type: 'integer', description: '1-based line number' },
+        character: { type: 'integer', description: '1-based column/character number' }
+      },
+      required: ['file_path', 'line']
+    },
+    {
+      name: 'document_symbols',
+      handler: documentSymbolsTool,
+      aliases: ['outline', 'get_symbols'],
+      category: 'search',
+      readOnly: true,
+      description: 'Retrieve the hierarchical symbol tree (functions, classes, methods, variables) and line ranges for an entire file.',
+      parameters: { file_path: { type: 'string', description: "Relative path e.g. 'src/app.js'" } },
+      required: ['file_path']
+    },
+
+    // Terminal
+    {
+      name: 'run_terminal',
+      handler: runTerminalTool,
+      aliases: ['bash', 'execute_command'],
+      category: 'terminal',
+      description: 'Execute a shell command. Pass empty command (command: "") to check current terminal state (waiting_for_input, active, completed) and latest output without executing a new command.',
+      parameters: {
+        command: { type: 'string', description: 'The command to execute' },
+        cwd: { type: 'string', description: 'Optional working directory. Defaults to workspace root, or can be set to sandbox ~/.coderun/sandbox' },
+        is_interactive: { type: 'boolean', description: 'Explicitly specify whether the command is interactive and expects user prompt/input (e.g. Read-Host, prompts, interactive CLI questionnaires). Set false for commands that run to completion and return output.' },
+        timeout: { type: 'integer', description: 'Max seconds before timeout (default 30)' },
+        background: { type: 'boolean', description: 'Explicitly specify whether the command should run in the background without waiting for it to finish (e.g. dev servers, watchers, long-running services). Set false for normal commands that finish.' }
+      },
+      required: [],
+      dangerous: true,
+      needsPermission: true,
+      timeout: 60000
+    },
+    {
+      name: 'terminal_input',
+      handler: terminalInputTool,
+      category: 'terminal',
+      description: 'Send text input to the active terminal command.',
+      parameters: { text: { type: 'string', description: 'The text to send' } },
+      required: ['text'],
+      dangerous: true,
+      needsPermission: true
+    },
+    {
+      name: 'stop_terminal',
+      handler: stopTerminalTool,
+      category: 'terminal',
+      description: 'Send Ctrl+C to stop a running terminal command. Specify target as "foreground" (default, stops active command in CodeRun(main) without killing background servers), "background" (stops background server in CodeRun(BG)), or "all" (stops both).',
+      parameters: {
+        target: {
+          type: 'string',
+          enum: ['foreground', 'background', 'all'],
+          description: 'Which terminal to stop: "foreground" (default, stops active command in CodeRun(main)), "background" (stops dev server in CodeRun(BG)), or "all" (stops both).'
+        }
+      },
+      required: []
+    },
+    {
+      name: 'check_terminal_state',
+      handler: checkTerminalStateTool,
+      aliases: ['get_terminal_state'],
+      category: 'terminal',
+      readOnly: true,
+      description: 'Check the current state and execution details of the terminal session. Returns the last executed terminal command, its stdout/stderr output, whether it exited with exit code 0 or not, execution status (active, completed, waiting_for_input, failed, idle), working directory, and whether the terminal is currently waiting for input. The model decides whether to check the main/direct terminal or the background (BG) terminal.',
+      parameters: {
+        background: {
+          type: 'boolean',
+          description: 'Set to true to check the background terminal (CodeRun(BG), e.g. dev servers, background processes). Set to false (default) to check the direct/main foreground terminal (CodeRun(main)).'
+        },
+        terminal: {
+          type: 'string',
+          enum: ['main', 'background'],
+          description: 'Alternative selector: "main" (default) for foreground terminal or "background" for background terminal.'
+        }
+      },
+      required: []
+    },
+
+    // Utility
+    {
+      name: 'get_current_datetime',
+      handler: getCurrentDatetimeTool,
+      category: 'utility',
+      readOnly: true,
+      description: 'Get the current date and time in ISO format.',
+      parameters: {},
+      required: []
+    },
+    {
+      name: 'web_request',
+      handler: webRequestTool,
+      category: 'utility',
+      description: 'Perform an HTTP request.',
+      parameters: { url: { type: 'string', description: 'The URL' }, method: { type: 'string', description: 'GET/POST/PUT/DELETE' }, headers: { type: 'object', description: 'HTTP headers' }, body: { type: 'string', description: 'Request body' } },
+      required: ['url'],
+      dangerous: true,
+      needsPermission: true
+    },
+    {
+      name: 'sandbox',
+      handler: sandboxTool,
+      aliases: ['sandbox_tools', 'user_sandbox', 'manage_sandbox'],
+      category: 'utility',
+      description: 'Inspect, list, clean, or manage the transparent user sandbox directory (~/.coderun/sandbox/) used for scratch work and safe experimentation.',
+      parameters: {
+        action: { type: 'string', description: 'Action to perform: status (default), list, clean' },
+        subpath: { type: 'string', description: 'Optional subpath inside the sandbox' }
+      },
+      required: []
+    },
+
+    // Planning
+    {
+      name: 'create_plan',
+      handler: createPlanTool,
+      category: 'planning',
+      description: "Sets up and initializes the initial checklist goals plan card string. The plan MUST contain a bulleted list of tasks, where each task starts with '- [ ]' (or '- [/]' or '- [x]') followed by a unique numeric ID (e.g. '1', '2', '3') and description, so that the tasks can be referenced and updated later using their IDs.",
+      parameters: { plan: { type: 'string', description: 'Checklist card contents description' } },
+      required: ['plan']
+    },
+    {
+      name: 'update_plan',
+      handler: updatePlanTool,
+      category: 'planning',
+      description: "Modifies and updates the active checklist goals plan card string status. Provide the complete updated plan containing the task checklist items with sequential numeric IDs (e.g. '1', '2', '3') and status boxes updated as necessary (e.g. changing '[ ]' to '[/]' or '[x]').",
+      parameters: { plan: { type: 'string', description: 'Checklist card contents description' } },
+      required: ['plan']
+    },
+
+    // Database
+    {
+      name: 'query_project_db',
+      handler: queryProjectDbTool,
+      category: 'database',
+      readOnly: true,
+      hidden: true,
+      description: 'Query the SQLite project knowledge database containing file index, text chunks, and code symbols (functions, classes, logic structure) of the project workspace. Use SELECT read-only SQL queries.',
+      parameters: {
+        sql_query: { type: 'string', description: "Read-only SELECT query to run (e.g. SELECT * FROM symbols WHERE type = 'function')" }
+      },
+      required: ['sql_query']
+    },
+
+    // Interaction
+    {
+      name: 'ask_question',
+      handler: askQuestionTool,
+      aliases: ['ask_user_question', 'ask_user'],
+      category: 'interaction',
+      description: 'Ask the user a structured clarification question with selectable choices and descriptions when requirements or decisions are ambiguous. Pauses the agent turn until the user responds.',
+      parameters: {
+        question: { type: 'string', description: 'The question to ask the user' },
+        options: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              label: { type: 'string', description: 'The short display title of the option' },
+              description: { type: 'string', description: 'Optional explanation of what this option does' }
+            }
+          },
+          description: 'List of 2-4 concrete choices (can be objects with label and description, or plain strings)'
+        }
+      },
+      required: ['question']
+    },
+    {
+      name: 'speak',
+      handler: speakTool,
+      category: 'interaction',
+      rootOnly: true,
+      dangerous: false,
+      needsPermission: false,
+      concurrency: 'serialized',
+      sideEffect: 'notification',
+      description: 'Proactively speak a short, natural conversational response or progress update aloud to the user via OS Text-to-Speech. Use this regularly by default on substantive replies, task start/phase transitions, mid-iteration discoveries, warnings, questions, and task completion summaries. Keep text conversational and spoken-friendly (1-3 sentences; no markdown, code syntax, URLs, or raw paths). Non-blocking: returns immediately while audio plays sequentially.',
+      parameters: {
+        text: {
+          type: 'string',
+          description: 'Natural conversational sentence(s) to speak aloud (1-3 sentences, plain spoken wording without markdown, backticks, or code blocks).'
+        },
+        interrupt: {
+          type: 'boolean',
+          description: 'Optional: set true to interrupt any currently playing speech and speak this message immediately.'
+        }
+      },
+      required: ['text']
+    },
+
+    // Subagents (Root Only)
+    {
+      name: 'spawn_subagent',
+      handler: spawnSubagentTool,
+      category: 'subagent',
+      rootOnly: true,
+      dangerous: true,
+      description: 'Create and start a subagent — another AI agent running the same execution loop independently. Use "sync" (or "parallel"/"async") to launch in background and return immediately with confirmation, or "wait" to block until completion.',
+      parameters: {
+        id: { type: 'string', description: 'Unique machine identifier for this subagent within current run' },
+        name: { type: 'string', description: 'Human-readable role name (e.g. Authentication Researcher)' },
+        task: { type: 'string', description: 'The objective to delegate' },
+        role: { type: 'string', description: 'Role specialization for the subagent (e.g. coder, architect, reviewer, debugger, researcher)' },
+        context: { type: 'string', description: 'Additional instructions or context for the subagent' },
+        execution: { type: 'string', enum: ['sync', 'wait', 'parallel', 'async'], description: 'sync = run in background, returns immediately confirming subagent started; wait = block until completion and return final response; parallel or async = run in background parallel to main agent' }
+      },
+      required: ['id', 'name', 'task']
+    },
+    {
+      name: 'subagent_response',
+      handler: subagentResponseTool,
+      category: 'subagent',
+      rootOnly: true,
+      hidden: true,
+      description: 'Received subagent execution response and results.',
+      parameters: {
+        id: { type: 'string', description: 'The subagent ID' },
+        name: { type: 'string', description: 'The subagent name' },
+        task: { type: 'string', description: 'The delegated subagent task' },
+        role: { type: 'string', description: 'Subagent role' },
+        execution: { type: 'string', description: 'Execution mode' }
+      }
+    },
+    {
+      name: 'subagent_status',
+      handler: subagentStatusTool,
+      category: 'subagent',
+      readOnly: true,
+      rootOnly: true,
+      description: "Inspect a child subagent's current state, progress, activity, files read/modified, and partial results.",
+      parameters: {
+        subagent_id: { type: 'string', description: 'The subagent id' }
+      },
+      required: ['subagent_id']
+    },
+    {
+      name: 'subagents_list',
+      handler: subagentsListTool,
+      category: 'subagent',
+      readOnly: true,
+      rootOnly: true,
+      description: 'List all child subagents created in this session with their current lifecycle and granular state.',
+      parameters: {}
+    },
+    {
+      name: 'stop_subagent',
+      handler: stopSubagentTool,
+      category: 'subagent',
+      rootOnly: true,
+      description: 'Permanently stop a running or paused child subagent. Partial results are preserved.',
+      parameters: {
+        subagent_id: { type: 'string', description: 'The subagent id to stop' },
+        reason: { type: 'string', description: 'Optional reason for stopping the subagent' }
+      },
+      required: ['subagent_id']
+    },
+    {
+      name: 'wait_for_subagent',
+      handler: waitForSubagentTool,
+      category: 'subagent',
+      rootOnly: true,
+      description: 'Block until an async child subagent reaches a terminal state and return its full result.',
+      parameters: {
+        subagent_id: { type: 'string', description: 'The subagent id to await' }
+      },
+      required: ['subagent_id']
+    },
+    {
+      name: 'pause_subagent',
+      handler: pauseSubagentTool,
+      category: 'subagent',
+      rootOnly: true,
+      description: 'Temporarily suspend a running child subagent at the next iteration boundary. Can be resumed later.',
+      parameters: {
+        subagent_id: { type: 'string', description: 'The subagent id to pause' }
+      },
+      required: ['subagent_id']
+    },
+    {
+      name: 'resume_subagent',
+      handler: resumeSubagentTool,
+      category: 'subagent',
+      rootOnly: true,
+      description: 'Continue a paused child subagent from where it was suspended.',
+      parameters: {
+        subagent_id: { type: 'string', description: 'The subagent id to resume' }
+      },
+      required: ['subagent_id']
+    },
+
+    // Media
+    {
+      name: 'generate_image',
+      handler: generateImageTool,
+      category: 'media',
+      description: 'Generate an image from a descriptive text prompt using OpenAI-compatible image endpoints (/v1/images/generations). Saves the resulting image to persistent globalStorage and returns its file path.',
+      parameters: {
+        prompt: { type: 'string', description: 'Detailed prompt describing the image to generate' },
+        model: { type: 'string', description: 'Optional image generation model name (e.g. dall-e-3, agnes-image-2.5-flash)' },
+        size: { type: 'string', description: 'Optional image resolution (e.g. 1024x1024)' }
+      },
+      required: ['prompt']
+    },
+    {
+      name: 'generate_video',
+      handler: generateVideoTool,
+      category: 'media',
+      description: 'Generate a video from a descriptive text prompt using OpenAI-compatible video endpoints (/v1/videos). Saves the resulting video to persistent globalStorage and returns its file path.',
+      parameters: {
+        prompt: { type: 'string', description: 'Detailed prompt describing the video to generate' },
+        model: { type: 'string', description: 'Optional video generation model name (e.g. sora, agnes-video-2.5)' }
+      },
+      required: ['prompt']
+    }
+  ];
+}

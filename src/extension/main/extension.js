@@ -4,7 +4,7 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
-import * as config from '../agents/config.js';
+import * as config from '../agents/config/config.js';
 import {
   initializeDictationOnStartup,
   disposeDictationRuntime
@@ -16,27 +16,28 @@ import {
 import {
   broadcastTtsStatus,
   sendTtsState
-} from '../manager/ttshandler.js';
+} from '../manager/tts/ttsControlService.js';
 import { purgeRetiredQwenData } from '../manager/qwenCleanup.js';
-import { runAgent } from '../agents/agent.js';
-import { runAgentLoop } from '../agents/agentLoop.js';
+import { runAgent } from '../agents/orchestration/agent.js';
+import { runAgentLoop } from '../agents/orchestration/agentLoop.js';
 import * as terminalManager from '../tools/terminalManager.js';
 import * as permissions from '../tools/permissions.js';
 import * as executionTrace from '../execution/executionTrace.js';
 import { registerAllTools } from '../tools/tools.js';
-import * as subagentManager from '../agents/subagentManager.js';
+import * as subagentManager from '../agents/subagents/subagentManager.js';
 import * as mediaManager from '../media/mediaManager.js';
 import * as mcpManager from '../mcp/mcpManager.js';
 import * as vscodeBrowserToolsManager from '../manager/vscodeBrowserToolsManager.js';
 import { ensureBrowserSettingsOnInstall } from '../manager/browserSettingsSetup.js';
 import * as pathSecurity from '../tools/pathSecurity.js';
-import * as workspaceIntelligence from '../context/workspaceIntelligence.js';
-import * as projectKnowledge from '../context/projectKnowledge.js';
-import * as events from '../agents/events.js';
-import { EVENT_TYPES } from '../agents/constants.js';
-import { getWorkspaceFolder } from '../context/workspaceContext.js';
-import { checkProviderHealth, invalidateHealthCache } from '../manager/modelshandler.js';
-import { sendCurrentSettings } from '../manager/settingshandler.js';
+import * as workspaceIntelligence from '../context/workspace/workspaceIntelligence.js';
+import * as projectKnowledge from '../context/knowledge/projectKnowledge.js';
+import * as events from '../agents/state/events.js';
+import { EVENT_TYPES } from '../agents/config/constants.js';
+import { getWorkspaceFolder } from '../context/workspace/workspaceContext.js';
+import { checkProviderHealth } from '../manager/models/healthService.js';
+import { invalidateHealthCache } from '../manager/models/healthCache.js';
+import { sendCurrentSettings } from '../manager/settings/readSettingsService.js';
 import {
   handleOpenSidebarCommand,
   handleOpenPanelCommand,
@@ -277,7 +278,7 @@ export async function activate(context) {
   function onRulesChange() {
     var allWvs = getAllActiveWebviews();
     if (allWvs && allWvs.length) {
-      import('../manager/ruleshandler.js').then(function onRulesHandler(rh) {
+      import('../controller/rules/rulesController.js').then(function onRulesHandler(rh) {
         for (var ri = 0; ri < allWvs.length; ri++) {
           rh.handleLoadRules({}, allWvs[ri]);
         }

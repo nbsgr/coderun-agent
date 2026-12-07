@@ -1,0 +1,263 @@
+/* styles/settings/settings.css — Provider Settings, Saved Providers & Model Modality Badges */
+
+.cr-settings-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 16px;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+.cr-settings-section {
+  margin-bottom: 24px;
+}
+
+.cr-settings-title {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: var(--vscode-foreground);
+}
+
+.cr-settings-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+
+.cr-view-header {
+  height: 38px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--vscode-sideBar-border, #2b2b2b);
+  background: var(--vscode-editor-background, #1e1e1e);
+}
+
+.cr-view-header h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cr-settings {
+  flex: 1;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+  background: var(--vscode-sideBar-background, var(--vscode-editor-background, #1e1e1e));
+}
+
+.cr-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cr-input-group label {
+  color: var(--vscode-foreground, #cccccc);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.cr-input-group.cr-checkbox {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.cr-input-group.cr-checkbox input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--vscode-focusBorder, #38bdf8);
+}
+
+.cr-workspace-display {
+  min-height: 28px;
+  padding: 6px 10px;
+  border: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.25));
+  border-radius: 6px;
+  color: var(--vscode-descriptionForeground, #94a3b8);
+  background: var(--vscode-input-background, #1e1e1e);
+  font-family: var(--vscode-editor-font-family, "Cascadia Code", Consolas, monospace);
+  font-size: 11.5px;
+  word-break: break-all;
+  cursor: default;
+  user-select: all;
+}
+
+.cr-save-btn,
+.cr-danger-btn {
+  align-self: flex-start;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  text-decoration: none;
+}
+
+.cr-save-btn {
+  border: 1px solid var(--vscode-button-border, transparent);
+  color: var(--vscode-button-foreground, #ffffff);
+  background: var(--vscode-button-background, #0e639c);
+  box-shadow: none;
+}
+
+.cr-save-btn:hover {
+  background: var(--vscode-button-hoverBackground, #1177bb);
+  border-color: var(--vscode-focusBorder, #38bdf8);
+  color: var(--vscode-button-foreground, #ffffff);
+  box-shadow: 0 0 0 1px var(--vscode-focusBorder, rgba(56, 189, 248, 0.4));
+}
+
+.cr-danger-btn {
+  border: 1px solid transparent;
+  color: #ffffff;
+  background: var(--vscode-statusBarItem-errorBackground, #b91c1c);
+  box-shadow: none;
+}
+
+.cr-danger-btn:hover {
+  background: #dc2626;
+  border-color: #fca5a5;
+  color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(254, 202, 202, 0.5);
+}
+
+/* Duplicate terminal styles removed — primary definitions are above */
+
+@media (max-width: 760px) {
+  .cr-sidebar {
+    width: 210px;
+  }
+  .cr-title {
+    display: none;
+  }
+  .cr-header-model-badge {
+    max-width: 120px;
+  }
+}
+
+/* ════════════════════════════════════════════════════
+   Saved Providers Section
+   ════════════════════════════════════════════════════ */
+
+.cr-saved-providers {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--vscode-widget-border, var(--vscode-sideBar-border, rgba(128, 128, 128, 0.18)));
+}
+
+.cr-saved-providers-heading {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--vscode-descriptionForeground, #64748b);
+  margin-bottom: 8px;
+  letter-spacing: 0.5px;
+}
+
+.cr-saved-provider-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.2));
+  background: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.05));
+  cursor: default;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  min-width: 0;
+  margin-bottom: 6px;
+}
+
+.cr-saved-provider-item:hover {
+  background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+  border-color: var(--vscode-focusBorder, rgba(56, 189, 248, 0.4));
+}
+
+.cr-saved-provider-name {
+  font-weight: 600;
+  font-size: 12px;
+  max-width: 140px;
+  min-width: 60px;
+  color: var(--vscode-foreground, #e2e8f0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cr-saved-provider-url {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground, #64748b);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cr-saved-provider-load,
+.cr-saved-provider-remove {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  color: var(--vscode-icon-foreground, #c5c5c5);
+  flex-shrink: 0;
+}
+
+.cr-saved-provider-load:hover {
+  background: var(--vscode-button-background, #0e639c);
+  color: var(--vscode-button-foreground, #ffffff);
+}
+
+.cr-saved-provider-remove:hover {
+  background: rgba(248, 81, 73, 0.2);
+  color: #f85149;
+}
+
+/* Model Modality Badges */
+.cr-model-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  margin-left: 6px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.cr-badge-image {
+  background: rgba(168, 85, 247, 0.15);
+  color: #c084fc;
+  border: 1px solid rgba(168, 85, 247, 0.3);
+}
+
+.cr-badge-video {
+  background: rgba(236, 72, 153, 0.15);
+  color: #f472b6;
+  border: 1px solid rgba(236, 72, 153, 0.3);
+}
+
+.cr-badge-embedding {
+  background: rgba(59, 130, 246, 0.15);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+}

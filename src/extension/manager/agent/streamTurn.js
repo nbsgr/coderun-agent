@@ -1,0 +1,351 @@
+// streamTurn.js
+// Streams one model response turn, parses think/tool_call chunks, tracks token usage, and recovers errors.
+// Pure functions, traditional function declarations only.
+
+import { EVENT_TYPES } from '../../agents/config/constants.js';
+import * as events from '../../agents/state/events.js';
+import * as agentState from '../../agents/state/agentState.js';
+import * as executionTrace from '../../execution/executionTrace.js';
+import { getContextUsage } from '../../agents/state/tokenManager.js';
+import { robustParseToolArguments } from '../../tools/toolExecutor.js';
+import * as te from './tokenEstimator.js';
+import * as cb from './contextBudgetGuard.js';
+import * as tp from './thinkTagParser.js';
+import * as ae from './apiErrorFormatter.js';
+
+// ==========================================
+// STREAMING MODEL TURN & RECOVERY
+// ==========================================
+
+function accumulateChunkToolCalls(chunkToolCalls, toolCalls) {
+  for (var tc of chunkToolCalls) {
+    var tcIndex = (typeof tc.index === 'number') ? tc.index : toolCalls.length;
+    if (!toolCalls[tcIndex]) {
+      toolCalls[tcIndex] = {
+        index: tcIndex,
+        id: tc.id,
+        type: tc.type || 'function',
+        function: {
+          name: (tc.function && tc.function.name) || tc.name || '',
+          arguments: ''
+        }
+      };
+    }
+    var slot = toolCalls[tcIndex];
+    if (tc.id) slot.id = tc.id;
+    if (tc.type) slot.type = tc.type;
+    if (tc.function) {
+      if (tc.function.name) slot.function.name = tc.function.name;
+      if (typeof tc.function.arguments === 'string') {
+        slot.function.arguments += tc.function.arguments;
+      } else if (tc.function.arguments != null) {
+        try {
+          slot.function.arguments += JSON.stringify(tc.function.arguments);
+        } catch (serErr) {
+          console.debug('[AGENT LOOP] Non-JSON tool arg serialized as string:', serErr ? serErr.message : serErr);
+          slot.function.arguments += String(tc.function.arguments);
+        }
+      }
+    } else if (tc.name) {
+      slot.function.name = slot.function.name || tc.name;
+      if (typeof tc.arguments === 'string') {
+        slot.function.arguments += tc.arguments;
+      } else if (tc.arguments != null) {
+        try {
+          slot.function.arguments += JSON.stringify(tc.arguments);
+        } catch (serErr2) {
+          console.debug('[AGENT LOOP] Non-JSON tool arg serialized as string:', serErr2 ? serErr2.message : serErr2);
+          slot.function.arguments += String(tc.arguments);
+        }
+      }
+    }
+  }
+
+  var streamingView = [];
+  for (var svIndex = 0; svIndex < toolCalls.length; svIndex++) {
+    var tElement = toolCalls[svIndex];
+    if (tElement) {
+      streamingView.push({
+        index: tElement.index,
+        id: tElement.id,
+        type: tElement.type,
+        function: { name: tElement.function.name, arguments: tElement.function.arguments }
+      });
+    }
+  }
+  return streamingView;
+}
+
+export async function executeStreamingModelTurn(turnCtx) {
+  var provider = turnCtx.provider;
+  var config = turnCtx.config;
+  var messages = turnCtx.messages;
+  var activeToolDefinitions = turnCtx.activeToolDefinitions;
+  var signal = turnCtx.signal;
+  var iteration = turnCtx.iteration;
+  var sessionId = turnCtx.sessionId;
+  var sessionCtx = turnCtx.sessionCtx;
+  var sendEvent = turnCtx.sendEvent;
+  var sendHistoryUpdate = turnCtx.sendHistoryUpdate;
+  var tokenManager = turnCtx.tokenManager;
+  var effectivePrompt = turnCtx.effectivePrompt;
+  var fullThinking = turnCtx.fullThinking;
+  var fullContent = turnCtx.fullContent;
+  var lastActualPromptTokens = turnCtx.lastActualPromptTokens;
+  var lastRawPromptEstimate = turnCtx.lastRawPromptEstimate;
+  var sessionUsage = turnCtx.sessionUsage;
+  var handleStopRequest = turnCtx.handleStopRequest;
+
+  var iterationStartInput = sessionUsage.prompt_tokens;
+  var iterationStartOutput = sessionUsage.completion_tokens;
+  var streamBuffer = '';
+  var inThinkTag = false;
+  var iterationThinking = '';
+  var iterationContent = '';
+  var toolCalls = [];
+  var bufferedJsonContent = '';
+  var isBufferingPotentialToolCall = false;
+  var iterationThinkingKey = null;
+  var currentPromptEstimate = 0;
+  var currentOutputReservation = 0;
+  var requestUsageStarted = false;
+  var requestUsageFinalized = false;
+
+  try {
+    var chatSignal = (signal && signal.signal) ? signal.signal : signal;
+    var modelInputLimit = te.getExtensionModelInputLimit(config && config.model, config);
+    currentOutputReservation = te.getOutputTokenReservation(config);
+    var availableInputBudget = Math.max(1, modelInputLimit - currentOutputReservation);
+
+    // Never auto-compact mid-loop during active agent iterations; only check before iteration 1 executes.
+    if (iteration === 1) {
+      var autoCompactRes = cb.tryAutoCompactInLoop(messages, activeToolDefinitions, availableInputBudget, sendEvent, sessionCtx, sessionId);
+      if (autoCompactRes.compacted) {
+        sendHistoryUpdate();
+      }
+    }
+    var preflightTrim = cb.autoTrimMessagesForContextLimit(messages, activeToolDefinitions, availableInputBudget);
+    if (preflightTrim.evicted && sessionCtx) {
+      sessionCtx.contextEvicted = true;
+    }
+    if (preflightTrim.trimmed) {
+      sendHistoryUpdate();
+    }
+
+    var currentRawPromptEstimate = preflightTrim.estimatedTokens;
+    currentPromptEstimate = te.calibratePromptEstimate(currentRawPromptEstimate, lastActualPromptTokens, lastRawPromptEstimate);
+    tokenManager.beginRequest();
+    requestUsageStarted = true;
+    sessionUsage = tokenManager.getSessionUsage();
+    sessionUsage.context_limit = modelInputLimit;
+    var estimatedContextUsage = getContextUsage(modelInputLimit, currentPromptEstimate, currentOutputReservation);
+    sendEvent({
+      type: 'context_estimate',
+      context_tokens: estimatedContextUsage.requiredTokens,
+      estimated_input_tokens: estimatedContextUsage.estimatedInput,
+      reserved_output_tokens: estimatedContextUsage.reservedOutput,
+      context_limit: modelInputLimit,
+      requests: sessionUsage.requests,
+      model: (config && config.model) || ''
+    });
+
+    var stream = provider.chat(config, messages, activeToolDefinitions, { signal: chatSignal });
+    for await (var chunk of stream) {
+      if (signal && (signal.stopped || signal.aborted)) {
+        break;
+      }
+      if (chunk.usage) {
+        var usageUpdate = tokenManager.updateUsage(chunk.usage);
+        if (usageUpdate) {
+          sessionUsage = usageUpdate.sessionUsage;
+          sessionUsage.context_limit = modelInputLimit;
+          if (usageUpdate.currentUsage.prompt_tokens > 0 && currentRawPromptEstimate > 0) {
+            lastActualPromptTokens = usageUpdate.currentUsage.prompt_tokens;
+            lastRawPromptEstimate = currentRawPromptEstimate;
+          }
+          sendEvent({ type: 'usage', usage: usageUpdate.currentUsage, totalUsage: sessionUsage });
+        }
+      }
+      if (chunk.thinking) {
+        if (chunk.thinkingKey && !iterationThinkingKey) {
+          iterationThinkingKey = chunk.thinkingKey;
+        }
+        iterationThinking += chunk.thinking;
+        fullThinking += chunk.thinking;
+        sendEvent({ message: { role: 'assistant', thinking: chunk.thinking, thinkingKey: chunk.thinkingKey || iterationThinkingKey || 'reasoning_content' } });
+      }
+      if (chunk.content) {
+        var parsed = tp.processThinkTags(chunk.content, inThinkTag, streamBuffer);
+        inThinkTag = parsed.inThinkTag;
+        streamBuffer = parsed.buffer;
+        if (parsed.thinking) {
+          iterationThinking += parsed.thinking;
+          fullThinking += parsed.thinking;
+          sendEvent({ message: { role: 'assistant', thinking: parsed.thinking, thinkingKey: iterationThinkingKey || 'reasoning_content' } });
+        }
+        if (parsed.content) {
+          iterationContent += parsed.content;
+          var trimmedCurrent = iterationContent.trimStart();
+          if (!isBufferingPotentialToolCall && (trimmedCurrent.startsWith('{') || trimmedCurrent.startsWith('```json') || trimmedCurrent.startsWith('```\n{'))) {
+            isBufferingPotentialToolCall = true;
+          }
+          if (isBufferingPotentialToolCall) {
+            bufferedJsonContent += parsed.content;
+          } else {
+            sendEvent({ message: { role: 'assistant', content: parsed.content } });
+          }
+        }
+      }
+      if (chunk.tool_calls && chunk.tool_calls.length) {
+        var streamingView = accumulateChunkToolCalls(chunk.tool_calls, toolCalls);
+        sendEvent({ message: { role: 'assistant', tool_calls: streamingView } });
+      }
+    }
+
+    var requestOutputEstimate = Math.ceil((iterationContent.length + iterationThinking.length + streamBuffer.length) / 4);
+    var completedRequestUsage = tokenManager.endRequest(currentPromptEstimate, requestOutputEstimate);
+    requestUsageFinalized = true;
+    sessionUsage = completedRequestUsage.sessionUsage;
+    sessionUsage.context_limit = modelInputLimit;
+    sendEvent({ type: 'usage', usage: completedRequestUsage.currentUsage, totalUsage: sessionUsage });
+  } catch (err) {
+    if (requestUsageStarted && !requestUsageFinalized) {
+      var failedRequestOutputEstimate = Math.ceil((iterationContent.length + iterationThinking.length + streamBuffer.length) / 4);
+      var failedRequestUsage = tokenManager.endRequest(currentPromptEstimate, failedRequestOutputEstimate);
+      requestUsageFinalized = true;
+      sessionUsage = failedRequestUsage.sessionUsage;
+      sessionUsage.context_limit = te.getExtensionModelInputLimit(config && config.model, config);
+      sendEvent({ type: 'usage', usage: failedRequestUsage.currentUsage, totalUsage: sessionUsage });
+    }
+    var errMsg = (err && err.message) ? err.message : String(err);
+    var recoveredMedia = await ae.attemptMediaAutoRecovery(errMsg, provider, config, effectivePrompt, sessionId, sendEvent);
+    if (recoveredMedia) {
+      return { terminalResult: recoveredMedia };
+    }
+    if (signal && (signal.stopped || signal.aborted)) {
+      console.log('[AGENT LOOP] Stop/abort caught in stream catch block');
+      return { terminalResult: handleStopRequest(sessionId, sendEvent, fullContent, fullThinking) };
+    }
+
+    var estimatedTokens = currentPromptEstimate || te.estimatePromptTokens(messages, []);
+    var parsedStreamLimit = te.parseContextLimitErrorTokens(err && err.message ? err.message : '');
+    var effectiveErrorTokens = parsedStreamLimit.actualTokens > 0 ? parsedStreamLimit.actualTokens : estimatedTokens;
+    var effectiveErrorLimit = parsedStreamLimit.limitTokens > 0 ? parsedStreamLimit.limitTokens : te.getExtensionModelInputLimit(config && config.model, config);
+    if (effectiveErrorTokens > 0 || (sessionUsage && sessionUsage.requests > 0)) {
+      sendEvent({
+        type: 'context_estimate',
+        context_tokens: effectiveErrorTokens + currentOutputReservation,
+        estimated_input_tokens: effectiveErrorTokens,
+        reserved_output_tokens: currentOutputReservation,
+        context_limit: effectiveErrorLimit,
+        requests: (sessionUsage && sessionUsage.requests) || 0,
+        model: (config && config.model) || ''
+      });
+    }
+    var transparentErrMsg = ae.formatAgentApiError(err, config, effectiveErrorTokens, iteration);
+    agentState.transitionWithTrace('failed', sessionId, executionTrace);
+    events.emit('state_changed', { state: 'failed', sessionId: sessionId });
+    events.emit('agent:' + EVENT_TYPES.AGENT_ERROR, { type: EVENT_TYPES.AGENT_ERROR, message: transparentErrMsg, sessionId: sessionId });
+    try {
+      err.message = transparentErrMsg;
+    } catch (msgErr) {
+      console.debug('[AGENT LOOP] Read-only error message left untouched:', msgErr ? msgErr.message : msgErr);
+    }
+    throw err;
+  }
+
+  if (signal && (signal.stopped || signal.aborted)) {
+    console.log('[AGENT LOOP] Stop requested after/during stream');
+    return { terminalResult: handleStopRequest(sessionId, sendEvent, fullContent, fullThinking) };
+  }
+
+  if (streamBuffer.length > 0) {
+    if (inThinkTag) {
+      iterationThinking += streamBuffer;
+      fullThinking += streamBuffer;
+      sendEvent({ message: { role: 'assistant', thinking: streamBuffer, thinkingKey: iterationThinkingKey || 'reasoning_content' } });
+    } else {
+      iterationContent += streamBuffer;
+      if (isBufferingPotentialToolCall) {
+        bufferedJsonContent += streamBuffer;
+      } else {
+        sendEvent({ message: { role: 'assistant', content: streamBuffer } });
+      }
+    }
+  }
+
+  if (!iterationContent && !iterationThinking && toolCalls.length === 0 && (!signal || (!signal.stopped && !signal.aborted))) {
+    var emptyMsg = 'The model returned an empty response. It may have closed the connection prematurely or does not support tool calling.';
+    agentState.transitionWithTrace('failed', sessionId, executionTrace);
+    events.emit('state_changed', { state: 'failed', sessionId: sessionId });
+    events.emit('agent:' + EVENT_TYPES.AGENT_ERROR, { type: EVENT_TYPES.AGENT_ERROR, message: emptyMsg, sessionId: sessionId });
+    throw new Error(emptyMsg);
+  }
+
+  var completedToolCalls = [];
+  for (var tcIndex = 0; tcIndex < toolCalls.length; tcIndex++) {
+    var t = toolCalls[tcIndex];
+    if (!t) continue;
+    var rawArgs = t.function && t.function.arguments;
+    var parsedRes = robustParseToolArguments(rawArgs, t.function && t.function.name);
+    for (var pIdx = 0; pIdx < parsedRes.argsList.length; pIdx++) {
+      var callId = (parsedRes.argsList.length > 1) ? ((t.id || ('call_' + iteration + '_' + tcIndex)) + '_' + pIdx) : (t.id || ('call_' + iteration + '_' + tcIndex));
+      completedToolCalls.push({
+        id: callId,
+        type: t.type,
+        function: {
+          name: t.function && t.function.name,
+          arguments: parsedRes.argsList[pIdx]
+        }
+      });
+    }
+  }
+
+  if (completedToolCalls.length === 0 && iterationContent) {
+    var fallbackTools = tp.extractFallbackToolCalls(iterationContent, activeToolDefinitions, iteration);
+    if (fallbackTools && fallbackTools.toolCalls && fallbackTools.toolCalls.length) {
+      console.log('[AGENT LOOP] Recovered ' + fallbackTools.toolCalls.length + ' tool call(s) from JSON content fallback');
+      iterationContent = fallbackTools.cleanedContent;
+      for (var fbIdx = 0; fbIdx < fallbackTools.toolCalls.length; fbIdx++) {
+        var fbT = fallbackTools.toolCalls[fbIdx];
+        var fbArgsRes = robustParseToolArguments(fbT.function.arguments, fbT.function.name);
+        for (var fbP = 0; fbP < fbArgsRes.argsList.length; fbP++) {
+          completedToolCalls.push({
+            id: fbT.id + (fbArgsRes.argsList.length > 1 ? ('_' + fbP) : ''),
+            type: 'function',
+            function: {
+              name: fbT.function.name,
+              arguments: fbArgsRes.argsList[fbP]
+            }
+          });
+        }
+      }
+      if (fallbackTools.cleanedContent && fallbackTools.cleanedContent.trim()) {
+        sendEvent({ message: { role: 'assistant', content: fallbackTools.cleanedContent } });
+      }
+    } else if (isBufferingPotentialToolCall && bufferedJsonContent) {
+      sendEvent({ message: { role: 'assistant', content: bufferedJsonContent } });
+    }
+  } else if (isBufferingPotentialToolCall && bufferedJsonContent) {
+    sendEvent({ message: { role: 'assistant', content: bufferedJsonContent } });
+  }
+
+  if (iterationContent) {
+    fullContent += iterationContent;
+  }
+
+  return {
+    terminalResult: null,
+    iterationContent: iterationContent,
+    iterationThinking: iterationThinking,
+    iterationThinkingKey: iterationThinkingKey,
+    fullContent: fullContent,
+    fullThinking: fullThinking,
+    completedToolCalls: completedToolCalls,
+    iterationStartInput: iterationStartInput,
+    iterationStartOutput: iterationStartOutput,
+    sessionUsage: sessionUsage,
+    lastActualPromptTokens: lastActualPromptTokens,
+    lastRawPromptEstimate: lastRawPromptEstimate
+  };
+}

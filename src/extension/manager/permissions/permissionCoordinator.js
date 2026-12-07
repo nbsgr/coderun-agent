@@ -1,0 +1,106 @@
+// permissionCoordinator.js
+// Coordinates interactive tool permission prompts, responses, and session decision state.
+// Pure functions, traditional function declarations only.
+
+import * as pm from '../../tools/permissions.js';
+import * as sb from '../../agents/subagents/subagentManager.js';
+import * as wr from '../../controller/ipc/webviewResponder.js';
+
+// ==========================================
+// TOOL PERMISSION COORDINATION
+// ==========================================
+
+export function handleAskPermission(webview, toolName, args, id, sessionId, parentSessionId) {
+  var sid = sessionId || 'default';
+  var parentSid = parentSessionId || null;
+  var subagentRec = null;
+  try {
+    subagentRec = sb.getSubagent(sid, parentSid);
+    if (subagentRec && subagentRec.parentSessionId) {
+      parentSid = subagentRec.parentSessionId;
+    }
+  } catch (subErr) {
+    console.debug('[PERMISSION] Could not query subagent record for ' + sid + ':', subErr ? subErr.message : subErr);
+  }
+
+  var chatDecision = pm.getAlwaysDecision(toolName, sid);
+  if (!chatDecision && parentSid) {
+    chatDecision = pm.getAlwaysDecision(toolName, parentSid);
+  }
+
+  if (chatDecision) {
+    wr.postWebviewMessage(webview, {
+      type: 'agentEvent',
+      event: {
+        type: 'requestPermission',
+        tool: toolName,
+        arguments: args,
+        id: id,
+        sessionId: sid,
+        parentSessionId: parentSid,
+        autoResolved: true,
+        decision: chatDecision,
+        subagentName: subagentRec && subagentRec.identity ? subagentRec.identity.name : null,
+        subagentRole: subagentRec && subagentRec.identity ? subagentRec.identity.role : null,
+        agentType: subagentRec ? 'subagent' : 'main'
+      }
+    }, '[PERMISSION]');
+    return Promise.resolve(chatDecision === 'allow');
+  }
+
+  wr.postWebviewMessage(webview, {
+    type: 'agentEvent',
+    event: {
+      type: 'requestPermission',
+      tool: toolName,
+      arguments: args,
+      id: id,
+      sessionId: sid,
+      parentSessionId: parentSid,
+      subagentName: subagentRec && subagentRec.identity ? subagentRec.identity.name : null,
+      subagentRole: subagentRec && subagentRec.identity ? subagentRec.identity.role : null,
+      agentType: subagentRec ? 'subagent' : 'main'
+    }
+  }, '[PERMISSION]');
+  return pm.requestPermission(toolName, args, id, null, sid, parentSid);
+}
+
+export function resolvePermissionDecision(message) {
+  var respSessionId = message.sessionId || message.conversationId || 'default';
+  var parentSid = message.parentSessionId || null;
+  try {
+    var subagentRec = sb.getSubagent(respSessionId, parentSid);
+    if (subagentRec && subagentRec.parentSessionId) {
+      parentSid = subagentRec.parentSessionId;
+    }
+  } catch (subErr) {
+    console.debug('[PERMISSION] Subagent lookup error on permission response:', subErr ? subErr.message : subErr);
+  }
+
+  pm.resolvePermission(
+    message.toolCallId,
+    Boolean(message.approved),
+    {
+      always: Boolean(message.always),
+      tool: message.tool,
+      toolName: message.tool,
+      sessionId: respSessionId,
+      parentSessionId: parentSid
+    },
+    respSessionId
+  );
+}
+
+export function clearPermissionDecisions(message, webview) {
+  var clearSessionId = message.sessionId || message.conversationId;
+  if (!clearSessionId) return;
+  if (message.tool) {
+    pm.clearAlwaysDecision(message.tool, clearSessionId);
+  } else {
+    pm.clearAlwaysDecision(null, clearSessionId);
+  }
+  wr.postWebviewMessage(webview, {
+    type: 'permissionState',
+    decisions: pm.listAlwaysDecisions(clearSessionId)
+  }, '[PERMISSION]');
+}

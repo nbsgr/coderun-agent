@@ -1,0 +1,135 @@
+// dashboardState.js
+// Holds shared dashboard state, provider defaults, storage keys, hooks, and read getters.
+// Pure functions, traditional function declarations only.
+
+// ==========================================
+// DASHBOARD SHARED STATE, CONSTANTS & HOOKS
+// ==========================================
+
+export var DEFAULT_BASE_URL = "http://localhost:11434/v1";
+export var PROVIDER_DEFAULT_URLS = {
+  ollama: "http://localhost:11434/v1",
+  openai: "https://api.openai.com/v1",
+  anthropic: "https://api.anthropic.com/v1",
+  gemini: "https://generativelanguage.googleapis.com/v1beta/openai/",
+  openrouter: "https://openrouter.ai/api/v1",
+  xai: "https://api.x.ai/v1",
+  groq: "https://api.groq.com/openai/v1",
+  compatible: ""
+};
+export var STORAGE_KEY = "coderun_conversations";
+export var SETTINGS_KEY = "coderun_settings";
+export var MODEL_KEY = "coderun_selected_model";
+
+export var vscodeState = {};
+if (typeof window !== "undefined" && !!window.VSCODE && window.VSCODE_API) {
+  try {
+    vscodeState = window.VSCODE_API.getState() || {};
+  } catch (e) {
+    console.debug("[DASHBOARD STATE] State read notice:", e ? e.message : e);
+  }
+}
+
+export var state = {
+  sidebarOpen: vscodeState.sidebarOpen !== undefined ? vscodeState.sidebarOpen : true,
+  conversations: vscodeState.conversations || [],
+  activeConversationId: vscodeState.activeConversationId || null,
+  renamingId: null,
+  renameValue: "",
+  selectedModel: "",
+  selectedProvider: "",
+  savedProviderConfigs: {},
+  workspaceFolder: vscodeState.workspaceFolder || (typeof window !== "undefined" ? window.WORKSPACE_FOLDER : "") || "",
+  models: [],
+  modelsByProvider: {},
+  isLoadingModels: false,
+  modelContextWindows: {},
+  modelModalities: {},
+  isVsCode: typeof window !== "undefined" ? !!window.VSCODE : false,
+  baseUrl: DEFAULT_BASE_URL,
+  provider: "ollama",
+  isOnline: false,
+  apiKey: "",
+  hasApiKey: false,
+  settingsLoadedFromVscode: false,
+  alwaysDecisions: {},
+  pinnedModels: {},
+  modelSearchFilter: "",
+  openProviderGroups: {},
+  mcpServers: [],
+  subagentCountsBySession: {},
+  loadingSubagents: {},
+  loadingSubagentTraces: {},
+  settings: {
+    provider: "ollama",
+    baseUrl: DEFAULT_BASE_URL,
+    apiKey: "",
+    model: "",
+    maxIterations: 20,
+    streaming: true,
+    showThinking: true,
+    autoScroll: true,
+    confirmDangerous: true,
+    enableTts: true,
+    ttsRate: 1.0,
+    ttsVoice: ""
+  }
+};
+
+try {
+  var storedPinned = typeof localStorage !== "undefined" ? localStorage.getItem("coderun_pinned_models") : null;
+  if (storedPinned) state.pinnedModels = JSON.parse(storedPinned);
+} catch (_) { state.pinnedModels = {}; }
+try {
+  var storedContext = typeof localStorage !== "undefined" ? localStorage.getItem("coderun_model_context_windows") : null;
+  if (storedContext) state.modelContextWindows = JSON.parse(storedContext);
+} catch (_) { state.modelContextWindows = {}; }
+try {
+  var storedModalities = typeof localStorage !== "undefined" ? localStorage.getItem("coderun_model_modalities") : null;
+  if (storedModalities) state.modelModalities = JSON.parse(storedModalities);
+} catch (_) { state.modelModalities = {}; }
+
+export function defaultEsc(value) {
+  return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+export var esc = (typeof window !== "undefined" && window.sharedEsc) ? window.sharedEsc : defaultEsc;
+
+export function defaultGenId() {
+  return "cr_" + Date.now() + "_" + Math.random().toString(36).slice(2, 10);
+}
+export var sharedGenId = (typeof window !== "undefined" && window.sharedGenId) ? window.sharedGenId : defaultGenId;
+
+export var hooks = {};
+
+export function getModelContextWindow(modelName) {
+  if (!modelName || !state.modelContextWindows) return null;
+  return state.modelContextWindows[modelName] || null;
+}
+
+export function webviewAlert(message) {
+  if (state.isVsCode && window.VSCODE_API) {
+    window.VSCODE_API.postMessage({ type: "showAlert", message: message });
+    return;
+  }
+  alert(message);
+}
+
+export function getDashboardModel() { return state.selectedModel; }
+
+export function getDashboardProvider() {
+  return state.selectedProvider || state.provider || (state.settings && state.settings.provider) || '';
+}
+
+export function getDashboardWorkspace() { return state.workspaceFolder; }
+
+export function getDashboardBaseUrl() { return state.baseUrl; }
+
+export function getDashboardAlwaysDecisions() { return state.alwaysDecisions || {}; }
+
+export function getDashboardActiveConversationId() {
+  return state.activeConversationId;
+}
+
+export function getDashboardConversations() {
+  return state.conversations;
+}

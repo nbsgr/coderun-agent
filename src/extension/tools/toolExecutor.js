@@ -2,13 +2,13 @@
 // Responsible for argument parsing, permission verification, generator-based execution,
 // step verification, recovery actions, and trace recording.
 
-import { EVENT_TYPES } from '../agents/constants.js';
+import { EVENT_TYPES } from '../agents/config/constants.js';
 import * as toolRegistry from './toolRegistry.js';
 import { formatResult as formatToolResult } from './toolRegistry.js';
-import { buildToolContext, isMutationTool } from '../agents/toolContextBuilder.js';
+import { buildToolContext, isMutationTool } from '../agents/prompt/toolContextBuilder.js';
 import * as approvalSystem from './approvalSystem.js';
-import * as memoryManager from '../context/memoryManager.js';
-import * as learningManager from '../context/learningManager.js';
+import * as memoryManager from '../context/session/memoryManager.js';
+import * as learningManager from '../context/workspace/learningManager.js';
 import * as timelineManager from '../execution/timelineManager.js';
 import * as verificationManager from '../execution/verificationManager.js';
 import * as recoveryEngine from '../execution/recoveryEngine.js';
@@ -16,8 +16,8 @@ import * as observationEngine from '../execution/observationEngine.js';
 import * as executionTrace from '../execution/executionTrace.js';
 import * as diffManager from './diffManager.js';
 import * as checkpointManager from './checkpointManager.js';
-import * as agentState from '../agents/agentState.js';
-import * as events from '../agents/events.js';
+import * as agentState from '../agents/state/agentState.js';
+import * as events from '../agents/state/events.js';
 
 export { formatResult as formatToolResult, formatToolCallsForHistory } from './toolRegistry.js';
 

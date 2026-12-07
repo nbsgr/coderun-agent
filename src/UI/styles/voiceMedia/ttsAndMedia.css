@@ -1,0 +1,556 @@
+/* styles/voiceMedia/ttsAndMedia.css — Dictation Mic, TTS Banner, Media Cards & Video Player */
+
+/* ── Top-of-Input-Box TTS Speaking Banner (Matched to Permission Card UI) ── */
+.cr-tts-banner {
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  background: var(--vscode-editorWidget-background, rgba(22, 27, 34, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 3px solid rgba(56, 189, 248, 0.85);
+  border-radius: 8px;
+  font-size: 12px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(8px);
+  animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  min-width: 0;
+}
+
+.cr-tts-banner-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cr-tts-banner-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #38bdf8;
+  flex-shrink: 0;
+  animation: cr-mic-pulse 1.5s ease-in-out infinite;
+}
+
+.cr-tts-banner-icon .cr-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.cr-tts-banner-text {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #38bdf8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.cr-tts-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cr-tts-action-btn {
+  padding: 5px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-sizing: border-box;
+  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cr-tts-action-btn:active {
+  transform: translateY(1px);
+}
+
+.cr-tts-action-btn--mute {
+  background: rgba(14, 99, 156, 0.35);
+  color: #ffffff;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+}
+
+.cr-tts-action-btn--mute:hover {
+  background: rgba(14, 99, 156, 0.6);
+  border-color: var(--vscode-focusBorder, #38bdf8);
+  color: #ffffff;
+  box-shadow: 0 0 0 1px var(--vscode-focusBorder, rgba(56, 189, 248, 0.45));
+}
+
+.cr-tts-action-btn--mute.is-muted {
+  background: rgba(14, 99, 156, 0.5);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #ffffff;
+}
+
+.cr-tts-banner--muted {
+  border-left-color: rgba(245, 158, 11, 0.85);
+}
+
+.cr-tts-banner--muted .cr-tts-banner-icon {
+  color: #f59e0b;
+  animation: none;
+}
+
+.cr-tts-banner--muted .cr-tts-banner-text {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fcd34d;
+}
+
+.cr-tts-action-btn--stop {
+  background: var(--vscode-statusBarItem-errorBackground, #d43d36);
+  color: #ffffff;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+}
+
+.cr-tts-action-btn--stop:hover {
+  background: var(--vscode-statusBarItem-errorBackground, #d43d36);
+  border-color: #fca5a5;
+  color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(254, 202, 202, 0.5);
+}
+
+body.vscode-light .cr-tts-banner {
+  background: #ffffff;
+  border-color: #d0d7de;
+  border-left: 3px solid #0e639c;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+
+body.vscode-light .cr-tts-banner-icon {
+  color: #0e639c;
+}
+
+body.vscode-light .cr-tts-banner-text {
+  background: rgba(14, 99, 156, 0.08);
+  border-color: rgba(14, 99, 156, 0.3);
+  color: #0e639c;
+}
+
+body.vscode-light .cr-tts-action-btn--mute {
+  background: #0e639c;
+  border-color: rgba(14, 99, 156, 0.45);
+  color: #ffffff;
+}
+
+.cr-mic-btn--loading {
+  color: #f59e0b;
+  opacity: 0.9;
+}
+
+.cr-mic-btn--listening {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.45);
+  animation: cr-mic-pulse 1.4s ease-in-out infinite;
+}
+
+.cr-mic-btn--recognizing {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
+  animation: cr-mic-pulse-blue 1.4s ease-in-out infinite;
+}
+
+.cr-mic-btn--stopping {
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.45);
+  cursor: wait;
+}
+
+.cr-dictation-status {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--vscode-descriptionForeground, #94a3b8);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.cr-dictation-status--active {
+  display: inline-flex;
+}
+
+.cr-dictation-status--active::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 7px rgba(239, 68, 68, 0.55);
+}
+
+.cr-dictation-status--recognizing {
+  color: #38bdf8;
+}
+
+.cr-dictation-status--recognizing::before {
+  background: #38bdf8;
+  box-shadow: 0 0 7px rgba(56, 189, 248, 0.65);
+  animation: cr-mic-pulse 1.2s ease-in-out infinite;
+}
+
+.cr-dictation-status--stopping {
+  color: #f59e0b;
+}
+
+.cr-dictation-status--stopping::before {
+  background: #f59e0b;
+  box-shadow: 0 0 7px rgba(245, 158, 11, 0.55);
+}
+
+.cr-dictation-status--error {
+  color: var(--vscode-errorForeground, #f48771);
+}
+
+.cr-dictation-status--error::before {
+  background: var(--vscode-errorForeground, #f48771);
+  box-shadow: none;
+}
+
+@keyframes cr-mic-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.35); }
+  50% { box-shadow: 0 0 0 4px rgba(239, 68, 68, 0); }
+}
+
+@keyframes cr-mic-pulse-blue {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.35); }
+  50% { box-shadow: 0 0 0 4px rgba(56, 189, 248, 0); }
+}
+
+.cr-send-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--vscode-descriptionForeground, #94a3b8);
+  opacity: 0.65;
+}
+.cr-send-btn:hover:not(:disabled) {
+  background: var(--vscode-button-hoverBackground, #1177bb);
+  color: var(--vscode-button-foreground, #ffffff);
+  opacity: 1;
+}
+.cr-send-btn.cr-send-btn--active {
+  background: var(--vscode-button-background, #0e639c);
+  border: 1px solid var(--vscode-button-border, transparent);
+  color: var(--vscode-button-foreground, #ffffff);
+  opacity: 1;
+}
+.cr-send-btn.cr-send-btn--active .cr-icon {
+  stroke: var(--vscode-button-foreground, #ffffff);
+}
+.cr-send-btn.cr-send-btn--active:hover:not(:disabled) {
+  background: var(--vscode-button-hoverBackground, #1177bb);
+  border-color: var(--vscode-focusBorder, #38bdf8);
+  color: var(--vscode-button-foreground, #ffffff);
+  box-shadow: 0 0 0 1px var(--vscode-focusBorder, rgba(56, 189, 248, 0.4));
+}
+.cr-send-btn:disabled             { opacity: 0.35; cursor: not-allowed; }
+.cr-send-btn--busy {
+  background: transparent;
+  border-color: transparent;
+  color: #38bdf8;
+}
+
+.cr-stop-btn {
+  background: var(--vscode-statusBarItem-errorBackground, #d43d36);
+  border: 1px solid transparent;
+  color: #ffffff;
+  opacity: 1;
+}
+.cr-stop-btn .cr-icon {
+  fill: #ffffff;
+}
+.cr-stop-btn:hover {
+  background: var(--vscode-statusBarItem-errorBackground, #d43d36);
+  border-color: #fca5a5;
+  color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(254, 202, 202, 0.5);
+}
+
+.cr-composer-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  position: relative;
+  padding: 5px 4px 0;
+  font-size: 11px;
+  color: #64748b;
+  gap: 6px 8px;
+}
+
+.cr-char-count {
+  margin-left: auto;
+  color: #64748b;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.cr-hint {
+  color: #475569;
+  font-size: 11px;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+/* Media Cards in Chat */
+.cr-media-card {
+  margin: 12px 0;
+  border-radius: 8px;
+  border: 1px solid #30363d;
+  background: #161b22;
+  overflow: hidden;
+  max-width: 520px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+
+.cr-media-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: #0d1117;
+  border-bottom: 1px solid #30363d;
+  font-size: 12px;
+}
+
+.cr-media-badge {
+  font-weight: 600;
+  color: #e6edf3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cr-media-alt {
+  color: #8b949e;
+  font-size: 11px;
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cr-media-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #090d13;
+  padding: 8px;
+  min-height: 120px;
+}
+
+.cr-media-preview img.md-img {
+  max-width: 100%;
+  max-height: 480px;
+  border-radius: 6px;
+  object-fit: contain;
+  display: block;
+}
+
+.cr-media-preview video.cr-media-video {
+  max-width: 100%;
+  max-height: 420px;
+  border-radius: 6px;
+  display: block;
+}
+
+.cr-media-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #0d1117;
+  border-top: 1px solid #21262d;
+}
+
+.cr-btn-save-media, .cr-btn-copy-media {
+  background: #21262d;
+  color: #c9d1d9;
+  border: 1px solid #30363d;
+  border-radius: 5px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.15s ease;
+}
+
+.cr-btn-save-media:hover, .cr-btn-copy-media:hover {
+  background: #30363d;
+  color: #ffffff;
+  border-color: #8b949e;
+}
+
+.cr-btn-save-media.cr-btn-saved {
+  background: #238636 !important;
+  color: #ffffff !important;
+  border-color: #2ea043 !important;
+}
+
+/* Custom Video Player & Controls */
+.cr-video-preview {
+  position: relative;
+  cursor: pointer;
+  background: #090d13;
+  overflow: hidden;
+}
+
+.cr-video-overlay-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(13, 17, 23, 0.75);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  padding-left: 4px;
+  pointer-events: none;
+  transition: all 0.2s ease;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+
+.cr-video-preview:hover .cr-video-overlay-play {
+  background: rgba(31, 111, 235, 0.9);
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.cr-video-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #161b22;
+  border-top: 1px solid #21262d;
+  user-select: none;
+}
+
+.cr-vid-btn {
+  background: #21262d;
+  color: #c9d1d9;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  transition: all 0.15s ease;
+}
+
+.cr-vid-btn:hover {
+  background: #30363d;
+  color: #ffffff;
+  border-color: #8b949e;
+}
+
+.cr-vid-play {
+  min-width: 30px;
+  font-weight: bold;
+}
+
+.cr-vid-rewind, .cr-vid-forward {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 4px 6px;
+}
+
+.cr-vid-time {
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 11px;
+  color: #8b949e;
+  white-space: nowrap;
+  min-width: 32px;
+  text-align: center;
+}
+
+.cr-vid-progress-container {
+  flex: 1;
+  position: relative;
+  height: 6px;
+  background: #30363d;
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+}
+
+.cr-vid-progress-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  width: 0%;
+  background: #1f6feb;
+  border-radius: 3px;
+  pointer-events: none;
+  transition: width 0.1s linear;
+}
+
+.cr-vid-progress {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.cr-vid-progress-container:hover {
+  height: 8px;
+}
+
+.cr-vid-progress-container:hover .cr-vid-progress-fill {
+  background: #388bfd;
+}
+
+.cr-vid-mute, .cr-vid-fullscreen {
+  font-size: 12px;
+  padding: 4px 6px;
+}
+
+body.vscode-light .cr-mcp-cmd-box,
+body.vscode-light .cr-media-card {
+  background: var(--vscode-editorWidget-background, #f6f8fa);
+  border-color: var(--vscode-widget-border, rgba(0, 0, 0, 0.16));
+}
+
+body.vscode-light .cr-media-header {
+  background: var(--vscode-sideBar-background, #eaeef2);
+  border-color: var(--vscode-widget-border, rgba(0, 0, 0, 0.14));
+}
+
+body.vscode-light .cr-media-preview {
+  background: var(--vscode-editor-background, #ffffff);
+}

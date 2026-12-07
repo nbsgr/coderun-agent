@@ -1,0 +1,116 @@
+// saveSettingsService.js
+// Validates and persists updated extension settings, subagent limits, and provider config.
+// Pure functions, traditional function declarations only.
+
+import * as vscode from 'vscode';
+import * as cf from '../../agents/config/config.js';
+import * as hc from '../models/healthCache.js';
+import * as hs from '../models/healthService.js';
+import * as rs from './readSettingsService.js';
+import * as sm from '../../repository/models/selectedModelStore.js';
+import * as tc from '../tts/ttsControlService.js';
+
+// ==========================================
+// SAVE EXTENSION SETTINGS
+// ==========================================
+
+function extractSettingsPatch(incoming) {
+  var fields = [
+    'provider', 'baseUrl', 'model', 'maxIterations', 'streaming', 'showThinking',
+    'confirmDangerous', 'enableTools', 'enableTts', 'ttsRate', 'ttsVoice',
+    'subagentProvider', 'subagentModel', 'subagentMaxConcurrent',
+    'subagentMaxIterations', 'subagentMaxDepth', 'apiType'
+  ];
+  var patch = {};
+  for (var i = 0; i < fields.length; i++) {
+    var key = fields[i];
+    if (incoming[key] !== undefined) {
+      patch[key] = incoming[key];
+    }
+  }
+  return patch;
+}
+
+export async function saveSettings(message, webview, extensionContext, statusBarItem) {
+  if (!message || !message.settings) return;
+  console.log('[SETTINGS] Saving settings:', JSON.stringify(message.settings));
+  try {
+    var settingsToUpdate = extractSettingsPatch(message.settings);
+    await cf.updateSettings(settingsToUpdate, vscode.ConfigurationTarget.Global);
+
+    try {
+      var subagentMgr = await import('../../agents/subagents/subagentManager.js');
+      subagentMgr.configureLimits({
+        maxConcurrent: settingsToUpdate.subagentMaxConcurrent,
+        maxIterations: settingsToUpdate.subagentMaxIterations,
+        maxDepth: settingsToUpdate.subagentMaxDepth
+      });
+      subagentMgr.configureSubagentDefaults({
+        provider: settingsToUpdate.subagentProvider || '',
+        model: settingsToUpdate.subagentModel || ''
+      });
+    } catch (limErr) {
+      console.error('[SETTINGS] Failed to update subagent limits:', limErr ? limErr.message : limErr);
+    }
+
+    if (message.settings.provider !== undefined || message.settings.baseUrl !== undefined || message.settings.model !== undefined || message.apiKey !== undefined) {
+      var savedProvider = message.settings.provider || cf.getConfig().provider;
+      var existingSaved = cf.getSavedProviderConfig(extensionContext, savedProvider) || {};
+      var savedBaseUrl = message.settings.baseUrl !== undefined
+        ? message.settings.baseUrl
+        : (existingSaved.baseUrl || cf.getConfig().baseUrl);
+      var savedModelVal = message.settings.model !== undefined
+        ? message.settings.model
+        : (existingSaved.model || '');
+      var savedApiType = message.settings.apiType || existingSaved.apiType || cf.getConfig().apiType || 'openai';
+      var resolvedApiKey = '';
+
+      if (message.apiKey !== undefined && message.apiKey !== null) {
+        if (message.apiKey === '') {
+          await cf.deleteApiKey(extensionContext, savedProvider);
+        } else if (message.apiKey !== '••••••••') {
+          await cf.setApiKey(extensionContext, message.apiKey, savedProvider);
+          resolvedApiKey = message.apiKey;
+        } else {
+          try {
+            resolvedApiKey = await cf.getApiKey(extensionContext, savedProvider) || '';
+          } catch (keyErr) {
+            console.debug('[SETTINGS] Error reading stored key:', keyErr ? keyErr.message : keyErr);
+          }
+        }
+      }
+
+      await cf.saveProviderConfig(extensionContext, savedProvider, {
+        baseUrl: savedBaseUrl,
+        apiKey: resolvedApiKey,
+        model: savedModelVal,
+        apiType: savedApiType
+      });
+
+      if (extensionContext && extensionContext.globalState) {
+        if (message.settings.provider !== undefined && savedProvider) {
+          await sm.setSelectedProvider(extensionContext, savedProvider);
+        }
+        if (savedModelVal !== '') {
+          await sm.setSelectedModel(extensionContext, savedModelVal);
+        }
+      }
+
+      var overrideCfg = await cf.getProviderConfigByName(extensionContext, savedProvider);
+      overrideCfg.provider = savedProvider;
+      if (savedBaseUrl) overrideCfg.baseUrl = savedBaseUrl;
+      if (message.settings.model !== undefined) overrideCfg.model = message.settings.model;
+      if (savedApiType) overrideCfg.apiType = savedApiType;
+      if (resolvedApiKey) overrideCfg.apiKey = resolvedApiKey;
+
+      hc.invalidateHealthCache(overrideCfg.provider);
+      await hs.checkProviderHealth(webview, overrideCfg, extensionContext, statusBarItem, { force: true });
+    }
+
+    await rs.sendCurrentSettings(webview, extensionContext);
+    tc.sendTtsState(null);
+  } catch (e) {
+    console.error('[SETTINGS] Failed to save settings:', e);
+    vscode.window.showErrorMessage('Failed to save settings: ' + (e ? e.message : String(e)));
+  }
+}

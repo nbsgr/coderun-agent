@@ -1,0 +1,441 @@
+// chatBubbles.js
+// Renders welcome screen hero cards, user/bot bubbles, thinking blocks, sources, and continue bars.
+// Pure functions, traditional function declarations only.
+
+import * as cx from './chatContextState.js';
+
+// ==========================================
+// CHAT MESSAGE BUBBLES, WELCOME SCREEN & BLOCKS
+// ==========================================
+
+function handleWelcomeAvatarError(img) {
+  if (!img) return;
+  if (window.CODERUN_LOGO_URI && img.src !== window.CODERUN_LOGO_URI) {
+    img.src = window.CODERUN_LOGO_URI;
+    return;
+  }
+  var wrapper = img.parentNode;
+  if (wrapper) {
+    img.style.display = 'none';
+    var existingSvg = wrapper.querySelector('.cr-welcome-avatar-svg');
+    if (!existingSvg) {
+      var svgWrap = document.createElement('div');
+      svgWrap.className = 'cr-welcome-avatar-svg';
+      svgWrap.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a2 2 0 0 1 2 2c0 .74-.4 1.39-1 1.73V7h1a7 7 0 0 1 7 7H4a7 7 0 0 1 7-7h1V5.73c-.6-.34-1-.99-1-1.73a2 2 0 0 1 2-2zM7 14v2a1 1 0 1 0 2 0v-2H7zm8 0v2a1 1 0 1 0 2 0v-2h-2zM5 20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1H5v1z"/></svg>';
+      wrapper.appendChild(svgWrap);
+    }
+  }
+}
+
+function handleWelcomeAction(chatCtx, promptText) {
+  if (!chatCtx || !chatCtx.input) return;
+  chatCtx.input.value = promptText;
+  cx.hooks.handleInputTextChange(chatCtx.input, chatCtx.charCount, chatCtx.sendBtn);
+  chatCtx.input.focus();
+  if (typeof chatCtx.input.setSelectionRange === 'function') {
+    var len = chatCtx.input.value.length;
+    chatCtx.input.setSelectionRange(len, len);
+  }
+}
+
+export function renderWelcomeScreen(chatCtx, msgList) {
+  if (!msgList) return;
+  var botAvatarSrc = (window.CODERUN_LOGO_URI || window.CODERUN_BOT_AVATAR || 'bot-avatar.jpg');
+  var wrap = document.createElement('div');
+  wrap.className = 'cr-welcome-screen';
+  wrap.innerHTML = 
+    '<div class="cr-welcome-container">' +
+      '<div class="cr-welcome-hero">' +
+        '<div class="cr-welcome-avatar-wrapper">' +
+          '<div class="cr-welcome-avatar-glow"></div>' +
+          '<img class="cr-welcome-avatar-img" src="' + cx.esc(botAvatarSrc) + '" alt="CodeRun Logo"/>' +
+        '</div>' +
+        '<h1 class="cr-welcome-title">Welcome to <span class="cr-welcome-brand">CodeRun</span></h1>' +
+        '<p class="cr-welcome-subtitle">Your intelligent coding companion</p>' +
+      '</div>' +
+      '<div class="cr-welcome-capabilities">' +
+        '<button type="button" class="cr-welcome-cap-card" data-prompt="Write code for ">' +
+          '<div class="cr-welcome-cap-icon-box cr-cap-icon-code">' +
+            '<svg class="cr-welcome-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>' +
+          '</div>' +
+          '<span class="cr-welcome-cap-label">Write Code</span>' +
+        '</button>' +
+        '<button type="button" class="cr-welcome-cap-card" data-prompt="Explain this code: ">' +
+          '<div class="cr-welcome-cap-icon-box cr-cap-icon-explain">' +
+            '<svg class="cr-welcome-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>' +
+          '</div>' +
+          '<span class="cr-welcome-cap-label">Explain</span>' +
+        '</button>' +
+        '<button type="button" class="cr-welcome-cap-card" data-prompt="Build a ">' +
+          '<div class="cr-welcome-cap-icon-box cr-cap-icon-build">' +
+            '<svg class="cr-welcome-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 4V2"/><path d="M15 16v-2"/><path d="M8 9h2"/><path d="M20 9h2"/><path d="M17.8 11.8L19 13"/><circle cx="15" cy="9" r="1"/><path d="M17.8 6.2L19 5"/><path d="M3 21l9-9"/><path d="M12.2 6.2L11 5"/></svg>' +
+          '</div>' +
+          '<span class="cr-welcome-cap-label">Build</span>' +
+        '</button>' +
+        '<button type="button" class="cr-welcome-cap-card" data-prompt="Write a script to automate ">' +
+          '<div class="cr-welcome-cap-icon-box cr-cap-icon-automate">' +
+            '<svg class="cr-welcome-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>' +
+          '</div>' +
+          '<span class="cr-welcome-cap-label">Automate</span>' +
+        '</button>' +
+      '</div>' +
+      '<div class="cr-welcome-divider">' +
+        '<span class="cr-welcome-divider-line"></span>' +
+        '<span class="cr-welcome-divider-text">Try asking something like</span>' +
+        '<span class="cr-welcome-divider-line"></span>' +
+      '</div>' +
+      '<div class="cr-welcome-prompts-grid">' +
+        '<button type="button" class="cr-welcome-prompt-card" data-prompt="Create a React login page">' +
+          '<div class="cr-prompt-icon-box cr-prompt-icon-code">' +
+            '<svg class="cr-welcome-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>' +
+          '</div>' +
+          '<span class="cr-prompt-text">Create a React login page</span>' +
+          '<div class="cr-prompt-arrow">' +
+            '<svg class="cr-welcome-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>' +
+          '</div>' +
+        '</button>' +
+        '<button type="button" class="cr-welcome-prompt-card" data-prompt="Find and fix bugs in my code">' +
+          '<div class="cr-prompt-icon-box cr-prompt-icon-bug">' +
+            '<svg class="cr-welcome-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="8" height="14" x="8" y="6" rx="4"/><path d="m19 7-3 2"/><path d="m5 7 3 2"/><path d="m19 19-3-2"/><path d="m5 19 3-2"/><path d="M20 13h-4"/><path d="M4 13h4"/><path d="m10 4 1 2"/><path d="m14 4-1 2"/></svg>' +
+          '</div>' +
+          '<span class="cr-prompt-text">Find and fix bugs in my code</span>' +
+          '<div class="cr-prompt-arrow">' +
+            '<svg class="cr-welcome-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>' +
+          '</div>' +
+        '</button>' +
+        '<button type="button" class="cr-welcome-prompt-card" data-prompt="Explain this code to me">' +
+          '<div class="cr-prompt-icon-box cr-prompt-icon-explain">' +
+            '<svg class="cr-welcome-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>' +
+          '</div>' +
+          '<span class="cr-prompt-text">Explain this code to me</span>' +
+          '<div class="cr-prompt-arrow">' +
+            '<svg class="cr-welcome-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>' +
+          '</div>' +
+        '</button>' +
+        '<button type="button" class="cr-welcome-prompt-card" data-prompt="Write a script to automate this task">' +
+          '<div class="cr-prompt-icon-box cr-prompt-icon-term">' +
+            '<svg class="cr-welcome-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>' +
+          '</div>' +
+          '<span class="cr-prompt-text">Write a script to automate this task</span>' +
+          '<div class="cr-prompt-arrow">' +
+            '<svg class="cr-welcome-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>' +
+          '</div>' +
+        '</button>' +
+      '</div>' +
+      '<div class="cr-welcome-tip">' +
+        '<div class="cr-welcome-tip-icon">' +
+          '<svg class="cr-welcome-svg cr-bulb-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5.76.76 1.23 1.52 1.41 2.5"/></svg>' +
+        '</div>' +
+        '<div class="cr-welcome-tip-text">' +
+          '<strong>Tip:</strong> You can ask anything \u2014 code, explanations, debugging, or even project ideas!' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  var avatarImg = wrap.querySelector('.cr-welcome-avatar-img');
+  if (avatarImg) {
+    function onAvatarError() {
+      handleWelcomeAvatarError(avatarImg);
+    }
+    avatarImg.addEventListener('error', onAvatarError);
+  }
+
+  function onWelcomeCardClick(e) {
+    var btn = e.target.closest('button[data-prompt]');
+    if (!btn) return;
+    var prompt = btn.getAttribute('data-prompt');
+    if (prompt) {
+      handleWelcomeAction(chatCtx, prompt);
+    }
+  }
+  wrap.addEventListener('click', onWelcomeCardClick);
+
+  msgList.appendChild(wrap);
+  msgList.scrollTop = 0;
+}
+
+function handleUserAvatarError() {
+  this.parentNode.textContent = 'U';
+}
+
+export function appendUserBubble(msgList, text, imgB64, timestamp) {
+  if (!msgList) return null;
+  var welcome = msgList.querySelector('.cr-welcome-screen');
+  if (welcome) welcome.remove();
+  var row = cx.mk('div', 'cr-row cr-row--user');
+  var bub = cx.mk('div', 'cr-user-bubble');
+  if (imgB64) {
+    var img = cx.mk('img', 'cr-attach-thumb');
+    img.src = String(imgB64).startsWith('data:') ? imgB64 : 'data:image/png;base64,' + imgB64;
+    img.alt = 'attachment';
+    bub.appendChild(img);
+  }
+  if (text) {
+    var sp = cx.mk('span', 'cr-user-text');
+    sp.textContent = text;
+    bub.appendChild(sp);
+  }
+  var footer = cx.mk('div', 'cr-user-footer');
+
+  if (text) {
+    var copyBtn = cx.mk('button', 'cr-msg-copy-btn cr-user-copy-btn');
+    copyBtn.type = 'button';
+    copyBtn.title = 'Copy message';
+    copyBtn.setAttribute('aria-label', 'Copy message');
+    copyBtn.setAttribute('data-copy-text', text);
+    copyBtn.innerHTML = cx.I.copy + '<span class="cr-copy-btn-label">Copy</span>';
+    footer.appendChild(copyBtn);
+  }
+
+  var ts = cx.mk('span', 'cr-msg-time');
+  ts.textContent = cx.formatTime(timestamp || Date.now());
+  footer.appendChild(ts);
+
+  bub.appendChild(footer);
+  row.appendChild(bub);
+  var uAv = cx.mk('div', 'cr-user-avatar');
+  var userAvatar = document.createElement('img');
+  userAvatar.className = 'cr-user-avatar-img';
+  userAvatar.src = window.CODERUN_USER_AVATAR || 'user-avatar.svg';
+  userAvatar.alt = 'User';
+  userAvatar.onerror = handleUserAvatarError;
+  uAv.appendChild(userAvatar);
+  row.appendChild(uAv);
+  msgList.appendChild(row);
+  return row;
+}
+
+export function appendBotCopyButton(body, text, timestamp) {
+  if (!body) return null;
+  var existingFooter = body.querySelector('.cr-bot-footer');
+  var existingBtn = existingFooter ? existingFooter.querySelector('.cr-bot-copy-btn') : null;
+  var existingTime = existingFooter ? existingFooter.querySelector('.cr-msg-time') : null;
+  if (existingBtn) {
+    if (text) {
+      existingBtn.setAttribute('data-copy-text', text);
+    }
+    if (existingTime) {
+      if (timestamp) {
+        existingTime.textContent = cx.formatTime(timestamp);
+      } else if (!existingTime.textContent) {
+        existingTime.textContent = cx.formatTime(Date.now());
+      }
+    }
+    if (body.lastElementChild !== existingFooter) {
+      body.appendChild(existingFooter);
+    }
+    return existingFooter;
+  }
+
+  var hasContent = (text && String(text).trim().length > 0) || (body.querySelector('.cr-content-block') !== null);
+  if (!hasContent) {
+    return null;
+  }
+
+  var footer = cx.mk('div', 'cr-bot-footer');
+  var copyBtn = cx.mk('button', 'cr-msg-copy-btn cr-bot-copy-btn');
+  copyBtn.type = 'button';
+  copyBtn.title = 'Copy response';
+  copyBtn.setAttribute('aria-label', 'Copy response');
+  if (text) {
+    copyBtn.setAttribute('data-copy-text', text);
+  }
+  copyBtn.innerHTML = cx.I.copy + '<span class="cr-copy-btn-label">Copy</span>';
+  footer.appendChild(copyBtn);
+
+  var ts = cx.mk('span', 'cr-msg-time cr-bot-time');
+  ts.textContent = cx.formatTime(timestamp || Date.now());
+  footer.appendChild(ts);
+
+  body.appendChild(footer);
+  return footer;
+}
+
+export function appendBotWrapper(msgList) {
+  if (!msgList) return null;
+  var welcome = msgList.querySelector('.cr-welcome-screen');
+  if (welcome) welcome.remove();
+  var row = cx.mk('div', 'cr-row cr-row--bot');
+  var av = cx.mk('div', 'cr-bot-avatar');
+  av.innerHTML = cx.I.bot;
+  var body = cx.mk('div', 'cr-bot-body');
+  row.appendChild(av);
+  row.appendChild(body);
+  msgList.appendChild(row);
+  return body;
+}
+
+export function removeTyping(body) {
+  if (!body) return;
+  var t = body.querySelector('.cr-typing');
+  if (t && t.parentNode) t.parentNode.removeChild(t);
+}
+
+export function resolveCurrentModel(chatCtx, ev) {
+  if (ev && ev.model) return ev.model;
+  if (window.getDashboardModel) {
+    var dm = window.getDashboardModel();
+    if (dm) return dm;
+  }
+  if (window.currentModel) return window.currentModel;
+  if (chatCtx) {
+    if (chatCtx.model) return chatCtx.model;
+    if (chatCtx.conversation && chatCtx.conversation.model) return chatCtx.conversation.model;
+  }
+  return 'model';
+}
+
+export function showCallingIndicator(S, modelName) {
+  if (!S || !S.botBody) return;
+  removeTyping(S.botBody);
+  if (S.callingIndicator && S.botBody.contains(S.callingIndicator)) return;
+  var d = cx.mk('div', 'cr-calling-indicator');
+  var displayName = modelName || 'model';
+  d.innerHTML =
+    '<div class="cr-calling-spinner"></div>' +
+    '<span class="cr-calling-text">Calling ' + cx.esc(displayName) + ' API...</span>' +
+    '<span class="cr-calling-dots"><span></span><span></span><span></span></span>';
+  S.botBody.appendChild(d);
+  S.callingIndicator = d;
+}
+
+export function removeCallingIndicator(S) {
+  if (!S) return;
+  if (S.callingIndicator) {
+    if (S.callingIndicator.parentNode) {
+      S.callingIndicator.parentNode.removeChild(S.callingIndicator);
+    }
+    S.callingIndicator = null;
+  }
+  if (S.botBody) {
+    var indicators = S.botBody.querySelectorAll('.cr-calling-indicator');
+    for (var i = 0; i < indicators.length; i++) {
+      var el = indicators[i];
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }
+  }
+}
+
+export function ensureThinkBlock(S) {
+  removeCallingIndicator(S);
+  removeTyping(S.botBody);
+  cx.closeCurrentContentBlock(S);
+  if (!S.thinkBlock) {
+    if (S.iterationThinkBlock && S.botBody && S.botBody.contains(S.iterationThinkBlock) && (!S._toolCalls || S._toolCalls.length === 0)) {
+      S.thinkBlock = S.iterationThinkBlock;
+      S.thinkPre = S.thinkBlock.querySelector('.cr-think-pre');
+    } else {
+      cx.closeAllOpenCards(S);
+      var det = appendThinkBlock(S.botBody);
+      if (S.contentDiv && S.contentDiv.parentNode === S.botBody) {
+        S.botBody.insertBefore(det, S.contentDiv);
+      }
+      S.thinkBlock = det;
+      S.iterationThinkBlock = S.thinkBlock;
+      S.thinkBlock.open = true;
+      S.thinkPre = S.thinkBlock.querySelector('.cr-think-pre');
+      S.thinkText = '';
+      S.iterationThinking = '';
+      if (S.fullResponse) {
+        var trailingLbl = S.thinkBlock.querySelector('.cr-think-label');
+        if (trailingLbl) trailingLbl.textContent = 'Thought process';
+      }
+    }
+  }
+  return S.thinkBlock;
+}
+
+export function closeThinkBlock(S) {
+  if (S && S.thinkBlock) {
+    var lbl = S.thinkBlock.querySelector('.cr-think-label');
+    if (lbl) lbl.textContent = 'Thought process';
+    if (S.thinkBlock.open && S.thinkBlock.dataset.userOpened !== 'true') {
+      S.thinkBlock.open = false;
+    }
+    S.thinkBlock = null;
+    S.thinkPre = null;
+    S.thinkText = '';
+  }
+}
+
+export function appendThinkBlock(body) {
+  if (!body) return null;
+  var det = cx.mk('details', 'cr-think-block');
+  det.open = false;
+  det.innerHTML =
+    '<summary class="cr-think-summary">' +
+      cx.I.think +
+      '<span class="cr-think-label">Thinking…</span>' +
+      '<span class="cr-think-chevron"></span>' +
+    '</summary>' +
+    '<pre class="cr-think-pre"></pre>';
+  body.appendChild(det);
+  return det;
+}
+
+export function appendContentBlock(body) {
+  if (!body) return null;
+  var d = cx.mk('div', 'cr-content-block');
+  body.appendChild(d);
+  return d;
+}
+
+function handleSourceChipClick(src, e) {
+  e.preventDefault();
+  if (window.VSCODE_API) {
+    window.VSCODE_API.postMessage({ type: 'openFile', path: src });
+  }
+}
+
+export function appendSources(body, sources) {
+  if (!body || !sources || !sources.length) return;
+  var d = cx.mk('div', 'cr-sources');
+  var lbl = cx.mk('span', 'cr-sources-lbl');
+  lbl.textContent = 'Sources: ';
+  d.appendChild(lbl);
+  for (var i = 0; i < sources.length; i++) {
+    var src = sources[i];
+    var a = cx.mk('a', 'cr-source-chip');
+    a.innerHTML = cx.I.src + ' <span>' + cx.esc(src) + '</span>';
+    a.title = 'Open ' + src;
+    function onSourceClick() { handleSourceChipClick(src); }
+    a.addEventListener('click', onSourceClick);
+    d.appendChild(a);
+  }
+  body.appendChild(d);
+  return d;
+}
+
+export function appendContinueButton(chatCtx, parent) {
+  if (!parent) return;
+  var btnContainer = cx.mk('div', 'cr-continue-container');
+  btnContainer.style.padding = '8px 12px';
+  btnContainer.style.display = 'flex';
+  btnContainer.style.gap = '8px';
+  btnContainer.style.justifyContent = 'flex-start';
+
+  var btnContinue = cx.mk('button', 'cr-btn cr-btn-continue-all');
+  btnContinue.textContent = 'Continue';
+  function onContinueClick() { handleContinueClick(btnContainer, chatCtx); }
+  btnContinue.addEventListener('click', onContinueClick);
+
+  var btnQuit = cx.mk('button', 'cr-btn cr-btn-quit-all');
+  btnQuit.textContent = 'Quit';
+  function onQuitClick() { handleQuitClick(btnContainer, chatCtx); }
+  btnQuit.addEventListener('click', onQuitClick);
+
+  btnContainer.appendChild(btnContinue);
+  btnContainer.appendChild(btnQuit);
+  parent.appendChild(btnContainer);
+  cx.scrollBottom(chatCtx.msgList);
+}
+
+function handleContinueClick(btnContainer, chatCtx) {
+  btnContainer.remove();
+  cx.hooks.doContinue(chatCtx);
+}
+
+function handleQuitClick(btnContainer, chatCtx) {
+  btnContainer.remove();
+  cx.hooks.setStreaming(chatCtx, false);
+}

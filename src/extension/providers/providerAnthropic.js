@@ -1,4 +1,4 @@
-import { handleApiResponseError, safeReadJson } from '../agents/utils.js';
+import { handleApiResponseError, safeReadJson } from '../agents/config/utils.js';
 import { createCompositeTimeoutSignal, iterSseJsonEvents } from './providerUtils.js';
 
 export async function* chat(config, messages, tools, reqOpts) {

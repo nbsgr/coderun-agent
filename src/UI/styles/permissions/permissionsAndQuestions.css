@@ -1,0 +1,793 @@
+/* styles/permissions/permissionsAndQuestions.css — Approval Cards, Global Controls & Question Banner */
+
+/* ── Permission Request Card ─────────────────────────── */
+.cr-permission-card {
+  border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.18));
+  border-left: 3px solid #eab308;
+  border-radius: 10px;
+  background: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06));
+  margin: 10px 0;
+  overflow: hidden;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: border-color 0.2s ease;
+}
+
+.cr-permission-section {
+  border-top: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.15));
+  padding: 12px 14px 8px;
+  margin-top: 8px;
+  background: rgba(234, 179, 8, 0.04);
+  border-radius: 0 0 10px 10px;
+}
+
+.cr-permission-section .cr-permission-actions {
+  display: flex;
+  padding: 0 12px 6px;
+  min-height: 0;
+}
+
+.cr-permission-section .cr-permission-actions button,
+.cr-permission-section .cr-permission-actions .cr-permission-divider,
+.cr-tool-card .cr-permission-actions button,
+.cr-tool-card .cr-permission-actions .cr-permission-divider {
+  display: none !important;
+}
+
+.cr-permission-prompt-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.cr-permission-prompt-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cr-permission-prompt-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cr-permission-prompt-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #eab308;
+}
+
+.cr-perm-tool-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: rgba(56, 139, 253, 0.15);
+  border: 1px solid rgba(56, 139, 253, 0.35);
+  color: #58a6ff;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.cr-permission-prompt-desc {
+  font-size: 11.5px;
+  color: #94a3b8;
+  padding-left: 20px;
+  word-break: break-word;
+}
+
+.cr-permission-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.08));
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.15));
+}
+
+.cr-permission-title {
+  font-family: inherit;
+  font-weight: 600;
+  color: #eab308;
+}
+
+.cr-permission-body {
+  padding: 12px;
+  font-size: 12.5px;
+}
+
+.cr-permission-target {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11.5px;
+  color: #9cdcfe;
+  padding: 4px 8px;
+  background: var(--vscode-textCodeBlock-background, rgba(0, 0, 0, 0.2));
+  border-radius: 6px;
+  border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.15));
+  margin-bottom: 8px;
+  word-break: break-all;
+}
+
+.cr-permission-body p {
+  margin: 0 0 8px 0;
+  color: var(--vscode-foreground, #cccccc);
+}
+
+.cr-permission-args {
+  margin: 0;
+  padding: 8px 10px;
+  font-family: 'Cascadia Code', 'Consolas', monospace;
+  font-size: 11px;
+  color: #b0bec5;
+  background: var(--vscode-textCodeBlock-background, rgba(0, 0, 0, 0.2));
+  border-radius: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+  overflow-x: auto;
+  white-space: pre;
+  border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.15));
+}
+
+.cr-permission-actions {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px 12px;
+  justify-content: flex-end;
+}
+
+.cr-btn {
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  font-weight: 600;
+  transition: background 0.15s, opacity 0.15s, border-color 0.15s;
+}
+
+.cr-btn-allow {
+  background: var(--vscode-button-background, #0e639c);
+  color: var(--vscode-button-foreground, #ffffff);
+  border: 1px solid var(--vscode-button-border, rgba(56, 189, 248, 0.35));
+  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cr-btn-allow:hover {
+  background: var(--vscode-button-hoverBackground, #1177bb);
+  border-color: var(--vscode-focusBorder, #38bdf8);
+  color: var(--vscode-button-foreground, #ffffff);
+  box-shadow: 0 0 0 1px var(--vscode-focusBorder, rgba(56, 189, 248, 0.45));
+}
+
+.cr-btn-deny {
+  background: var(--vscode-statusBarItem-errorBackground, #d43d36);
+  color: #ffffff;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cr-btn-deny:hover {
+  background: var(--vscode-statusBarItem-errorBackground, #d43d36);
+  border-color: #fca5a5;
+  color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(254, 202, 202, 0.5);
+}
+
+.cr-permission-status {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.cr-permission-status.allowed {
+  color: #4ec9b0;
+  background: rgba(78, 201, 176, 0.1);
+}
+
+.cr-permission-status.denied {
+  color: #f85149;
+  background: rgba(248, 81, 73, 0.1);
+}
+
+/* ── 4-button permission row ───────────────────────── */
+.cr-permission-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px 12px;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.cr-permission-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--vscode-input-border, #3c3c3c);
+  margin: 0 4px;
+  align-self: center;
+}
+
+.cr-permission-info {
+  margin-left: auto;
+  background: transparent;
+  border: 0;
+  color: var(--vscode-descriptionForeground, #858585);
+  font-size: 13px;
+  cursor: help;
+  padding: 0 4px;
+}
+
+.cr-btn-always-allow {
+  background: rgba(14, 99, 156, 0.35);
+  color: #ffffff;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cr-btn-always-allow:hover {
+  background: rgba(14, 99, 156, 0.6);
+  border-color: var(--vscode-focusBorder, #38bdf8);
+  color: #ffffff;
+  box-shadow: 0 0 0 1px var(--vscode-focusBorder, rgba(56, 189, 248, 0.45));
+}
+
+.cr-btn-always-deny {
+  background: rgba(212, 61, 54, 0.32);
+  color: #ffffff;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cr-btn-always-deny:hover {
+  background: rgba(212, 61, 54, 0.55);
+  border-color: #fca5a5;
+  color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(254, 202, 202, 0.5);
+}
+
+/* ── Auto-resolved permission line (Always * decisions) ── */
+.cr-permission-auto {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  margin: 6px 0;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px dashed var(--vscode-input-border, #3c3c3c);
+  border-radius: 4px;
+  color: var(--vscode-descriptionForeground, #858585);
+  animation: cs-fadeIn 0.15s ease-in;
+}
+
+.cr-permission-auto-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--vscode-descriptionForeground, #858585);
+}
+
+.cr-permission-auto-text {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cr-permission-auto-hint {
+  font-size: 11px;
+  color: #6a6a6a;
+  font-style: italic;
+}
+
+/* ── Global Agent Controls Panel ───────────────────────── */
+.cr-agent-controls-panel {
+  background: var(--vscode-editorWidget-background, rgba(22, 27, 34, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 3px solid rgba(56, 189, 248, 0.85);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(8px);
+  animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cr-controls-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
+
+.cr-controls-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.cr-controls-shield {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #38bdf8;
+}
+
+.cr-controls-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: #e2e8f0;
+  line-height: 1.45;
+  word-break: break-word;
+  flex: 1;
+  min-width: 0;
+}
+
+.cr-controls-tool-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #38bdf8;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  word-break: break-all;
+}
+
+.cr-controls-queue-count {
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: normal;
+}
+
+.cr-controls-buttons {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 5px;
+  width: 100%;
+  align-items: center;
+}
+
+.cr-controls-btn-row {
+  display: contents;
+}
+
+.cr-controls-buttons .cr-btn {
+  min-width: 0;
+  padding: 5px 4px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease !important;
+}
+
+.cr-controls-buttons .cr-btn:active {
+  transform: translateY(1px);
+}
+
+/* Allow & Accept: Exact match to active Send button aesthetic & hover border-highlight */
+.cr-btn-continue-all,
+.cr-controls-buttons .cr-btn-allow,
+.cr-controls-buttons .cr-btn-accept-all-diffs {
+  flex: 1 1 0;
+  background: var(--vscode-button-background, #0e639c) !important;
+  color: var(--vscode-button-foreground, #ffffff) !important;
+  border: 1px solid var(--vscode-button-border, rgba(56, 189, 248, 0.35)) !important;
+  opacity: 1;
+}
+
+.cr-btn-continue-all:hover,
+.cr-controls-buttons .cr-btn-allow:hover,
+.cr-controls-buttons .cr-btn-accept-all-diffs:hover {
+  background: var(--vscode-button-hoverBackground, #1177bb) !important;
+  border-color: var(--vscode-focusBorder, #38bdf8) !important;
+  color: var(--vscode-button-foreground, #ffffff) !important;
+  box-shadow: 0 0 0 1px var(--vscode-focusBorder, rgba(56, 189, 248, 0.45)) !important;
+}
+
+/* Deny & Reject: Exact match to Stop button aesthetic & hover border-highlight */
+.cr-btn-quit-all,
+.cr-controls-buttons .cr-btn-deny,
+.cr-controls-buttons .cr-btn-reject-all-diffs {
+  flex: 0.9 1 0;
+  background: var(--vscode-statusBarItem-errorBackground, #d43d36) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(248, 113, 113, 0.35) !important;
+  opacity: 1;
+}
+
+.cr-btn-quit-all:hover,
+.cr-controls-buttons .cr-btn-deny:hover,
+.cr-controls-buttons .cr-btn-reject-all-diffs:hover {
+  background: var(--vscode-statusBarItem-errorBackground, #d43d36) !important;
+  border-color: #fca5a5 !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 0 1px rgba(254, 202, 202, 0.5) !important;
+}
+
+/* Always Allow: Blue palette companion to Allow with crisp white text */
+.cr-controls-buttons .cr-btn-always-allow {
+  flex: 1.35 1 0;
+  background: rgba(14, 99, 156, 0.35) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(56, 189, 248, 0.45) !important;
+}
+
+.cr-controls-buttons .cr-btn-always-allow:hover {
+  background: rgba(14, 99, 156, 0.6) !important;
+  border-color: var(--vscode-focusBorder, #38bdf8) !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 0 1px var(--vscode-focusBorder, rgba(56, 189, 248, 0.45)) !important;
+}
+
+/* Always Deny: Red palette companion to Deny with crisp white text */
+.cr-controls-buttons .cr-btn-always-deny {
+  flex: 1.3 1 0;
+  background: rgba(212, 61, 54, 0.32) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(248, 113, 113, 0.45) !important;
+}
+
+.cr-controls-buttons .cr-btn-always-deny:hover {
+  background: rgba(212, 61, 54, 0.55) !important;
+  border-color: #fca5a5 !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 0 1px rgba(254, 202, 202, 0.5) !important;
+}
+
+/* ── Interactive Question Banner (above input bar) ────────── */
+.cr-question-banner {
+  background: #14171f;
+  border: 1px solid #1f293d;
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 10px;
+  max-height: min(46vh, 360px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  animation: fadeIn 0.2s ease-out;
+}
+
+.cr-question-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.cr-question-card-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.cr-question-badge-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--vscode-badge-background, #40768e);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(64, 118, 142, 0.35);
+}
+
+.cr-question-header-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cr-question-badge-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: #38bdf8;
+}
+
+.cr-question-text {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #f0f2f5;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cr-question-options-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.cr-question-option-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  background: #191d26;
+  border: 1px solid #252c3d;
+  border-radius: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  user-select: none;
+}
+
+.cr-question-option-item:hover {
+  background: #202738;
+  border-color: #354260;
+}
+
+.cr-question-option-item.selected {
+  background: rgba(64, 118, 142, 0.15);
+  border-color: var(--vscode-badge-background, #40768e);
+  box-shadow: 0 0 0 1px var(--vscode-badge-background, #40768e);
+}
+
+.cr-question-radio-circle {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid #4a5568;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease;
+}
+
+.cr-question-option-item:hover .cr-question-radio-circle {
+  border-color: #718096;
+}
+
+.cr-question-option-item.selected .cr-question-radio-circle {
+  border-color: #38bdf8;
+}
+
+.cr-question-radio-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.cr-question-option-item.selected .cr-question-radio-dot {
+  background: #38bdf8;
+}
+
+.cr-question-opt-content {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cr-question-opt-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #e2e8f0;
+  overflow-wrap: anywhere;
+}
+
+.cr-question-opt-desc {
+  font-size: 11.5px;
+  color: #8c9ba5;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.cr-question-custom-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.cr-question-custom-input {
+  flex: 1;
+  min-width: 140px;
+  background: #191d26;
+  border: 1px solid #252c3d;
+  border-radius: 8px;
+  color: #e2e8f0;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cr-question-custom-input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+}
+
+.cr-question-submit-btn {
+  background: var(--vscode-badge-background, #40768e);
+  color: #ffffff;
+  border: 1px solid var(--vscode-badge-background, #40768e);
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 2px 6px rgba(64, 118, 142, 0.3);
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+}
+
+.cr-question-submit-btn:hover {
+  background: #4c8ca8;
+  border-color: #4c8ca8;
+  box-shadow: 0 4px 12px rgba(64, 118, 142, 0.4);
+}
+
+.cr-question-submit-btn:active {
+  transform: translateY(1px);
+}
+
+.cr-question-submit-btn .cr-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.cr-question-resolved-chip {
+  background: rgba(64, 118, 142, 0.12);
+  border: 1px solid rgba(64, 118, 142, 0.3);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #cccccc;
+  margin-top: 4px;
+  margin-bottom: 4px;
+  line-height: 1.45;
+}
+
+.cr-question-resolved-chip strong {
+  color: #38bdf8;
+}
+
+.cr-question-resolved-chip em {
+  color: #3fb950;
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* Permission card in light theme */
+body.vscode-light .cr-permission-card {
+  background: #ffffff;
+  border-color: #d0d7de;
+  border-left-color: #9a6700;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+}
+
+body.vscode-light .cr-permission-head {
+  background: #f6f8fa;
+  border-bottom-color: #d0d7de;
+  color: #24292f;
+}
+
+body.vscode-light .cr-permission-args {
+  background: #f6f8fa;
+  color: #24292f;
+  border-color: #d0d7de;
+}
+
+
+/* Question banner in light theme */
+body.vscode-light .cr-question-banner {
+  background: #ffffff;
+  border-color: #d0d7de;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+}
+
+body.vscode-light .cr-question-badge-icon {
+  background: var(--vscode-badge-background, #40768e);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(64, 118, 142, 0.25);
+}
+
+body.vscode-light .cr-question-badge-title {
+  color: var(--vscode-badge-background, #40768e);
+}
+
+body.vscode-light .cr-question-text {
+  color: #1f2328;
+}
+
+body.vscode-light .cr-question-option-item {
+  background: #f6f8fa;
+  border-color: #d0d7de;
+}
+
+body.vscode-light .cr-question-option-item:hover {
+  background: #f3f4f6;
+  border-color: var(--vscode-badge-background, #40768e);
+}
+
+body.vscode-light .cr-question-option-item.selected {
+  background: rgba(64, 118, 142, 0.1);
+  border-color: var(--vscode-badge-background, #40768e);
+  box-shadow: 0 0 0 1px var(--vscode-badge-background, #40768e);
+}
+
+body.vscode-light .cr-question-radio-circle {
+  border-color: #8c959f;
+}
+
+body.vscode-light .cr-question-option-item.selected .cr-question-radio-circle {
+  border-color: var(--vscode-badge-background, #40768e);
+}
+
+body.vscode-light .cr-question-option-item.selected .cr-question-radio-dot {
+  background: var(--vscode-badge-background, #40768e);
+}
+
+body.vscode-light .cr-question-opt-label {
+  color: #1f2328;
+}
+
+body.vscode-light .cr-question-opt-desc {
+  color: #656d76;
+}
+
+body.vscode-light .cr-question-custom-input {
+  background: #ffffff;
+  border-color: #d0d7de;
+  color: #1f2328;
+}
+
+body.vscode-light .cr-question-custom-input:focus {
+  border-color: var(--vscode-badge-background, #40768e);
+}
+
+body.vscode-light .cr-question-submit-btn {
+  background: var(--vscode-badge-background, #40768e);
+  color: #ffffff;
+}
+
+body.vscode-light .cr-question-submit-btn:hover {
+  background: #4c8ca8;
+}
+

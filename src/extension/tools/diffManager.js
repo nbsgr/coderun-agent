@@ -11,9 +11,10 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import * as pathSecurity from './pathSecurity.js';
 import * as fileLockManager from './fileLockManager.js';
+import * as ps from '../repository/diffs/pendingPatchStore.js';
 
 // ── Internal state ───────────────────────────────────────────
-var _pendingPatches = {};    // { [diffId]: DiffPatch }
+var _pendingPatches = ps.getPendingPatchMap();    // { [diffId]: DiffPatch }
 
 function computeHash(content) {
   return crypto.createHash('sha256').update(content || '', 'utf8').digest('hex');
@@ -282,8 +283,8 @@ export function cancelAll() {
     if (patch && patch.deferred && patch.deferred.resolve) {
       patch.deferred.resolve({ accepted: false });
     }
+    delete _pendingPatches[id];
   }
-  _pendingPatches = {};
 }
 
 export async function openDiffEditor(diffId, workspace, sessionId) {
