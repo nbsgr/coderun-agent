@@ -15,6 +15,7 @@ export function getTtsSettingsState() {
     rate: typeof cfg.ttsRate === 'number' ? cfg.ttsRate : 1.0,
     voice: cfg.ttsVoice || '',
     speaking: runtime.speaking,
+    sessionId: runtime.sessionId || '',
     activeText: runtime.activeUtterance ? runtime.activeUtterance.text : '',
     queueLength: runtime.queueLength
   };
@@ -28,6 +29,7 @@ export function sendTtsState(webview) {
     rate: state.rate,
     voice: state.voice,
     speaking: state.speaking,
+    sessionId: state.sessionId,
     text: state.activeText,
     queueLength: state.queueLength
   };

@@ -7,6 +7,7 @@ function initializeTtsManager() {
     enabled: true,
     muted: false,
     speaking: false,
+    sessionId: '',
     text: '',
     queueLength: 0,
     rate: 1.0,
@@ -38,6 +39,7 @@ function initializeTtsManager() {
     if (banner) {
       banner.style.display = showBanner ? 'flex' : 'none';
       banner.setAttribute('aria-hidden', showBanner ? 'false' : 'true');
+      banner.classList.toggle('cr-tts-banner--muted', Boolean(ttsUiState.muted));
     }
 
     if (textEl) {
@@ -50,6 +52,7 @@ function initializeTtsManager() {
       muteBtn.textContent = ttsUiState.muted ? 'Muted' : 'Mute';
       muteBtn.title = ttsUiState.muted ? 'Audio muted for current utterance' : 'Mute current spoken audio';
       muteBtn.classList.toggle('cr-tts-action-btn--muted', Boolean(ttsUiState.muted));
+      muteBtn.classList.toggle('is-muted', Boolean(ttsUiState.muted));
       muteBtn.setAttribute('aria-pressed', ttsUiState.muted ? 'true' : 'false');
     }
 
@@ -69,8 +72,10 @@ function initializeTtsManager() {
   }
 
   function toggleTtsMute(sessionId) {
+    var targetSessionId = ttsUiState.sessionId || sessionId || '';
     ttsUiState.muted = true;
     ttsUiState.speaking = false;
+    ttsUiState.sessionId = '';
     ttsUiState.text = '';
     ttsUiState.queueLength = 0;
     renderTtsControls();
@@ -79,14 +84,16 @@ function initializeTtsManager() {
     if (api && typeof api.postMessage === 'function') {
       api.postMessage({
         type: 'muteCurrentSpeech',
-        sessionId: sessionId || ''
+        sessionId: targetSessionId
       });
     }
   }
 
   function stopTtsPlayback(sessionId) {
+    var targetSessionId = ttsUiState.sessionId || sessionId || '';
     ttsUiState.muted = false;
     ttsUiState.speaking = false;
+    ttsUiState.sessionId = '';
     ttsUiState.text = '';
     ttsUiState.queueLength = 0;
     renderTtsControls();
@@ -95,7 +102,7 @@ function initializeTtsManager() {
     if (api && typeof api.postMessage === 'function') {
       api.postMessage({
         type: 'stopSpeech',
-        sessionId: sessionId || ''
+        sessionId: targetSessionId
       });
     }
   }
@@ -109,6 +116,11 @@ function initializeTtsManager() {
       if (typeof message.rate === 'number') ttsUiState.rate = message.rate;
       if (typeof message.voice === 'string') ttsUiState.voice = message.voice;
       if (typeof message.speaking === 'boolean') ttsUiState.speaking = message.speaking;
+      if (message.sessionId !== undefined) {
+        ttsUiState.sessionId = message.sessionId || '';
+      } else if (message.speaking === false) {
+        ttsUiState.sessionId = '';
+      }
       if (message.text !== undefined) ttsUiState.text = message.text || '';
       if (typeof message.queueLength === 'number') ttsUiState.queueLength = message.queueLength;
       renderTtsControls();
@@ -117,11 +129,15 @@ function initializeTtsManager() {
       if (message.status === 'speaking') {
         ttsUiState.muted = false;
         ttsUiState.speaking = true;
+        if (message.sessionId !== undefined) {
+          ttsUiState.sessionId = message.sessionId || '';
+        }
         ttsUiState.text = message.text || ttsUiState.text || '';
         ttsUiState.queueLength = typeof message.queueLength === 'number' ? message.queueLength : 0;
       } else {
         ttsUiState.muted = false;
         ttsUiState.speaking = false;
+        ttsUiState.sessionId = '';
         ttsUiState.text = '';
         ttsUiState.queueLength = 0;
       }

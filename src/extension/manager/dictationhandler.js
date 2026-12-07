@@ -23,7 +23,7 @@ function sendDictationMessage(webview, payload) {
 
 export async function handleStartDictation(message, webview, context, options) {
   options = options || {};
-  var langTag = (message && message.langTag) ? String(message.langTag) : '<en-US>';
+  var langTag = (message && message.langTag) ? String(message.langTag) : 'en-US';
   var startupStartedAt = Date.now();
   var readyLogged = false;
   function onDictationStatus(status) {

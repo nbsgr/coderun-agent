@@ -263,13 +263,15 @@ async function pumpSpeechQueue() {
       }, nextItem.onStatus);
 
       var outcome = await speakSingleUtterance(nextItem);
-      activeUtterance = null;
+      if (activeUtterance === nextItem) {
+        activeUtterance = null;
+      }
       if (outcome && !outcome.ok && !outcome.cancelled && outcome.error) {
         emitTtsStatus({
           status: 'error',
           utteranceId: nextItem.utteranceId,
           error: outcome.error,
-          sessionId: activeSessionId
+          sessionId: nextItem.sessionId || ''
         }, nextItem.onStatus);
       }
     }
@@ -352,7 +354,9 @@ function clearPendingSpeech(sessionIdFilter) {
     speechQueue = [];
     if (activeUtterance) {
       activeUtterance.cancelled = true;
+      activeUtterance = null;
     }
+    activeSessionId = '';
     if (activeChild) {
       terminateChildProcess(activeChild);
       activeChild = null;
@@ -373,6 +377,10 @@ function clearPendingSpeech(sessionIdFilter) {
 
   if (activeUtterance && activeUtterance.sessionId === sessionIdFilter) {
     activeUtterance.cancelled = true;
+    activeUtterance = null;
+    if (activeSessionId === sessionIdFilter) {
+      activeSessionId = '';
+    }
     if (activeChild) {
       terminateChildProcess(activeChild);
       activeChild = null;
@@ -382,7 +390,8 @@ function clearPendingSpeech(sessionIdFilter) {
 
 export function stopSpeech(sessionIdOptional) {
   clearPendingSpeech(sessionIdOptional ? String(sessionIdOptional) : '');
-  if (!activeUtterance && !activeChild && speechQueue.length === 0) {
+  var current = getTtsRuntimeState();
+  if (!current.speaking) {
     emitTtsStatus({
       status: 'idle',
       utteranceId: '',
@@ -398,9 +407,14 @@ export function stopSpeech(sessionIdOptional) {
 }
 
 export function getTtsRuntimeState() {
+  var hasActive = Boolean(activeUtterance && !activeUtterance.cancelled);
+  var currentSessionId = hasActive
+    ? (activeUtterance.sessionId || activeSessionId || '')
+    : (speechQueue[0] ? (speechQueue[0].sessionId || '') : '');
   return {
-    speaking: Boolean(activeUtterance || activeChild || speechQueue.length > 0),
-    activeUtterance: activeUtterance ? { utteranceId: activeUtterance.utteranceId, text: activeUtterance.text } : null,
+    speaking: Boolean(hasActive || speechQueue.length > 0),
+    activeUtterance: hasActive ? { utteranceId: activeUtterance.utteranceId, text: activeUtterance.text } : null,
+    sessionId: currentSessionId,
     queueLength: speechQueue.length
   };
 }

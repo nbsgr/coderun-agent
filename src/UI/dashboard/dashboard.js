@@ -5861,6 +5861,10 @@ function initializeDashboard() {
   }
 
   function performClearAll() {
+    if (state.isVsCode && window.VSCODE_API) {
+      window.VSCODE_API.postMessage({ type: "stopChat" });
+    }
+    if (window.activeChatStreamCallback) window.activeChatStreamCallback = null;
     state.conversations = [];
     state.activeConversationId = null;
     saveConversations();

@@ -116,8 +116,8 @@ console.log('--- TEST 1: Two Simultaneous Sessions Terminal Isolation ---');
 var sessionA = 'chat_session_A';
 var sessionB = 'chat_session_B';
 
-var termA = terminalManager.getTerminal(sessionA, 'D:/cline-ollama');
-var termB = terminalManager.getTerminal(sessionB, 'D:/cline-ollama');
+var termA = terminalManager.getTerminal(sessionA, 'D:/coderun-ollama');
+var termB = terminalManager.getTerminal(sessionB, 'D:/coderun-ollama');
 var sessA = terminalManager.getSession(sessionA);
 var sessB = terminalManager.getSession(sessionB);
 
@@ -5677,6 +5677,91 @@ assert.ok(ttsUiSrc96.includes('AGENT SPEAKING') && ttsUiSrc96.includes('muteCurr
 var ttsHandlerSrc96 = fs.readFileSync(path.resolve('src/extension/manager/ttshandler.js'), 'utf-8');
 assert.ok(ttsHandlerSrc96.includes('handleMuteCurrentSpeech') && ttsHandlerSrc96.includes('handleStopSpeech'), 'ttshandler handles muteCurrentSpeech and stopSpeech without disabling future agent speak calls');
 assert.strictEqual(ttsUiSrc96.includes('=>') || /\bclass\s+/.test(ttsUiSrc96) || ttsUiSrc96.includes('.bind('), false, 'chats-tts-manager.js obeys strict coding style rules');
+
+// 5. Immediate idle state on stopSpeech before OS child closes + cross-session queue isolation
+var delayedProcs96 = [];
+function createDelayedCloseTtsSpawn96() {
+  return function delayedMockSpawn96(cmd, args, opts) {
+    var listeners = {};
+    var proc = {
+      pid: 9650 + delayedProcs96.length,
+      killed: false,
+      on: function onDelayedEv96(name, fn) { listeners[name] = fn; },
+      kill: function killDelayed96() {
+        proc.killed = true;
+      },
+      emitClose: function emitDelayedClose96(code) {
+        if (listeners.close) listeners.close(code);
+      }
+    };
+    delayedProcs96.push({
+      text: opts && opts.env ? opts.env.CODERUN_TTS_TEXT : (args[args.length - 1] || ''),
+      proc: proc
+    });
+    return proc;
+  };
+}
+
+var delayedSpawnFn96 = createDelayedCloseTtsSpawn96();
+ttsManager.enqueueSpeech({ text: 'Active chat A', sessionId: 'chat_a_96', spawnFn: delayedSpawnFn96, platform: 'win32' });
+assert.strictEqual(ttsManager.getTtsRuntimeState().speaking, true);
+assert.strictEqual(ttsManager.getTtsRuntimeState().sessionId, 'chat_a_96');
+
+// Stopping unrelated session does not stop active session
+ttsManager.stopSpeech('chat_other_96');
+assert.strictEqual(ttsManager.getTtsRuntimeState().speaking, true, 'Stopping unrelated session leaves active speech untouched');
+
+// Stopping active session immediately clears speaking state before child close resolves
+ttsManager.stopSpeech('chat_a_96');
+assert.strictEqual(ttsManager.getTtsRuntimeState().speaking, false, 'stopSpeech clears speaking state synchronously before async child close');
+assert.strictEqual(ttsManager.getTtsRuntimeState().sessionId, '');
+delayedProcs96[0].proc.emitClose(null);
+await new Promise(resolveAfter10);
+
+// Stopping one session preserves queued speech from a different session
+ttsManager.enqueueSpeech({ text: 'Session A first', sessionId: 'sess_a_96', spawnFn: delayedSpawnFn96, platform: 'win32' });
+ttsManager.enqueueSpeech({ text: 'Session B queued', sessionId: 'sess_b_96', spawnFn: delayedSpawnFn96, platform: 'win32' });
+ttsManager.stopSpeech('sess_a_96');
+assert.strictEqual(ttsManager.getTtsRuntimeState().speaking, true, 'Stopping session A keeps queued session B active');
+assert.strictEqual(ttsManager.getTtsRuntimeState().sessionId, 'sess_b_96');
+delayedProcs96[1].proc.emitClose(null);
+await new Promise(resolveAfter10);
+assert.strictEqual(delayedProcs96.length, 3, 'Queued session B utterance begins speaking once cancelled A exits');
+assert.strictEqual(delayedProcs96[2].text, 'Session B queued');
+delayedProcs96[2].proc.emitClose(0);
+await ttsManager.disposeTtsRuntime();
+
+// 6. Cross-chat UI Mute/Stop session routing & performClearAll teardown
+assert.ok(ttsUiSrc96.includes('ttsUiState.sessionId') && ttsUiSrc96.includes('is-muted'), 'chats-tts-manager tracks active TTS sessionId and syncs is-muted class');
+var postedTtsMsgs96 = [];
+var origTtsWin96 = globalThis.window;
+globalThis.window = {
+  VSCODE_API: {
+    postMessage: function recTtsPost96(msg) { postedTtsMsgs96.push(msg); }
+  }
+};
+try {
+  (0, eval)(ttsUiSrc96);
+  globalThis.window.handleTtsMessage({
+    type: 'ttsStatus',
+    status: 'speaking',
+    enabled: true,
+    sessionId: 'chat_a_ui',
+    text: 'Speaking in A',
+    queueLength: 0
+  });
+  globalThis.window.stopTtsPlayback('chat_b_ui');
+  assert.strictEqual(postedTtsMsgs96.length, 1);
+  assert.strictEqual(postedTtsMsgs96[0].type, 'stopSpeech');
+  assert.strictEqual(postedTtsMsgs96[0].sessionId, 'chat_a_ui', 'stopTtsPlayback targets speaking sessionId even when another chat is viewed');
+} finally {
+  globalThis.window = origTtsWin96;
+}
+
+var dashSrc96 = fs.readFileSync(path.resolve('src/UI/dashboard/dashboard.js'), 'utf-8');
+var clearAllStart96 = dashSrc96.indexOf('function performClearAll()');
+var clearAllBody96 = clearAllStart96 !== -1 ? dashSrc96.slice(clearAllStart96, clearAllStart96 + 320) : '';
+assert.ok(clearAllBody96.includes('type: "stopChat"'), 'performClearAll posts stopChat to abort active agents, terminals, and TTS');
 
 console.log('✓ Vector 96 Passed: Selective OS TTS (speak tool), queue, prompt/tool filtering & top-of-input Mute/Stop UI verified.');
 
