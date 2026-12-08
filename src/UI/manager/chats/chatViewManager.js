@@ -244,9 +244,14 @@ export function renderChatSpace(container, conversation, options) {
       prompt_tokens: S.sessionUsage.prompt_tokens || 0,
       completion_tokens: S.sessionUsage.completion_tokens || 0,
       total_tokens: S.sessionUsage.total_tokens || 0,
+      estimated_prompt_tokens: S.sessionUsage.estimated_prompt_tokens || 0,
+      estimated_completion_tokens: S.sessionUsage.estimated_completion_tokens || 0,
+      cached_input_tokens: S.sessionUsage.cached_input_tokens || 0,
+      unreported_calls: S.sessionUsage.unreported_calls || 0,
       context_tokens_total: typeof S.sessionUsage.context_tokens_total === 'number'
         ? S.sessionUsage.context_tokens_total
         : (S.sessionUsage.prompt_tokens || 0) + (S.sessionUsage.completion_tokens || 0),
+      context_limit: S.sessionUsage.context_limit || 0,
       requests: S.sessionUsage.requests || 0
     };
     S.currentTurnUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, estimated_prompt_tokens: 0, estimated_completion_tokens: 0, cached_input_tokens: 0, unreported_calls: 0, context_tokens_total: 0, requests: 0 };
@@ -527,10 +532,26 @@ export function renderChatSpace(container, conversation, options) {
   }
 }
 
+// Re-sync the active chat context bar whenever the selected model or usage changes.
 export function refreshActiveChatUsage() {
-  if (window._activeChatCtx && window._activeChatCtx.S && window._activeChatCtx.S.sessionUsage) {
-    cx.updateUsageDisplay(window._activeChatCtx, window._activeChatCtx.S.sessionUsage);
+  var activeCtx = window._activeChatCtx;
+  if (!activeCtx || !activeCtx.S || !activeCtx.S.sessionUsage) return;
+  var selectedModel = typeof window.getDashboardModel === 'function' ? window.getDashboardModel() : '';
+  if (selectedModel && selectedModel !== activeCtx.model) {
+    activeCtx.model = selectedModel;
+    if (activeCtx.conversation) {
+      activeCtx.conversation.model = selectedModel;
+    }
+    var nextLimit = cx.getModelContextLimit(selectedModel);
+    activeCtx.S.sessionUsage = Object.assign({}, activeCtx.S.sessionUsage, { context_limit: nextLimit });
+    if (activeCtx.S.turnStartUsage) {
+      activeCtx.S.turnStartUsage = Object.assign({}, activeCtx.S.turnStartUsage, { context_limit: nextLimit });
+    }
+    if (activeCtx.conversation) {
+      activeCtx.conversation.usage = activeCtx.S.sessionUsage;
+    }
   }
+  cx.updateUsageDisplay(activeCtx, activeCtx.S.sessionUsage);
 }
 
 export function registerChatHooks() {

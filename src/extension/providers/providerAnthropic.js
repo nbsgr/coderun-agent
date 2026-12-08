@@ -248,10 +248,12 @@ function parseChunk(data, toolState) {
     var antOutputTokens = Number(data.message.usage.output_tokens || 0);
     result.usage = {
       prompt_tokens: antPromptTokens,
-      completion_tokens: antOutputTokens,
-      total_tokens: antPromptTokens + antOutputTokens,
       cached_input_tokens: antCached
     };
+    if (antOutputTokens > 0) {
+      result.usage.completion_tokens = antOutputTokens;
+      result.usage.total_tokens = antPromptTokens + antOutputTokens;
+    }
   } else if (data.type === 'message_delta' && data.usage) {
     result.usage = {};
     if (typeof data.usage.output_tokens === 'number' && Number.isFinite(data.usage.output_tokens)) {

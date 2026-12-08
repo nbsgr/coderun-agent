@@ -299,16 +299,35 @@ export function applyConfiguredOutputTokenLimit(body, config) {
 
 export function extractOpenAIStyleChunk(data) {
   var result = {};
-  if (data && data.usage) {
-    var pt = data.usage.prompt_tokens || 0;
-    var ct = data.usage.completion_tokens || 0;
-    var rt = (data.usage.completion_tokens_details && data.usage.completion_tokens_details.reasoning_tokens) || data.usage.reasoning_tokens || 0;
-    result.usage = {
-      prompt_tokens: pt,
-      completion_tokens: ct,
-      total_tokens: data.usage.total_tokens || (pt + ct),
-      reasoning_tokens: rt
-    };
+  if (data && data.usage && typeof data.usage === 'object') {
+    var pt = (typeof data.usage.prompt_tokens === 'number' && Number.isFinite(data.usage.prompt_tokens))
+      ? data.usage.prompt_tokens
+      : ((typeof data.usage.input_tokens === 'number' && Number.isFinite(data.usage.input_tokens)) ? data.usage.input_tokens : null);
+    var ct = (typeof data.usage.completion_tokens === 'number' && Number.isFinite(data.usage.completion_tokens))
+      ? data.usage.completion_tokens
+      : ((typeof data.usage.output_tokens === 'number' && Number.isFinite(data.usage.output_tokens)) ? data.usage.output_tokens : null);
+    var tt = (typeof data.usage.total_tokens === 'number' && Number.isFinite(data.usage.total_tokens))
+      ? data.usage.total_tokens
+      : (pt !== null && ct !== null ? (pt + ct) : null);
+    var rt = (data.usage.completion_tokens_details && typeof data.usage.completion_tokens_details.reasoning_tokens === 'number' && Number.isFinite(data.usage.completion_tokens_details.reasoning_tokens))
+      ? data.usage.completion_tokens_details.reasoning_tokens
+      : ((typeof data.usage.reasoning_tokens === 'number' && Number.isFinite(data.usage.reasoning_tokens)) ? data.usage.reasoning_tokens : null);
+    var cachedTok = (data.usage.prompt_tokens_details && typeof data.usage.prompt_tokens_details.cached_tokens === 'number' && Number.isFinite(data.usage.prompt_tokens_details.cached_tokens))
+      ? data.usage.prompt_tokens_details.cached_tokens
+      : ((data.usage.input_tokens_details && typeof data.usage.input_tokens_details.cached_tokens === 'number' && Number.isFinite(data.usage.input_tokens_details.cached_tokens))
+        ? data.usage.input_tokens_details.cached_tokens
+        : ((typeof data.usage.cached_input_tokens === 'number' && Number.isFinite(data.usage.cached_input_tokens))
+          ? data.usage.cached_input_tokens
+          : ((typeof data.usage.cache_read_input_tokens === 'number' && Number.isFinite(data.usage.cache_read_input_tokens)) ? data.usage.cache_read_input_tokens : null)));
+
+    if (pt !== null || ct !== null || tt !== null) {
+      result.usage = {};
+      if (pt !== null) result.usage.prompt_tokens = pt;
+      if (ct !== null) result.usage.completion_tokens = ct;
+      if (tt !== null) result.usage.total_tokens = tt;
+      if (cachedTok !== null) result.usage.cached_input_tokens = cachedTok;
+      if (rt !== null && rt > 0) result.usage.reasoning_tokens = rt;
+    }
   }
 
   var choice = data && data.choices && data.choices[0];

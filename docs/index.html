@@ -1689,10 +1689,10 @@
   <!-- Top Navbar -->
   <header class="doc-navbar">
     <a href="#introduction" class="nav-brand">
-      <img src="logo.png?v=1.8.8" alt="CodeRun AI Agent" class="nav-logo-img">
+      <img src="logo.png?v=1.8.9" alt="CodeRun AI Agent" class="nav-logo-img">
       <div class="nav-title">
         CodeRun AI Agent
-        <span class="nav-badge">v1.8.8</span>
+        <span class="nav-badge">v1.8.9</span>
       </div>
     </a>
 
@@ -1779,7 +1779,7 @@
       <div class="sidebar-group">
         <div class="sidebar-group-title">Security & Operations</div>
         <ul class="sidebar-menu">
-          <li><a href="#token-tracking" class="sidebar-link">Live Context & Token Gauge</a></li>
+          <li><a href="#token-tracking" class="sidebar-link">Monotonic Token Tracking</a></li>
           <li><a href="#context-compaction" class="sidebar-link">0ms Context Compaction</a></li>
           <li><a href="#context-optimization" class="sidebar-link">Context Optimization</a></li>
           <li><a href="#diff-concurrency" class="sidebar-link">Diffs & SHA-256 Locking</a></li>
@@ -1808,7 +1808,7 @@
           The comprehensive developer reference manual and architecture specification for <strong>CodeRun AI Agent</strong> (<code>AI-AGENT</code>) — Visual Studio Code's multi-provider autonomous software engineer.
         </p>
         <div class="hero-logo-banner-wrap" style="margin: 28px 0 12px 0; text-align: center;">
-          <img src="logo.png?v=1.8.8" alt="CodeRun: AI Agent for Software Engineering" style="max-width: 620px; width: 100%; height: auto; aspect-ratio: 1536 / 1024; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(56, 189, 248, 0.25); display: inline-block;" />
+          <img src="logo.png?v=1.8.9" alt="CodeRun: AI Agent for Software Engineering" style="max-width: 620px; width: 100%; height: auto; aspect-ratio: 1536 / 1024; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(56, 189, 248, 0.25); display: inline-block;" />
         </div>
       </section>
 
@@ -2032,9 +2032,9 @@
                 <td><span class="pill-badge green">✅ Auto-wrapping</span> Top-pinned icon, no boundary spill on long URLs/JSON</td>
               </tr>
               <tr>
-                <td><strong>Live Monotonic Token Tracking</strong></td>
-                <td>Real-time context window gauge with model limit store (<code>modelContextWindows</code>)</td>
-                <td><span class="pill-badge green">✅ Real-time Gauge</span> Dynamic warnings at 70% and 90% threshold saturation</td>
+                <td><strong>Monotonic Token Tracking &amp; Budget Guard</strong></td>
+                <td>Cumulative token accounting (<code>tokenManager.js</code>) + backend pre-flight budget guard (<code>tokenEstimator.js</code>, <code>contextBudgetGuard.js</code>)</td>
+                <td><span class="pill-badge green">✅ Clean Session Info</span> Total/Input/Output, Requests &amp; Duration visible; context bar hidden in UI while 78%/85% pre-flight limits stay active</td>
               </tr>
               <tr>
                 <td><strong>Interactive User Questions</strong></td>
@@ -2181,7 +2181,7 @@
               <span>VSIX Installation</span>
               <button class="copy-btn" onclick="copyCode(this)">Copy</button>
             </div>
-            <pre><code>code --install-extension coderun-agent-1.8.8.vsix</code></pre>
+            <pre><code>code --install-extension coderun-agent-1.8.9.vsix</code></pre>
           </div>
           <p style="font-size: 13px; color: var(--text-muted); margin-top: 6px;">Or in VS Code: open the Extensions view &rarr; click the <strong>···</strong> (More Actions) menu &rarr; select <strong>Install from VSIX...</strong>.</p>
         </div>
@@ -4013,15 +4013,14 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
 
       <!-- Token Tracking -->
       <section id="token-tracking">
-        <h2 class="section-heading">📊 Live Context Window & Monotonic Token Tracking</h2>
+        <h2 class="section-heading">📊 Monotonic Token Tracking &amp; Pre-Flight Context Budgeting</h2>
         <p>
-          CodeRun features an intelligent context saturation monitoring system:
+          CodeRun tracks exact provider-reported and fallback-estimated token usage across turns while enforcing model context budgets under the hood:
         </p>
         <ul>
           <li><strong>Monotonic Accumulation:</strong> Token counts strictly accumulate across turns and tool iterations. Total Consumed never decrements or resets unexpectedly.</li>
-          <li><strong>Live Context Window Gauge:</strong> Visual progress bar and token ratio (<code>X / Y (Z%)</code>) indicating current occupancy.</li>
-          <li><strong>Saturation Alerts:</strong> Progress bar shifts from blue to amber (<code>≥70%</code>) and critical red (<code>≥90%</code>) as the context window fills.</li>
-          <li><strong>Session Info Modal:</strong> Click the token badge anytime to inspect Total Consumed, active Context Window usage, Input / System tokens, Output / Response tokens, and trigger 1-click conversation compaction.</li>
+          <li><strong>Dynamic Model Limits &amp; Pre-Flight Guard:</strong> Automatically discovers model limits from provider catalogs (including Ollama <code>/api/show</code> fallback) with heuristic tiers to drive backend pre-flight auto-compaction (<code>78%</code>) and tool output trimming (<code>85%</code>).</li>
+          <li><strong>Clean Session Info Modal:</strong> Click the token badge anytime (<code>Alt+Shift+U</code>) to inspect <strong>Total Consumed</strong>, <strong>Input Consumed</strong>, <strong>Output Consumed</strong>, <strong>API Requests</strong>, and <strong>Session Duration</strong>, or trigger 1-click conversation compaction. The cumulative Context Window progress bar and percentage row (<code>.cr-usage-context-section</code>) are intentionally hidden in the UI CSS while underlying state &amp; budget guards remain active.</li>
         </ul>
       </section>
 
@@ -4302,7 +4301,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         <li class="toc-item"><a href="#ask-question" class="toc-link">User Questions</a></li>
         <li class="toc-item"><a href="#terminal-repl" class="toc-link">Terminal REPLs</a></li>
         <li class="toc-item"><a href="#error-containment" class="toc-link">Error Boundary</a></li>
-        <li class="toc-item"><a href="#token-tracking" class="toc-link">Live Token Gauge</a></li>
+        <li class="toc-item"><a href="#token-tracking" class="toc-link">Token Tracking</a></li>
         <li class="toc-item"><a href="#context-compaction" class="toc-link">Context Compaction</a></li>
         <li class="toc-item"><a href="#context-optimization" class="toc-link">Context Optimization</a></li>
         <li class="toc-item"><a href="#rules-engine" class="toc-link">Rules Engine</a></li>

@@ -288,12 +288,14 @@ function parseContextLimitErrorInfoUI(errMsg) {
   if (!text) return info;
   var actualMatch = text.match(/your messages resulted in (\d[\d,]*) tokens/i) ||
                     text.match(/input token count[^\d]*(\d[\d,]*)/i) ||
-                    text.match(/prompt contains (\d[\d,]*) tokens/i);
+                    text.match(/prompt contains (\d[\d,]*) tokens/i) ||
+                    text.match(/requested (\d[\d,]*) tokens/i);
   if (actualMatch && actualMatch[1]) {
     info.actualTokens = parseInt(actualMatch[1].replace(/,/g, ''), 10) || 0;
   }
   var limitMatch = text.match(/limit of (\d[\d,]*) tokens/i) ||
-                   text.match(/maximum context length is (\d[\d,]*) tokens/i);
+                   text.match(/maximum context length is (\d[\d,]*) tokens/i) ||
+                   text.match(/max(?:imum)?(?: input)? tokens[^\d]*(\d[\d,]*)/i);
   if (limitMatch && limitMatch[1]) {
     info.limitTokens = parseInt(limitMatch[1].replace(/,/g, ''), 10) || 0;
   }
@@ -1678,7 +1680,7 @@ export function handleEvent(chatCtx, ev, S) {
           S.currentTurnUsage.requests = Math.max(S.currentTurnUsage.requests || 0, reportedRequests);
         }
         var estBase = S.turnStartUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens_total: 0, requests: 0 };
-        var prevEstUsage = S.sessionUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
+        var prevEstUsage = Object.assign({}, S.sessionUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 });
         var nextEstRequests = Math.max((estBase.requests || 0) + (S.currentTurnUsage.requests || 0), prevEstUsage.requests || 0);
         if (nextEstRequests > 0 || reportedContextLimit > 0) {
           if (reportedContextLimit > 0) {

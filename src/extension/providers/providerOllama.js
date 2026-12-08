@@ -61,6 +61,33 @@ export async function* chat(config, messages, tools, reqOpts) {
   }
 }
 
+async function fetchShowContextLength(baseUrl, modelName) {
+  try {
+    var showRes = await fetch(baseUrl + '/api/show', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: modelName }),
+      signal: AbortSignal.timeout(1500)
+    });
+    if (!showRes.ok) return 0;
+    var showData = await safeReadJson(showRes, 'Ollama');
+    if (showData && showData.details && showData.details.context_length) {
+      return Number(showData.details.context_length) || 0;
+    }
+    if (showData && showData.model_info && typeof showData.model_info === 'object') {
+      var infoKeys = Object.keys(showData.model_info);
+      for (var ki = 0; ki < infoKeys.length; ki++) {
+        if (infoKeys[ki].endsWith('.context_length') && Number(showData.model_info[infoKeys[ki]]) > 0) {
+          return Number(showData.model_info[infoKeys[ki]]);
+        }
+      }
+    }
+  } catch (showErr) {
+    console.debug('[OLLAMA] /api/show context lookup skipped for', modelName, ':', showErr ? showErr.message : showErr);
+  }
+  return 0;
+}
+
 export async function listModels(config) {
   // Try native /api/tags first — raw fetch preserves context_length in details
   try {
@@ -71,6 +98,7 @@ export async function listModels(config) {
       var data = await safeReadJson(res, 'Ollama');
       var tagModels = [];
       if (data.models) {
+        var missingShowTasks = [];
         for (var j = 0; j < data.models.length; j++) {
           var item = data.models[j];
           var name = item.name;
@@ -78,14 +106,24 @@ export async function listModels(config) {
           if (ctx2) {
             tagModels.push({ id: name, context_window: ctx2 });
           } else {
+            missingShowTasks.push({ idx: tagModels.length, name: name });
             tagModels.push(name);
           }
+        }
+        if (missingShowTasks.length > 0 && missingShowTasks.length <= 15) {
+          async function enrichMissingTagModel(entry) {
+            var showCtx = await fetchShowContextLength(baseUrl, entry.name);
+            if (showCtx > 0) {
+              tagModels[entry.idx] = { id: entry.name, context_window: showCtx };
+            }
+          }
+          await Promise.all(missingShowTasks.map(enrichMissingTagModel));
         }
       }
       if (tagModels.length) return tagModels;
     }
-  } catch (_) {
-    // Fall through to OpenAI SDK path
+  } catch (tagsErr) {
+    console.debug('[OLLAMA] /api/tags fallback to /v1/models:', tagsErr ? tagsErr.message : tagsErr);
   }
 
   try {
@@ -100,8 +138,8 @@ export async function listModels(config) {
       }
       if (models.length) return models;
     }
-  } catch (_2) {
-    // Both paths failed
+  } catch (v1Err) {
+    console.debug('[OLLAMA] /v1/models list failed:', v1Err ? v1Err.message : v1Err);
   }
 
   throw new Error('Could not list Ollama models. Check that Ollama is running.');

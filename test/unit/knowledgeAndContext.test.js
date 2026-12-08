@@ -552,6 +552,79 @@ export async function runKnowledgeAndContextTests(ctx) {
   assert.ok(agentViewSrc105.includes('coderun.viewOpen') && agentViewSrc105.includes('currentWebviewPanel.active'), 'agentview-manager tracks coderun.viewOpen context and prefers active panel over hidden sidebar');
   assert.ok(hostCtrlSrc105.includes('shortcutAction: routeShortcutAction') && hostCtrlSrc105.includes('executeShortcutAction'), 'host-controller dispatches extension shortcutAction messages into shortcuts-handler');
 
+  // 7. Multimodal content array image guard, aligned model limits, OpenAI/Anthropic usage parsing & live model-switch refresh
+  var imgContentEst105 = agentLoopMod99.estimatePromptTokens([
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Inspect this image' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'A'.repeat(200000) } }
+      ]
+    }
+  ], []);
+  assert.ok(imgContentEst105 < 5000, 'estimatePromptTokens bounds base64 image blocks inside content arrays (got ' + imgContentEst105 + ')');
+
+  assert.strictEqual(agentLoopMod99.getExtensionModelInputLimit('llama-3-8b'), 8192, 'getExtensionModelInputLimit enforces 8192 for llama-3');
+  assert.strictEqual(agentLoopMod99.getExtensionModelInputLimit('gpt-4'), 8192, 'getExtensionModelInputLimit enforces 8192 for gpt-4');
+  assert.strictEqual(agentLoopMod99.getExtensionModelInputLimit('mistral-7b'), 32768, 'getExtensionModelInputLimit enforces 32768 for mistral');
+  assert.strictEqual(agentLoopMod99.getExtensionModelInputLimit('gpt-3.5-turbo'), 16384, 'getExtensionModelInputLimit enforces 16384 for gpt-3.5');
+  assert.strictEqual(agentLoopMod99.getExtensionModelInputLimit('gpt-4o'), 128000, 'getExtensionModelInputLimit keeps 128000 for gpt-4o');
+
+  var emptyOaiChunk105 = providerUtils99.extractOpenAIStyleChunk({ usage: {} });
+  assert.strictEqual(emptyOaiChunk105.usage, undefined, 'extractOpenAIStyleChunk ignores empty usage objects');
+  var cachedOaiChunk105 = providerUtils99.extractOpenAIStyleChunk({
+    usage: { prompt_tokens: 1200, completion_tokens: 80, prompt_tokens_details: { cached_tokens: 400 } }
+  });
+  assert.strictEqual(cachedOaiChunk105.usage.cached_input_tokens, 400, 'extractOpenAIStyleChunk preserves cached_tokens');
+
+  var anthropicCode105 = fs.readFileSync(path.resolve('src/extension/providers/providerAnthropic.js'), 'utf-8');
+  assert.ok(anthropicCode105.includes('if (antOutputTokens > 0)'), 'Anthropic message_start omits 0 output_tokens so partial streams estimate output');
+  var tmPartialAnt105 = tokenManagerMod99.createTokenManager();
+  tmPartialAnt105.beginRequest();
+  tmPartialAnt105.updateUsage({ usage: { prompt_tokens: 1500, cached_input_tokens: 200 } });
+  var antEnd105 = tmPartialAnt105.endRequest(1500, 320);
+  assert.strictEqual(antEnd105.sessionUsage.estimatedOutputTokens, 320, 'Partial Anthropic stream before message_delta falls back to estimated output tokens');
+
+  var chatViewMgr105 = await import('../../src/UI/manager/chats/chatViewManager.js');
+  var origSwitchWin105 = globalThis.window;
+  var badgeTextEl105 = { textContent: '' };
+  var ctxValEl105 = { textContent: '', title: '' };
+  var pctValEl105 = { textContent: '' };
+  var switchCtx105 = {
+    model: 'llama-3-8b',
+    conversation: { id: 'conv_switch_105', model: 'llama-3-8b', usage: null },
+    container: {
+      querySelector: function qsSwitch105(sel) {
+        if (sel === '.cr-usage-text') return badgeTextEl105;
+        if (sel === '.cr-usage-val-context') return ctxValEl105;
+        if (sel === '.cr-context-pct-val') return pctValEl105;
+        return null;
+      }
+    },
+    S: {
+      sessionUsage: { prompt_tokens: 4000, completion_tokens: 500, total_tokens: 4500, context_tokens_total: 4500, context_limit: 8192, requests: 1 },
+      turnStartUsage: { prompt_tokens: 4000, completion_tokens: 500, total_tokens: 4500, context_tokens_total: 4500, context_limit: 8192, requests: 1 }
+    }
+  };
+  switchCtx105.conversation.usage = switchCtx105.S.sessionUsage;
+  globalThis.window = {
+    _activeChatCtx: switchCtx105,
+    getDashboardModel: function getDashM105() { return 'gpt-4.1'; }
+  };
+  try {
+    chatViewMgr105.refreshActiveChatUsage();
+    assert.strictEqual(switchCtx105.model, 'gpt-4.1', 'refreshActiveChatUsage updates active chat model on dropdown change');
+    assert.strictEqual(switchCtx105.S.sessionUsage.context_limit, 1047576, 'refreshActiveChatUsage recomputes context_limit on model switch');
+    assert.ok(ctxValEl105.textContent.includes('1.0M'), 'Context Window display immediately shows new model limit (1.0M)');
+  } finally {
+    globalThis.window = origSwitchWin105;
+  }
+
+  assert.ok(chatSpaceCode99.includes('requested (\\d[\\d,]*) tokens'), 'parseContextLimitErrorInfoUI matches requested token limit phrasing');
+  assert.ok(chatSpaceCode99.includes('var prevEstUsage = Object.assign({}, S.sessionUsage'), 'context_estimate clones sessionUsage instead of mutating conversation usage in-place');
+  var messagesCss105 = fs.readFileSync(path.resolve('src/UI/styles/chats/messages.css'), 'utf-8');
+  assert.ok(/\.cr-usage-context-section\s*\{[^}]*display:\s*none\s*;/i.test(messagesCss105), 'Session Info hides .cr-usage-context-section in UI while preserving underlying tracking code');
+
   console.log('✓ Vector 105 Passed: Context estimation, compaction safety, checkpoint preservation & VS Code shortcuts verified.');
 
 }

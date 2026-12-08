@@ -8,12 +8,39 @@ import { getConfiguredOutputTokenLimit } from '../../providers/providerUtils.js'
 // PROMPT TOKEN ESTIMATION & BUDGET LIMITS
 // ==========================================
 
+function stripContentImagesForEstimate(content) {
+  if (!Array.isArray(content)) {
+    return { content: content, imageCount: 0 };
+  }
+  var cleanBlocks = [];
+  var imageCount = 0;
+  for (var i = 0; i < content.length; i++) {
+    var block = content[i];
+    if (block && typeof block === 'object') {
+      var isImageBlock = block.type === 'image_url' ||
+        block.type === 'image' ||
+        Boolean(block.inlineData) ||
+        (block.source && block.source.type === 'base64');
+      if (isImageBlock) {
+        imageCount += 1;
+        cleanBlocks.push('[image]');
+        continue;
+      }
+    }
+    cleanBlocks.push(block);
+  }
+  return { content: cleanBlocks, imageCount: imageCount };
+}
+
 function projectApiMessageForEstimate(msg) {
-  if (!msg || typeof msg !== 'object') return msg;
+  if (!msg || typeof msg !== 'object') return { wireMsg: msg, contentImageCount: 0 };
   var wireMsg = {};
+  var contentImageCount = 0;
   if (msg.role !== undefined) wireMsg.role = msg.role;
   if (msg.content !== undefined) {
-    wireMsg.content = msg.content;
+    var stripped = stripContentImagesForEstimate(msg.content);
+    wireMsg.content = stripped.content;
+    contentImageCount = stripped.imageCount;
   } else if (msg.role === 'assistant') {
     wireMsg.content = null;
   }
@@ -22,9 +49,10 @@ function projectApiMessageForEstimate(msg) {
   }
   if (msg.tool_call_id !== undefined) wireMsg.tool_call_id = msg.tool_call_id;
   if (msg.name !== undefined) wireMsg.name = msg.name;
-  return wireMsg;
+  return { wireMsg: wireMsg, contentImageCount: contentImageCount };
 }
 
+// Estimate prompt tokens from wire message fields, JSON tool schemas, and bounded image weights.
 export function estimatePromptTokens(messages, toolDefinitions) {
   var list = messages || [];
   var imageTokenEstimate = 0;
@@ -35,11 +63,15 @@ export function estimatePromptTokens(messages, toolDefinitions) {
       sanitizedMessages.push(msg);
       continue;
     }
-    var wireMsg = projectApiMessageForEstimate(msg);
+    var projected = projectApiMessageForEstimate(msg);
+    var wireMsg = projected.wireMsg;
     var hasImgs = (Array.isArray(msg.images) && msg.images.length > 0) || Boolean(msg.image);
-    if (hasImgs) {
-      var imgCount = Array.isArray(msg.images) ? msg.images.length : (msg.image ? 1 : 0);
-      imageTokenEstimate += imgCount * 1500;
+    var msgImgCount = projected.contentImageCount;
+    if (hasImgs && msgImgCount === 0) {
+      msgImgCount = Array.isArray(msg.images) ? msg.images.length : (msg.image ? 1 : 0);
+    }
+    if (msgImgCount > 0) {
+      imageTokenEstimate += msgImgCount * 1500;
     }
     sanitizedMessages.push(wireMsg);
   }
@@ -101,6 +133,21 @@ export function parseContextLimitErrorTokens(rawMsg) {
   return result;
 }
 
+var EXTENSION_MODEL_INPUT_LIMIT_RULES = [
+  { tokens: ['gpt-5'], limit: 272000 },
+  { tokens: ['gpt-4.1'], limit: 1047576 },
+  { tokens: ['o4-mini', 'o3', 'o1'], limit: 200000 },
+  { tokens: ['gpt-4o', 'gpt-4-turbo', 'chatgpt-4o'], limit: 128000 },
+  { tokens: ['claude-4', 'claude-3-7', 'claude-3.7', 'claude-3-5', 'claude-3.5', 'claude-3'], limit: 200000 },
+  { tokens: ['gemini-2.5', 'gemini-2.0', 'gemini-1.5'], limit: 1000000 },
+  { tokens: ['llama-3.1', 'llama-3.2', 'llama-3.3', 'llama3.1', 'llama3.2', 'llama3.3'], limit: 128000 },
+  { tokens: ['deepseek', 'qwen3', 'qwen2.5', 'qwen-2.5', 'mistral-large', 'phi-3', 'phi-4'], limit: 131072 },
+  { tokens: ['mistral', 'codestral', 'mixtral'], limit: 32768 },
+  { tokens: ['gpt-3.5'], limit: 16384 },
+  { tokens: ['llama-3', 'llama3', 'gpt-4'], limit: 8192 }
+];
+
+// Resolve the model's input context budget from explicit provider metadata or ordered family rules.
 export function getExtensionModelInputLimit(modelName, config) {
   var configured = config && (config.contextLength || config.num_ctx || config.maxInputTokens);
   if (configured && Number(configured) > 0) {
@@ -108,19 +155,13 @@ export function getExtensionModelInputLimit(modelName, config) {
   }
   var lower = String(modelName || '').toLowerCase();
   if (!lower) return 131072;
-  if (lower.indexOf('gpt-5') !== -1) return 272000;
-  if (lower.indexOf('gpt-4.1') !== -1) return 1047576;
-  if (lower.indexOf('o4-mini') !== -1 || lower.indexOf('o3') !== -1 || lower.indexOf('o1') !== -1) return 200000;
-  if (lower.indexOf('gpt-4o') !== -1 || lower.indexOf('gpt-4-turbo') !== -1 || lower.indexOf('chatgpt-4o') !== -1) return 128000;
-  if (lower.indexOf('claude-4') !== -1 || lower.indexOf('claude-3-7') !== -1 || lower.indexOf('claude-3.7') !== -1 ||
-      lower.indexOf('claude-3-5') !== -1 || lower.indexOf('claude-3.5') !== -1 || lower.indexOf('claude-3') !== -1) {
-    return 200000;
-  }
-  if (lower.indexOf('gemini-2.5') !== -1 || lower.indexOf('gemini-2.0') !== -1 || lower.indexOf('gemini-1.5') !== -1) {
-    return 1000000;
-  }
-  if (lower.indexOf('deepseek') !== -1 || lower.indexOf('qwen3') !== -1 || lower.indexOf('qwen2.5') !== -1) {
-    return 131072;
+  for (var ri = 0; ri < EXTENSION_MODEL_INPUT_LIMIT_RULES.length; ri++) {
+    var rule = EXTENSION_MODEL_INPUT_LIMIT_RULES[ri];
+    for (var ti = 0; ti < rule.tokens.length; ti++) {
+      if (lower.indexOf(rule.tokens[ti]) !== -1) {
+        return rule.limit;
+      }
+    }
   }
   return 131072;
 }

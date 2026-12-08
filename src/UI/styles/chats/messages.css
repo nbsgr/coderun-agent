@@ -1029,8 +1029,9 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Hidden in UI so cumulative counts are not mistaken for single-request context occupancy */
 .cr-usage-context-section {
-  display: flex;
+  display: none;
   flex-direction: column;
   gap: 4px;
 }
