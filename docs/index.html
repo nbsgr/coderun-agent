@@ -36,13 +36,18 @@
       padding: 0;
     }
 
+    html {
+      scroll-behavior: smooth;
+      scroll-padding-top: calc(var(--header-height) + 20px);
+    }
+
     body {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       background: var(--bg-primary);
       color: var(--text-primary);
       line-height: 1.6;
       font-size: 15px;
-      overflow-x: hidden;
+      overflow-x: clip;
     }
 
     /* Scrollbar */
@@ -185,6 +190,42 @@
       min-height: calc(100vh - var(--header-height));
     }
 
+    .nav-mobile-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      color: var(--text-primary);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .nav-mobile-btn:hover {
+      border-color: var(--accent-blue);
+      background: var(--bg-tertiary);
+    }
+
+    .mobile-search-wrap {
+      display: none;
+      margin-bottom: 18px;
+    }
+
+    .doc-mobile-backdrop {
+      display: none;
+      position: fixed;
+      inset: var(--header-height) 0 0 0;
+      background: rgba(0, 0, 0, 0.6);
+      z-index: 890;
+    }
+
+    .doc-mobile-backdrop.open {
+      display: block;
+    }
+
     /* Left Sidebar */
     aside.doc-sidebar {
       width: var(--sidebar-width);
@@ -196,6 +237,7 @@
       border-right: 1px solid var(--border-color);
       padding: 24px 16px;
       overflow-y: auto;
+      overscroll-behavior: contain;
       z-index: 900;
     }
 
@@ -250,10 +292,29 @@
     /* Main Content */
     main.doc-main {
       flex: 1;
+      min-width: 0;
       margin-left: var(--sidebar-width);
       margin-right: var(--toc-width);
-      padding: 40px 56px 120px 56px;
-      max-width: 980px;
+      padding: 40px clamp(20px, 4vw, 56px) 120px clamp(20px, 4vw, 56px);
+    }
+
+    main.doc-main section[id],
+    #builtin-mcp,
+    #planning-todos,
+    #diff-concurrency,
+    #comparison {
+      scroll-margin-top: calc(var(--header-height) + 20px);
+    }
+
+    .doc-search-empty {
+      display: none;
+      padding: 28px 24px;
+      margin: 24px 0;
+      text-align: center;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      color: var(--text-secondary);
     }
 
     /* Right TOC */
@@ -265,7 +326,9 @@
       right: 0;
       padding: 36px 20px;
       overflow-y: auto;
+      overscroll-behavior: contain;
       border-left: 1px solid var(--border-color);
+      z-index: 900;
     }
 
     .toc-title {
@@ -752,7 +815,6 @@
       outline: none;
       transition: all 0.15s ease;
       width: 100%;
-      box-sizing: border-box;
     }
 
     .cr-sim-input:focus,
@@ -1603,8 +1665,6 @@
       display: none;
     }
   
-    /* Responsive */
-    
     /* Screenshot Cards */
     .doc-screenshot-card {
       background: var(--bg-secondary);
@@ -1671,16 +1731,39 @@
       border-top: 1px solid rgba(48, 54, 61, 0.5);
       line-height: 1.45;
     }
-  
+
+    /* Responsive Breakpoints */
     @media (max-width: 1100px) {
       aside.doc-toc { display: none; }
       main.doc-main { margin-right: 0; }
     }
 
     @media (max-width: 768px) {
-      aside.doc-sidebar { display: none; }
-      main.doc-main { margin-left: 0; padding: 24px 20px; }
+      header.doc-navbar { padding: 0 14px; gap: 10px; }
+      .nav-mobile-btn { display: inline-flex; }
+      aside.doc-sidebar {
+        display: none;
+        width: min(300px, 85vw);
+        box-shadow: 12px 0 32px rgba(0, 0, 0, 0.65);
+        z-index: 950;
+      }
+      aside.doc-sidebar.mobile-open { display: block; }
+      .mobile-search-wrap { display: block; }
+      main.doc-main { margin-left: 0; margin-right: 0; padding: 24px 16px 80px 16px; }
       .nav-search-wrap { display: none; }
+      .cr-mcp-templates-grid { grid-template-columns: repeat(3, 1fr); }
+      .cr-builtin-toolbar,
+      .cr-mcp-transport-cards-row,
+      .cr-mcp-env-row { flex-wrap: wrap; }
+      .cr-sim-provider-item { flex-wrap: wrap; gap: 8px; }
+    }
+
+    @media (max-width: 480px) {
+      .hero-title { font-size: 28px; }
+      .nav-links { gap: 6px; }
+      .nav-link-btn { padding: 6px 8px; font-size: 12.5px; }
+      .nav-badge { display: none; }
+      .cr-mcp-templates-grid { grid-template-columns: repeat(2, 1fr); }
     }
   </style>
 </head>
@@ -1688,13 +1771,18 @@
 
   <!-- Top Navbar -->
   <header class="doc-navbar">
-    <a href="#introduction" class="nav-brand">
-      <img src="logo.png?v=1.8.9" alt="CodeRun AI Agent" class="nav-logo-img">
-      <div class="nav-title">
-        CodeRun AI Agent
-        <span class="nav-badge">v1.8.9</span>
-      </div>
-    </a>
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <button type="button" id="docMobileNavBtn" class="nav-mobile-btn" aria-label="Toggle navigation menu" aria-expanded="false">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+      </button>
+      <a href="#introduction" class="nav-brand">
+        <img src="logo.png?v=1.8.9" alt="CodeRun AI Agent" class="nav-logo-img">
+        <div class="nav-title">
+          CodeRun AI Agent
+          <span class="nav-badge">v1.8.9</span>
+        </div>
+      </a>
+    </div>
 
     <div class="nav-search-wrap">
       <svg class="nav-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -1714,9 +1802,13 @@
   </header>
 
   <div class="doc-container">
+    <div id="docMobileBackdrop" class="doc-mobile-backdrop"></div>
 
     <!-- Left Sidebar Navigation -->
-    <aside class="doc-sidebar">
+    <aside id="docSidebar" class="doc-sidebar">
+      <div class="mobile-search-wrap">
+        <input type="text" id="docMobileSearchInput" class="nav-search-input" style="padding-left: 12px;" placeholder="Search documentation...">
+      </div>
       <div class="sidebar-group">
         <div class="sidebar-group-title">Getting Started</div>
         <ul class="sidebar-menu">
@@ -1749,6 +1841,7 @@
           <li><a href="#mcp-reflection" class="sidebar-link">How MCP Reflects in Execution</a></li>
           <li><a href="#vscode-integrated-browser" class="sidebar-link">VS Code Integrated Browser</a></li>
           <li><a href="#browser-automation" class="sidebar-link">Zero-Config Puppeteer MCP</a></li>
+          <li><a href="#user-sandbox" class="sidebar-link">User Sandbox & Workspace</a></li>
         </ul>
       </div>
 
@@ -1765,7 +1858,6 @@
       <div class="sidebar-group">
         <div class="sidebar-group-title">Tools & Execution</div>
         <ul class="sidebar-menu">
-          <li><a href="#user-sandbox" class="sidebar-link">User Sandbox & Workspace</a></li>
           <li><a href="#lsp-intelligence" class="sidebar-link">Native LSP &amp; Diagnostics</a></li>
           <li><a href="#tools-matrix" class="sidebar-link">Complete 48-Tool Matrix</a></li>
           <li><a href="#ask-question" class="sidebar-link">Interactive User Questions</a></li>
@@ -1784,8 +1876,8 @@
           <li><a href="#context-optimization" class="sidebar-link">Context Optimization</a></li>
           <li><a href="#diff-concurrency" class="sidebar-link">Diffs & SHA-256 Locking</a></li>
           <li><a href="#rules-engine" class="sidebar-link">Global & Workspace Rules</a></li>
-          <li><a href="#keyboard-shortcuts" class="sidebar-link">Keyboard Shortcuts UI</a></li>
           <li><a href="#engineering-contract" class="sidebar-link">Engineering Contract</a></li>
+          <li><a href="#keyboard-shortcuts" class="sidebar-link">Keyboard Shortcuts UI</a></li>
           <li><a href="#test-suite" class="sidebar-link">105 Adversarial Tests</a></li>
           <li><a href="#troubleshooting" class="sidebar-link">Troubleshooting & FAQ</a></li>
         </ul>
@@ -1794,6 +1886,9 @@
 
     <!-- Main Content Area -->
     <main class="doc-main">
+      <div id="docSearchEmptyState" class="doc-search-empty">
+        No documentation sections matched your search query.
+      </div>
 
       <!-- Hero Section -->
       <section class="hero-banner" id="introduction">
@@ -1921,7 +2016,7 @@
         <div class="code-container" style="margin-top: 24px;">
           <div class="code-header">
             <span>Repository Directory Structure</span>
-            <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+            <button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button>
           </div>
           <pre><code>D:\coderun-ollama/
 ├── icons/                            ← Brand, logo, and avatar media assets
@@ -2166,7 +2261,7 @@
           <div class="code-container">
             <div class="code-header">
               <span>Terminal Installation</span>
-              <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+              <button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button>
             </div>
             <pre><code>code --install-extension Bala-Siva-Ganesh.ai-agent</code></pre>
           </div>
@@ -2179,7 +2274,7 @@
           <div class="code-container">
             <div class="code-header">
               <span>VSIX Installation</span>
-              <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+              <button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button>
             </div>
             <pre><code>code --install-extension coderun-agent-1.8.9.vsix</code></pre>
           </div>
@@ -2203,7 +2298,7 @@
             <div class="code-container" style="margin-top: 8px;">
               <div class="code-header">
                 <span>Pull Model</span>
-                <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+                <button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button>
               </div>
               <pre><code>ollama run qwen2.5-coder:7b</code></pre>
             </div>
@@ -2574,7 +2669,7 @@
         <div class="code-container">
           <div class="code-header">
             <span>providerGemini.js — Schema Sanitization Rule</span>
-            <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+            <button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button>
           </div>
           <pre><code>// Recursively strips attributes that cause Gemini HTTP 400 Bad Request
 function sanitizeGeminiSchema(schema) {
@@ -2661,7 +2756,7 @@ function sanitizeGeminiSchema(schema) {
         <div class="code-container">
           <div class="code-header">
             <span>providerCompatible.js &amp; providerManager.js — Universal Request &amp; Timeout Pipeline</span>
-            <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+            <button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button>
           </div>
           <pre><code>// Dynamic timeout: 10 minutes for local LLMs, 30 seconds for remote cloud
 var timeoutMs = isLocalEndpoint(config) ? 600000 : 30000;
@@ -4157,7 +4252,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
         <div class="code-container">
           <div class="code-header">
             <span>Validation</span>
-            <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+            <button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button>
           </div>
           <pre><code>npm run lint
 npm test
@@ -4241,7 +4336,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         <div class="code-container">
           <div class="code-header">
             <span>Terminal Execution</span>
-            <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+            <button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button>
           </div>
           <pre><code>node test/runAllTests.js</code></pre>
         </div>
@@ -4278,6 +4373,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
       <ul class="toc-list">
         <li class="toc-item"><a href="#introduction" class="toc-link">Overview</a></li>
         <li class="toc-item"><a href="#architecture" class="toc-link">Agentic Loop</a></li>
+        <li class="toc-item"><a href="#three-tier" class="toc-link">Backend 3-Tier &amp; UI 2-Tier</a></li>
         <li class="toc-item"><a href="#features" class="toc-link">Architecture and Features</a></li>
         <li class="toc-item"><a href="#voice-dictation" class="toc-link">Voice Dictation &amp; OS TTS</a></li>
         <li class="toc-item"><a href="#installation" class="toc-link">Installation & Setup</a></li>
@@ -4299,14 +4395,15 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         <li class="toc-item"><a href="#lsp-intelligence" class="toc-link">LSP &amp; Diagnostics</a></li>
         <li class="toc-item"><a href="#tools-matrix" class="toc-link">48-Tool Matrix</a></li>
         <li class="toc-item"><a href="#ask-question" class="toc-link">User Questions</a></li>
+        <li class="toc-item"><a href="#copy-actions" class="toc-link">Message Copy Buttons</a></li>
         <li class="toc-item"><a href="#terminal-repl" class="toc-link">Terminal REPLs</a></li>
         <li class="toc-item"><a href="#error-containment" class="toc-link">Error Boundary</a></li>
         <li class="toc-item"><a href="#token-tracking" class="toc-link">Token Tracking</a></li>
         <li class="toc-item"><a href="#context-compaction" class="toc-link">Context Compaction</a></li>
         <li class="toc-item"><a href="#context-optimization" class="toc-link">Context Optimization</a></li>
         <li class="toc-item"><a href="#rules-engine" class="toc-link">Rules Engine</a></li>
-        <li class="toc-item"><a href="#keyboard-shortcuts" class="toc-link">Keyboard Shortcuts</a></li>
         <li class="toc-item"><a href="#engineering-contract" class="toc-link">Engineering Contract</a></li>
+        <li class="toc-item"><a href="#keyboard-shortcuts" class="toc-link">Keyboard Shortcuts</a></li>
         <li class="toc-item"><a href="#test-suite" class="toc-link">105 Test Suite</a></li>
         <li class="toc-item"><a href="#troubleshooting" class="toc-link">Troubleshooting &amp; FAQ</a></li>
       </ul>
@@ -4331,41 +4428,120 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
       }, 1500);
     }
 
-    function handleDocSearch() {
-      var query = this.value.toLowerCase().trim();
+    function applyDocSearchFilter(rawQuery) {
+      var query = String(rawQuery || '').toLowerCase().trim();
       var sections = document.querySelectorAll('main.doc-main section');
-      if (!query) {
-        for (var i = 0; i < sections.length; i++) {
-          sections[i].style.display = 'block';
-        }
-        return;
+      var visibleCount = 0;
+      for (var i = 0; i < sections.length; i++) {
+        var text = sections[i].textContent.toLowerCase();
+        var matches = !query || text.indexOf(query) !== -1;
+        sections[i].style.display = matches ? 'block' : 'none';
+        if (matches) visibleCount++;
       }
-      for (var j = 0; j < sections.length; j++) {
-        var text = sections[j].textContent.toLowerCase();
-        if (text.indexOf(query) !== -1) {
-          sections[j].style.display = 'block';
-        } else {
-          sections[j].style.display = 'none';
-        }
+      var emptyState = document.getElementById('docSearchEmptyState');
+      if (emptyState) {
+        emptyState.style.display = (query && visibleCount === 0) ? 'block' : 'none';
       }
+      updateActiveToc();
+    }
+
+    function handleDocSearch() {
+      var val = this.value || '';
+      var desktopInput = document.getElementById('docSearchInput');
+      var mobileInput = document.getElementById('docMobileSearchInput');
+      if (desktopInput && desktopInput !== this) desktopInput.value = val;
+      if (mobileInput && mobileInput !== this) mobileInput.value = val;
+      applyDocSearchFilter(val);
     }
 
     function initDocSearch() {
       var searchInput = document.getElementById('docSearchInput');
+      var mobileSearchInput = document.getElementById('docMobileSearchInput');
       if (searchInput) {
         searchInput.oninput = handleDocSearch;
       }
+      if (mobileSearchInput) {
+        mobileSearchInput.oninput = handleDocSearch;
+      }
     }
 
-    function updateActiveToc() {
-      var sections = document.querySelectorAll('main.doc-main section[id]');
-      var scrollPos = window.scrollY + 100;
-      var currentId = '';
+    function toggleMobileSidebar(forceOpen) {
+      var sidebar = document.getElementById('docSidebar');
+      var backdrop = document.getElementById('docMobileBackdrop');
+      var btn = document.getElementById('docMobileNavBtn');
+      if (!sidebar || !backdrop) return;
+      var shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : !sidebar.classList.contains('mobile-open');
+      sidebar.classList.toggle('mobile-open', shouldOpen);
+      backdrop.classList.toggle('open', shouldOpen);
+      if (btn) btn.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+    }
 
-      for (var i = 0; i < sections.length; i++) {
-        var sec = sections[i];
-        if (sec.offsetTop <= scrollPos) {
-          currentId = sec.getAttribute('id');
+    function initMobileNav() {
+      var btn = document.getElementById('docMobileNavBtn');
+      var backdrop = document.getElementById('docMobileBackdrop');
+      if (btn) {
+        function onMobileNavClick() {
+          toggleMobileSidebar();
+        }
+        btn.onclick = onMobileNavClick;
+      }
+      if (backdrop) {
+        function onBackdropClick() {
+          toggleMobileSidebar(false);
+        }
+        backdrop.onclick = onBackdropClick;
+      }
+      var sidebarLinks = document.querySelectorAll('.sidebar-link');
+      for (var i = 0; i < sidebarLinks.length; i++) {
+        function onSidebarLinkClick() {
+          if (window.innerWidth <= 768) {
+            toggleMobileSidebar(false);
+          }
+        }
+        sidebarLinks[i].addEventListener('click', onSidebarLinkClick);
+      }
+    }
+
+    var scrollSpyFramePending = false;
+
+    function updateActiveToc() {
+      var rawTargets = document.querySelectorAll('main.doc-main section[id], #builtin-mcp, #planning-todos, #diff-concurrency');
+      var visibleTargets = [];
+      for (var i = 0; i < rawTargets.length; i++) {
+        var el = rawTargets[i];
+        var parentSec = el.tagName === 'SECTION' ? el : el.closest('section');
+        if (parentSec && parentSec.style.display === 'none') {
+          continue;
+        }
+        visibleTargets.push(el);
+      }
+
+      if (visibleTargets.length === 0) return;
+
+      var scrollTop = window.scrollY;
+      var threshold = scrollTop + 110;
+      var currentId = visibleTargets[0].getAttribute('id');
+      var currentSectionId = currentId;
+
+      for (var v = 0; v < visibleTargets.length; v++) {
+        var target = visibleTargets[v];
+        var targetTop = target.getBoundingClientRect().top + scrollTop;
+        if (targetTop <= threshold) {
+          currentId = target.getAttribute('id');
+          if (target.tagName === 'SECTION') {
+            currentSectionId = currentId;
+          }
+        }
+      }
+
+      // Activate the last visible section when scrolled to the bottom of the page.
+      if (window.innerHeight + scrollTop >= document.documentElement.scrollHeight - 4) {
+        for (var b = visibleTargets.length - 1; b >= 0; b--) {
+          if (visibleTargets[b].tagName === 'SECTION') {
+            currentId = visibleTargets[b].getAttribute('id');
+            currentSectionId = currentId;
+            break;
+          }
         }
       }
 
@@ -4373,28 +4549,31 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         var tocLinks = document.querySelectorAll('.toc-link');
         for (var j = 0; j < tocLinks.length; j++) {
           var href = tocLinks[j].getAttribute('href');
-          if (href === '#' + currentId) {
-            tocLinks[j].classList.add('active');
-          } else {
-            tocLinks[j].classList.remove('active');
-          }
+          tocLinks[j].classList.toggle('active', href === '#' + currentSectionId);
         }
 
         var sidebarLinks = document.querySelectorAll('.sidebar-link');
         for (var k = 0; k < sidebarLinks.length; k++) {
           var sHref = sidebarLinks[k].getAttribute('href');
-          if (sHref === '#' + currentId) {
-            sidebarLinks[k].classList.add('active');
-          } else {
-            sidebarLinks[k].classList.remove('active');
-          }
+          sidebarLinks[k].classList.toggle('active', sHref === '#' + currentId);
         }
       }
     }
 
-    window.addEventListener('scroll', updateActiveToc);
+    function onWindowScroll() {
+      if (scrollSpyFramePending) return;
+      scrollSpyFramePending = true;
+      function runScrollSpyFrame() {
+        scrollSpyFramePending = false;
+        updateActiveToc();
+      }
+      window.requestAnimationFrame(runScrollSpyFrame);
+    }
+
+    window.addEventListener('scroll', onWindowScroll, { passive: true });
     document.addEventListener('DOMContentLoaded', function onDocLoaded() {
       initDocSearch();
+      initMobileNav();
       updateActiveToc();
     });
   </script>
@@ -4867,7 +5046,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
       }
 
       SIM_MCP_SERVERS.push({
-        id: serverName.toLowerCase().replace(/s+/g, '-'),
+        id: serverName.toLowerCase().replace(/\s+/g, '-'),
         name: serverName,
         type: isStdio ? 'STDIO' : 'SSE',
         status: 'Connected',
