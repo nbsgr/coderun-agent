@@ -3,18 +3,19 @@
 // ==========================================
 
 // Record a distinct executed tool invocation inside sessionCtx metadata
-export function recordToolInvocation(sessionCtx, toolName, success) {
+export function recordToolInvocation(sessionCtx, toolName, success, outcomeStatus) {
   if (!sessionCtx || !toolName) return;
   if (!sessionCtx.invokedToolsMap || typeof sessionCtx.invokedToolsMap !== 'object') {
     sessionCtx.invokedToolsMap = {};
   }
+  var isSucceeded = outcomeStatus ? outcomeStatus === 'succeeded' : success !== false;
   var prev = sessionCtx.invokedToolsMap[toolName];
   if (!prev) {
-    sessionCtx.invokedToolsMap[toolName] = { count: 1, succeeded: success !== false ? 1 : 0, failed: success === false ? 1 : 0 };
+    sessionCtx.invokedToolsMap[toolName] = { count: 1, succeeded: isSucceeded ? 1 : 0, failed: isSucceeded ? 0 : 1 };
   } else {
     prev.count += 1;
-    if (success === false) prev.failed += 1;
-    else prev.succeeded += 1;
+    if (isSucceeded) prev.succeeded += 1;
+    else prev.failed += 1;
   }
 }
 

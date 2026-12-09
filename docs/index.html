@@ -2305,6 +2305,9 @@
             <div style="font-size: 12px; color: var(--text-muted); margin-top: 6px;">
               Other recommended models: <code>deepseek-r1:8b</code>, <code>llama3.2:3b</code>, <code>codellama:7b</code>. Ollama runs at <code>http://localhost:11434</code> automatically without any API key!
             </div>
+            <div style="font-size: 12px; color: var(--text-muted); margin-top: 6px;">
+              <strong>Recommended Context Window:</strong> Set Ollama's context length to <strong>at least 64K (<code>65536</code> tokens)</strong> (via Ollama Settings or <code>OLLAMA_CONTEXT_LENGTH=65536</code>, plus optional <code>coderun.ollama.numCtx</code>) so built-in + MCP tool schemas have enough headroom on Turn 1.
+            </div>
           </div>
 
           <!-- Cloud APIs -->
@@ -2652,7 +2655,7 @@
           <div class="feature-card">
             <div class="card-icon">📏</div>
             <div class="card-title">Dynamic Context Discovery</div>
-            <div class="card-text">CodeRun automatically retrieves the maximum context window size (e.g. 1,048,576 tokens for Gemini, 200,000 for Claude) via raw REST discovery to power the live saturation gauge.</div>
+            <div class="card-text">CodeRun automatically retrieves the maximum context window size (e.g. 1,048,576 tokens for Gemini, 200,000 for Claude, or live <code>/api/ps</code> runtime context for Ollama) to drive budget estimation and non-destructive compaction. For local Ollama with tools + MCP enabled, configure at least <code>65536</code> (64K) context length.</div>
           </div>
         </div>
 

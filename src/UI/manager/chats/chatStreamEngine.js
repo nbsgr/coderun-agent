@@ -1106,14 +1106,17 @@ export function handleEvent(chatCtx, ev, S) {
           }
         }
         if (!resTool) break;
-        var resSuccess = ev.success !== false;
-        var resStatus = resSuccess ? 'success' : 'error';
+        var resStatus = tx.resolveUiToolOutcomeStatus(ev);
+        var resSuccess = resStatus === 'success';
 
         if (resTool === 'ask_question') {
           qb.clearQuestionBanner(chatCtx, ev.questionId || null);
         }
         if (ev.toolCallId) {
-          pm.settlePendingPermissionById(chatCtx, ev.toolCallId, resSuccess ? '✓ Allowed' : '✗ Timed out / Denied');
+          var permSettlement = resStatus === 'denied'
+            ? '✗ Denied'
+            : (resSuccess ? '✓ Allowed' : '✗ Timed out / Denied');
+          pm.settlePendingPermissionById(chatCtx, ev.toolCallId, permSettlement);
         }
         
         if (resTool === 'run_terminal') {

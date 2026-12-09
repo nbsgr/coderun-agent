@@ -430,6 +430,35 @@
           "type": "boolean",
           "default": true,
           "description": "CDP-only: run CodeRun's separate Chromium session headlessly. Disabling headless does not connect it to the VS Code integrated browser."
+        },
+        "coderun.compaction.workingCeiling": {
+          "type": "integer",
+          "default": 200000,
+          "minimum": 8192,
+          "description": "Soft upper token ceiling used by unified non-destructive compaction on large-window models to keep latency and RPM usage bounded."
+        },
+        "coderun.compaction.tokenSaver": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable aggressive working ceiling capping for rate-limited or free tiers."
+        },
+        "coderun.ollama.numCtx": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "description": "Per-model Ollama context length override (0 = auto-detect runtime /api/ps context_length or fall back to 8192)."
+        },
+        "coderun.storage.perChatThresholdBytes": {
+          "type": "integer",
+          "default": 2621440,
+          "minimum": 65536,
+          "description": "Byte threshold (default 2.5 MB) above which conversation payloads offload automatically from globalState into atomic per-chat files under globalStorageUri/chats."
+        },
+        "coderun.storage.diffSnapshotCapBytes": {
+          "type": "integer",
+          "default": 51200,
+          "minimum": 4096,
+          "description": "Per-side byte cap (default 50 KB) for persisting raw before/after text inside diffSnapshots alongside unified patches."
         }
       }
     }

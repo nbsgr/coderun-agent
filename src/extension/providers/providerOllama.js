@@ -1,7 +1,8 @@
 import OpenAI from 'openai';
 import { handleApiResponseError, safeReadJson } from '../agents/config/utils.js';
 import { getProviderTimeout } from './modelClassifier.js';
-import { withStreamTimeout, extractOpenAIStyleChunk, convertOpenAIStyleMessages } from './providerUtils.js';
+import { withStreamTimeout, extractOpenAIStyleChunk, convertOpenAIStyleMessages, applyConfiguredOutputTokenLimit } from './providerUtils.js';
+import * as rocl from '../context/compaction/budget/resolveOllamaContextLimit.js';
 
 function getCleanOllamaBaseUrl(baseUrl) {
   var clean = String(baseUrl || 'http://localhost:11434').trim().replace(/\/+$/, '');
@@ -37,6 +38,7 @@ export async function* chat(config, messages, tools, reqOpts) {
     stream: true,
     stream_options: { include_usage: true }
   };
+  applyConfiguredOutputTokenLimit(body, config);
   if (tools && tools.length) body.tools = tools;
 
   var signal = (reqOpts && reqOpts.signal) ? reqOpts.signal : undefined;
@@ -58,6 +60,20 @@ export async function* chat(config, messages, tools, reqOpts) {
     if (parsed.content || parsed.thinking || parsed.tool_calls || parsed.usage) {
       yield parsed;
     }
+  }
+}
+
+// Fetch active runtime context_length from Ollama /api/ps for loaded models
+export async function fetchRunningPsContextLength(baseUrl, modelName) {
+  try {
+    var cleanBase = getCleanOllamaBaseUrl(baseUrl);
+    var res = await fetch(cleanBase + '/api/ps', { signal: AbortSignal.timeout(2500) });
+    if (!res.ok) return 0;
+    var psData = await res.json();
+    return rocl.extractContextFromPsPayload(psData, modelName);
+  } catch (psErr) {
+    console.debug('[OLLAMA] /api/ps inspection skipped:', psErr ? psErr.message : psErr);
+    return 0;
   }
 }
 

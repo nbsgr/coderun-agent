@@ -2,6 +2,17 @@
 // CONVERSATION STORAGE MEDIA URI SANITIZER
 // ==========================================
 
+// Convert extension media absolute paths into relative 'media/<filename>' refs for portable storage (R9)
+function toRelativeMediaPathIfManaged(filePath) {
+  if (!filePath || typeof filePath !== 'string') return filePath;
+  var norm = filePath.replace(/\\/g, '/');
+  var idx = norm.lastIndexOf('/media/');
+  if (idx !== -1 && idx + 7 < norm.length) {
+    return 'media/' + norm.slice(idx + 7);
+  }
+  return filePath;
+}
+
 // Strip ephemeral session-scoped webviewUri properties from a result or media object
 function stripTransientWebviewUris(obj) {
   if (!obj || typeof obj !== 'object') return obj;
@@ -9,9 +20,15 @@ function stripTransientWebviewUris(obj) {
   if (Object.prototype.hasOwnProperty.call(copy, 'webviewUri')) {
     delete copy.webviewUri;
   }
+  if (typeof copy.filePath === 'string') {
+    copy.filePath = toRelativeMediaPathIfManaged(copy.filePath);
+  }
   if (copy.media && typeof copy.media === 'object') {
     var mediaCopy = Object.assign({}, copy.media);
     delete mediaCopy.webviewUri;
+    if (typeof mediaCopy.filePath === 'string') {
+      mediaCopy.filePath = toRelativeMediaPathIfManaged(mediaCopy.filePath);
+    }
     copy.media = mediaCopy;
   }
   if (Array.isArray(copy.mediaList)) {
@@ -21,6 +38,9 @@ function stripTransientWebviewUris(obj) {
       if (mItem && typeof mItem === 'object') {
         var mCopy = Object.assign({}, mItem);
         delete mCopy.webviewUri;
+        if (typeof mCopy.filePath === 'string') {
+          mCopy.filePath = toRelativeMediaPathIfManaged(mCopy.filePath);
+        }
         cleanMediaList.push(mCopy);
       } else {
         cleanMediaList.push(mItem);

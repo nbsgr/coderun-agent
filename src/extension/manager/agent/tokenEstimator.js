@@ -2,7 +2,10 @@
 // Estimates prompt tokens, calibrates against actual provider counts, and resolves model context limits.
 // Pure functions, traditional function declarations only.
 
-import { getConfiguredOutputTokenLimit } from '../../providers/providerUtils.js';
+import { getConfiguredOutputTokenLimit, cloneConfigWithClampedOutputLimit } from '../../providers/providerUtils.js';
+import * as rmb from '../../context/compaction/budget/resolveModelBudget.js';
+import * as dst from '../../context/compaction/budget/detectSilentTruncation.js';
+import * as pct from '../../providers/capabilities/providerCapsTable.js';
 
 // ==========================================
 // PROMPT TOKEN ESTIMATION & BUDGET LIMITS
@@ -96,6 +99,62 @@ export function calibratePromptEstimate(rawEstimate, lastActualPromptTokens, las
 
 export function getOutputTokenReservation(config) {
   return getConfiguredOutputTokenLimit(config).limit;
+}
+
+// Compute effective request budget and clamp configured max_tokens in both reserve and outbound request config
+export function resolveEffectiveRequestConfigAndBudget(config, modelInputLimit, opts) {
+  var cfg = config && typeof config === 'object' ? config : {};
+  var limitArg = (typeof modelInputLimit === 'number' && modelInputLimit > 0)
+    ? modelInputLimit
+    : getExtensionModelInputLimit(cfg.model, cfg);
+  var configured = getConfiguredOutputTokenLimit(cfg).limit;
+  var budget = rmb.resolveModelBudget(Object.assign({
+    window: limitArg,
+    modelName: cfg.model || '',
+    configuredMaxTokens: configured
+  }, opts || {}));
+
+  var configToSend = budget.maxTokensClamped
+    ? cloneConfigWithClampedOutputLimit(cfg, budget.clampedMaxTokens)
+    : cfg;
+  if (budget.warning) {
+    console.warn(budget.warning);
+  }
+  return { configToSend: configToSend, budget: budget };
+}
+
+// Evaluate incoming provider usage against cache-hit guards and plateau truncation detector
+export function trackProviderUsageAndTruncation(sessionCtx, config, rawEstimateTokens, usageObj, serializedWire) {
+  if (!sessionCtx) return null;
+  if (!sessionCtx._usageCalibrationState) {
+    sessionCtx._usageCalibrationState = {
+      ratios: [],
+      medianRatio: 1.0,
+      lastReportedPromptTokens: 0,
+      lastRawEstimateTokens: 0,
+      consecutivePlateauCount: 0,
+      lastPlateauTokens: 0,
+      possibleSilentTruncation: false,
+      lastWireBytes: ''
+    };
+  }
+  var st = sessionCtx._usageCalibrationState;
+  var prevWire = st.lastWireBytes || '';
+  var curWire = serializedWire || '';
+  var sharesPrefix = Boolean(prevWire && curWire && curWire.length >= prevWire.length && curWire.indexOf(prevWire.slice(0, Math.min(prevWire.length, 1024))) === 0);
+  var caps = pct.resolveProviderCapabilities(config && config.provider, config && config.model, config);
+  var outcome = dst.evaluateUsageAndTruncation(st, {
+    rawEstimateTokens: rawEstimateTokens,
+    reportedPromptTokens: usageObj && usageObj.prompt_tokens,
+    cachedTokens: usageObj && (usageObj.cached_input_tokens || usageObj.cached_tokens),
+    wireSharesPrevPrefix: sharesPrefix,
+    providerCaps: caps
+  });
+  if (curWire) st.lastWireBytes = curWire;
+  if (outcome.possibleSilentTruncation) {
+    console.warn('[COMPACTION] Possible silent prompt truncation detected near ' + (usageObj && usageObj.prompt_tokens) + ' tokens.');
+  }
+  return outcome;
 }
 
 export function parseContextLimitErrorTokens(rawMsg) {

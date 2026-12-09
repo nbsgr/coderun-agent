@@ -106,7 +106,47 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
     var nextMessages = [];
     for (var mi = 0; mi < conv.messages.length; mi++) {
       var msg = conv.messages[mi];
-      if (!msg || typeof msg !== 'object' || msg.role !== 'tool') {
+      if (!msg || typeof msg !== 'object') {
+        nextMessages.push(msg);
+        continue;
+      }
+
+      if (msg.role === 'assistant') {
+        var oldAsst = (oldMsgs[mi] && oldMsgs[mi].role === 'assistant') ? oldMsgs[mi] : null;
+        if (!oldAsst && Array.isArray(msg.tool_calls) && msg.tool_calls[0] && msg.tool_calls[0].id) {
+          for (var oa = 0; oa < oldMsgs.length; oa++) {
+            var candOa = oldMsgs[oa];
+            if (candOa && candOa.role === 'assistant' && Array.isArray(candOa.tool_calls)) {
+              for (var ot = 0; ot < candOa.tool_calls.length; ot++) {
+                if (candOa.tool_calls[ot] && candOa.tool_calls[ot].id === msg.tool_calls[0].id) {
+                  oldAsst = candOa;
+                  break;
+                }
+              }
+            }
+            if (oldAsst) break;
+          }
+        }
+        if (oldAsst) {
+          var nextAsst = Object.assign({}, msg);
+          if (!nextAsst.thinking && oldAsst.thinking) nextAsst.thinking = oldAsst.thinking;
+          if (!nextAsst.reasoning_content && oldAsst.reasoning_content) nextAsst.reasoning_content = oldAsst.reasoning_content;
+          if (!nextAsst.thought && oldAsst.thought) nextAsst.thought = oldAsst.thought;
+          if ((!nextAsst.content || nextAsst.content === '(No response)') && oldAsst.content) nextAsst.content = oldAsst.content;
+          if ((!Array.isArray(nextAsst.tool_calls) || nextAsst.tool_calls.length === 0) && Array.isArray(oldAsst.tool_calls) && oldAsst.tool_calls.length > 0) {
+            nextAsst.tool_calls = oldAsst.tool_calls;
+          }
+          if (typeof oldAsst.seq === 'number' && Number.isFinite(oldAsst.seq) && typeof nextAsst.seq !== 'number') {
+            nextAsst.seq = oldAsst.seq;
+          }
+          nextMessages.push(nextAsst);
+        } else {
+          nextMessages.push(msg);
+        }
+        continue;
+      }
+
+      if (msg.role !== 'tool') {
         nextMessages.push(msg);
         continue;
       }

@@ -1,8 +1,13 @@
 // ==========================================
-// CONVERSATION SCHEMA MIGRATOR (V2)
+// CONVERSATION SCHEMA MIGRATOR (V3)
 // ==========================================
 
-export var CURRENT_CHAT_SCHEMA_VERSION = 2;
+import * as cs from '../../repository/chats/conversationStore.js';
+import * as wbf from '../../repository/chats/writeMigrationBackupFile.js';
+import * as pbm from '../../repository/chats/pruneExpiredMigrationBackups.js';
+import * as acs from './assignConversationSeq.js';
+
+export var CURRENT_CHAT_SCHEMA_VERSION = 3;
 
 // Normalize legacy tool call and tool result entries cleanly without data loss
 function normalizeLegacyToolMessage(msg) {
@@ -31,24 +36,45 @@ function normalizeLegacyToolMessage(msg) {
   return msg;
 }
 
-// Upgrade a single conversation record to schemaVersion 2 non-destructively
+// Upgrade a single conversation record to schemaVersion 3 non-destructively (no CompactionRecord created)
 function migrateSingleConversation(conv) {
   if (!conv || typeof conv !== 'object') return conv;
   var upgraded = Object.assign({}, conv);
   upgraded.schemaVersion = CURRENT_CHAT_SCHEMA_VERSION;
+  var normalizedList = [];
   if (Array.isArray(upgraded.messages)) {
-    var nextMessages = [];
     for (var i = 0; i < upgraded.messages.length; i++) {
-      nextMessages.push(normalizeLegacyToolMessage(upgraded.messages[i]));
+      normalizedList.push(normalizeLegacyToolMessage(upgraded.messages[i]));
     }
-    upgraded.messages = nextMessages;
-  } else {
-    upgraded.messages = [];
   }
+  var seqState = { _nextSeq: Number(upgraded._nextSeq) || 1 };
+  upgraded.messages = acs.assignHostMessageSeqAndKind(normalizedList, seqState);
+  upgraded._nextSeq = seqState._nextSeq;
   return upgraded;
 }
 
-// Stamp and migrate serialized or parsed conversation collections to schemaVersion 2
+// Determine whether any stored conversation has a schemaVersion older than CURRENT_CHAT_SCHEMA_VERSION
+export function needsSchemaMigration(rawOrList) {
+  var parsed = rawOrList;
+  if (typeof rawOrList === 'string') {
+    try {
+      parsed = JSON.parse(rawOrList || '[]');
+    } catch (parseErr) {
+      console.warn('[CHAT SCHEMA] Failed parsing payload for version check:', parseErr ? parseErr.message : parseErr);
+      return false;
+    }
+  }
+  if (!Array.isArray(parsed)) return false;
+  for (var i = 0; i < parsed.length; i++) {
+    var conv = parsed[i];
+    if (!conv || typeof conv !== 'object') continue;
+    var ver = Number(conv.schemaVersion) || 0;
+    if (ver < CURRENT_CHAT_SCHEMA_VERSION) return true;
+  }
+  return false;
+}
+
+// Stamp and migrate serialized or parsed conversation collections to schemaVersion 3
 export function migrateConversationsPayload(rawOrList) {
   var wasString = typeof rawOrList === 'string';
   var parsed = rawOrList;
@@ -67,4 +93,27 @@ export function migrateConversationsPayload(rawOrList) {
     migratedList.push(migrateSingleConversation(parsed[i]));
   }
   return wasString ? JSON.stringify(migratedList) : migratedList;
+}
+
+// Back up v<=2 conversations to globalStorageUri/backups, verify read-back, migrate, and prune expired backups
+export async function migrateStoredConversationsWithBackup(extensionContext) {
+  var rawStored = cs.loadStoredConversations(extensionContext);
+  if (!needsSchemaMigration(rawStored)) {
+    var unchanged = migrateConversationsPayload(rawStored);
+    return { payload: unchanged, migrated: false, aborted: false };
+  }
+
+  // Only write a backup file when globalStorageUri is available; abort migration if backup fails
+  if (extensionContext && extensionContext.globalStorageUri) {
+    var backupResult = await wbf.writeMigrationBackupFile(extensionContext.globalStorageUri, rawStored);
+    if (!backupResult || !backupResult.ok) {
+      console.error('[CHAT SCHEMA] Aborting v3 migration because file backup failed:', backupResult ? backupResult.error : 'unknown error');
+      return { payload: rawStored, migrated: false, aborted: true, error: backupResult ? backupResult.error : 'backup failed' };
+    }
+    await pbm.pruneExpiredMigrationBackups(extensionContext.globalStorageUri, 14);
+  }
+
+  var upgradedPayload = migrateConversationsPayload(rawStored);
+  await cs.saveStoredConversations(extensionContext, upgradedPayload);
+  return { payload: upgradedPayload, migrated: true, aborted: false };
 }

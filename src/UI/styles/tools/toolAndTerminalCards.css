@@ -202,7 +202,10 @@
 .cr-tool-card--success,
 .cr-tool-card--completed { border: 1px solid var(--cr-card-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.18))); }
 .cr-tool-card--error,
-.cr-tool-card--failed   { border: 1px solid #3d1c1c; }
+.cr-tool-card--failed,
+.cr-tool-card--denied,
+.cr-tool-card--timeout   { border: 1px solid #3d1c1c; }
+.cr-tool-card--unknown   { border: 1px solid var(--cr-card-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.22))); }
 .cr-tool-card--running { border: 1px solid #332616; }
 .cr-tool-card--pending { border: 1px solid var(--vscode-widget-border, rgba(128, 128, 128, 0.2)); }
 
@@ -340,13 +343,16 @@
 
 .cr-tool-card-status--error,
 .cr-tool-card-status--failed,
+.cr-tool-card-status--denied,
+.cr-tool-card-status--timeout,
 .cr-tool-card-status--interrupted {
   color: #f85149;
   background: rgba(248, 81, 73, 0.15);
 }
 
 .cr-tool-card-status--stopped,
-.cr-tool-card-status--cancelled {
+.cr-tool-card-status--cancelled,
+.cr-tool-card-status--unknown {
   color: #94a3b8;
   background: rgba(148, 163, 184, 0.16);
 }

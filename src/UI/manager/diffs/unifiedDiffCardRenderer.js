@@ -111,6 +111,32 @@ function populateDiffBodyLines(diffBody, diffLines, originalText, modifiedText) 
   }
 }
 
+// Parse a stored unified patch string into diff line entries when raw >50KB content is stripped
+function parseUnifiedPatchToDiffLines(patchText) {
+  var rows = String(patchText || '').split('\n');
+  var out = [];
+  var oldLn = 1;
+  var newLn = 1;
+  for (var i = 0; i < rows.length; i++) {
+    var line = rows[i];
+    if (line.indexOf('--- ') === 0 || line.indexOf('+++ ') === 0) continue;
+    var hunkMatch = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (hunkMatch) {
+      oldLn = parseInt(hunkMatch[1], 10) || 1;
+      newLn = parseInt(hunkMatch[2], 10) || 1;
+      continue;
+    }
+    if (line.charAt(0) === '-') {
+      out.push({ type: 'del', oldLine: oldLn++, newLine: null, text: line.slice(1) });
+    } else if (line.charAt(0) === '+') {
+      out.push({ type: 'add', oldLine: null, newLine: newLn++, text: line.slice(1) });
+    } else if (line.charAt(0) === ' ') {
+      out.push({ type: 'context', oldLine: oldLn++, newLine: newLn++, text: line.slice(1) });
+    }
+  }
+  return out;
+}
+
 // Render a unified diff card from either live event data or persisted diffSnapshot state
 export function renderUnifiedDiffCard(chatCtx, targetParent, diffState, handlers) {
   if (!targetParent || !diffState) return null;
@@ -120,7 +146,9 @@ export function renderUnifiedDiffCard(chatCtx, targetParent, diffState, handlers
   var originalText = diffState.original_content || '';
   var modifiedText = diffState.new_content || '';
   var status = diffState.status || 'pending';
-  var diffLines = computeUnifiedDiffLines(originalText, modifiedText);
+  var diffLines = (diffState.patch && !originalText && !modifiedText)
+    ? parseUnifiedPatchToDiffLines(diffState.patch)
+    : computeUnifiedDiffLines(originalText, modifiedText);
 
   var additions = typeof diffState.additions === 'number' ? diffState.additions : 0;
   var deletions = typeof diffState.deletions === 'number' ? diffState.deletions : 0;

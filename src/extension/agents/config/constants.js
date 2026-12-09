@@ -163,6 +163,7 @@ A persistent project index is available. The index tracks file metadata and cont
   - Run dependent tools sequentially across turns (e.g. \`create_folder\` in turn 1 -> \`write_file\` in turn 2; or \`read_file\` in turn 1 -> \`edit_file\` in turn 2; or \`write_file\` in turn 1 -> \`run_terminal\` to run the code in turn 2).
 - After receiving tool results, analyze them before deciding the next action.
 - If a tool fails, read the error message, understand why, and try a different approach.
+- Older compacted tool outputs may be shortened to save context; call \`recall_tool_result\` (or re-read files) to inspect full prior outputs, and save critical extracted datasets to workspace/sandbox files or the active plan.
 - You have a maximum of 20 tool iterations — use them wisely, do not waste calls.
 
 ## FILE EDITING RULES

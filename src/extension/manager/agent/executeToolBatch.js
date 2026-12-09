@@ -15,10 +15,94 @@ import * as pp from './planProgressSync.js';
 import * as tua from './toolUsageAudit.js';
 import * as sel from './sideEffectLedger.js';
 import * as voh from './visualObservationHelper.js';
+import * as co from '../../tools/shared/classifyToolOutcome.js';
+import * as nc from '../../tools/shared/normalizeConversationToolCallId.js';
+import * as csv from '../chats/conversationsService.js';
 
 // ==========================================
 // TOOL BATCH EXECUTION & HYGIENE GUARDS
 // ==========================================
+
+// Build a deterministic cancelled result payload when execution stops before an unstarted call runs
+function buildCancelledBatchResult(tc, sendEvent) {
+  var toolName = (tc && tc.function && tc.function.name) || 'unknown';
+  var rawArgs = (tc && tc.function && tc.function.arguments) || {};
+  var parsedArgs = rawArgs;
+  if (typeof rawArgs === 'string') {
+    try {
+      parsedArgs = JSON.parse(rawArgs);
+    } catch (parseErr) {
+      console.debug('[AGENT LOOP] Cancelled tool args parse skipped:', parseErr ? parseErr.message : parseErr);
+      parsedArgs = { raw: rawArgs };
+    }
+  }
+  var tcId = (tc && tc.id) || '';
+  var cancelMsg = 'Cancelled because user stopped execution before this tool started.';
+  var cancelResultObj = {
+    success: false,
+    cancelled: true,
+    status: 'cancelled',
+    outcomeStatus: 'cancelled',
+    args: parsedArgs,
+    message: cancelMsg,
+    error: cancelMsg
+  };
+  if (typeof sendEvent === 'function') {
+    sendEvent({
+      type: EVENT_TYPES.TOOL_RESULT,
+      tool: toolName,
+      tool_name: toolName,
+      args: parsedArgs,
+      success: false,
+      cancelled: true,
+      status: 'cancelled',
+      outcomeStatus: 'cancelled',
+      message: cancelMsg,
+      toolCallId: tcId
+    });
+  }
+  return {
+    tool_name: toolName,
+    tool_call_id: tcId,
+    formattedResult: cancelMsg,
+    checkpoints: [],
+    result: cancelResultObj
+  };
+}
+
+// Collect used tool_call_ids and highest seq across existing messages/mirror and normalize batch call IDs in one place
+function normalizeBatchToolCallIds(completedToolCalls, messages, sessionCtx, fallbackSeqBase) {
+  if (!Array.isArray(completedToolCalls) || completedToolCalls.length === 0) return;
+  var usedIds = {};
+  var maxSeq = Math.max(0, Number(fallbackSeqBase) || 0);
+  var sources = [messages];
+  if (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages)) {
+    sources.push(sessionCtx.immutableUiMessages);
+  }
+  for (var si = 0; si < sources.length; si++) {
+    var srcList = sources[si];
+    if (!Array.isArray(srcList)) continue;
+    for (var mi = 0; mi < srcList.length; mi++) {
+      var m = srcList[mi];
+      if (!m) continue;
+      if (typeof m.seq === 'number' && m.seq > maxSeq) maxSeq = m.seq;
+      if (m.role === 'tool' && m.tool_call_id) usedIds[m.tool_call_id] = true;
+      if (m.role === 'assistant' && Array.isArray(m.tool_calls)) {
+        for (var ci = 0; ci < m.tool_calls.length; ci++) {
+          var existingId = m.tool_calls[ci] && m.tool_calls[ci].id;
+          if (existingId) usedIds[existingId] = true;
+        }
+      }
+    }
+  }
+  var nextSeq = maxSeq + 1;
+  for (var i = 0; i < completedToolCalls.length; i++) {
+    var call = completedToolCalls[i];
+    if (!call) continue;
+    var rawId = call.id || ('call_' + (fallbackSeqBase || 0) + '_' + i);
+    call.id = nc.normalizeConversationToolCallId(rawId, nextSeq++, usedIds);
+  }
+}
 
 export async function runToolCallBatch(batchCtx) {
   var completedToolCalls = batchCtx.completedToolCalls;
@@ -37,6 +121,9 @@ export async function runToolCallBatch(batchCtx) {
   var iterationThinking = batchCtx.iterationThinking;
   var iterationThinkingKey = batchCtx.iterationThinkingKey;
   var sendHistoryUpdate = batchCtx.sendHistoryUpdate;
+
+  // Normalize tool_call_ids once at creation so assistant.tool_calls and tool results always match
+  normalizeBatchToolCallIds(completedToolCalls, messages, sessionCtx, traceStepIndex);
 
   agentState.transitionWithTrace('executing', sessionId, executionTrace);
   events.emit('state_changed', { state: 'executing', sessionId: sessionId });
@@ -94,6 +181,19 @@ export async function runToolCallBatch(batchCtx) {
     for (var partIdx = 0; partIdx < toolPartitions.length; partIdx++) {
       var part = toolPartitions[partIdx];
       if (part.parallel && part.items.length > 1) {
+        if (signal && (signal.stopped || signal.aborted)) {
+          for (var pcIdx = 0; pcIdx < part.items.length; pcIdx++) {
+            var pCancelEntry = part.items[pcIdx];
+            var pCancelRes = buildCancelledBatchResult(pCancelEntry.call, sendEvent);
+            results[pCancelEntry.index] = pCancelRes;
+            if (pendingToolPlaceholders[pCancelEntry.index]) {
+              pendingToolPlaceholders[pCancelEntry.index].content = pCancelRes.formattedResult;
+              pendingToolPlaceholders[pCancelEntry.index].result = pCancelRes.result;
+            }
+          }
+          sendHistoryUpdate();
+          continue;
+        }
         var parallelExecPromises = [];
         for (var pIdx = 0; pIdx < part.items.length; pIdx++) {
           var pEntry = part.items[pIdx];
@@ -118,6 +218,16 @@ export async function runToolCallBatch(batchCtx) {
       } else {
         for (var sIdx = 0; sIdx < part.items.length; sIdx++) {
           var sEntry = part.items[sIdx];
+          if (signal && (signal.stopped || signal.aborted)) {
+            var sCancelRes = buildCancelledBatchResult(sEntry.call, sendEvent);
+            results[sEntry.index] = sCancelRes;
+            if (pendingToolPlaceholders[sEntry.index]) {
+              pendingToolPlaceholders[sEntry.index].content = sCancelRes.formattedResult;
+              pendingToolPlaceholders[sEntry.index].result = sCancelRes.result;
+              sendHistoryUpdate();
+            }
+            continue;
+          }
           var singleResult = await executeSingleToolCall(
             workspace, sessionId, traceStepIndex, sendEvent, askPermission,
             promptText, history, sessionCtx, sEntry.call, sEntry.index, signal
@@ -159,12 +269,13 @@ export async function runToolCallBatch(batchCtx) {
     var rItem = results[vrIdx];
     var tcItem = completedToolCalls[vrIdx];
     var parsedArgs = (tcItem && tcItem.function && tcItem.function.arguments) || {};
-    var itemSucceeded = !(rItem.result && rItem.result.success === false);
-    tua.recordToolInvocation(sessionCtx, rItem.tool_name, itemSucceeded);
+    var itemOutcome = co.classifyToolOutcome(rItem.tool_name, rItem.formattedResult, rItem.result);
+    var itemSucceeded = itemOutcome === 'succeeded';
+    tua.recordToolInvocation(sessionCtx, rItem.tool_name, itemSucceeded, itemOutcome);
     sel.recordSideEffectMutation(sessionCtx, rItem.tool_name, parsedArgs, rItem.result);
     if (pp.isVerificationToolOrCommand(rItem.tool_name, parsedArgs)) {
       sessionCtx.verificationRan = true;
-      sessionCtx.verificationPassed = Boolean(rItem.result && rItem.result.success !== false && (rItem.result.exit_code === undefined || rItem.result.exit_code === 0));
+      sessionCtx.verificationPassed = Boolean(itemSucceeded && (rItem.result.exit_code === undefined || rItem.result.exit_code === 0));
     }
   }
 
@@ -255,6 +366,7 @@ export async function runToolCallBatch(batchCtx) {
   if (repeatWarning) {
     messages.push({
       role: 'user',
+      kind: 'notice',
       source: 'runtime_feedback',
       feedbackType: 'loop_hygiene',
       isSystemFeedback: true,
@@ -263,4 +375,8 @@ export async function runToolCallBatch(batchCtx) {
   }
 
   sendHistoryUpdate();
+  csv.markConversationDirty(sessionId);
+  csv.flushDirtyConversations(sessionCtx ? sessionCtx.extensionContext : null).catch(function onBatchFlushErr(err) {
+    console.debug('[AGENT LOOP] Tool batch end flush skipped:', err ? err.message : err);
+  });
 }

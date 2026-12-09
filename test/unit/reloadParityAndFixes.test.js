@@ -128,7 +128,7 @@ async function verifyReloadParityAndPersistence(ctx) {
     }
   ]);
   var migratedList = JSON.parse(csm.migrateConversationsPayload(legacyJson));
-  assert.strictEqual(migratedList[0].schemaVersion, 2, 'Migrated conversation carries schemaVersion 2');
+  assert.strictEqual(migratedList[0].schemaVersion, csm.CURRENT_CHAT_SCHEMA_VERSION, 'Migrated conversation carries current schemaVersion');
   assert.strictEqual(migratedList[0].messages[1].result.permissionRecord.decision, 'deny', 'Legacy denial string migrates to permissionRecord');
 
   // 2. Verify write_file, edit_file, and patch_file share diffRequestHelper (with agentId + diffSnapshot)

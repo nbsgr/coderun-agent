@@ -2,6 +2,8 @@
 // HISTORY TOOL STATUS RECONCILER
 // ==========================================
 
+import * as tx from './toolCardRenderer.js';
+
 var ASYNC_HISTORY_TOOLS = {
   spawn_subagent: true,
   resume_subagent: true,
@@ -66,13 +68,23 @@ export function resolveHistoryToolStatus(turnBotMessages, currentIndex, toolName
     return settledFromLater;
   }
 
+  var rawOutcome = String(resultObj.outcomeStatus || '').toLowerCase();
+  if (rawOutcome === 'denied' || resultObj.denied === true || resultObj.rejected === true) return 'denied';
+  if (rawOutcome === 'cancelled' || rawOutcome === 'canceled' || resultObj.cancelled === true || resultObj.canceled === true) return 'cancelled';
+  if (rawOutcome === 'stopped' || resultObj.stopped === true) return 'stopped';
+  if (rawOutcome === 'timeout' || rawOutcome === 'timed_out' || rawOutcome === 'timedout' || resultObj.timedOut === true || resultObj.timeout === true) return 'timeout';
+  if (rawOutcome === 'unknown') return 'unknown';
+  if (rawOutcome === 'failed' || rawOutcome === 'fail' || rawOutcome === 'error') return 'error';
+  if (rawOutcome === 'succeeded' || rawOutcome === 'success' || rawOutcome === 'completed') return 'success';
+
   var rawStatus = String(resultObj.status || '').toLowerCase();
   if ((toolName === 'create_plan' || toolName === 'update_plan') && rawStatus === 'interrupted' && resultObj.plan && !resultObj.error) {
     return 'success';
   }
-  if (rawStatus === 'stopped' || rawStatus === 'cancelled' || resultObj.stopped === true) {
-    return 'stopped';
-  }
+  if (rawStatus === 'denied') return 'denied';
+  if (rawStatus === 'cancelled' || rawStatus === 'canceled') return 'cancelled';
+  if (rawStatus === 'stopped') return 'stopped';
+  if (rawStatus === 'timeout' || rawStatus === 'timed_out') return 'timeout';
   if (rawStatus === 'interrupted') {
     return 'interrupted';
   }
@@ -104,5 +116,8 @@ export function resolveHistoryToolStatus(turnBotMessages, currentIndex, toolName
   if (resultObj.exit_code != null && resultObj.exit_code !== 0) {
     return 'error';
   }
-  return 'success';
+  if (resultObj.success === true || resultObj.exit_code === 0) {
+    return 'success';
+  }
+  return tx.resolveUiToolOutcomeStatus(resultObj);
 }

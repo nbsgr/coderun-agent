@@ -3,6 +3,7 @@
 // Pure functions, traditional function declarations only.
 
 import * as ss from './subagentStorage.js';
+import * as tx from '../tools/toolCardRenderer.js';
 
 // ==========================================
 // SUBAGENT DIFF & EXECUTION CARD RENDERERS
@@ -109,8 +110,10 @@ function formatStatus(status) {
 export function buildSubagentToolCardHtml(tc) {
   if (!tc) return '';
   var toolName = tc.toolName || tc.name || 'Tool';
-  var status = tc.success === false ? 'error' : 'success';
-  var statusLabel = status === 'success' ? 'Completed' : 'Failed';
+  var resolvedKey = tc.outcomeStatus ? tx.resolveUiToolOutcomeStatus(tc) : (tc.success === false ? 'error' : 'success');
+  var statusMeta = tx.resolveToolCardStatusMeta(resolvedKey);
+  var status = statusMeta.norm;
+  var statusLabel = statusMeta.label;
 
   var inputStr = '';
   try {
@@ -129,7 +132,7 @@ export function buildSubagentToolCardHtml(tc) {
   return (
     '<details class="cr-tool-card cr-tool-card--' + status + '">' +
       '<summary class="cr-tool-card-head">' +
-        '<span class="cr-tool-card-icon cr-tool-card-icon--' + status + '">' + (status === 'success' ? '🔧' : '⚠️') + '</span>' +
+        '<span class="cr-tool-card-icon cr-tool-card-icon--' + status + '">' + (status === 'completed' ? '🔧' : (status === 'unknown' ? '•' : '⚠️')) + '</span>' +
         '<span class="cr-tool-card-title-group">' +
           '<span class="cr-tool-card-title">' + ss.escHtml(toolName) + '</span>' +
           (tc.durationMs ? '<span class="cr-tool-card-subtitle">' + tc.durationMs + 'ms</span>' : '') +

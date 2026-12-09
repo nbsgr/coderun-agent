@@ -6,8 +6,9 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import * as wc from '../../context/workspace/workspaceContext.js';
 import * as ps from '../../tools/pathSecurity.js';
+import * as mm from '../../media/mediaManager.js';
 
-// Convert a single local file path to a safe webview URI string
+// Convert a single local or relative media file path to a safe webview URI string
 function toWebviewUriString(webview, filePath) {
   if (!filePath || typeof filePath !== 'string' || !webview || typeof webview.asWebviewUri !== 'function') {
     return filePath;
@@ -17,8 +18,16 @@ function toWebviewUriString(webview, filePath) {
       low.startsWith('vscode-resource:') || low.startsWith('data:') || low.startsWith('blob:')) {
     return filePath;
   }
+  var targetPath = filePath;
+  if (!path.isAbsolute(targetPath)) {
+    var mediaRoot = mm.getDefaultMediaStoragePath();
+    if (mediaRoot) {
+      var trimmed = targetPath.replace(/\\/g, '/').replace(/^media\//, '');
+      targetPath = path.join(mediaRoot, trimmed);
+    }
+  }
   try {
-    return webview.asWebviewUri(vscode.Uri.file(filePath)).toString();
+    return webview.asWebviewUri(vscode.Uri.file(targetPath)).toString();
   } catch (uriErr) {
     console.debug('[MEDIA RESULT] URI conversion fallback:', uriErr ? uriErr.message : uriErr);
     return filePath;

@@ -14,6 +14,7 @@ import * as te from './tokenEstimator.js';
 import * as hs from './historySync.js';
 import * as pp from './planProgressSync.js';
 import * as sg from './summaryGroundingService.js';
+import * as cb from './contextBudgetGuard.js';
 
 // ==========================================
 // SELF-REFLECTION REVIEW & FINAL COMPLETION
@@ -83,6 +84,7 @@ export async function concludeTurnOrRequestRefinement(ctx) {
         hasReviewIssues = true;
         messages.push({
           role: 'user',
+          kind: 'notice',
           source: 'runtime_feedback',
           feedbackType: 'verification_review',
           isSystemFeedback: true,
@@ -117,6 +119,11 @@ export async function concludeTurnOrRequestRefinement(ctx) {
   }
   messages.push(assistantMsg);
   sendHistoryUpdate();
+  try {
+    cb.maybeCompactAfterTurnComplete(messages, activeToolDefinitions, sessionCtx, sessionId, sendEvent);
+  } catch (postTurnCompactErr) {
+    console.debug('[COMPACTION] Post-turn compaction check skipped:', postTurnCompactErr ? postTurnCompactErr.message : postTurnCompactErr);
+  }
 
   try {
     executionTrace.recordFinalResponse(sessionId, { text: fullContent, thinking: fullThinking, durationMs: 0 });

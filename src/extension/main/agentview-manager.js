@@ -5,6 +5,7 @@
 import * as vscode from 'vscode';
 import { getWebviewHtml, getWebviewLocalResourceRoots } from './html-manager.js';
 import { uiresponse } from '../controller/UI-controller.js';
+import * as csv from '../manager/chats/conversationsService.js';
 
 var currentWebviewView = null;
 var currentWebviewPanel = null;
@@ -92,6 +93,9 @@ function handleResolveWebviewView(webviewView, context, statusBarItem) {
   }
 
   webviewView.onDidDispose(function onDispose() {
+    csv.flushDirtyConversations(context).catch(function onViewDisposeFlushErr(err) {
+      console.debug('[VIEW] Dispose flush note:', err ? err.message : err);
+    });
     var idx = activeWebviews.indexOf(webview);
     if (idx !== -1) {
       activeWebviews.splice(idx, 1);
@@ -136,6 +140,9 @@ export function createOrShowPanel(context, statusBarItem) {
   }
 
   panel.onDidDispose(function onPanelDispose() {
+    csv.flushDirtyConversations(context).catch(function onPanelDisposeFlushErr(err) {
+      console.debug('[PANEL] Dispose flush note:', err ? err.message : err);
+    });
     var idx = activeWebviews.indexOf(webview);
     if (idx !== -1) {
       activeWebviews.splice(idx, 1);

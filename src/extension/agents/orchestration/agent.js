@@ -29,6 +29,10 @@ export async function runAgent(message, model, workspace, history, config, sendE
     agentRunner: options.agentRunner,
     pauseSignal: options.pauseSignal,
     rootSessionId: options.rootSessionId,
+    extensionContext: options.extensionContext || null,
+    v2CompactionRecord: options.v2CompactionRecord || null,
+    compactionEngine: options.compactionEngine || '',
+    compactionSettings: options.compactionSettings || null,
     images: options.image ? [options.image] : (options.images || [])
   });
 }

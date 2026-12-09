@@ -3,6 +3,7 @@
 // ==========================================
 
 import * as shu from '../../agents/subagents/subagentHistoryUpdater.js';
+import * as acs from '../chats/assignConversationSeq.js';
 
 // Deep-clone message tool_calls and result so prompt trimming never mutates saved UI history
 function cloneMessageSafely(msg) {
@@ -53,10 +54,10 @@ export function seedImmutableUiHistory(sessionCtx, rawHistory) {
   for (var i = 0; i < rawHistory.length; i++) {
     var rawMsg = rawHistory[i];
     if (!rawMsg || rawMsg.role === 'system' || rawMsg._isPreFlightNotice) continue;
-    if (rawMsg.isSystemFeedback || rawMsg.source === 'runtime_feedback') continue;
+    if (rawMsg.kind === 'notice' || rawMsg.isSystemFeedback || rawMsg.source === 'runtime_feedback') continue;
     var rawText = typeof rawMsg.content === 'string' ? rawMsg.content : '';
     if (rawText.startsWith('[SYSTEM RUNTIME NOTICE:')) continue;
-    if (rawMsg._isCompactedCheckpoint || rawText.startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+    if (rawMsg.kind === 'checkpoint' || rawMsg._isCompactedCheckpoint || rawText.startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
       if (rawMsg._hasCompactedCheckpointPrefix && typeof rawMsg._originalUserContent === 'string') {
         var restored = cloneMessageSafely(rawMsg);
         restored.content = rawMsg._originalUserContent;
@@ -69,6 +70,10 @@ export function seedImmutableUiHistory(sessionCtx, rawHistory) {
     }
     seeded.push(cloneMessageSafely(rawMsg));
   }
+  if (!sessionCtx._hostSeqState || typeof sessionCtx._hostSeqState !== 'object') {
+    sessionCtx._hostSeqState = { _nextSeq: 1 };
+  }
+  seeded = acs.assignHostMessageSeqAndKind(seeded, sessionCtx._hostSeqState);
   sessionCtx.immutableUiMessages = seeded;
   return seeded;
 }
@@ -90,6 +95,9 @@ function mergePreservedToolMessage(existingMsg, incomingMsg) {
   } else if (!next.content && existingRich) {
     next.content = existingMsg.content;
   }
+  if (existingMsg.tool_call_id) {
+    next.tool_call_id = existingMsg.tool_call_id;
+  }
   if (!next.tool_name && existingMsg.tool_name) {
     next.tool_name = existingMsg.tool_name;
   }
@@ -101,6 +109,12 @@ function mergePreservedToolMessage(existingMsg, incomingMsg) {
   }
   if (!next.mediaList && Array.isArray(existingMsg.mediaList)) {
     next.mediaList = existingMsg.mediaList.slice();
+  }
+  if (typeof existingMsg.seq === 'number' && Number.isFinite(existingMsg.seq)) {
+    next.seq = existingMsg.seq;
+  }
+  if (existingMsg.kind) {
+    next.kind = existingMsg.kind;
   }
   delete next._isHistoricalCompactedStub;
   return next;
@@ -136,14 +150,16 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
 
   // Upsert clean messages into mirror in order so evicted turns stay intact
   var isCompactedView = Boolean(sessionCtx.contextCompacted || sessionCtx.contextEvicted);
+  var wireToOrig = (sessionCtx._wireIdToOrigId && typeof sessionCtx._wireIdToOrigId === 'object') ? sessionCtx._wireIdToOrigId : {};
   for (var ri = 0; ri < cleanMessages.length; ri++) {
     var msg = cleanMessages[ri];
     if (!msg) continue;
 
     if (msg.role === 'tool') {
       var matchedToolIdx = -1;
-      if (msg.tool_call_id && Object.prototype.hasOwnProperty.call(toolIndexById, msg.tool_call_id)) {
-        matchedToolIdx = toolIndexById[msg.tool_call_id];
+      var canonicalToolId = (msg.tool_call_id && wireToOrig[msg.tool_call_id]) ? wireToOrig[msg.tool_call_id] : msg.tool_call_id;
+      if (canonicalToolId && Object.prototype.hasOwnProperty.call(toolIndexById, canonicalToolId)) {
+        matchedToolIdx = toolIndexById[canonicalToolId];
       } else if (!isCompactedView && ri < mirror.length && mirror[ri] && mirror[ri].role === 'tool') {
         matchedToolIdx = ri;
       }
@@ -154,12 +170,21 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
     }
 
     if (msg.role === 'assistant' && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
-      var firstId = msg.tool_calls[0] && msg.tool_calls[0].id;
+      var rawFirstId = msg.tool_calls[0] && msg.tool_calls[0].id;
+      var firstId = (rawFirstId && wireToOrig[rawFirstId]) ? wireToOrig[rawFirstId] : rawFirstId;
       if (firstId && Object.prototype.hasOwnProperty.call(asstIndexByCallId, firstId)) {
         var existAsstIdx = asstIndexByCallId[firstId];
         var updatedAsst = cloneMessageSafely(msg);
+        if (wireToOrig && Array.isArray(updatedAsst.tool_calls) && Array.isArray(mirror[existAsstIdx].tool_calls)) {
+          updatedAsst.tool_calls = mirror[existAsstIdx].tool_calls;
+        }
         if (!updatedAsst.thinking && mirror[existAsstIdx].thinking) updatedAsst.thinking = mirror[existAsstIdx].thinking;
+        if (!updatedAsst.reasoning_content && mirror[existAsstIdx].reasoning_content) updatedAsst.reasoning_content = mirror[existAsstIdx].reasoning_content;
         if (!updatedAsst.content && mirror[existAsstIdx].content) updatedAsst.content = mirror[existAsstIdx].content;
+        if (typeof mirror[existAsstIdx].seq === 'number' && Number.isFinite(mirror[existAsstIdx].seq)) {
+          updatedAsst.seq = mirror[existAsstIdx].seq;
+        }
+        updatedAsst.kind = mirror[existAsstIdx].kind || 'assistant';
         mirror[existAsstIdx] = updatedAsst;
         continue;
       }
@@ -187,7 +212,12 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
       if (matchedUser) continue;
     }
 
+    if (!sessionCtx._hostSeqState || typeof sessionCtx._hostSeqState !== 'object') {
+      sessionCtx._hostSeqState = { _nextSeq: 1 };
+    }
     var clonedEntry = cloneMessageSafely(msg);
+    var stampedPair = acs.assignHostMessageSeqAndKind([clonedEntry], sessionCtx._hostSeqState);
+    clonedEntry = stampedPair[0];
     var pushedIdx = mirror.length;
     mirror.push(clonedEntry);
     if (clonedEntry.role === 'tool' && clonedEntry.tool_call_id) {

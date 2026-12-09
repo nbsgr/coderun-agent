@@ -3,6 +3,7 @@
 // ==========================================
 
 import * as shu from '../../agents/subagents/subagentHistoryUpdater.js';
+import * as co from '../../tools/shared/classifyToolOutcome.js';
 
 var ASYNC_LAUNCH_TOOLS = {
   spawn_subagent: true,
@@ -62,6 +63,22 @@ function reconcileSingleToolMessage(msg, msgIndex, convId, settlements, liveStat
   }
   var res = msg.result;
   var statusKey = String(res.status || '').toLowerCase();
+  var settledOutcome = String(res.outcomeStatus || '').toLowerCase();
+
+  // Preserve explicitly settled terminal outcomes immediately without reclassifying as interrupted
+  if (settledOutcome === 'denied' || settledOutcome === 'cancelled' || settledOutcome === 'stopped' || settledOutcome === 'timeout' || settledOutcome === 'failed' || settledOutcome === 'succeeded') {
+    var canonicalStatus = settledOutcome === 'succeeded' ? 'completed' : settledOutcome;
+    if (statusKey === canonicalStatus && res.outcomeStatus === settledOutcome) {
+      return msg;
+    }
+    return Object.assign({}, msg, {
+      result: Object.assign({}, res, {
+        status: canonicalStatus,
+        outcomeStatus: settledOutcome,
+        success: settledOutcome === 'succeeded'
+      })
+    });
+  }
 
   // Heal create_plan / update_plan records previously misclassified as interrupted despite having a valid plan
   if ((msg.tool_name === 'create_plan' || msg.tool_name === 'update_plan') && statusKey === 'interrupted' && res.plan && !res.error) {
@@ -160,10 +177,15 @@ function reconcileSingleToolMessage(msg, msgIndex, convId, settlements, liveStat
   var interruptedMsg = (res.message === 'Pending execution...' || !res.message)
     ? 'Execution interrupted before completion.'
     : res.message;
+  var interruptedOutcome = co.classifyToolOutcome(msg.tool_name, msg.content, res);
+  if (interruptedOutcome === 'unknown' || interruptedOutcome === 'succeeded') {
+    interruptedOutcome = 'interrupted';
+  }
   return Object.assign({}, msg, {
     content: msg.content === 'Pending execution...' ? interruptedMsg : msg.content,
     result: Object.assign({}, res, {
-      status: 'interrupted',
+      status: interruptedOutcome,
+      outcomeStatus: interruptedOutcome,
       success: false,
       message: interruptedMsg
     })

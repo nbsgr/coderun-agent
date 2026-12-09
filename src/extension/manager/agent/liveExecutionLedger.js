@@ -12,12 +12,20 @@ export function formatLiveExecutionLedger(sessionCtx) {
   if (names.length === 0) return '';
 
   var totalCalls = 0;
+  var totalSucceeded = 0;
+  var totalFailed = 0;
+  var mcpCalls = 0;
   var breakdown = [];
   for (var i = 0; i < names.length; i++) {
     var tName = names[i];
     var entry = map[tName];
     var count = (entry && entry.count) || 0;
+    var okCount = (entry && typeof entry.succeeded === 'number') ? entry.succeeded : count;
+    var failCount = (entry && typeof entry.failed === 'number') ? entry.failed : 0;
     totalCalls += count;
+    totalSucceeded += okCount;
+    totalFailed += failCount;
+    if (tName.indexOf('mcp__') === 0) mcpCalls += count;
     breakdown.push(tName + '=' + count);
   }
 
@@ -25,7 +33,9 @@ export function formatLiveExecutionLedger(sessionCtx) {
   var lines = [
     '## LIVE EXECUTION LEDGER (AUTHORITATIVE SERVER COUNTS)',
     '- Total tool calls executed: ' + totalCalls + ' across ' + names.length + ' distinct tools.',
-    '- Per-tool invocation counts: ' + breakdown.join(', ')
+    '- Outcome breakdown: succeeded=' + totalSucceeded + ', failed_or_interrupted=' + totalFailed + ', mcp_calls=' + mcpCalls,
+    '- Per-tool invocation counts: ' + breakdown.join(', '),
+    '- ALWAYS cite these exact server-computed counts if reporting tool or outcome totals; do NOT estimate or recompute counts manually.'
   ];
   if (sideEffects.persistedFiles.length > 0) {
     lines.push('- Persisted files created (not yet deleted): ' + sideEffects.persistedFiles.join(', '));

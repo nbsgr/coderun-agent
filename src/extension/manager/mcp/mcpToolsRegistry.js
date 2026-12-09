@@ -84,6 +84,9 @@ function createMcpHandler(client, rawToolName, serverId) {
         toolCallId: tcId,
         content: formatted,
         message: formatted,
+        isError: isError,
+        isMcpTool: true,
+        outcomeStatus: isError ? 'failed' : 'succeeded',
         success: !isError
       };
       if (formattedObj.media) {
@@ -104,6 +107,9 @@ function createMcpHandler(client, rawToolName, serverId) {
         toolCallId: tcId,
         content: errText,
         message: errText,
+        isError: true,
+        isMcpTool: true,
+        outcomeStatus: 'failed',
         success: false
       };
     }

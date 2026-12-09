@@ -17,6 +17,6 @@ export function handleStopChat(message) {
   return cr.stopChatSession(message);
 }
 
-export function handleCompactConversation(message, webview) {
-  return cc.compactConversation(message, webview);
+export function handleCompactConversation(message, webview, extensionContext) {
+  return cc.compactConversation(message, webview, extensionContext);
 }

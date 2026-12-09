@@ -478,9 +478,74 @@ function getCpToolIcon(toolName) {
   return '🔧';
 }
 
+function appendV2CompactionBanner(msgList, checkpoint) {
+  try {
+    if (!msgList || !checkpoint) return null;
+    if (typeof msgList.querySelectorAll === 'function') {
+      var existingRows = msgList.querySelectorAll('.cr-row--checkpoint');
+      for (var exi = 0; exi < existingRows.length; exi++) {
+        var exRow = existingRows[exi];
+        if ((exRow.getAttribute('data-checkpoint-id') || '') === 'v2_cp') {
+          if (exRow.parentNode) exRow.parentNode.removeChild(exRow);
+        }
+      }
+    }
+
+    var row = cx.mk('div', 'cr-row cr-row--checkpoint cr-row--v2-checkpoint');
+    row.setAttribute('data-checkpoint-id', checkpoint.id || 'v2_cp');
+    var outerDetails = cx.mk('details', 'cr-checkpoint-bubble');
+    outerDetails.open = false;
+
+    var outerSummary = cx.mk('summary', 'cr-checkpoint-summary');
+    var headLeft = cx.mk('div', 'cr-checkpoint-header-left');
+    var iconSpan = cx.mk('span', 'cr-checkpoint-icon');
+    iconSpan.textContent = '🗜️';
+    var labelSpan = cx.mk('span', 'cr-checkpoint-label');
+
+    var fr = checkpoint.frontiers || {};
+    var highestSeq = Math.max(Number(fr.reasoning || 0), Number(fr.tools || 0), Number(fr.narration || 0), Number(fr.fold || 0), Number(checkpoint.stepFoldUpToSeq || 0));
+    labelSpan.innerHTML = '<span class="cr-checkpoint-title-text">Context Compacted (v2 Projection)</span> <span class="cr-checkpoint-turns">(up to seq #' + cx.esc(String(highestSeq)) + ')</span>';
+    headLeft.appendChild(iconSpan);
+    headLeft.appendChild(labelSpan);
+
+    var headRight = cx.mk('div', 'cr-checkpoint-header-right');
+    var statusBadge = cx.mk('span', 'cr-checkpoint-status');
+    statusBadge.innerHTML = '<span class="cr-status-check">✓</span> Active (Full History Preserved)';
+    var chevronSpan = cx.mk('span', 'cr-checkpoint-chevron');
+    chevronSpan.innerHTML = cx.I.chevron;
+    headRight.appendChild(statusBadge);
+    headRight.appendChild(chevronSpan);
+
+    outerSummary.appendChild(headLeft);
+    outerSummary.appendChild(headRight);
+    outerDetails.appendChild(outerSummary);
+
+    var body = cx.mk('div', 'cr-checkpoint-body');
+    var metrics = checkpoint.metrics || {};
+    var summaryBox = cx.mk('div', 'cr-cp-summary-rendered');
+    var detailParts = [
+      'Model wire projection compacted non-destructively while full tool calls, args, diffs, screenshots, and outputs stay intact in chat & global storage.',
+      'Frontiers — reasoning: #' + (fr.reasoning || 0) + ', tools: #' + (fr.tools || 0) + ', narration: #' + (fr.narration || 0) + ', fold: #' + (fr.fold || 0) + ', active step fold: #' + (checkpoint.stepFoldUpToSeq || 0)
+    ];
+    if (typeof metrics.projectedTokens === 'number' && typeof metrics.rawTokens === 'number') {
+      detailParts.push('Projected wire: ' + metrics.projectedTokens + ' tokens (raw: ' + metrics.rawTokens + ' tokens).');
+    }
+    summaryBox.textContent = detailParts.join(' ');
+    body.appendChild(summaryBox);
+    outerDetails.appendChild(body);
+    row.appendChild(outerDetails);
+    msgList.appendChild(row);
+    return row;
+  } catch (err) {
+    console.error('[CHATSPACE] Failed to append v2 compact banner:', err);
+    return null;
+  }
+}
+
 export function appendCompactCheckpoint(msgList, checkpoint) {
   try {
     if (!msgList || !checkpoint) return null;
+    if (checkpoint.isV2) return appendV2CompactionBanner(msgList, checkpoint);
 
     var cpTurnRange = checkpoint.turnRange || 'Turns 1 - 1';
     var cpId = checkpoint.id || '';
@@ -785,7 +850,11 @@ export function applyCompactCheckpointMessage(message, targetChatCtx) {
         if (typeof message.keptTailCount === 'number' && message.keptTailCount >= 0 && convMsgsForEst.length > 0) {
           cpData.compactedUpTo = Math.max(-1, convMsgsForEst.length - message.keptTailCount - 1);
         }
-        convs[ci].compactCheckpoint = cpData;
+        if (cpData.isV2) {
+          convs[ci].v2CompactionCheckpoint = cpData;
+        } else {
+          convs[ci].compactCheckpoint = cpData;
+        }
         if (!convs[ci].usage) {
           convs[ci].usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_tokens_total: 0, requests: 0 };
         }
@@ -800,7 +869,11 @@ export function applyCompactCheckpointMessage(message, targetChatCtx) {
 
   var cpTargetsActive = !activeCtx || !message.conversationId || !activeCtx.convId || activeCtx.convId === message.conversationId;
   if (cpTargetsActive && activeCtx && activeCtx.conversation) {
-    activeCtx.conversation.compactCheckpoint = cpData;
+    if (cpData.isV2) {
+      activeCtx.conversation.v2CompactionCheckpoint = cpData;
+    } else {
+      activeCtx.conversation.compactCheckpoint = cpData;
+    }
   }
 
   if (cpTargetsActive) {

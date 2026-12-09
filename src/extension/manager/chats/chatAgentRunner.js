@@ -18,6 +18,11 @@ import * as mu from '../media/mediaUriRewriter.js';
 import * as ts from '../tts/ttsControlService.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
 import * as hh from './hydrateChatHistoryFromStorage.js';
+import * as ccs from '../../repository/chats/compactionCheckpointStore.js';
+import * as csv from './conversationsService.js';
+import * as rocl from '../../context/compaction/budget/resolveOllamaContextLimit.js';
+import * as po from '../../providers/providerOllama.js';
+import * as vs from 'vscode';
 
 // ==========================================
 // AGENT RUN LIFECYCLE & EVENT STREAMING
@@ -66,6 +71,10 @@ export function handleAgentEvent(webview, event, extensionContext) {
   if (event && event.type === 'request_diff' && event.id) {
     dm.storePatch(event);
   }
+}
+
+export function isConversationActive(conversationId) {
+  return Boolean(conversationId && activeRunPromises[conversationId]);
 }
 
 export async function startChatSession(message, webview, extensionContext) {
@@ -164,12 +173,43 @@ export async function startChatSession(message, webview, extensionContext) {
     providerConfig.sessionId = convSessionId;
     providerConfig.conversationId = convSessionId;
     history = hh.hydrateHistoryFromStorage(extensionContext, convSessionId, history);
+
+    // Read external compaction checkpoint, budget ceiling, and per-model Ollama num_ctx
+    var vsCfg = vs.workspace && typeof vs.workspace.getConfiguration === 'function' ? vs.workspace.getConfiguration('coderun') : null;
+    var compactionEngineSetting = 'unified';
+    var workingCeilingSetting = (vsCfg && typeof vsCfg.get === 'function' && vsCfg.get('compaction.workingCeiling')) || 200000;
+    var tokenSaverSetting = Boolean(vsCfg && typeof vsCfg.get === 'function' && vsCfg.get('compaction.tokenSaver'));
+    var ollamaNumCtxSetting = Number((vsCfg && typeof vsCfg.get === 'function' && vsCfg.get('ollama.numCtx')) || 0);
+    if (ollamaNumCtxSetting >= 1024) {
+      providerConfig.ollamaNumCtx = ollamaNumCtxSetting;
+    }
+    if (providerConfig.provider === 'ollama' && !(Number.isFinite(modelContextWindow) && modelContextWindow > 0)) {
+      var psCtx = ollamaNumCtxSetting >= 1024
+        ? ollamaNumCtxSetting
+        : await po.fetchRunningPsContextLength(providerConfig.baseUrl, providerConfig.model);
+      var ollamaRes = rocl.resolveOllamaContextLimit(
+        Object.assign({}, providerConfig, { ollamaNumCtx: ollamaNumCtxSetting }),
+        psCtx > 0 ? { models: [{ name: providerConfig.model, model: providerConfig.model, context_length: psCtx }] } : null
+      );
+      if (ollamaRes.window >= 1024) {
+        providerConfig.contextLength = ollamaRes.window;
+      }
+      if (ollamaRes.warning) {
+        console.warn(ollamaRes.warning);
+      }
+    }
+    var v2CompactionRecord = ccs.loadCompactionCheckpoint(extensionContext, convSessionId);
+
     await runAgent(userPrompt, providerConfig.model, workspaceFolder, history, providerConfig, onAgentEvent, onAskPermission, {
       signal: abortCtrl,
       image: userImage,
       sessionId: convSessionId,
       isContinuation: Boolean(message.isContinuation),
-      compactCheckpoint: message.compactCheckpoint || null
+      compactCheckpoint: message.compactCheckpoint || null,
+      extensionContext: extensionContext || null,
+      v2CompactionRecord: v2CompactionRecord,
+      compactionEngine: compactionEngineSetting,
+      compactionSettings: { workingCeiling: workingCeilingSetting, tokenSaver: tokenSaverSetting }
     });
 
     if (extensionContext && extensionContext.globalStorageUri) {
@@ -179,6 +219,10 @@ export async function startChatSession(message, webview, extensionContext) {
         console.warn('[CHAT] Trace save error on runAgent complete:', trSaveErr ? trSaveErr.message : trSaveErr);
       }
     }
+    csv.markConversationDirty(convSessionId);
+    csv.flushDirtyConversations(extensionContext).catch(function onAgentDoneFlushErr(flErr) {
+      console.debug('[CHAT] Agent done flush skipped:', flErr ? flErr.message : flErr);
+    });
     wr.postWebviewMessage(webview, {
       type: 'agentEvent',
       event: {

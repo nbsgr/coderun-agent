@@ -484,6 +484,9 @@ When MCP servers are enabled in Settings, their tools dynamically register into 
 | **xAI (Grok)** | `https://api.x.ai/v1` | Yes | ✅ `image_url` Blocks | `grok-2`, `grok-2-vision` |
 | **OpenAI Compatible** | Custom | Optional | ✅ `image_url` Blocks | LM Studio, vLLM, LocalAI, Cloudflare |
 
+> [!TIP]
+> **Ollama Local Context Requirement (`>= 64K`):** CodeRun includes built-in tool schemas and connected MCP server schemas in every agent request (plus output headroom). If using local **Ollama**, configure Ollama's context window to **at least `64K` (`65536` tokens)** (set *Context Length* in Ollama Desktop Settings or `OLLAMA_CONTEXT_LENGTH=65536` and match `coderun.ollama.numCtx` in VS Code Settings). Smaller default windows like `4K`/`8K`/`16K` can overflow on Turn 1 when MCP tools are enabled.
+
 ---
 
 ## 🚀 Quick Start

@@ -26,6 +26,7 @@ import * as st from './streamTurn.js';
 import * as eb from './executeToolBatch.js';
 import * as rc from './reviewAndComplete.js';
 import * as thu from '../terminal/terminalHistoryUpdater.js';
+import * as ccs from '../../repository/chats/compactionCheckpointStore.js';
 
 // ==========================================
 // MAIN AGENT EXECUTION LOOP ORCHESTRATOR
@@ -183,10 +184,20 @@ export async function runAgentLoop(userPrompt, config, options) {
   if (config.ttsRate === undefined) config.ttsRate = liveStartupCfg.ttsRate || 1.0;
   if (config.ttsVoice === undefined) config.ttsVoice = liveStartupCfg.ttsVoice || '';
 
+  var initialV2Record = options.v2CompactionRecord || null;
+  var activeCompactionEngine = options.compactionEngine || 'unified';
+  var compactionSettings = options.compactionSettings || {};
+  var latestV2Projection = null;
+
   var messages = await buildMessages(userPrompt, {
     workspace: workspace,
     history: history,
     compactCheckpoint: options.compactCheckpoint || null,
+    v2CompactionRecord: initialV2Record,
+    compactionEngine: activeCompactionEngine,
+    workingCeiling: compactionSettings.workingCeiling,
+    tokenSaver: compactionSettings.tokenSaver,
+    providerConfig: config,
     knowledge: startupCtx.knowledge,
     images: options.images || [],
     model: config.model,
@@ -196,13 +207,21 @@ export async function runAgentLoop(userPrompt, config, options) {
     agentIdentity: agentIdentity,
     agentType: agentIdentity.agentType,
     shellName: terminalManager.getShellName(sessionId),
-    platformName: terminalManager.getPlatformName()
+    platformName: terminalManager.getPlatformName(),
+    onV2Projection: function onV2ProjCapture(res) { latestV2Projection = res; }
   });
 
   var initialLength = messages.length;
   var sessionCtx = {
     plan: startupCtx.currentPlan,
     compactCheckpoint: options.compactCheckpoint || null,
+    compactionEngine: activeCompactionEngine,
+    compactionSettings: compactionSettings,
+    v2CompactionRecord: (latestV2Projection && latestV2Projection.nextRecord) ? latestV2Projection.nextRecord : initialV2Record,
+    _wireIdToOrigId: (latestV2Projection && latestV2Projection.origByWireId) ? latestV2Projection.origByWireId : null,
+    contextCompacted: Boolean(latestV2Projection && latestV2Projection.status !== 'below_trigger'),
+    extensionContext: options.extensionContext || null,
+    systemPromptMessage: (messages && messages[0] && messages[0].role === 'system') ? messages[0] : null,
     config: config,
     agentIdentity: agentIdentity,
     agentRunner: options.agentRunner || null,
@@ -210,6 +229,11 @@ export async function runAgentLoop(userPrompt, config, options) {
     failedMutations: [],
     rootSessionId: options.rootSessionId || (agentIdentity && agentIdentity.rootSessionId) || (agentIdentity && agentIdentity.parentSessionId) || sessionId
   };
+  if (latestV2Projection && latestV2Projection.nextRecord && sessionCtx.extensionContext && sessionId) {
+    ccs.saveCompactionCheckpoint(sessionCtx.extensionContext, sessionId, latestV2Projection.nextRecord).catch(function onV2SaveErr(cpErr) {
+      console.warn('[COMPACTION] Failed persisting external v2 checkpoint:', cpErr ? cpErr.message : cpErr);
+    });
+  }
   uh.seedImmutableUiHistory(sessionCtx, history);
   function sendHistoryUpdate() {
     hs.forwardHistoryUpdate(messages, initialLength, sendEvent, sessionCtx, config);

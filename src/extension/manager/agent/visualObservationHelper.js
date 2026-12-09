@@ -49,6 +49,7 @@ export async function buildScreenshotObservationMessage(results) {
 
   return {
     role: 'user',
+    kind: 'notice',
     source: 'tool_visual_observation',
     isSystemFeedback: true,
     images: capturedImages,

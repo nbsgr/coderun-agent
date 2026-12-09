@@ -80,12 +80,26 @@ export async function* runTerminalTool(args, context) {
     var interactive = result.interactive === true;
     var promptDetected = result.promptDetected === true;
     var status = result.status || (toolSuccess ? 'completed' : 'failed');
+    var termOutcome = 'succeeded';
+    if (result.timedOut === true) {
+      termOutcome = 'timeout';
+      toolSuccess = false;
+    } else if (result.stopped === true || status === 'stopped') {
+      termOutcome = 'stopped';
+      toolSuccess = false;
+    } else if (result.cancelled === true || status === 'cancelled') {
+      termOutcome = 'cancelled';
+      toolSuccess = false;
+    } else if (!toolSuccess) {
+      termOutcome = 'failed';
+    }
 
     yield {
       type: 'tool_result',
       tool: 'run_terminal',
       success: toolSuccess,
       status: status,
+      outcomeStatus: termOutcome,
       interactive: interactive,
       prompt_detected: promptDetected,
       shell: result.shell || tm.getShellName(sessionId),

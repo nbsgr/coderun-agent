@@ -18,6 +18,7 @@ import * as diffManager from './diffManager.js';
 import * as checkpointManager from './checkpointManager.js';
 import * as pr from './shared/permissionRecordHelper.js';
 import * as al from './shared/toolActionLogHelper.js';
+import * as co from './shared/classifyToolOutcome.js';
 import * as agentState from '../agents/state/agentState.js';
 import * as events from '../agents/state/events.js';
 
@@ -195,11 +196,17 @@ async function consumeToolGenerator(generator, opts) {
       if (event.type === 'result') {
         event.type = 'tool_result';
         event.success = true;
+        if (!event.outcomeStatus) {
+          event.outcomeStatus = 'succeeded';
+        }
         event.message = event.result || 'Completed';
         event.content = event.result || 'Completed';
       } else if (event.type === 'error') {
         event.type = 'tool_result';
         event.success = false;
+        if (!event.outcomeStatus) {
+          event.outcomeStatus = (event.timedOut || event.timeout) ? 'timeout' : 'failed';
+        }
         event.message = event.error || 'Failed';
       }
 
@@ -293,9 +300,35 @@ async function consumeToolGenerator(generator, opts) {
         lastResult = event;
       }
     }
+    // Ensure a running tool interrupted by user stop receives explicit 'stopped' outcomeStatus
+    if (signal && (signal.stopped || signal.aborted)) {
+      if (!lastResult || (lastResult.outcomeStatus !== 'denied' && lastResult.outcomeStatus !== 'cancelled' && lastResult.outcomeStatus !== 'stopped')) {
+        lastResult = Object.assign({
+          type: EVENT_TYPES.TOOL_RESULT,
+          tool: toolName,
+          tool_name: toolName,
+          args: args,
+          toolCallId: tcId,
+          success: false,
+          stopped: true,
+          status: 'stopped',
+          outcomeStatus: 'stopped',
+          message: 'Stopped by user.'
+        }, lastResult || {}, {
+          stopped: true,
+          status: 'stopped',
+          outcomeStatus: 'stopped',
+          success: false
+        });
+        sendEvent(lastResult);
+      }
+    }
   } finally {
     if (lastResult && typeof lastResult === 'object') {
       actionCollector.attachTo(lastResult);
+      if (!lastResult.outcomeStatus) {
+        lastResult.outcomeStatus = co.classifyToolOutcome(toolName, lastResult, lastResult);
+      }
     }
     dbg('[AGENT LOOP] consumeToolGenerator finally for', toolName, 'eventCount:', eventCount, 'lastResult:', lastResult ? (lastResult.success !== false ? 'success' : 'fail') : 'null');
   }
@@ -319,13 +352,14 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
 
   if (args._jsonParseError) {
     var jsonErrText = 'Error: Malformed JSON arguments for tool "' + toolName + '": ' + args._jsonParseError + '. Please provide valid JSON parameters.';
-    sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, success: false, message: jsonErrText, toolCallId: tcId });
+    sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, success: false, outcomeStatus: 'failed', message: jsonErrText, toolCallId: tcId });
     return {
       tool_name: toolName,
       tool_call_id: tcId,
       formattedResult: jsonErrText,
       result: {
         success: false,
+        outcomeStatus: 'failed',
         error: jsonErrText,
         message: jsonErrText
       },
@@ -369,6 +403,9 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
   if (!approved) {
     var deniedResult = {
       success: false,
+      denied: true,
+      status: 'denied',
+      outcomeStatus: 'denied',
       message: 'Permission denied by user.',
       error: 'Permission denied by user.'
     };
@@ -378,7 +415,17 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       args: args,
       approved: false
     });
-    sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, success: false, message: 'Permission denied by user.', toolCallId: tcId, permissionRecord: deniedResult.permissionRecord });
+    sendEvent({
+      type: EVENT_TYPES.TOOL_RESULT,
+      tool: toolName,
+      success: false,
+      denied: true,
+      status: 'denied',
+      outcomeStatus: 'denied',
+      message: 'Permission denied by user.',
+      toolCallId: tcId,
+      permissionRecord: deniedResult.permissionRecord
+    });
     return {
       tool_name: toolName,
       tool_call_id: tcId,
@@ -414,8 +461,9 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     });
   } catch (err) {
     console.log('[AGENT LOOP] Generator threw for', toolName, ':', err.message);
-    sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, tool_name: toolName, args: args, success: false, message: err.message, toolCallId: tcId });
-    lastResult = { success: false, message: err.message };
+    var errOutcome = (signal && (signal.stopped || signal.aborted)) ? 'stopped' : 'failed';
+    sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, tool_name: toolName, args: args, success: false, outcomeStatus: errOutcome, message: err.message, toolCallId: tcId });
+    lastResult = { success: false, outcomeStatus: errOutcome, message: err.message };
   } finally {
     dbg('[AGENT LOOP] Generator finally block for', toolName, 'lastResult:', lastResult ? (lastResult.success !== false ? 'success' : 'fail') : 'null');
     // Clean up diffs only if the operation was explicitly aborted/stopped
@@ -463,13 +511,14 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
 
     try {
       var stepArgs = { action: toolName, target: args.file_path || args.folder_path || args.command || args.pattern || args.query || args.url || '', description: '' };
+      var initialOutcome = co.classifyToolOutcome(toolName, lastResult, lastResult);
       var stepResult = {
         order: iteration,
         action: toolName,
-        status: lastResult.success !== false ? 'completed' : 'failed',
+        status: initialOutcome === 'succeeded' ? 'completed' : initialOutcome,
         duration: Date.now() - startTime,
         output: lastResult.content || lastResult.message || (lastResult.results ? JSON.stringify(lastResult.results) : '') || '',
-        error: lastResult.success === false ? (lastResult.message || lastResult.error || 'failed') : null
+        error: initialOutcome !== 'succeeded' ? (lastResult.message || lastResult.error || initialOutcome) : null
       };
 
       var verification = await verificationManager.verifyStep(stepResult, stepArgs, workspace);
@@ -549,12 +598,14 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
                 type: EVENT_TYPES.TOOL_RESULT,
                 tool: toolName,
                 success: false,
+                denied: true,
+                outcomeStatus: 'denied',
                 message: 'Permission denied by user on retry.',
                 toolCallId: retryCallId
               });
-              lastResult = { success: false, message: '[RECOVERY ENGINE] Auto-retry permission denied by user.' };
+              lastResult = { success: false, denied: true, outcomeStatus: 'denied', message: '[RECOVERY ENGINE] Auto-retry permission denied by user.' };
             } else if (signal && (signal.stopped || signal.aborted)) {
-              lastResult = { success: false, message: '[RECOVERY ENGINE] Auto-retry cancelled by user.' };
+              lastResult = { success: false, stopped: true, outcomeStatus: 'stopped', message: '[RECOVERY ENGINE] Auto-retry stopped by user.' };
             } else {
               var retryContext = buildToolContext(workspace, sessionId, signal, sessionCtx, sendEvent, askPermission);
               var retryGen = toolRegistry.execute(toolName, args, retryContext);
@@ -658,9 +709,13 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
               type: EVENT_TYPES.TOOL_RESULT,
               tool: recTool,
               success: false,
+              denied: true,
+              outcomeStatus: 'denied',
               message: 'Permission denied by user for recovery action.',
               toolCallId: recCallId
             });
+            lastResult.denied = true;
+            lastResult.outcomeStatus = 'denied';
             lastResult.message = (lastResult.message || '') + '\n[RECOVERY ENGINE] Proposed recovery action (' + (recArgs.command || recTool) + ') was denied by user.';
           }
         }
@@ -678,9 +733,21 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     }
   }
 
+  if (!lastResult || typeof lastResult !== 'object') {
+    lastResult = {
+      success: false,
+      outcomeStatus: (signal && (signal.stopped || signal.aborted)) ? 'stopped' : 'unknown',
+      message: 'Tool finished without structured payload.'
+    };
+  }
+  if (!lastResult.outcomeStatus) {
+    lastResult.outcomeStatus = co.classifyToolOutcome(toolName, lastResult, lastResult);
+  }
+
   try {
     var toolDuration = Date.now() - startTime;
-    var isToolSuccess = lastResult ? lastResult.success !== false : false;
+    var finalOutcome = lastResult.outcomeStatus;
+    var isToolSuccess = finalOutcome === 'succeeded';
     var toolResText = lastResult ? (lastResult.message || lastResult.content || (isToolSuccess ? 'Success' : 'Failed')) : 'Completed';
     var updatedToolTrace = executionTrace.recordToolCall(sessionId, iteration, {
       id: tcId,
@@ -689,6 +756,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       input: args,
       output: toolResText,
       success: isToolSuccess,
+      outcomeStatus: finalOutcome,
       durationMs: toolDuration,
       checkpointId: lastResult && (lastResult.checkpoint_id || lastResult.checkpointId),
       filePath: args.file_path || args.folder_path || ''

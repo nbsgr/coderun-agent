@@ -38,6 +38,8 @@ import { getWorkspaceFolder } from '../context/workspace/workspaceContext.js';
 import { checkProviderHealth } from '../manager/models/healthService.js';
 import { invalidateHealthCache } from '../manager/models/healthCache.js';
 import { sendCurrentSettings } from '../manager/settings/readSettingsService.js';
+import * as csv from '../manager/chats/conversationsService.js';
+import * as csa from '../repository/chats/conversationStorageAdapter.js';
 import {
   handleOpenSidebarCommand,
   handleOpenPanelCommand,
@@ -58,6 +60,7 @@ import {
 var statusBarItem = null;
 var registeredSubEventTypes = [];
 var registeredSubEventHandler = null;
+var activeExtensionContext = null;
 
 export function shouldRecheckProviderHealth(e) {
   if (!e || typeof e.affectsConfiguration !== 'function') {
@@ -73,6 +76,12 @@ export function shouldRecheckProviderHealth(e) {
 
 export async function activate(context) {
   console.log('[CODERUN] Activating extension...');
+  activeExtensionContext = context;
+  if (context && context.globalStorageUri) {
+    csa.sweepStaleChatTempFiles(context.globalStorageUri).catch(function onSweepErr(swErr) {
+      console.debug('[STORAGE] Startup temp sweep skipped:', swErr ? swErr.message : swErr);
+    });
+  }
 
   try {
     var qwenPurge = await purgeRetiredQwenData(context);
@@ -294,6 +303,11 @@ export async function activate(context) {
 }
 
 export async function deactivate() {
+  try {
+    await csv.flushDirtyConversations(activeExtensionContext);
+  } catch (flushErr) {
+    console.warn('[CODERUN] Dirty conversation deactivate flush failed:', flushErr ? flushErr.message : flushErr);
+  }
   if (registeredSubEventHandler && registeredSubEventTypes.length) {
     for (var sei = 0; sei < registeredSubEventTypes.length; sei++) {
       events.off(registeredSubEventTypes[sei], registeredSubEventHandler);

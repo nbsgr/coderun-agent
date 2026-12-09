@@ -19,6 +19,11 @@ import { runProvidersAndModelsTests } from './unit/providersAndModels.test.js';
 import { runVoiceAndMediaTests } from './unit/voiceAndMedia.test.js';
 import { runUiAndShortcutsTests } from './unit/uiAndShortcuts.test.js';
 import { runReloadParityAndFixesTests } from './unit/reloadParityAndFixes.test.js';
+import { runToolOutcomeAndFormattingTests } from './unit/toolOutcomeAndFormatting.test.js';
+import { runSeqMigrationAndIdsTests } from './unit/seqMigrationAndIds.test.js';
+import { runBudgetAndCapabilitiesTests } from './unit/budgetAndCapabilities.test.js';
+import { runCompactionV2EngineTests } from './unit/compactionV2Engine.test.js';
+import { runStorageAdapterAndUiParityTests } from './unit/storageAdapterAndUiParity.test.js';
 
 var SUITES = [
   { name: 'securityAndPaths', run: runSecurityAndPathsTests },
@@ -32,7 +37,12 @@ var SUITES = [
   { name: 'providersAndModels', run: runProvidersAndModelsTests },
   { name: 'voiceAndMedia', run: runVoiceAndMediaTests },
   { name: 'uiAndShortcuts', run: runUiAndShortcutsTests },
-  { name: 'reloadParityAndFixes', run: runReloadParityAndFixesTests }
+  { name: 'reloadParityAndFixes', run: runReloadParityAndFixesTests },
+  { name: 'toolOutcomeAndFormatting', run: runToolOutcomeAndFormattingTests },
+  { name: 'seqMigrationAndIds', run: runSeqMigrationAndIdsTests },
+  { name: 'budgetAndCapabilities', run: runBudgetAndCapabilitiesTests },
+  { name: 'compactionV2Engine', run: runCompactionV2EngineTests },
+  { name: 'storageAdapterAndUiParity', run: runStorageAdapterAndUiParityTests }
 ];
 
 function teardownRuntime() {

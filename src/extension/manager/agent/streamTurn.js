@@ -128,7 +128,11 @@ export async function executeStreamingModelTurn(turnCtx) {
   try {
     var chatSignal = (signal && signal.signal) ? signal.signal : signal;
     var modelInputLimit = te.getExtensionModelInputLimit(config && config.model, config);
-    currentOutputReservation = te.getOutputTokenReservation(config);
+    var reqBudgetInfo = te.resolveEffectiveRequestConfigAndBudget(config, modelInputLimit, {
+      observedReasoning: Boolean(fullThinking)
+    });
+    config = reqBudgetInfo.configToSend;
+    currentOutputReservation = te.getOutputTokenReservation(config) || reqBudgetInfo.budget.reserve;
     var availableInputBudget = Math.max(1, modelInputLimit - currentOutputReservation);
 
     // Preserve untrimmed full history in UI mirror BEFORE LLM prompt compaction or eviction mutates messages
@@ -136,14 +140,18 @@ export async function executeStreamingModelTurn(turnCtx) {
       sendHistoryUpdate();
     }
 
-    // Never auto-compact mid-loop during active agent iterations; only check before iteration 1 executes.
+    // Auto-compact only at turn entry (iteration === 1, >=80%); active loop uses >=92% emergency projection only.
     if (iteration === 1) {
       var autoCompactRes = cb.tryAutoCompactInLoop(messages, activeToolDefinitions, availableInputBudget, sendEvent, sessionCtx, sessionId);
       if (autoCompactRes.compacted) {
         sendHistoryUpdate();
       }
+    } else if (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages)) {
+      cb.projectV2WireInLoop(messages, activeToolDefinitions, availableInputBudget, sessionCtx, sessionId);
     }
-    var preflightTrim = cb.autoTrimMessagesForContextLimit(messages, activeToolDefinitions, availableInputBudget);
+    var preflightTrim = (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages))
+      ? { trimmed: false, evicted: false, estimatedTokens: te.estimatePromptTokens(messages, activeToolDefinitions) }
+      : cb.autoTrimMessagesForContextLimit(messages, activeToolDefinitions, availableInputBudget);
     if (preflightTrim.evicted && sessionCtx) {
       sessionCtx.contextEvicted = true;
     }
@@ -152,7 +160,10 @@ export async function executeStreamingModelTurn(turnCtx) {
     }
 
     var currentRawPromptEstimate = preflightTrim.estimatedTokens;
-    currentPromptEstimate = te.calibratePromptEstimate(currentRawPromptEstimate, lastActualPromptTokens, lastRawPromptEstimate);
+    var calMedianRatio = (sessionCtx && sessionCtx._usageCalibrationState && sessionCtx._usageCalibrationState.medianRatio) || 0;
+    currentPromptEstimate = calMedianRatio > 0
+      ? Math.max(1, Math.round(currentRawPromptEstimate * Math.min(1.15, Math.max(0.5, calMedianRatio))))
+      : te.calibratePromptEstimate(currentRawPromptEstimate, lastActualPromptTokens, lastRawPromptEstimate);
     tokenManager.beginRequest();
     requestUsageStarted = true;
     sessionUsage = tokenManager.getSessionUsage();
@@ -168,6 +179,13 @@ export async function executeStreamingModelTurn(turnCtx) {
       model: (config && config.model) || ''
     });
 
+    var outboundWireSerialized = '';
+    try {
+      outboundWireSerialized = JSON.stringify(messages);
+    } catch (wireErr) {
+      console.debug('[AGENT LOOP] Wire snapshot skipped:', wireErr ? wireErr.message : wireErr);
+    }
+
     var stream = provider.chat(config, messages, activeToolDefinitions, { signal: chatSignal });
     async function consumeProviderStream(activeStream) {
       for await (var chunk of activeStream) {
@@ -180,8 +198,14 @@ export async function executeStreamingModelTurn(turnCtx) {
             sessionUsage = usageUpdate.sessionUsage;
             sessionUsage.context_limit = modelInputLimit;
             if (usageUpdate.currentUsage.prompt_tokens > 0 && currentRawPromptEstimate > 0) {
-              lastActualPromptTokens = usageUpdate.currentUsage.prompt_tokens;
-              lastRawPromptEstimate = currentRawPromptEstimate;
+              var calOutcome = te.trackProviderUsageAndTruncation(sessionCtx, config, currentRawPromptEstimate, usageUpdate.currentUsage, outboundWireSerialized);
+              if (!calOutcome || !calOutcome.isCacheHit) {
+                lastActualPromptTokens = (calOutcome && calOutcome.effectiveTotalPromptTokens) || usageUpdate.currentUsage.prompt_tokens;
+                lastRawPromptEstimate = currentRawPromptEstimate;
+              }
+            }
+            if (sessionCtx) {
+              sessionCtx.lastRequestContextTokens = (usageUpdate.currentUsage.prompt_tokens || 0) + (usageUpdate.currentUsage.completion_tokens || 0);
             }
             sendEvent({ type: 'usage', usage: usageUpdate.currentUsage, totalUsage: sessionUsage });
           }
@@ -223,15 +247,27 @@ export async function executeStreamingModelTurn(turnCtx) {
       }
     }
 
+    var overflowRetried = false;
     try {
       await consumeProviderStream(stream);
     } catch (streamErr) {
-      var errLower = String((streamErr && streamErr.message) || streamErr || '').toLowerCase();
+      var rawStreamMsg = String((streamErr && streamErr.message) || streamErr || '');
+      var errLower = rawStreamMsg.toLowerCase();
       var isVisionReject = errLower.indexOf('image') !== -1 || errLower.indexOf('vision') !== -1 || errLower.indexOf('multimodal') !== -1 || errLower.indexOf('content') !== -1;
       if (isVisionReject && !iterationContent && !iterationThinking && toolCalls.length === 0 && stripTransientVisualObservationImages(messages)) {
         console.warn('[AGENT LOOP] Active model rejected visual screenshot input; retrying text-only turn.');
         stream = provider.chat(config, messages, activeToolDefinitions, { signal: chatSignal });
         await consumeProviderStream(stream);
+      } else if (!overflowRetried && !iterationContent && !iterationThinking && toolCalls.length === 0) {
+        var overflowRecovery = cb.tryCompactOnOverflow(messages, activeToolDefinitions, availableInputBudget, rawStreamMsg, sessionCtx, sessionId);
+        if (overflowRecovery && overflowRecovery.compacted) {
+          overflowRetried = true;
+          console.warn('[COMPACTION] Recovered from context overflow; retrying once with compacted wire (' + overflowRecovery.estimatedTokens + ' tok).');
+          stream = provider.chat(config, messages, activeToolDefinitions, { signal: chatSignal });
+          await consumeProviderStream(stream);
+        } else {
+          throw streamErr;
+        }
       } else {
         throw streamErr;
       }

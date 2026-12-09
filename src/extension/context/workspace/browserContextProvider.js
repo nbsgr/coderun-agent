@@ -36,5 +36,9 @@ export function getBrowserContextSummary() {
     lines.push('- Headless Puppeteer MCP (`mcp__puppeteer__*`) is connected in a SEPARATE isolated Chromium process and cannot see tabs open in the VS Code Integrated Browser.');
   }
 
+  if (lines.length > 0) {
+    lines.push('- NEVER describe visible page contents or claim a denied/unvisited URL loaded from memory; verify the live DOM/URL with `readPage` (for VS Code Integrated Browser) or `mcp__puppeteer__evaluate` (for Puppeteer) before reporting state.');
+  }
+
   return lines.join('\n');
 }

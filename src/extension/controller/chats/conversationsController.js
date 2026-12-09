@@ -9,7 +9,11 @@ import * as cs from '../../manager/chats/conversationsService.js';
 // ==========================================
 
 export function handleSaveConversations(message, extensionContext) {
-  return cs.saveConversations(message, extensionContext);
+  if (message && message.immediate === true) {
+    return cs.saveConversations(message, extensionContext);
+  }
+  cs.scheduleHostSaveConversations(message, extensionContext);
+  return Promise.resolve({ ok: true, scheduled: true });
 }
 
 export function handleRequestConversations(webview, extensionContext) {

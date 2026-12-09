@@ -14,10 +14,10 @@ export function extractCleanUiMessagesForSync(messages, sessionCtx) {
   for (var i = 0; i < messages.length; i++) {
     var rawMsg = messages[i];
     if (!rawMsg || rawMsg.role === 'system' || rawMsg._isPreFlightNotice) continue;
-    if (rawMsg.isSystemFeedback || rawMsg.source === 'runtime_feedback') continue;
+    if (rawMsg.kind === 'notice' || rawMsg.isSystemFeedback || rawMsg.source === 'runtime_feedback') continue;
     var rawText = typeof rawMsg.content === 'string' ? rawMsg.content : '';
     if (rawText.startsWith('[SYSTEM RUNTIME NOTICE:')) continue;
-    if (rawMsg._isCompactedCheckpoint || rawText.startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+    if (rawMsg.kind === 'checkpoint' || rawMsg._isCompactedCheckpoint || rawText.startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
       if (rawMsg._hasCompactedCheckpointPrefix && typeof rawMsg._originalUserContent === 'string') {
         var restored = Object.assign({}, rawMsg, { content: rawMsg._originalUserContent });
         delete restored._hasCompactedCheckpointPrefix;

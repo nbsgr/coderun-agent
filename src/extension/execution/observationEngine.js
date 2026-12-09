@@ -21,7 +21,8 @@ export function generateObservation(toolName, args, result, durationMs, sessionI
 
   var lowerOutput = output.toLowerCase();
   var isReadOrSearchTool = (toolName === 'read_file' || toolName === 'read_file_lines' || toolName === 'find_in_files' || toolName === 'search_files');
-  var scanOutputKeywords = !(isReadOrSearchTool && res.success !== false);
+  var isSucceededRes = res.outcomeStatus ? res.outcomeStatus === 'succeeded' : (res.success !== false);
+  var scanOutputKeywords = !(isReadOrSearchTool && isSucceededRes);
 
   // 1. Scan for errors
   var errorKeywords = ['error:', 'failed', 'failure', 'exception:', 'cannot', 'not found', 'denied', 'unauthorized', 'syntaxerror', 'typeerror', 'enoent'];
@@ -33,8 +34,8 @@ export function generateObservation(toolName, args, result, durationMs, sessionI
       }
     }
   }
-  if (res.success === false || res.error) {
-    errors.push(res.error || 'execution failed');
+  if (!isSucceededRes || res.error) {
+    errors.push(res.error || res.outcomeStatus || 'execution failed');
   }
 
   // 2. Scan for warnings

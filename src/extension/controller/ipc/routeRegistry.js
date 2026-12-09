@@ -65,11 +65,11 @@ function routeShowAlert(ctx) {
 }
 
 function routeConfirmDelete(ctx) {
-  cd.handleConfirmDelete(ctx.message, ctx.webview);
+  cd.handleConfirmDelete(ctx.message, ctx.webview, ctx.context);
 }
 
 function routeConfirmClearAll(ctx) {
-  cd.handleConfirmClearAll(ctx.webview);
+  cd.handleConfirmClearAll(ctx.webview, ctx.context);
 }
 
 function routeRunInTerminal(ctx) {
@@ -85,7 +85,7 @@ function routeSaveConversations(ctx) {
 }
 
 function routeCompactConversation(ctx) {
-  cl.handleCompactConversation(ctx.message, ctx.webview);
+  cl.handleCompactConversation(ctx.message, ctx.webview, ctx.context);
 }
 
 function routeSaveTrace(ctx) {

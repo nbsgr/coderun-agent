@@ -297,6 +297,19 @@ export function applyConfiguredOutputTokenLimit(body, config) {
   return outputLimit.limit;
 }
 
+// Return a shallow config copy with explicit output token fields clamped to maxAllowedTokens
+export function cloneConfigWithClampedOutputLimit(config, maxAllowedTokens) {
+  var cfg = config && typeof config === 'object' ? Object.assign({}, config) : {};
+  var cap = Math.floor(Number(maxAllowedTokens) || 0);
+  if (cap <= 0) return cfg;
+  if (cfg.max_completion_tokens) cfg.max_completion_tokens = Math.min(Number(cfg.max_completion_tokens) || cap, cap);
+  if (cfg.maxCompletionTokens) cfg.maxCompletionTokens = Math.min(Number(cfg.maxCompletionTokens) || cap, cap);
+  if (cfg.max_output_tokens) cfg.max_output_tokens = Math.min(Number(cfg.max_output_tokens) || cap, cap);
+  if (cfg.maxOutputTokens) cfg.maxOutputTokens = Math.min(Number(cfg.maxOutputTokens) || cap, cap);
+  if (cfg.maxTokens) cfg.maxTokens = Math.min(Number(cfg.maxTokens) || cap, cap);
+  return cfg;
+}
+
 export function extractOpenAIStyleChunk(data) {
   var result = {};
   if (data && data.usage && typeof data.usage === 'object') {

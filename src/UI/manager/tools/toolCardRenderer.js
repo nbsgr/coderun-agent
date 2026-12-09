@@ -371,16 +371,42 @@ var TOOL_CARD_STATUS_META = {
   running: { norm: 'running', label: 'Running', active: true, iconState: 'pending' },
   pending: { norm: 'pending', label: 'Pending', active: true, iconState: 'pending' },
   waiting: { norm: 'pending', label: 'Pending', active: true, iconState: 'pending' },
+  succeeded: { norm: 'completed', label: 'Completed', active: false, iconState: 'completed' },
   success: { norm: 'completed', label: 'Completed', active: false, iconState: 'completed' },
   completed: { norm: 'completed', label: 'Completed', active: false, iconState: 'completed' },
+  denied: { norm: 'denied', label: '✗ Denied', active: false, iconState: 'failed' },
+  rejected: { norm: 'denied', label: '✗ Denied', active: false, iconState: 'failed' },
+  timeout: { norm: 'timeout', label: 'Timed Out', active: false, iconState: 'failed' },
+  timed_out: { norm: 'timeout', label: 'Timed Out', active: false, iconState: 'failed' },
+  timedout: { norm: 'timeout', label: 'Timed Out', active: false, iconState: 'failed' },
   stopped: { norm: 'stopped', label: 'Stopped', active: false, iconState: 'failed' },
-  cancelled: { norm: 'stopped', label: 'Stopped', active: false, iconState: 'failed' },
+  cancelled: { norm: 'cancelled', label: 'Cancelled', active: false, iconState: 'failed' },
+  canceled: { norm: 'cancelled', label: 'Cancelled', active: false, iconState: 'failed' },
   interrupted: { norm: 'interrupted', label: 'Interrupted', active: false, iconState: 'failed' },
+  unknown: { norm: 'unknown', label: 'Finished', active: false, iconState: 'neutral' },
   error: { norm: 'failed', label: 'Failed', active: false, iconState: 'failed' },
   failed: { norm: 'failed', label: 'Failed', active: false, iconState: 'failed' }
 };
 
-function resolveToolCardStatusMeta(statusVal) {
+// Map raw structured payload outcomeStatus / flags into a normalized UI badge key
+export function resolveUiToolOutcomeStatus(payload) {
+  if (!payload || typeof payload !== 'object') return 'unknown';
+  var rawOutcome = String(payload.outcomeStatus || '').toLowerCase();
+  if (rawOutcome === 'denied' || payload.denied === true || payload.rejected === true) return 'denied';
+  if (rawOutcome === 'cancelled' || rawOutcome === 'canceled' || payload.cancelled === true || payload.canceled === true) return 'cancelled';
+  if (rawOutcome === 'stopped' || payload.stopped === true) return 'stopped';
+  if (rawOutcome === 'timeout' || rawOutcome === 'timed_out' || rawOutcome === 'timedout' || payload.timedOut === true || payload.timeout === true) return 'timeout';
+  if (rawOutcome === 'failed' || rawOutcome === 'fail' || rawOutcome === 'error') return 'error';
+  if (rawOutcome === 'succeeded' || rawOutcome === 'success' || rawOutcome === 'completed') return 'success';
+  if (rawOutcome === 'unknown') return 'unknown';
+  if (typeof payload.isError === 'boolean') return payload.isError ? 'error' : 'success';
+  if (payload.success === false) return 'error';
+  if (payload.success === true) return 'success';
+  if (payload.error) return 'error';
+  return 'unknown';
+}
+
+export function resolveToolCardStatusMeta(statusVal) {
   var key = String(statusVal || '').toLowerCase();
   return TOOL_CARD_STATUS_META[key] || { norm: 'pending', label: 'Pending', active: true, iconState: 'pending' };
 }

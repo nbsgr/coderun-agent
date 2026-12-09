@@ -8,10 +8,10 @@ import * as cd from '../../manager/chats/chatDialogService.js';
 // CONFIRMATION DIALOG CONTROLLER
 // ==========================================
 
-export function handleConfirmDelete(message, webview) {
-  return cd.confirmDeleteConversation(message, webview);
+export function handleConfirmDelete(message, webview, extensionContext) {
+  return cd.confirmDeleteConversation(message, webview, extensionContext);
 }
 
-export function handleConfirmClearAll(webview) {
-  return cd.confirmClearAllConversations(webview);
+export function handleConfirmClearAll(webview, extensionContext) {
+  return cd.confirmClearAllConversations(webview, extensionContext);
 }

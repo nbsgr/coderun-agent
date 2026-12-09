@@ -13,7 +13,7 @@ export function getVscodeBrowserToolDefinitions() {
       category: 'browser',
       dangerous: true,
       readOnly: false,
-      description: 'Open a URL in the VS Code integrated browser, or connect to an existing tab shared with the agent ("Sharing with Agent"). Returns the page ID, title, and initial DOM summary.',
+      description: 'Open a URL in the visible VS Code Integrated Browser tab ("Sharing with Agent"), or connect to an existing shared tab. This controls the UI pane visible to the user (separate from headless Puppeteer `mcp__puppeteer__*`). Returns the page ID, title, and initial DOM summary.',
       parameters: {
         url: {
           type: 'string',
@@ -31,7 +31,7 @@ export function getVscodeBrowserToolDefinitions() {
       category: 'browser',
       dangerous: true,
       readOnly: false,
-      description: 'Navigate the current integrated browser page to a new URL, route, or perform history navigation (back/forward/reload).',
+      description: 'Navigate the visible VS Code Integrated Browser tab ("Sharing with Agent", separate from headless Puppeteer `mcp__puppeteer__*`) to a new URL, route, or history state (back/forward/reload).',
       parameters: {
         url: {
           type: 'string',
@@ -54,7 +54,7 @@ export function getVscodeBrowserToolDefinitions() {
       category: 'browser',
       dangerous: false,
       readOnly: true,
-      description: 'Read the webpage content, accessible interactive elements, and recent console logs from the active shared browser tab ("Sharing with Agent").',
+      description: 'Read live webpage content, accessible interactive elements, and recent console logs from the visible VS Code Integrated Browser shared tab ("Sharing with Agent", separate from headless Puppeteer `mcp__puppeteer__*`).',
       parameters: {
         pageId: {
           type: 'string',

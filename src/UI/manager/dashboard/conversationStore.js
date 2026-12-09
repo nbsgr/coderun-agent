@@ -13,10 +13,10 @@ import * as pt from './preserveToolHistoryFields.js';
 export function saveStateToVscode() {
   if (ds.state.isVsCode && window.VSCODE_API) {
     try {
+      // Persist compact UI layout state only; full conversations reside solely on extension host storage (PR C)
       window.VSCODE_API.setState({
         sidebarOpen: ds.state.sidebarOpen,
         sidebarWidth: ds.state.sidebarWidth,
-        conversations: ds.state.conversations,
         activeConversationId: ds.state.activeConversationId,
         selectedModel: ds.state.selectedModel,
         selectedProvider: ds.state.selectedProvider,
@@ -29,6 +29,9 @@ export function saveStateToVscode() {
 }
 
 export function loadConversations() {
+  if (ds.state.isVsCode) {
+    return;
+  }
   try {
     ds.state.conversations = JSON.parse(localStorage.getItem(ds.STORAGE_KEY) || "[]");
   } catch (_) {
@@ -41,10 +44,12 @@ export function saveConversations() {
   var portableConversations = ms.sanitizeConversationsForStorage(ds.state.conversations);
   var raw = JSON.stringify(portableConversations);
   saveStateToVscode();
-  try {
-    localStorage.setItem(ds.STORAGE_KEY, raw);
-  } catch (_) {
-    // Intentionally ignore if localStorage write access is restricted or quota exceeded
+  if (!ds.state.isVsCode) {
+    try {
+      localStorage.setItem(ds.STORAGE_KEY, raw);
+    } catch (_) {
+      // Intentionally ignore if localStorage write access is restricted or quota exceeded
+    }
   }
   if (ds.state.isVsCode && window.VSCODE_API) {
     window.VSCODE_API.postMessage({ type: "saveConversations", conversations: raw });
@@ -273,6 +278,8 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
     var firstNewText = firstNew && typeof firstNew.content === 'string' ? firstNew.content.trim() : '';
     var isFirstNewSynthetic = Boolean(
       firstNew && (
+        firstNew.kind === 'checkpoint' ||
+        firstNew.kind === 'notice' ||
         firstNew._isCompactedCheckpoint ||
         firstNew.isSystemFeedback ||
         firstNew.source === 'runtime_feedback' ||
@@ -302,6 +309,8 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
       var mergedAll = [];
       for (var ma = 0; ma < newMessages.length; ma++) {
         if (newMessages[ma] && (
+          newMessages[ma].kind === 'checkpoint' ||
+          newMessages[ma].kind === 'notice' ||
           newMessages[ma]._isCompactedCheckpoint ||
           newMessages[ma].isSystemFeedback ||
           newMessages[ma].source === 'runtime_feedback' ||
@@ -344,6 +353,12 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
         if (!nMsg.media && oldMsg && oldMsg.media) {
           nMsg.media = oldMsg.media;
         }
+        if (typeof nMsg.seq !== 'number' && oldMsg && typeof oldMsg.seq === 'number') {
+          nMsg.seq = oldMsg.seq;
+        }
+        if (!nMsg.kind && oldMsg && oldMsg.kind) {
+          nMsg.kind = oldMsg.kind;
+        }
         pt.preserveExistingToolFields(nMsg, oldMsg);
         mergedAll.push(nMsg);
       }
@@ -364,7 +379,7 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
         var cand = newMessages[k];
         if (!cand) continue;
         if (k === 0 && cand.role === 'user') continue;
-        if (cand._isCompactedCheckpoint || cand.isSystemFeedback || cand.source === 'runtime_feedback') continue;
+        if (cand.kind === 'checkpoint' || cand.kind === 'notice' || cand._isCompactedCheckpoint || cand.isSystemFeedback || cand.source === 'runtime_feedback') continue;
         var candText = typeof cand.content === 'string' ? cand.content.trim() : '';
         if (candText.startsWith('## COMPACTED CONTEXT CHECKPOINT') || candText.startsWith('[SYSTEM RUNTIME NOTICE:')) continue;
         var item = Object.assign({}, cand);

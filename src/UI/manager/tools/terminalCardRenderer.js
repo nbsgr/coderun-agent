@@ -13,11 +13,16 @@ var TERM_STATUS_META = {
   running: { norm: 'running', label: 'Running', active: true },
   pending: { norm: 'pending', label: 'Pending', active: true },
   waiting: { norm: 'waiting', label: 'Waiting', active: true },
+  succeeded: { norm: 'success', label: 'Completed', active: false },
   success: { norm: 'success', label: 'Completed', active: false },
   completed: { norm: 'success', label: 'Completed', active: false },
+  denied: { norm: 'denied', label: '✗ Denied', active: false },
+  timeout: { norm: 'timeout', label: 'Timed Out', active: false },
+  timed_out: { norm: 'timeout', label: 'Timed Out', active: false },
   stopped: { norm: 'stopped', label: 'Stopped', active: false },
-  cancelled: { norm: 'stopped', label: 'Stopped', active: false },
+  cancelled: { norm: 'cancelled', label: 'Cancelled', active: false },
   interrupted: { norm: 'interrupted', label: 'Interrupted', active: false },
+  unknown: { norm: 'unknown', label: 'Finished', active: false },
   error: { norm: 'error', label: 'Failed', active: false },
   failed: { norm: 'error', label: 'Failed', active: false }
 };

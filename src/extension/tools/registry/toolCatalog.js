@@ -35,6 +35,7 @@ import { updatePlanTool } from '../planning/updatePlan.js';
 
 import { askQuestionTool } from '../interaction/askQuestion.js';
 import { speakTool } from '../interaction/speak.js';
+import { recallToolResultTool } from '../history/recallToolResult.js';
 
 import { generateImageTool } from '../media/generateImage.js';
 import { generateVideoTool } from '../media/generateVideo.js';
@@ -193,7 +194,7 @@ export function getBuiltinToolDescriptors() {
       handler: listSymbolsTool,
       category: 'search',
       readOnly: true,
-      description: 'Extract code symbols (classes, functions) defined in a file.',
+      description: 'Extract code symbols (functions, methods, exported declarations) from a file. Workspace LSP covers workspace files best; for ~/.coderun/sandbox/ files prefer read_file or find_in_files if LSP returns empty.',
       parameters: { file_path: { type: 'string', description: "Relative path e.g. 'src/app.js'" } },
       required: ['file_path']
     },
@@ -203,7 +204,7 @@ export function getBuiltinToolDescriptors() {
       aliases: ['goto_definition', 'go_to_definition'],
       category: 'search',
       readOnly: true,
-      description: 'Jump directly to the definition of a symbol at the given file position using VS Code language intelligence (LSP).',
+      description: 'Jump directly to the definition of a symbol at the given workspace file position using VS Code language intelligence (LSP; workspace files only, not ~/.coderun/sandbox/).',
       parameters: {
         file_path: { type: 'string', description: 'Relative path to the source file' },
         line: { type: 'integer', description: '1-based line number' },
@@ -217,7 +218,7 @@ export function getBuiltinToolDescriptors() {
       aliases: ['find_usages'],
       category: 'search',
       readOnly: true,
-      description: 'Find all references, usages, and call-sites of a symbol across the workspace using VS Code language intelligence (LSP).',
+      description: 'Find all references, usages, and call-sites of a symbol across the workspace using VS Code language intelligence (LSP; indexes workspace files only, not ~/.coderun/sandbox/).',
       parameters: {
         file_path: { type: 'string', description: 'Relative path to the source file' },
         line: { type: 'integer', description: '1-based line number' },
@@ -231,7 +232,7 @@ export function getBuiltinToolDescriptors() {
       aliases: ['outline', 'get_symbols'],
       category: 'search',
       readOnly: true,
-      description: 'Retrieve the hierarchical symbol tree (functions, classes, methods, variables) and line ranges for an entire file.',
+      description: 'Retrieve the hierarchical symbol tree (functions, classes, methods, variables) and line ranges for a workspace file (VS Code LSP indexes workspace files; use read_file for ~/.coderun/sandbox/).',
       parameters: { file_path: { type: 'string', description: "Relative path e.g. 'src/app.js'" } },
       required: ['file_path']
     },
@@ -511,6 +512,20 @@ export function getBuiltinToolDescriptors() {
       required: ['subagent_id']
     },
 
+    {
+      name: 'recall_tool_result',
+      handler: recallToolResultTool,
+      category: 'planning',
+      readOnly: true,
+      description: 'Retrieve exact stored tool output from earlier in this conversation as it was when the tool ran (workspace files may have changed since).',
+      parameters: {
+        seq: { type: 'integer', description: 'Message sequence number (preferred) shown in compacted stub' },
+        tool_call_id: { type: 'string', description: 'Fallback tool_call_id if seq is omitted' },
+        startChar: { type: 'integer', description: '0-based character start offset (default 0)' },
+        endChar: { type: 'integer', description: 'Character end offset (max 4000 chars per call)' }
+      },
+      required: []
+    },
     // Media
     {
       name: 'generate_image',

@@ -6,6 +6,7 @@ import * as pm from '../../tools/permissions.js';
 import * as ps from '../../repository/permissions/permissionDecisionStore.js';
 import * as sb from '../../agents/subagents/subagentManager.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
+import * as csv from '../chats/conversationsService.js';
 
 // ==========================================
 // TOOL PERMISSION COORDINATION
@@ -97,6 +98,12 @@ export function resolvePermissionDecision(message) {
     },
     respSessionId
   );
+
+  // Flush dirty chat state immediately upon permission decision so crashes cannot lose approved/denied side-effects (A8)
+  csv.markConversationDirty(respSessionId);
+  csv.flushDirtyConversations().catch(function onPermFlushErr(err) {
+    console.debug('[PERMISSION] Immediate conversation flush skipped:', err ? err.message : err);
+  });
 }
 
 export function clearPermissionDecisions(message, webview) {

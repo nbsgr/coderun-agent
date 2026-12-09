@@ -3,18 +3,56 @@
 // ==========================================
 
 import * as th from './toolHelpers.js';
+import * as vs from 'vscode';
 
-var MAX_SNAPSHOT_CONTENT_CHARS = 50000;
+var DEFAULT_RAW_SNAPSHOT_CAP_BYTES = 51200; // 50 KB per-side cap (R9)
 
-// Truncate oversized file text safely before storing diff snapshots in chat state
-function boundSnapshotText(rawText) {
+// Build compact unified patch text from original and modified contents cleanly
+function buildCompactUnifiedPatch(originalText, modifiedText, filePath) {
+  var origLines = String(originalText || '').split('\n');
+  var modLines = String(modifiedText || '').split('\n');
+  var m = origLines.length;
+  var n = modLines.length;
+  var prefix = 0;
+  while (prefix < m && prefix < n && origLines[prefix] === modLines[prefix]) {
+    prefix++;
+  }
+  var suffix = 0;
+  while (suffix < (m - prefix) && suffix < (n - prefix) && origLines[m - 1 - suffix] === modLines[n - 1 - suffix]) {
+    suffix++;
+  }
+
+  var hunkOrigCount = Math.max(0, m - prefix - suffix);
+  var hunkModCount = Math.max(0, n - prefix - suffix);
+  var header = '--- a/' + (filePath || 'file') + '\n+++ b/' + (filePath || 'file') + '\n@@ -' + (prefix + 1) + ',' + hunkOrigCount + ' +' + (prefix + 1) + ',' + hunkModCount + ' @@';
+  var bodyLines = [header];
+  if (prefix > 0) {
+    bodyLines.push(' ' + origLines[prefix - 1]);
+  }
+  for (var di = prefix; di < m - suffix; di++) {
+    bodyLines.push('-' + origLines[di]);
+  }
+  for (var ai = prefix; ai < n - suffix; ai++) {
+    bodyLines.push('+' + modLines[ai]);
+  }
+  if (suffix > 0) {
+    bodyLines.push(' ' + origLines[m - suffix]);
+  }
+  return bodyLines.join('\n');
+}
+
+// Check raw size against 50 KB per-side cap so giant files persist unified patches without raw bloat (R9)
+function boundSnapshotContent(rawText, capBytes) {
   var text = typeof rawText === 'string' ? rawText : String(rawText || '');
-  if (text.length <= MAX_SNAPSHOT_CONTENT_CHARS) {
-    return { text: text, truncated: false };
+  var byteLen = Buffer.byteLength(text, 'utf8');
+  var maxCap = (typeof capBytes === 'number' && capBytes > 0) ? capBytes : DEFAULT_RAW_SNAPSHOT_CAP_BYTES;
+  if (byteLen <= maxCap) {
+    return { text: text, truncated: false, strippedAboveCap: false };
   }
   return {
-    text: text.slice(0, MAX_SNAPSHOT_CONTENT_CHARS) + '\n... [diff snapshot truncated for storage]',
-    truncated: true
+    text: '',
+    truncated: true,
+    strippedAboveCap: true
   };
 }
 
@@ -38,12 +76,23 @@ function countDiffLineTotals(originalText, modifiedText) {
   };
 }
 
-// Build persistent diff snapshot metadata for chat reload and post-loop UI parity
-function buildPersistedDiffSnapshot(opts, diffId, diffResult) {
-  var origBounded = boundSnapshotText(opts.originalContent);
-  var modBounded = boundSnapshotText(opts.newContent);
+// Build persistent diff snapshot metadata (unified patch + <=50 KB raw snapshots) for reload UI parity (R9)
+export function buildPersistedDiffSnapshot(opts, diffId, diffResult) {
+  var configuredCap = 0;
+  try {
+    var vsCfg = vs.workspace && typeof vs.workspace.getConfiguration === 'function' ? vs.workspace.getConfiguration('coderun') : null;
+    configuredCap = Number((vsCfg && typeof vsCfg.get === 'function' && vsCfg.get('storage.diffSnapshotCapBytes')) || 0);
+  } catch (cfgErr) {
+    console.debug('[DIFF] Config cap lookup skipped:', cfgErr ? cfgErr.message : cfgErr);
+  }
+  var capBytes = (opts && typeof opts.rawSnapshotCapBytes === 'number')
+    ? opts.rawSnapshotCapBytes
+    : (configuredCap >= 4096 ? configuredCap : DEFAULT_RAW_SNAPSHOT_CAP_BYTES);
+  var origBounded = boundSnapshotContent(opts.originalContent, capBytes);
+  var modBounded = boundSnapshotContent(opts.newContent, capBytes);
   var counts = countDiffLineTotals(opts.originalContent, opts.newContent);
   var accepted = Boolean(diffResult && diffResult.accepted);
+  var patchText = buildCompactUnifiedPatch(opts.originalContent, opts.newContent, opts.filePath);
   return {
     diffId: diffId,
     tool: opts.tool,
@@ -51,8 +100,10 @@ function buildPersistedDiffSnapshot(opts, diffId, diffResult) {
     isNewFile: Boolean(opts.isNewFile),
     additions: counts.additions,
     deletions: counts.deletions,
+    patch: patchText,
     original_content: origBounded.text,
     new_content: modBounded.text,
+    rawTrimmedAboveCap: Boolean(origBounded.strippedAboveCap || modBounded.strippedAboveCap),
     truncated: Boolean(origBounded.truncated || modBounded.truncated),
     status: accepted ? 'approved' : 'rejected',
     subagentName: (opts.context && opts.context.agentType === 'subagent') ? (opts.context.agentName || 'Subagent') : null

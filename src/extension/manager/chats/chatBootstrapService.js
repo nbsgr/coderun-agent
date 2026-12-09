@@ -7,6 +7,8 @@ import * as pm from '../../tools/permissions.js';
 import * as sb from '../../agents/subagents/subagentManager.js';
 import * as mm from '../../mcp/mcpManager.js';
 import * as cs from '../../repository/chats/conversationStore.js';
+import * as csa from '../../repository/chats/conversationStorageAdapter.js';
+import * as csv from './conversationsService.js';
 import * as sm from '../../repository/models/selectedModelStore.js';
 import * as pms from '../../repository/models/pinnedModelsStore.js';
 import * as mu from '../media/mediaUriRewriter.js';
@@ -31,13 +33,28 @@ export async function initializeWebviewState(webview, extensionContext, statusBa
   var wsFolder = wc.getWorkspaceFolder();
   wr.postWebviewMessage(webview, { type: 'workspaceFolder', path: wsFolder }, '[CHAT]');
   try {
-    var stored = cs.loadStoredConversations(extensionContext);
+    var idxState = extensionContext && extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
+      ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
+      : null;
+    var stored = '[]';
+    if (idxState && idxState.mode === 'file_offloaded') {
+      stored = await csa.loadStoredConversationsUnified(extensionContext);
+    } else {
+      stored = cs.loadStoredConversations(extensionContext);
+      if (cm.needsSchemaMigration(stored) && extensionContext && extensionContext.globalStorageUri) {
+        var migState = await cm.migrateStoredConversationsWithBackup(extensionContext);
+        if (migState && migState.payload) {
+          stored = migState.payload;
+        }
+      }
+    }
     var migrated = cm.migrateConversationsPayload(stored);
     var reconciled = csr.reconcileOrphanedToolStatuses(migrated, lsh.getLiveConversationHooks());
+    var withBanners = csv.attachExternalV2CheckpointBanners(reconciled, extensionContext);
     var selectedModel = sm.getSelectedModel(extensionContext);
     var selectedProvider = sm.getSelectedProvider(extensionContext);
     var pinnedModels = pms.getPinnedModels(extensionContext);
-    var storedWithWebviewUris = mu.convertStoredConversationsToWebviewUris(webview, reconciled);
+    var storedWithWebviewUris = mu.convertStoredConversationsToWebviewUris(webview, withBanners);
     wr.postWebviewMessage(webview, {
       type: 'loadConversations',
       conversations: storedWithWebviewUris,

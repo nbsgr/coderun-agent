@@ -50,7 +50,9 @@ export function loadHistory(chatCtx, msgList, messages) {
     return;
   }
 
-  var checkpoint = (chatCtx && chatCtx.conversation && chatCtx.conversation.compactCheckpoint) ? chatCtx.conversation.compactCheckpoint : null;
+  var checkpoint = (chatCtx && chatCtx.conversation && chatCtx.conversation.compactCheckpoint)
+    ? chatCtx.conversation.compactCheckpoint
+    : ((chatCtx && chatCtx.conversation && chatCtx.conversation.v2CompactionCheckpoint) ? chatCtx.conversation.v2CompactionCheckpoint : null);
   var checkpointRendered = false;
   var compactedUpToIndex = (checkpoint && checkpoint.compactedUpTo >= 0) ? checkpoint.compactedUpTo : -1;
 
@@ -213,7 +215,11 @@ export function loadHistory(chatCtx, msgList, messages) {
                 var matchedIdx = turn.botMessages.indexOf(matchingResultMsg);
                 if (matchedIdx !== -1) matchedToolMsgSet[matchedIdx] = true;
                 var resContent = matchingResultMsg.content || '';
-                if (resContent.startsWith('Error:') || resContent.includes('Permission denied') || resContent.includes('rejected by user')) {
+                if (resContent.indexOf('Permission denied') !== -1 || resContent.indexOf('rejected by user') !== -1) {
+                  status = 'denied';
+                } else if (resContent.indexOf('Stopped by user') !== -1) {
+                  status = 'stopped';
+                } else if (resContent.startsWith('Error:')) {
                   status = 'error';
                 }
                 if (matchingResultMsg.result) {
@@ -222,11 +228,13 @@ export function loadHistory(chatCtx, msgList, messages) {
                   var isActiveChatRun = Boolean(chatCtx && chatCtx.isStreaming);
                   status = hsr.resolveHistoryToolStatus(turn.botMessages, resolvedIdx, toolName, toolArgs, resultObj, isActiveChatRun);
                 } else {
+                  if (status === 'success') status = 'unknown';
                   resultObj = {
                     content: resContent,
                     message: resContent,
+                    outcomeStatus: status,
                     error: status === 'error' ? resContent : undefined,
-                    success: status !== 'error'
+                    success: status === 'success'
                   };
                 }
               } else {
@@ -280,7 +288,9 @@ export function loadHistory(chatCtx, msgList, messages) {
           }
         } else if (m.role === 'tool' && m.tool_name === 'subagent_response' && !matchedToolMsgSet[mi]) {
           var standaloneSrRes = m.result || { content: m.content || '', output: m.content || '', success: true };
-          var standaloneStatus = standaloneSrRes.status === 'failed' || standaloneSrRes.success === false ? 'error' : 'success';
+          var standaloneStatus = standaloneSrRes.outcomeStatus
+            ? tx.resolveUiToolOutcomeStatus(standaloneSrRes)
+            : (standaloneSrRes.status === 'failed' || standaloneSrRes.success === false ? 'error' : 'success');
           var standaloneArgs = {
             id: standaloneSrRes.subagent_id || standaloneSrRes.agentId || m.tool_call_id || 'subagent',
             name: standaloneSrRes.name || standaloneSrRes.subagentName || '',

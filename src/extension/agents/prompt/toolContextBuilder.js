@@ -23,7 +23,12 @@ export function buildToolContext(workspace, sessionId, signal, sessionCtx, sendE
     rootSessionId: (identity.rootSessionId || (sessionCtx && sessionCtx.rootSessionId)) || sessionId,
     agentType: identity.agentType || 'root',
     agentRunner: sessionCtx ? sessionCtx.agentRunner : null,
-    images: sessionCtx ? sessionCtx.images : []
+    images: sessionCtx ? sessionCtx.images : [],
+    conversationId: sessionId,
+    extensionContext: sessionCtx ? sessionCtx.extensionContext : null,
+    getHistoryMessages: function getImmutableHistoryForTools() {
+      return (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages)) ? sessionCtx.immutableUiMessages : [];
+    }
   };
 }
 

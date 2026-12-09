@@ -5,6 +5,11 @@
 import { sanitizeMessageSequence } from '../../agents/prompt/promptBuilder.js';
 import { buildCompactCheckpoint, shouldAutoCompact } from '../../context/session/compactionManager.js';
 import * as te from './tokenEstimator.js';
+import * as bw from '../../context/compaction/engine/buildWireMessages.js';
+import * as pct from '../../providers/capabilities/providerCapsTable.js';
+import * as rmb from '../../context/compaction/budget/resolveModelBudget.js';
+import * as cc from '../../context/compaction/config/compactionConstants.js';
+import * as ccs from '../../repository/chats/compactionCheckpointStore.js';
 
 // ==========================================
 // PRE-FLIGHT CONTEXT COMPACTION & TRIMMING
@@ -20,10 +25,104 @@ function trimOversizedMessageContent(msg, limitTokens) {
   return true;
 }
 
-export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitTokens, sendEvent, sessionCtx, sessionId) {
+export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitTokens, sendEvent, sessionCtx, sessionId, triggerOpts) {
   var list = messages || [];
   var effectiveLimit = (typeof limitTokens === 'number' && limitTokens > 0) ? limitTokens : 131072;
   var preEst = te.estimatePromptTokens(list, activeToolDefinitions);
+
+  // Unified non-destructive projection: >=80% on turn boundary/idle, >=92% emergency-only inside active loop
+  if (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages)) {
+    var sysMsg = (list[0] && list[0].role === 'system') ? list[0] : (sessionCtx.systemPromptMessage || { role: 'system', content: '' });
+    var toolsTax = Array.isArray(activeToolDefinitions) && activeToolDefinitions.length > 0
+      ? Math.ceil(JSON.stringify(activeToolDefinitions).length / 3.8)
+      : 0;
+    var sysTax = Math.ceil((String(sysMsg.content || '').length + 12) / 2.6);
+    var cfg = sessionCtx.config || {};
+    var isInLoop = Boolean(triggerOpts && triggerOpts.inActiveLoop);
+    var triggerPct = (triggerOpts && typeof triggerOpts.triggerPct === 'number')
+      ? triggerOpts.triggerPct
+      : (isInLoop ? cc.COMPACTION_CONSTANTS.EMERGENCY_IN_LOOP_TRIGGER : cc.COMPACTION_CONSTANTS.TRIGGER);
+    var v2Budget = rmb.resolveModelBudget(Object.assign({
+      window: te.getExtensionModelInputLimit(cfg.model, cfg),
+      modelName: cfg.model || '',
+      learnedCap: sessionCtx.learnedContextCap || 0,
+      triggerPct: triggerPct
+    }, sessionCtx.compactionSettings || {}));
+    var reportedContextTokens = Number(sessionCtx.lastRequestContextTokens || 0);
+    if (!isInLoop && reportedContextTokens >= v2Budget.triggerTokens) {
+      v2Budget.triggerTokens = 1;
+    }
+    var caps = pct.resolveProviderCapabilities(cfg.provider, cfg.model, cfg);
+    var prevRecBefore = sessionCtx.v2CompactionRecord || null;
+    var proj = bw.buildWireMessages(
+      sessionCtx.immutableUiMessages,
+      prevRecBefore,
+      v2Budget,
+      { systemPromptText: String(sysMsg.content || ''), fixedTaxTokens: sysTax + toolsTax },
+      null,
+      caps
+    );
+    if (proj.status === 'below_trigger') {
+      sessionCtx.v2CompactionRecord = proj.nextRecord;
+      return {
+        compacted: false,
+        checkpoint: proj.nextRecord,
+        keptTailCount: list.length,
+        estimatedTokens: proj.metrics ? proj.metrics.afterTokens : preEst
+      };
+    }
+    if (proj.wire && proj.wire.length > 0) {
+      if (proj.origByWireId) {
+        sessionCtx._wireIdToOrigId = Object.assign(sessionCtx._wireIdToOrigId || {}, proj.origByWireId);
+      }
+      sessionCtx.contextCompacted = true;
+      list.length = 0;
+      for (var vi = 0; vi < proj.wire.length; vi++) {
+        list.push(proj.wire[vi]);
+      }
+      var compactedNow = (proj.status === 'compacted') || Boolean(proj.metrics && proj.metrics.compactionRan && proj.metrics.afterTokens < proj.metrics.beforeTokens);
+      var prevF = (prevRecBefore && prevRecBefore.frontiers) || {};
+      var nextF = (proj.nextRecord && proj.nextRecord.frontiers) || {};
+      var frontiersAdvanced = Boolean(
+        compactedNow && proj.nextRecord && (
+          !prevRecBefore ||
+          (nextF.reasoningSeq || 0) > (prevF.reasoningSeq || 0) ||
+          (nextF.toolSeq || 0) > (prevF.toolSeq || 0) ||
+          (nextF.narrationSeq || 0) > (prevF.narrationSeq || 0) ||
+          (nextF.foldSeq || 0) > (prevF.foldSeq || 0) ||
+          (proj.nextRecord.stepFoldUpToSeq || 0) > (prevRecBefore.stepFoldUpToSeq || 0)
+        )
+      );
+      sessionCtx.v2CompactionRecord = proj.nextRecord;
+      if (proj.nextRecord && sessionCtx.extensionContext && sessionId) {
+        ccs.saveCompactionCheckpoint(sessionCtx.extensionContext, sessionId, proj.nextRecord).catch(function onV2InLoopErr(err) {
+          console.warn('[COMPACTION] Failed saving unified external checkpoint:', err ? err.message : err);
+        });
+      }
+      if (frontiersAdvanced && typeof sendEvent === 'function') {
+        sendEvent({
+          type: 'compactCheckpoint',
+          conversationId: sessionId || '',
+          checkpoint: {
+            isV2: true,
+            id: 'v2_cp',
+            frontiers: proj.nextRecord ? proj.nextRecord.frontiers : null,
+            stepFoldUpToSeq: proj.nextRecord ? proj.nextRecord.stepFoldUpToSeq : 0,
+            metrics: proj.metrics || null
+          },
+          estimatedTokens: proj.metrics ? proj.metrics.afterTokens : 0,
+          auto: true
+        });
+      }
+      return {
+        compacted: compactedNow,
+        checkpoint: proj.nextRecord,
+        keptTailCount: proj.wire.length,
+        estimatedTokens: proj.metrics.afterTokens
+      };
+    }
+  }
+
   var prevCp = (sessionCtx && sessionCtx.compactCheckpoint) || null;
   var overTokenThreshold = preEst >= Math.floor(effectiveLimit * 0.78);
   var overTurnThreshold = shouldAutoCompact(list, prevCp);
@@ -98,6 +197,7 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
       ? tailMessages[0]._originalUserContent
       : String(tailMessages[0].content || '');
     var mergedUser = Object.assign({}, tailMessages[0], {
+      kind: tailMessages[0].kind || 'user',
       content: checkpoint.content + '\n\n' + origTailUserContent,
       _hasCompactedCheckpointPrefix: true,
       _originalUserContent: origTailUserContent
@@ -105,7 +205,7 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
     rebuilt.push(mergedUser);
     rebuilt = rebuilt.concat(tailMessages.slice(1));
   } else {
-    rebuilt.push({ role: 'user', content: checkpoint.content, _isCompactedCheckpoint: true });
+    rebuilt.push({ role: 'user', kind: 'checkpoint', content: checkpoint.content, _isCompactedCheckpoint: true });
     rebuilt = rebuilt.concat(tailMessages);
   }
   var cleanRebuilt = sanitizeMessageSequence(rebuilt);
@@ -234,4 +334,59 @@ export function autoTrimMessagesForContextLimit(messages, activeToolDefinitions,
     estimatedTokens: estimate,
     truncatedCount: truncatedCount
   };
+}
+
+// Project outbound wire messages during active loop using >=92% emergency threshold only
+export function projectV2WireInLoop(messages, activeToolDefinitions, limitTokens, sessionCtx, sessionId) {
+  return tryAutoCompactInLoop(messages, activeToolDefinitions, limitTokens, null, sessionCtx, sessionId, { inActiveLoop: true });
+}
+
+// Check single-call input+output usage on turn completion (loop idle) and compact at >=80% without blocking future turns
+export function maybeCompactAfterTurnComplete(messages, activeToolDefinitions, sessionCtx, sessionId, sendEvent) {
+  if (!sessionCtx || !Array.isArray(sessionCtx.immutableUiMessages) || sessionCtx.immutableUiMessages.length < 2) {
+    return { compacted: false };
+  }
+  var cfg = sessionCtx.config || {};
+  var modelWindow = te.getExtensionModelInputLimit(cfg.model, cfg);
+  var reqBudget = te.resolveEffectiveRequestConfigAndBudget(cfg, modelWindow, {}).budget;
+  var availableBudget = Math.max(1024, reqBudget.effectiveInputLimit || modelWindow);
+  var reportedCallTokens = Number(sessionCtx.lastRequestContextTokens || 0);
+  var postEstTokens = te.estimatePromptTokens(messages, activeToolDefinitions);
+  var measuredFill = Math.max(reportedCallTokens, postEstTokens);
+  if (measuredFill < Math.floor(cc.COMPACTION_CONSTANTS.TRIGGER * availableBudget)) {
+    return { compacted: false, measuredFill: measuredFill, threshold: Math.floor(cc.COMPACTION_CONSTANTS.TRIGGER * availableBudget) };
+  }
+  return tryAutoCompactInLoop(messages, activeToolDefinitions, availableBudget, sendEvent, sessionCtx, sessionId, { inActiveLoop: false });
+}
+
+// Recover once from a provider context-length overflow error by lowering learned cap and projecting harder
+export function tryCompactOnOverflow(messages, activeToolDefinitions, limitTokens, errMessage, sessionCtx, sessionId) {
+  var parsed = te.parseContextLimitErrorTokens(errMessage);
+  var lowerErr = String(errMessage || '').toLowerCase();
+  var isCtxErr = Boolean(
+    parsed.limitTokens > 0 ||
+    parsed.actualTokens > 0 ||
+    lowerErr.indexOf('context length') !== -1 ||
+    lowerErr.indexOf('maximum context') !== -1 ||
+    lowerErr.indexOf('too many tokens') !== -1
+  );
+  if (!isCtxErr) return { compacted: false };
+
+  var safeLowerWindow = parsed.limitTokens > 1024
+    ? parsed.limitTokens
+    : Math.max(2048, Math.floor((limitTokens || 32768) * 0.72));
+  if (sessionCtx) {
+    sessionCtx.learnedContextCap = sessionCtx.learnedContextCap > 0
+      ? Math.min(sessionCtx.learnedContextCap, safeLowerWindow)
+      : safeLowerWindow;
+  }
+
+  if (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages)) {
+    var v2Res = tryAutoCompactInLoop(messages, activeToolDefinitions, safeLowerWindow, null, sessionCtx, sessionId, { inActiveLoop: true, triggerPct: 0.50 });
+    if (v2Res && v2Res.compacted) {
+      return v2Res;
+    }
+  }
+  var fallbackTrim = autoTrimMessagesForContextLimit(messages, activeToolDefinitions, Math.floor(safeLowerWindow * 0.85));
+  return { compacted: fallbackTrim.trimmed, estimatedTokens: fallbackTrim.estimatedTokens };
 }

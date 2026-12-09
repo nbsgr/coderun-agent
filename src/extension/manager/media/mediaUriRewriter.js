@@ -7,6 +7,7 @@ import * as path from 'node:path';
 import * as wc from '../../context/workspace/workspaceContext.js';
 import * as ps from '../../tools/pathSecurity.js';
 import * as mr from './mediaResultRewriter.js';
+import * as mm from '../../media/mediaManager.js';
 
 // ==========================================
 // WEBVIEW MEDIA URI TRANSFORMATION
@@ -14,8 +15,16 @@ import * as mr from './mediaResultRewriter.js';
 
 export function convertPathToWebviewUri(webview, filePath) {
   if (!filePath || typeof filePath !== 'string' || !webview || !webview.asWebviewUri) return filePath;
+  var targetPath = filePath;
+  if (!path.isAbsolute(targetPath)) {
+    var mediaRoot = mm.getDefaultMediaStoragePath();
+    if (mediaRoot) {
+      var trimmed = targetPath.replace(/\\/g, '/').replace(/^media\//, '');
+      targetPath = path.join(mediaRoot, trimmed);
+    }
+  }
   try {
-    return webview.asWebviewUri(vscode.Uri.file(filePath)).toString();
+    return webview.asWebviewUri(vscode.Uri.file(targetPath)).toString();
   } catch (err) {
     console.debug('[MEDIA] convertPathToWebviewUri error:', err ? err.message : err);
     return filePath;

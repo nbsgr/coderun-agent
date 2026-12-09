@@ -4,6 +4,10 @@
 import { SYSTEM_PROMPT, SUBAGENT_SYSTEM_PROMPT, TTS_SYSTEM_GUIDANCE } from '../config/constants.js';
 import { loadRules } from '../../context/workspace/rulesLoader.js';
 import * as pathSecurity from '../../tools/pathSecurity.js';
+import * as bw from '../../context/compaction/engine/buildWireMessages.js';
+import * as pct from '../../providers/capabilities/providerCapsTable.js';
+import * as rmb from '../../context/compaction/budget/resolveModelBudget.js';
+import * as te from '../../manager/agent/tokenEstimator.js';
 
 function formatMemoryItem(m) {
   return '- ' + m;
@@ -229,7 +233,8 @@ export async function buildMessages(userPrompt, options) {
     systemContent += '\n\n## MCP CONTEXT\n' + mcpContext;
   }
 
-  // Inject project knowledge context if available
+  // Inject current local date (day-granular for KV-cache stability) and project knowledge context
+  systemContent += buildCurrentDateSection();
   if (knowledge.projectMetadata) {
     systemContent += '\n\n## PROJECT METADATA\n';
     systemContent += '- Project: ' + (knowledge.projectMetadata.name || 'unknown') + '\n';
@@ -298,9 +303,75 @@ export async function buildMessages(userPrompt, options) {
     systemContent += '\nThese files may be relevant to the user\'s request. Read them if needed.';
   }
 
+  // 2. Check unified external compaction checkpoint projection (never mutates stored history)
+  var v2Record = options.v2CompactionRecord || null;
+  var useUnifiedProjection = !options.legacyTestMode && (!options.compactCheckpoint || Boolean(v2Record));
+  if (useUnifiedProjection) {
+    var immutableSource = history.slice();
+    var nextSeqCounter = immutableSource.length + 1;
+    if (immutableSource.length > 0 && typeof immutableSource[immutableSource.length - 1].seq === 'number') {
+      nextSeqCounter = Math.max(nextSeqCounter, immutableSource[immutableSource.length - 1].seq + 1);
+    }
+    for (var utrIdx = 0; utrIdx < toolResults.length; utrIdx++) {
+      var uTr = toolResults[utrIdx];
+      if (!uTr) continue;
+      var uTrName = uTr.tool_name || uTr.name || '';
+      var uTrMsg = {
+        role: 'tool',
+        kind: 'tool',
+        seq: nextSeqCounter++,
+        tool_call_id: uTr.tool_call_id,
+        content: uTr.formattedResult
+      };
+      if (uTrName) {
+        uTrMsg.tool_name = uTrName;
+        uTrMsg.name = uTrName;
+      }
+      immutableSource.push(uTrMsg);
+    }
+    var lastHMsg = immutableSource.length > 0 ? immutableSource[immutableSource.length - 1] : null;
+    var skipDupPrompt = isSubagent && lastHMsg && lastHMsg.role === 'user';
+    if (userPrompt && !skipDupPrompt) {
+      immutableSource.push({
+        role: 'user',
+        kind: 'user',
+        seq: nextSeqCounter++,
+        content: userPrompt,
+        model: options.model || '',
+        provider: options.provider || '',
+        images: (options.images && options.images.length) ? options.images : undefined
+      });
+    }
+    var hasProvContext = Boolean(options.provider || options.model || (options.providerConfig && options.providerConfig.provider));
+    var provCaps = options.providerCaps || (hasProvContext
+      ? pct.resolveProviderCapabilities(options.provider, options.model, options.providerConfig)
+      : { requiresActiveChainReasoning: false, usageIncludesCachedTokens: false, toolCallIdPattern: 'alnum40', requiresAlternation: false });
+    var v2Budget = options.v2Budget || rmb.resolveModelBudget({
+      window: te.getExtensionModelInputLimit(options.model, options.providerConfig),
+      modelName: options.model || '',
+      workingCeiling: options.workingCeiling,
+      tokenSaver: options.tokenSaver
+    });
+    var fixedSysTokens = Math.ceil((systemContent.length + 12) / 2.6) + (options.toolSchemaTokens || 0);
+    var v2Projection = bw.buildWireMessages(
+      immutableSource,
+      v2Record,
+      v2Budget,
+      { systemPromptText: systemContent, fixedTaxTokens: fixedSysTokens },
+      { currentPageState: knowledge.browserContext || '', planSummary: options.planSummary || '' },
+      provCaps
+    );
+    if (typeof options.onV2Projection === 'function') {
+      options.onV2Projection(v2Projection);
+    }
+    if (v2Projection.status !== 'below_trigger') {
+      return v2Projection.wire;
+    }
+  }
+
   messages.push({ role: 'system', content: systemContent });
 
-  // 2. Compact checkpoint (if present, inject summary and skip compacted messages)
+  // Legacy path ignores v2 CompactionRecord cleanly and reads legacy checkpoint only when active (R5)
   var compactCheckpoint = options.compactCheckpoint || null;
   var historyStartIndex = 0;
 
@@ -383,12 +454,29 @@ export async function buildMessages(userPrompt, options) {
   return sanitizeMessageSequence(messages);
 }
 
+function buildCurrentDateSection(nowInput) {
+  var now = nowInput instanceof Date ? nowInput : new Date();
+  var yr = String(now.getFullYear());
+  var mo = String(now.getMonth() + 1).padStart(2, '0');
+  var dy = String(now.getDate()).padStart(2, '0');
+  var isoDate = yr + '-' + mo + '-' + dy;
+  var humanDate = '';
+  try {
+    humanDate = now.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+  } catch (locErr) {
+    console.debug('[PROMPT] Date locale fallback:', locErr ? locErr.message : locErr);
+    humanDate = isoDate;
+  }
+  return '\n\n## CURRENT DATE\n- Today\'s local date: ' + isoDate + ' (' + humanDate + '). Never cite stale dates from memory when reporting current dates or timelines.';
+}
+
 export async function buildSystemPromptOnly(workspace, skills, memory, mcpContext) {
   var content = SYSTEM_PROMPT;
   if (workspace) {
     content += '\n\n## CURRENT WORKSPACE\nThe active workspace directory is: ' + workspace;
     content += '\nYou are running inside this folder. Use relative paths (e.g., \'src/main.py\' or \'.\').';
   }
+  content += buildCurrentDateSection();
   var rulesContent = await loadRules(workspace);
   if (rulesContent) {
     content += '\n\n## USER RULES\n' +
@@ -426,6 +514,7 @@ export async function buildSubagentMessages(task, subContext, workspace, agentId
   if (sandboxDir) {
     content += '\n\n## USER SANDBOX DIRECTORY\nThe dedicated user sandbox directory is: ' + sandboxDir;
   }
+  content += buildCurrentDateSection();
 
   var rulesContent = await loadRules(wsStr);
   if (rulesContent) {
@@ -464,5 +553,5 @@ function resolveSafeHistoryStartIndex(history, rawCompactedUpTo) {
   return startIdx;
 }
 
-export { optimizeHistoricalToolMessage, sanitizeMessageSequence, resolveSafeHistoryStartIndex };
+export { optimizeHistoricalToolMessage, sanitizeMessageSequence, resolveSafeHistoryStartIndex, buildCurrentDateSection };
 

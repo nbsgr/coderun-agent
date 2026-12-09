@@ -17,12 +17,16 @@ function collectTraceSteps(trace) {
     var calls = Array.isArray(step.toolCalls) ? step.toolCalls : [];
     for (var j = 0; j < calls.length; j++) {
       var tc = calls[j];
+      var tcOutcome = (tc && tc.outcomeStatus) ? String(tc.outcomeStatus).toLowerCase() : '';
+      var isTcFailed = tcOutcome
+        ? (tcOutcome !== 'succeeded')
+        : Boolean(tc && tc.success === false);
       stepsOut.push({
         order: stepsOut.length + 1,
         action: (tc && tc.toolName) || 'tool',
-        status: (tc && tc.success === false) ? 'error' : 'completed',
+        status: tcOutcome === 'succeeded' ? 'completed' : (tcOutcome || (isTcFailed ? 'error' : 'completed')),
         duration: (tc && typeof tc.durationMs === 'number') ? tc.durationMs : 0,
-        error: (tc && tc.success === false) ? String(tc.output || '') : ''
+        error: isTcFailed ? String((tc && tc.output) || '') : ''
       });
     }
   }
