@@ -242,21 +242,18 @@ export function loadHistory(chatCtx, msgList, messages) {
                   if (termContainer && resultObj && resultObj.permissionRecord) {
                     termCard.dataset.hasPermission = '1';
                     up.renderUnifiedPermissionCard(chatCtx, termContainer, resultObj.permissionRecord, { isEmbedded: true });
-                    termCard.open = true;
-                  } else {
-                    termCard.open = status === 'running';
                   }
+                  termCard.open = status === 'running';
                 }
               } else {
                 var toolCard = tx.appendToolCard(chatCtx.S, targetListContainer, body, cardKey, toolName, toolArgs, status, resultObj);
                 if (toolCard) {
                   var toolCardBody = toolCard.querySelector('.cr-tool-card-body');
-                  var keepToolOpen = status === 'running' || toolCard.dataset.hasVisualMedia === '1';
+                  var keepToolOpen = status === 'running';
 
                   if (toolCardBody && resultObj && resultObj.permissionRecord) {
                     toolCard.dataset.hasPermission = '1';
                     up.renderUnifiedPermissionCard(chatCtx, toolCardBody, resultObj.permissionRecord, { isEmbedded: true });
-                    keepToolOpen = true;
                   }
 
                   if (toolCardBody && resultObj && resultObj.diffSnapshot) {
@@ -271,7 +268,6 @@ export function loadHistory(chatCtx, msgList, messages) {
                       openDetails: true
                     });
                     ud.renderUnifiedDiffCard(chatCtx, toolCardBody, hydratedDiff, null);
-                    keepToolOpen = true;
                   } else if (resultObj && resultObj.checkpoint_id) {
                     var reloadFilePath = resultObj.file_path || toolArgs.file_path || toolArgs.folder_path || '';
                     ck.appendCheckpointUndoForCard(toolCard, resultObj.checkpoint_id, reloadFilePath, resultObj.message || reloadFilePath, chatCtx.convId);
@@ -323,7 +319,7 @@ export function loadHistory(chatCtx, msgList, messages) {
     if (detEl.classList && (detEl.classList.contains('cr-checkpoint-bubble') || detEl.classList.contains('cr-diff-details'))) {
       continue;
     }
-    if (detEl.dataset && (detEl.dataset.hasVisualMedia === '1' || detEl.dataset.hasDiff === '1' || detEl.dataset.hasPermission === '1' || detEl.dataset.status === 'running')) {
+    if (detEl.dataset && detEl.dataset.status === 'running') {
       continue;
     }
     detEl.open = false;

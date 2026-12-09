@@ -2,12 +2,17 @@
 // HISTORY TOOL STATUS RECONCILER
 // ==========================================
 
-var ACTIVE_HISTORY_STATUS_SET = {
+var ASYNC_HISTORY_TOOLS = {
+  spawn_subagent: true,
+  resume_subagent: true,
+  run_terminal: true
+};
+
+var TRANSIENT_HISTORY_STATUS_SET = {
   pending: true,
   running: true,
   waiting: true,
   waiting_for_input: true,
-  active: true,
   submitted_to_terminal: true
 };
 
@@ -50,7 +55,7 @@ function findSubsequentSettlement(turnBotMessages, currentIndex, toolName, toolA
   return null;
 }
 
-// Resolve accurate card status during history load without falsely resurrecting dead Pending spinners
+// Resolve accurate card status during history load without misclassifying plan or state-check tools
 export function resolveHistoryToolStatus(turnBotMessages, currentIndex, toolName, toolArgs, resultObj, isActiveLiveChat) {
   if (!resultObj || typeof resultObj !== 'object') {
     return 'success';
@@ -62,25 +67,35 @@ export function resolveHistoryToolStatus(turnBotMessages, currentIndex, toolName
   }
 
   var rawStatus = String(resultObj.status || '').toLowerCase();
+  if ((toolName === 'create_plan' || toolName === 'update_plan') && rawStatus === 'interrupted' && resultObj.plan && !resultObj.error) {
+    return 'success';
+  }
   if (rawStatus === 'stopped' || rawStatus === 'cancelled' || resultObj.stopped === true) {
     return 'stopped';
   }
   if (rawStatus === 'interrupted') {
     return 'interrupted';
   }
-  if (ACTIVE_HISTORY_STATUS_SET[rawStatus]) {
+
+  var isPendingPlaceholder = rawStatus === 'pending' && resultObj.message === 'Pending execution...';
+  if (isPendingPlaceholder) {
+    return isActiveLiveChat ? 'running' : 'interrupted';
+  }
+
+  if (ASYNC_HISTORY_TOOLS[toolName] && TRANSIENT_HISTORY_STATUS_SET[rawStatus]) {
     if (isActiveLiveChat) {
       return 'running';
     }
     if (toolName === 'spawn_subagent' || toolName === 'resume_subagent') {
       return resultObj.success === false ? 'error' : 'success';
     }
-    if (toolName === 'run_terminal') {
-      if (resultObj.exit_code === 0) return 'success';
-      if (resultObj.exit_code != null && resultObj.exit_code !== 0) return 'error';
-      return 'stopped';
+    var hasCommand = Boolean(resultObj.command || (toolArgs && (toolArgs.command || toolArgs.cmd || toolArgs.commandLine)) || resultObj.background === true);
+    if (!hasCommand) {
+      return resultObj.success === false ? 'error' : 'success';
     }
-    return rawStatus === 'pending' ? 'interrupted' : (resultObj.success === false ? 'error' : 'success');
+    if (resultObj.exit_code === 0) return 'success';
+    if (resultObj.exit_code != null && resultObj.exit_code !== 0) return 'error';
+    return 'stopped';
   }
 
   if (resultObj.success === false) {

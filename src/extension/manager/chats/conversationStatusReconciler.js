@@ -4,12 +4,17 @@
 
 import * as shu from '../../agents/subagents/subagentHistoryUpdater.js';
 
-var ACTIVE_TOOL_STATUS_SET = {
+var ASYNC_LAUNCH_TOOLS = {
+  spawn_subagent: true,
+  resume_subagent: true,
+  run_terminal: true
+};
+
+var TRANSIENT_LAUNCH_STATUS_SET = {
   pending: true,
   running: true,
   waiting: true,
   waiting_for_input: true,
-  active: true,
   submitted_to_terminal: true
 };
 
@@ -57,7 +62,19 @@ function reconcileSingleToolMessage(msg, msgIndex, convId, settlements, liveStat
   }
   var res = msg.result;
   var statusKey = String(res.status || '').toLowerCase();
-  if (!ACTIVE_TOOL_STATUS_SET[statusKey]) {
+
+  // Heal create_plan / update_plan records previously misclassified as interrupted despite having a valid plan
+  if ((msg.tool_name === 'create_plan' || msg.tool_name === 'update_plan') && statusKey === 'interrupted' && res.plan && !res.error) {
+    return Object.assign({}, msg, {
+      result: Object.assign({}, res, {
+        status: (res.plan && res.plan.status) || 'completed',
+        success: true
+      })
+    });
+  }
+
+  var isPendingPlaceholder = statusKey === 'pending' && (res.message === 'Pending execution...' || msg.content === 'Pending execution...');
+  if (!isPendingPlaceholder && (!ASYNC_LAUNCH_TOOLS[msg.tool_name] || !TRANSIENT_LAUNCH_STATUS_SET[statusKey])) {
     return msg;
   }
 
@@ -89,6 +106,16 @@ function reconcileSingleToolMessage(msg, msgIndex, convId, settlements, liveStat
   }
 
   if (msg.tool_name === 'run_terminal') {
+    var hasCommand = Boolean(res.command || (msg.args && (msg.args.command || msg.args.cmd || msg.args.commandLine)) || res.background === true);
+    if (!hasCommand && !isPendingPlaceholder) {
+      return Object.assign({}, msg, {
+        result: Object.assign({}, res, {
+          status: res.success === false ? 'failed' : 'completed',
+          success: res.success !== false
+        })
+      });
+    }
+
     var taskId = res.task_id || res.taskId || '';
     var isBg = res.background === true;
     for (var si = 0; si < settlements.stopIndices.length; si++) {

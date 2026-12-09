@@ -285,10 +285,10 @@ async function verifyReloadParityAndPersistence(ctx) {
     assert.strictEqual(diffCards.length, 1, 'loadHistory restores diff card for patch_file');
     assert.strictEqual(undoBars.length, 1, 'loadHistory restores checkpoint undo bar below diff card');
     assert.strictEqual(permSections.length, 2, 'loadHistory restores permission decision badges for both tool and terminal cards');
-    assert.strictEqual(toolCards[0].open, true, 'Tool card with restored diff + permission remains open');
-    assert.strictEqual(toolCards[1].open, true, 'Terminal card with restored permission remains open');
+    assert.strictEqual(toolCards[0].open, false, 'Tool card with restored diff + permission stays collapsed on reload');
+    assert.strictEqual(toolCards[1].open, false, 'Terminal card with restored permission stays collapsed on reload');
     assert.strictEqual(toolCards[2].dataset.toolName, 'screenshotPage', 'Third card is screenshotPage');
-    assert.strictEqual(toolCards[2].open, true, 'Screenshot tool card stays open after reload');
+    assert.strictEqual(toolCards[2].open, false, 'Screenshot tool card stays collapsed on reload');
     assert.strictEqual(toolCards[2].dataset.hasVisualMedia, '1', 'Screenshot tool card marks visual media preserved');
 
     // Verify diffResultHandler handles dataset.diffId selector fallback when #id is unavailable
@@ -610,7 +610,7 @@ async function verifyTerminalSubagentAndReloadStatusSettlement() {
   shu.markSubagentLaunchMessageSettled(subFailMsgs, 'sub_fail_1', { status: 'failed', success: false });
   assert.strictEqual(subFailMsgs[0].result.status, 'failed', 'markSubagentLaunchMessageSettled transitions resume_subagent to failed');
 
-  // 3. Verify conversationStatusReconciler settles dead reload orphans while sparing live active tasks
+  // 3. Verify conversationStatusReconciler settles dead reload orphans while preserving plan/inspect tools & healing bad interrupted plan records
   var coldConvs = JSON.parse(csr.reconcileOrphanedToolStatuses(JSON.stringify([
     {
       id: 'conv_cold_109',
@@ -618,7 +618,10 @@ async function verifyTerminalSubagentAndReloadStatusSettlement() {
         { role: 'user', content: 'run tasks' },
         { role: 'tool', tool_name: 'run_terminal', tool_call_id: 'tc_t1', result: { status: 'running', background: true, task_id: 'bg_dead', success: true } },
         { role: 'tool', tool_name: 'spawn_subagent', tool_call_id: 'tc_s1', result: { status: 'running', subagent_id: 'sub_dead', success: true } },
-        { role: 'tool', tool_name: 'read_file', tool_call_id: 'tc_p1', content: 'Pending execution...', result: { status: 'pending', message: 'Pending execution...' } }
+        { role: 'tool', tool_name: 'read_file', tool_call_id: 'tc_p1', content: 'Pending execution...', result: { status: 'pending', message: 'Pending execution...' } },
+        { role: 'tool', tool_name: 'create_plan', tool_call_id: 'tc_cp1', result: { status: 'active', success: true, plan: { status: 'active' } } },
+        { role: 'tool', tool_name: 'update_plan', tool_call_id: 'tc_up1', result: { status: 'interrupted', success: false, plan: { status: 'active' } } },
+        { role: 'tool', tool_name: 'check_terminal_state', tool_call_id: 'tc_cts1', result: { status: 'running', success: true } }
       ]
     },
     {
@@ -636,9 +639,14 @@ async function verifyTerminalSubagentAndReloadStatusSettlement() {
   assert.strictEqual(coldConvs[0].messages[1].result.status, 'stopped', 'Cold reload settles orphaned background terminal to stopped');
   assert.strictEqual(coldConvs[0].messages[2].result.status, 'completed', 'Cold reload settles orphaned spawn_subagent launch to completed');
   assert.strictEqual(coldConvs[0].messages[3].result.status, 'interrupted', 'Cold reload settles aborted pending placeholder to interrupted');
+  assert.strictEqual(coldConvs[0].messages[4].result.status, 'active', 'create_plan preserves active plan status without becoming interrupted');
+  assert.strictEqual(coldConvs[0].messages[4].result.success, true, 'create_plan preserves success:true');
+  assert.strictEqual(coldConvs[0].messages[5].result.status, 'active', 'Previously misclassified update_plan heals back to active plan status');
+  assert.strictEqual(coldConvs[0].messages[5].result.success, true, 'Healed update_plan restores success:true');
+  assert.strictEqual(coldConvs[0].messages[6].result.status, 'running', 'check_terminal_state preserves inspected terminal status');
   assert.strictEqual(coldConvs[1].messages[0].result.status, 'running', 'Live active background task retains running status');
 
-  // 4. Verify chatHistoryLoader renders Stopped/Completed/Interrupted cards cleanly (never Pending spinners)
+  // 4. Verify chatHistoryLoader renders Stopped/Completed/Interrupted cards cleanly and keeps all dropdowns closed
   var origWin = globalThis.window;
   var origDoc = globalThis.document;
   var origCss = globalThis.CSS;
@@ -668,7 +676,9 @@ async function verifyTerminalSubagentAndReloadStatusSettlement() {
         tool_calls: [
           { id: 'tc_rel_term', type: 'function', function: { name: 'run_terminal', arguments: JSON.stringify({ command: 'python -m http.server 8123', background: true }) } },
           { id: 'tc_rel_sub', type: 'function', function: { name: 'spawn_subagent', arguments: JSON.stringify({ id: 'fs-explorer', execution: 'background' }) } },
-          { id: 'tc_rel_int', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ file_path: 'a.js' }) } }
+          { id: 'tc_rel_int', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ file_path: 'a.js' }) } },
+          { id: 'tc_rel_cp', type: 'function', function: { name: 'create_plan', arguments: JSON.stringify({ plan: '- [ ] 1 Step' }) } },
+          { id: 'tc_rel_up', type: 'function', function: { name: 'update_plan', arguments: JSON.stringify({ plan: '- [x] 1 Step' }) } }
         ]
       },
       {
@@ -691,17 +701,35 @@ async function verifyTerminalSubagentAndReloadStatusSettlement() {
         tool_name: 'read_file',
         content: 'Pending execution...',
         result: { status: 'pending', message: 'Pending execution...' }
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'tc_rel_cp',
+        tool_name: 'create_plan',
+        content: '- [ ] 1 Step',
+        result: { status: 'active', success: true, plan: { status: 'active' } }
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'tc_rel_up',
+        tool_name: 'update_plan',
+        content: '- [x] 1 Step',
+        result: { status: 'interrupted', success: false, plan: { status: 'completed' } }
       }
     ]);
 
     var reloadedCards109 = reloadMsgList109.querySelectorAll('.cr-tool-card');
-    assert.strictEqual(reloadedCards109.length, 3, 'All three historical cards render');
+    assert.strictEqual(reloadedCards109.length, 5, 'All five historical cards render');
     assert.strictEqual(reloadedCards109[0].dataset.status, 'stopped', 'Unreconciled stale background run_terminal renders as stopped on inactive reload');
     assert.strictEqual(reloadedCards109[0].open, false, 'Stopped terminal card stays collapsed on reload');
     assert.strictEqual(reloadedCards109[1].dataset.status, 'completed', 'Stale spawn_subagent renders as completed on reload');
     assert.strictEqual(reloadedCards109[1].open, false, 'Completed spawn_subagent card stays collapsed on reload');
     assert.strictEqual(reloadedCards109[2].dataset.status, 'interrupted', 'Stale pending placeholder renders as interrupted on reload');
     assert.strictEqual(reloadedCards109[2].open, false, 'Interrupted placeholder card stays collapsed on reload');
+    assert.strictEqual(reloadedCards109[3].dataset.status, 'completed', 'create_plan active plan renders as completed on reload');
+    assert.strictEqual(reloadedCards109[3].open, false, 'create_plan card stays collapsed on reload');
+    assert.strictEqual(reloadedCards109[4].dataset.status, 'completed', 'Healed update_plan renders as completed on reload');
+    assert.strictEqual(reloadedCards109[4].open, false, 'update_plan card stays collapsed on reload');
   } finally {
     globalThis.window = origWin;
     globalThis.document = origDoc;
