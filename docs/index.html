@@ -1859,7 +1859,7 @@
         <div class="sidebar-group-title">Tools & Execution</div>
         <ul class="sidebar-menu">
           <li><a href="#lsp-intelligence" class="sidebar-link">Native LSP &amp; Diagnostics</a></li>
-          <li><a href="#tools-matrix" class="sidebar-link">Complete 48-Tool Matrix</a></li>
+          <li><a href="#tools-matrix" class="sidebar-link">Complete 50-Tool Matrix</a></li>
           <li><a href="#ask-question" class="sidebar-link">Interactive User Questions</a></li>
           <li><a href="#copy-actions" class="sidebar-link">Message Copy Buttons</a></li>
           <li><a href="#terminal-repl" class="sidebar-link">Interactive Terminal REPLs</a></li>
@@ -1872,13 +1872,13 @@
         <div class="sidebar-group-title">Security & Operations</div>
         <ul class="sidebar-menu">
           <li><a href="#token-tracking" class="sidebar-link">Monotonic Token Tracking</a></li>
-          <li><a href="#context-compaction" class="sidebar-link">0ms Context Compaction</a></li>
+          <li><a href="#context-compaction" class="sidebar-link">4-Stage Wire Compaction</a></li>
           <li><a href="#context-optimization" class="sidebar-link">Context Optimization</a></li>
           <li><a href="#diff-concurrency" class="sidebar-link">Diffs & SHA-256 Locking</a></li>
           <li><a href="#rules-engine" class="sidebar-link">Global & Workspace Rules</a></li>
           <li><a href="#engineering-contract" class="sidebar-link">Engineering Contract</a></li>
           <li><a href="#keyboard-shortcuts" class="sidebar-link">Keyboard Shortcuts UI</a></li>
-          <li><a href="#test-suite" class="sidebar-link">105 Adversarial Tests</a></li>
+          <li><a href="#test-suite" class="sidebar-link">114 Adversarial Tests</a></li>
           <li><a href="#troubleshooting" class="sidebar-link">Troubleshooting & FAQ</a></li>
         </ul>
       </div>
@@ -2020,7 +2020,7 @@
           </div>
           <pre><code>D:\coderun-ollama/
 ├── icons/                            ← Brand, logo, and avatar media assets
-├── test/                             ← 105-group modular test suite (runAllTests.js, unit/, integration/, helpers/, mocks/)
+├── test/                             ← 114-group modular test suite across 17 unit suites (+4 integration specs) (runAllTests.js, unit/, integration/, helpers/, mocks/)
 ├── src/
 │   ├── extension/                    ← 100% Backend Extension Host Logic
 │   │   ├── main/                     ← Lifecycle &amp; activation (extension.js, agentview-manager.js, commands-manager.js, html-manager.js)
@@ -2028,12 +2028,12 @@
 │   │   ├── manager/                  ← Pure functional domain services (agent/, browser/, chats/, dictation/, knowledge/, mcp/, planning/, settings/, subagents/, terminal/, traces/, etc.)
 │   │   ├── repository/               ← Pure persistence layer across 13 stores (SQLite, disk, globalState, secrets)
 │   │   ├── agents/                   ← Domain-grouped core (config/, orchestration/, prompt/, state/, subagents/)
-│   │   ├── context/                  ← Context &amp; SQLite knowledge (knowledge/, planning/, session/, workspace/)
+│   │   ├── context/                  ← Context, 4-stage compaction &amp; SQLite knowledge (compaction/, knowledge/, planning/, session/, workspace/)
 │   │   ├── execution/                ← Diagnostics, review, recovery, verification &amp; trace engines
 │   │   ├── mcp/                      ← MCP clients, Python venv manager &amp; builtinServers/fetchServer.cjs
 │   │   ├── media/                    ← Media extraction, formatting &amp; disk persistence
 │   │   ├── providers/                ← 8 native LLM providers, providerUtils &amp; modelClassifier
-│   │   └── tools/                    ← 48 registered tools across 10 categories (browser/, fs/, interaction/, media/, planning/, registry/, search/, shared/, subagent/, terminal/, utility/)
+│   │   └── tools/                    ← 50 registered tools across 10 categories (browser/, fs/, interaction/, media/, planning/, registry/, search/, shared/, subagent/, terminal/, utility/)
 │   │
 │   └── UI/                           ← 100% Frontend Webview ES Modules &amp; Modular CSS
 │       ├── main.js                   ← Unified ES module webview bootstrap
@@ -2102,14 +2102,14 @@
                 <td><span class="pill-badge green">✅ Built-in</span> Pre-configured 1-click catalog for cross-session facts &amp; relations</td>
               </tr>
               <tr>
-                <td><strong>Deterministic Context Compaction</strong></td>
-                <td>Pure local 0ms checkpoint generator in <code>src/extension/context/session/compactionManager.js</code></td>
-                <td><span class="pill-badge green">✅ 0ms Instant</span> Local chronological summaries, 0 external API cost</td>
+                <td><strong>Non-Destructive 4-Stage Compaction</strong></td>
+                <td>Pure wire projection engine in <code>src/extension/context/compaction/</code> (reasoning &rarr; tools &rarr; narration &rarr; group fold) + external checkpoints in <code>coderun_compaction_checkpoints</code></td>
+                <td><span class="pill-badge green">✅ Non-Destructive</span> Fires at 80% idle / 92% emergency in-loop toward 50% target; UI &amp; storage stay 100% intact</td>
               </tr>
               <tr>
-                <td><strong>Historical Tool Compaction</strong></td>
-                <td>Wire-protocol optimizer in <code>src/extension/context/session/contextManager.js</code></td>
-                <td><span class="pill-badge green">✅ Automatic</span> Compact old turns up to 90%, preserve failures &amp; mutation diffs</td>
+                <td><strong>Tool Outcome Fidelity &amp; Recall</strong></td>
+                <td>Explicit <code>outcomeStatus</code> classification (<code>toolOutcomeClassifier.js</code>) + lossless snapshot lookup via <code>recall_tool_result</code></td>
+                <td><span class="pill-badge green">✅ Lossless Audit</span> Denials, stops, cancellations, errors &amp; mutation diffs preserved verbatim with exact on-demand recall</td>
               </tr>
               <tr>
                 <td><strong>Local SQLite Codebase Index</strong></td>
@@ -2129,7 +2129,7 @@
               <tr>
                 <td><strong>Monotonic Token Tracking &amp; Budget Guard</strong></td>
                 <td>Cumulative token accounting (<code>tokenManager.js</code>) + backend pre-flight budget guard (<code>tokenEstimator.js</code>, <code>contextBudgetGuard.js</code>)</td>
-                <td><span class="pill-badge green">✅ Clean Session Info</span> Total/Input/Output, Requests &amp; Duration visible; context bar hidden in UI while 78%/85% pre-flight limits stay active</td>
+                <td><span class="pill-badge green">✅ Clean Session Info</span> Total/Input/Output, Requests &amp; Duration visible; context bar hidden in UI while 80% idle / 92% emergency limits &amp; atomic &gt;2.5 MB chat offload stay active</td>
               </tr>
               <tr>
                 <td><strong>Interactive User Questions</strong></td>
@@ -2159,7 +2159,7 @@
               <tr>
                 <td><strong>Adversarial Regression Test Suite</strong></td>
                 <td>Standalone test harness (<code>test/runAllTests.js</code>) with zero external test dependencies</td>
-                <td><span class="pill-badge green">✅ 105 Test Groups</span> Comprehensive regression suite across 11 unit &amp; 4 integration suites</td>
+                <td><span class="pill-badge green">✅ 114 Test Groups</span> Comprehensive regression suite across 17 unit suites &amp; 4 integration specs</td>
               </tr>
             </tbody>
           </table>
@@ -3698,11 +3698,11 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
         </div>
       </section>
 
-      <!-- 48 Tools Matrix -->
+      <!-- 50 Tools Matrix -->
       <section id="tools-matrix">
-        <h2 class="section-heading">🧰 The Complete 48-Tool Matrix</h2>
+        <h2 class="section-heading">🧰 The Complete 50-Tool Matrix</h2>
         <p>
-          CodeRun comes equipped with 48 built-in core &amp; browser tools across 10 operational categories:
+          CodeRun comes equipped with 50 built-in core &amp; browser tools across 10 operational categories:
         </p>
 
         <div class="table-wrap">
@@ -3868,6 +3868,12 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
               </tr>
               <tr>
                 <td></td>
+                <td><code>select_option</code> (<code>selectOption</code>)</td>
+                <td>Selects a <code>&lt;select&gt;</code> dropdown option by value or visible label with DOM state verification</td>
+                <td>⚠️ Dangerous</td>
+              </tr>
+              <tr>
+                <td></td>
                 <td><code>screenshot_page</code></td>
                 <td>Captures visual PNG screenshot of current integrated browser tab</td>
                 <td>Safe</td>
@@ -3918,6 +3924,12 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
                 <td></td>
                 <td><code>update_plan</code></td>
                 <td>Updates task states: <code>[ ]</code> pending, <code>[/]</code> in-progress, <code>[x]</code> done</td>
+                <td>Safe</td>
+              </tr>
+              <tr>
+                <td></td>
+                <td><code>recall_tool_result</code></td>
+                <td>Recalls exact full tool output from an earlier <code>seq</code> or <code>tool_call_id</code> stored in chat history</td>
                 <td>Safe</td>
               </tr>
               <tr>
@@ -4117,68 +4129,68 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
         </p>
         <ul>
           <li><strong>Monotonic Accumulation:</strong> Token counts strictly accumulate across turns and tool iterations. Total Consumed never decrements or resets unexpectedly.</li>
-          <li><strong>Dynamic Model Limits &amp; Pre-Flight Guard:</strong> Automatically discovers model limits from provider catalogs (including Ollama <code>/api/show</code> fallback) with heuristic tiers to drive backend pre-flight auto-compaction (<code>78%</code>) and tool output trimming (<code>85%</code>).</li>
+          <li><strong>Dynamic Model Limits &amp; Unified Compaction Guard:</strong> Automatically discovers model limits from provider catalogs (including Ollama <code>/api/show</code> fallback), tracks actual <code>prompt_tokens + completion_tokens</code> usage cleanly, and drives non-destructive 4-stage wire compaction at <code>80%</code> idle (turn boundary / manual) and emergency in-loop protection at <code>92%</code> down to a <code>50%</code> target.</li>
           <li><strong>Clean Session Info Modal:</strong> Click the token badge anytime (<code>Alt+Shift+U</code>) to inspect <strong>Total Consumed</strong>, <strong>Input Consumed</strong>, <strong>Output Consumed</strong>, <strong>API Requests</strong>, and <strong>Session Duration</strong>, or trigger 1-click conversation compaction. The cumulative Context Window progress bar and percentage row (<code>.cr-usage-context-section</code>) are intentionally hidden in the UI CSS while underlying state &amp; budget guards remain active.</li>
         </ul>
       </section>
 
-      <!-- 0ms Local Context Compaction -->
+      <!-- Non-Destructive 4-Stage Compaction -->
       <section id="context-compaction">
-        <h2 class="section-heading">📦 0ms Local Context Compaction &amp; Checkpoint Cards</h2>
+        <h2 class="section-heading">📦 Non-Destructive 4-Stage Wire Compaction &amp; External Checkpoints</h2>
         <p>
-          CodeRun features zero-latency, zero-cost deterministic conversation compaction implemented in <code>compactionManager.js</code>. Rather than making external LLM summarization API calls that eat tokens, CodeRun synthesizes structured chronological checkpoints locally:
-        </p>
-        <div class="card-grid">
-          <div class="feature-card">
-            <div class="card-icon">🏷️</div>
-            <div class="card-title">Turn Boundary Range Display</div>
-            <div class="card-text">Every checkpoint bubble explicitly displays turn range tracking <code>(Turns 1 - N)</code>, with boundary protections that prevent truncation on wide views.</div>
-          </div>
-          <div class="feature-card">
-            <div class="card-icon">🃏</div>
-            <div class="card-title">Native Tool Card Styling</div>
-            <div class="card-text">Sub-sections use the project's native card design (<code>.cr-tool-card.cr-cp-card</code>) with dark backgrounds, inline icons, timing metadata, and rotating chevrons.</div>
-          </div>
-          <div class="feature-card">
-            <div class="card-icon">✨</div>
-            <div class="card-title">Full Model Output Preservation</div>
-            <div class="card-text">The Response Summary completely preserves full assistant responses, markdown tables, and multi-step numbered lists without arbitrary character cuts.</div>
-          </div>
-          <div class="feature-card">
-            <div class="card-icon">⚡</div>
-            <div class="card-title">Zero API Overhead</div>
-            <div class="card-text">Executes instantly on your local workstation with 0ms delay and zero external token consumption.</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Context Optimization -->
-      <section id="context-optimization">
-        <h2 class="section-heading">⚡ Multi-Turn Context Optimization &amp; Historical Tool Compaction</h2>
-        <span id="diff-concurrency"></span>
-        <p>
-          In multi-turn coding sessions, repeated tool outputs (such as large file reads or verbose build logs from earlier turns) can quickly saturate the LLM's context window. CodeRun solves this with intelligent two-phase context optimization:
+          CodeRun features zero-latency, deterministic 4-stage conversation compaction (<code>buildWireMessages.js</code> &amp; <code>compactionCheckpointStore.js</code>). Rather than overwriting saved chats or burning external summarization tokens mid-loop, CodeRun projects a compact wire view for the LLM while keeping every tool output, diff viewer, permission badge, and screenshot 100% intact in UI &amp; storage:
         </p>
         <div class="card-grid">
           <div class="feature-card">
             <div class="card-icon">🎯</div>
-            <div class="card-title">Active Turn Full-Fidelity</div>
-            <div class="card-text">During the active agent loop, tools like <code>read_file</code>, <code>run_terminal</code>, and <code>find_in_files</code> deliver complete, unadulterated raw output so the model has full context to analyze, plan, and execute code changes.</div>
+            <div class="card-title">80% Idle Trigger &rarr; 50% Target</div>
+            <div class="card-text">Automatically runs at turn boundaries when total prompt + completion tokens hit <code>80%</code> of the effective context limit (or via manual <code>Compact Conversation</code>), compacting monotonically down to <code>50%</code>; <code>92%</code> in-loop emergency guard protects runaway tool chains.</div>
+          </div>
+          <div class="feature-card">
+            <div class="card-icon">🪜</div>
+            <div class="card-title">4-Stage Monotonic Frontier Ladder</div>
+            <div class="card-text">Compacts progressively by <code>seq</code> frontier: <strong>Stage 1</strong> strips older reasoning tokens, <strong>Stage 2</strong> replaces old re-fetchable tool results with fact-bearing stubs + <code>recall_tool_result(seq)</code> hints, <strong>Stage 3</strong> trims old narration, and <strong>Stage 4</strong> folds oldest turns into a ledger.</div>
+          </div>
+          <div class="feature-card">
+            <div class="card-icon">🗄️</div>
+            <div class="card-title">External Compaction Checkpoints</div>
+            <div class="card-text">Compaction frontiers and ledger metadata are persisted separately in <code>coderun_compaction_checkpoints</code> (never mutating saved chat transcripts) and rendered with native <code>.cr-tool-card.cr-cp-card</code> checkpoint banners across reloads.</div>
           </div>
           <div class="feature-card">
             <div class="card-icon">⚡</div>
-            <div class="card-title">Historical Turn Compaction</div>
-            <div class="card-text">When starting subsequent conversation turns, historical inspection, search, and terminal outputs are automatically compacted into lightweight status lines (e.g. <code>✅ Read file 'main.py' successfully</code>), saving thousands of tokens per turn.</div>
+            <div class="card-title">Single-Shot Context Overflow Recovery</div>
+            <div class="card-text">Tracks per-provider calibrated token ratios, guards against <code>&lt;64K</code> local windows cleanly, and performs an automatic forced re-compaction retry on context-length overflow errors without infinite retry loops.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Context Optimization & Persistence Parity -->
+      <section id="context-optimization">
+        <h2 class="section-heading">⚡ Tool Outcome Fidelity, Persistence Parity &amp; Workspace Polish</h2>
+        <span id="diff-concurrency"></span>
+        <p>
+          Every live tool card, permission decision, file diff, and browser screenshot stays identical after VS Code reloads, backed by atomic storage and hardened MCP/UI synchronization:
+        </p>
+        <div class="card-grid">
+          <div class="feature-card">
+            <div class="card-icon">🛡️</div>
+            <div class="card-title">100% Untrimmed Storage &amp; Reload Parity</div>
+            <div class="card-text"><code>uiHistoryMirrorService.js</code> and <code>conversationStorageAdapter.js</code> store full tool arguments, outputs, inline diffs, <code>permissionDecision</code> states, and media screenshots verbatim &mdash; atomically offloading chats over <code>2.5 MB</code> to per-chat disk files under <code>globalStorageUri</code>.</div>
+          </div>
+          <div class="feature-card">
+            <div class="card-icon">🔍</div>
+            <div class="card-title">Explicit Outcome Status &amp; Recall</div>
+            <div class="card-text"><code>toolOutcomeClassifier.js</code> records explicit <code>outcomeStatus</code> (<code>succeeded</code>, <code>failed</code>, <code>denied</code>, <code>stopped</code>, <code>cancelled</code>) so denied plans/tools never show false success ticks or <code>Interrupted</code> labels on completed cards, and models can fetch exact older outputs via <code>recall_tool_result</code>.</div>
           </div>
         </div>
         <p style="margin-top: 16px;">
-          <strong>Selective Failure &amp; Mutation Protection:</strong>
+          <strong>Additional Reliability &amp; UX Enhancements:</strong>
         </p>
         <ul>
-          <li><strong>Failures Preserved:</strong> If any tool execution fails, the complete error message, stack trace, and exit codes are preserved in full so the model remembers what went wrong.</li>
-          <li><strong>Mutations Preserved:</strong> File modification tools (<code>write_file</code>, <code>edit_file</code>, <code>patch_file</code>, <code>delete_file</code>) retain their complete responses so the model remembers what code was written or edited.</li>
-          <li><strong>100% Wire Protocol Integrity:</strong> The assistant's <code>tool_calls</code> and the tool's <code>tool_call_id</code> remain strictly matched, ensuring full compatibility with OpenAI, Anthropic, Gemini, and Ollama function-calling schemas.</li>
-          <li><strong>Zero UI / Storage Regression:</strong> Webview tool cards, execution traces, checkpoints, and SQLite logs retain 100% full-fidelity history.</li>
+          <li><strong>MRU Sidebar Sorting &amp; Resizable Drawer:</strong> Chats are automatically ordered most-recently-active first across live messages and reloads, and the left chat sidebar can be dragged wider from its <code>230px</code> minimum width.</li>
+          <li><strong>100% Wire Protocol Integrity:</strong> Provider capability tables (<code>providerCapabilities.js</code>) enforce strict tool-call pairing, <code>strict9</code> ID normalization, alternation merging, and active-chain reasoning rules across OpenAI, Anthropic, Gemini, Mistral, and Ollama.</li>
+          <li><strong>MCP Streamable HTTP &amp; Auto-Reconnect:</strong> Proper MCP initialization handshake, <code>Mcp-Session-Id</code> persistence, <code>text/event-stream</code> parsing, multi-image attachment aggregation, and automatic stale-server recovery.</li>
+          <li><strong>Crash-Safe Tool Batching &amp; Terminal State:</strong> Group tracking by object identity prevents index-shift crashes (<code>splice</code> bugs) in paired tool histories, while interrupted terminals/subagents reconcile cleanly on reload.</li>
         </ul>
       </section>
 
@@ -4332,9 +4344,9 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
 
       <!-- Adversarial Test Suite -->
       <section id="test-suite">
-        <h2 class="section-heading">🧪 105 Adversarial Regression Test Suite</h2>
+        <h2 class="section-heading">🧪 114 Adversarial Regression Test Suite</h2>
         <p>
-          Every build of CodeRun is verified against an exhaustive 105-group adversarial test suite across 11 domain unit suites (<code>test/unit/</code>) and 4 integration specs (<code>test/integration/</code>) with 0 external dependencies:
+          Every build of CodeRun is verified against an exhaustive 114-group adversarial test suite across 17 unit suites (<code>test/unit/</code>) plus 4 integration specs (<code>test/integration/</code>) with 0 external dependencies:
         </p>
         <div class="code-container">
           <div class="code-header">
@@ -4344,7 +4356,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
           <pre><code>node test/runAllTests.js</code></pre>
         </div>
         <p>
-          Tests verify multi-session isolation, optimistic concurrency SHA-256 locking, SSRF protection filters, secret token redaction, checkpoint rollbacks, binary-safe image and folder restoration, signal cancellation, interactive command detection, MCP dynamic registration, dedicated sandbox tools &amp; terminal CWD synchronization, multi-turn historical tool result optimization, complete response summary preservation, interactive user question lifecycle, subagent identity hierarchy &amp; recursion blocking (Vector 51), subagent lifecycle state machine transitions (Vector 52), subagent manager operations (Vector 53), checkpoint &amp; diff attribution per agentId (Vector 54), execution trace subagent isolation (Vector 55), subagent tools suite execution (Vector 56), subagent UI panel contracts (Vector 57), subagent wait/async execution modes (Vector 58), subagent trace persistence (Vector 59), UI scrollability (Vector 60), parallel non-blocking execution with live dropdown updates (Vector 61), multi-step subagent execution chaining (Vector 62), subagent background polling &amp; wait_for_subagent timeout handling (Vector 63), subagent error boundaries &amp; tool failure containment (Vector 64), model inheritance fallback &amp; dedicated provider resolution (Vector 65), subagent token usage attribution (Vector 66), staged diff isolation across concurrent subagents (Vector 67), multi-agent message bus synchronization (Vector 68), subagent abort signal propagation &amp; process cleanup (Vector 69), subagent UI panel state retention across tab switches (Vector 70), live dropdown synchronization during background agent runs (Vector 71), subagent checkpoint undo reflection across diff cards, tool cards, and chat traces (Vector 72), model modality classification, UI badging, media endpoint routing, and globalStorage persistence (Vector 73), webview media display, dynamic URI rewriting, and chat persistence (Vector 74), Save to Project direct workspace download &amp; stored conversation loading (Vector 75), custom interactive HTML5 video player controls &amp; progress scrubber (Vector 76), universal OpenAI-compatible image &amp; video extraction, polling &amp; adaptive retry (Vector 77), differentiated request timeouts for 10m local LLMs vs 30s cloud endpoints (Vector 78), dual terminal sessions (direct &amp; background) per chat with distinct CodeRun(main) / CodeRun(BG) naming, lifecycle isolation, and selective stopping (Vector 79), pure JavaScript Python MCP Manager, environment isolation, unbuffered stdio, and template assets (Vector 80), calling model API animation &amp; unified reasoning tokens contract (Vector 81), universal provider reasoning deduplication, tool fallback &amp; chronological DOM contract (Vector 82), terminal execution integrity, stream tool buffering &amp; redundant thought prevention (Vector 83), model-driven interactivity &amp; background decision contract (Vector 84), terminal pager hang prevention, git pager suppression &amp; model selection sync (Vector 85), check_terminal_state tool contract, main vs background introspection &amp; exit code zero verification (Vector 86), agent loop active input box animation (Copilot blue border flow) contract &amp; state synchronization (Vector 87), prompt builder orphan tool call sanitization, executionTrace path binding &amp; stream watchdog message sequence integrity (Vector 88), VS Code integrated browser tools contract, schemas, alias execution &amp; Puppeteer coexistence (Vector 89), question timeout lifecycle, abort cleanup &amp; msgList tool-call safety (Vector 90), single-layer browser permissions, CDP backend routing &amp; first-install settings setup (Vector 91), <code>read_file_lines</code> line slicing, bounds/window caps, permission parity, compaction &amp; UI card formatting (Vector 92), and customizable keyboard shortcuts manager, conflict detection, DOM dispatch, <code>#rail-shortcuts</code> panel &amp; persistence (Vector 93), and on-device speech recognition first-install check, startup RAM preload, concurrent mic STT &amp; shutdown offload (Vector 94), automatic startup model dropdown preload on <code>webviewReady</code> &amp; active status bar isolation (Vector 95), and selective OS built-in TTS (<code>speak</code> tool), sequential queue, <code>enableTts</code> filtering &amp; top-of-input <code>AGENT SPEAKING</code> Mute/Stop controls (Vector 96), and atomic serialized trace saving, disk history preservation &amp; <code>.corrupt-*</code> backup (Vector 97), and top-level array <code>/models</code> endpoint parsing &amp; saved compatible provider dashboard reflection (Vector 98), and context window limits, accurate token estimation, pre-flight trimming, error token parsing &amp; real API request tracking (Vector 99), and end-to-end security boundaries, shared provider utilities, tool/diff/MCP hardening, agent/compaction/verification lifecycle, extension IPC, webview XSS/state isolation, live <code>executeSingleToolCall</code> &amp; <code>formatPlanContext</code> safety, and clash-free keyboard shortcuts validation (Vectors 100–104).
+          Tests verify multi-session isolation, optimistic concurrency SHA-256 locking, SSRF protection filters, secret token redaction, checkpoint rollbacks, binary-safe image and folder restoration, signal cancellation, interactive command detection, MCP dynamic registration, dedicated sandbox tools &amp; terminal CWD synchronization, multi-turn historical tool result optimization, complete response summary preservation, interactive user question lifecycle, subagent identity hierarchy &amp; recursion blocking (Vector 51), subagent lifecycle state machine transitions (Vector 52), subagent manager operations (Vector 53), checkpoint &amp; diff attribution per agentId (Vector 54), execution trace subagent isolation (Vector 55), subagent tools suite execution (Vector 56), subagent UI panel contracts (Vector 57), subagent wait/async execution modes (Vector 58), subagent trace persistence (Vector 59), UI scrollability (Vector 60), parallel non-blocking execution with live dropdown updates (Vector 61), multi-step subagent execution chaining (Vector 62), subagent background polling &amp; wait_for_subagent timeout handling (Vector 63), subagent error boundaries &amp; tool failure containment (Vector 64), model inheritance fallback &amp; dedicated provider resolution (Vector 65), subagent token usage attribution (Vector 66), staged diff isolation across concurrent subagents (Vector 67), multi-agent message bus synchronization (Vector 68), subagent abort signal propagation &amp; process cleanup (Vector 69), subagent UI panel state retention across tab switches (Vector 70), live dropdown synchronization during background agent runs (Vector 71), subagent checkpoint undo reflection across diff cards, tool cards, and chat traces (Vector 72), model modality classification, UI badging, media endpoint routing, and globalStorage persistence (Vector 73), webview media display, dynamic URI rewriting, and chat persistence (Vector 74), Save to Project direct workspace download &amp; stored conversation loading (Vector 75), custom interactive HTML5 video player controls &amp; progress scrubber (Vector 76), universal OpenAI-compatible image &amp; video extraction, polling &amp; adaptive retry (Vector 77), differentiated request timeouts for 10m local LLMs vs 30s cloud endpoints (Vector 78), dual terminal sessions (direct &amp; background) per chat with distinct CodeRun(main) / CodeRun(BG) naming, lifecycle isolation, and selective stopping (Vector 79), pure JavaScript Python MCP Manager, environment isolation, unbuffered stdio, and template assets (Vector 80), calling model API animation &amp; unified reasoning tokens contract (Vector 81), universal provider reasoning deduplication, tool fallback &amp; chronological DOM contract (Vector 82), terminal execution integrity, stream tool buffering &amp; redundant thought prevention (Vector 83), model-driven interactivity &amp; background decision contract (Vector 84), terminal pager hang prevention, git pager suppression &amp; model selection sync (Vector 85), check_terminal_state tool contract, main vs background introspection &amp; exit code zero verification (Vector 86), agent loop active input box animation (Copilot blue border flow) contract &amp; state synchronization (Vector 87), prompt builder orphan tool call sanitization, executionTrace path binding &amp; stream watchdog message sequence integrity (Vector 88), VS Code integrated browser tools contract, schemas, alias execution &amp; Puppeteer coexistence (Vector 89), question timeout lifecycle, abort cleanup &amp; msgList tool-call safety (Vector 90), single-layer browser permissions, CDP backend routing &amp; first-install settings setup (Vector 91), <code>read_file_lines</code> line slicing, bounds/window caps, permission parity, compaction &amp; UI card formatting (Vector 92), and customizable keyboard shortcuts manager, conflict detection, DOM dispatch, <code>#rail-shortcuts</code> panel &amp; persistence (Vector 93), and on-device speech recognition first-install check, startup RAM preload, concurrent mic STT &amp; shutdown offload (Vector 94), automatic startup model dropdown preload on <code>webviewReady</code> &amp; active status bar isolation (Vector 95), and selective OS built-in TTS (<code>speak</code> tool), sequential queue, <code>enableTts</code> filtering &amp; top-of-input <code>AGENT SPEAKING</code> Mute/Stop controls (Vector 96), and atomic serialized trace saving, disk history preservation &amp; <code>.corrupt-*</code> backup (Vector 97), and top-level array <code>/models</code> endpoint parsing &amp; saved compatible provider dashboard reflection (Vector 98), and context window limits, accurate token estimation, pre-flight trimming, error token parsing &amp; real API request tracking (Vector 99), and end-to-end security boundaries, shared provider utilities, tool/diff/MCP hardening, agent/compaction/verification lifecycle, extension IPC, webview XSS/state isolation, live <code>executeSingleToolCall</code> &amp; <code>formatPlanContext</code> safety, and clash-free keyboard shortcuts validation (Vectors 100–104), reload state parity, MCP hardening, explicit tool outcome &amp; head/tail formatting, monotonic <code>seq</code> &amp; ID migration, provider capabilities &amp; budget calculation, 4-stage compaction v2 projection, and atomic per-chat offload storage &amp; MRU sorting validation (Vectors 105–114).
         </p>
       </section>
 
@@ -4396,7 +4408,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         <li class="toc-item"><a href="#subagent-tools" class="toc-link">Subagent Tools</a></li>
         <li class="toc-item"><a href="#subagent-traces" class="toc-link">Subagent Traces</a></li>
         <li class="toc-item"><a href="#lsp-intelligence" class="toc-link">LSP &amp; Diagnostics</a></li>
-        <li class="toc-item"><a href="#tools-matrix" class="toc-link">48-Tool Matrix</a></li>
+        <li class="toc-item"><a href="#tools-matrix" class="toc-link">50-Tool Matrix</a></li>
         <li class="toc-item"><a href="#ask-question" class="toc-link">User Questions</a></li>
         <li class="toc-item"><a href="#copy-actions" class="toc-link">Message Copy Buttons</a></li>
         <li class="toc-item"><a href="#terminal-repl" class="toc-link">Terminal REPLs</a></li>
@@ -4407,7 +4419,7 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         <li class="toc-item"><a href="#rules-engine" class="toc-link">Rules Engine</a></li>
         <li class="toc-item"><a href="#engineering-contract" class="toc-link">Engineering Contract</a></li>
         <li class="toc-item"><a href="#keyboard-shortcuts" class="toc-link">Keyboard Shortcuts</a></li>
-        <li class="toc-item"><a href="#test-suite" class="toc-link">105 Test Suite</a></li>
+        <li class="toc-item"><a href="#test-suite" class="toc-link">114 Test Suite</a></li>
         <li class="toc-item"><a href="#troubleshooting" class="toc-link">Troubleshooting &amp; FAQ</a></li>
       </ul>
     </aside>

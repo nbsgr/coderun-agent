@@ -117,7 +117,7 @@ The repository enforces strict physical and logical separation between the Backe
    * **Modular CSS (`src/UI/styles/base/` + `src/UI/styles/<feature>/`):** 15 single-feature stylesheets cleanly isolated from the shared reset and theme variables.
 4. **Core Subsystems (`agents/`, `context/`, `tools/`):**
    * `src/extension/agents/{config,orchestration,prompt,state,subagents}/` coordinates the finite state machine, prompt builder, and subagent workers.
-   * `src/extension/context/{knowledge,planning,session,workspace}/` manages SQLite indexing (`projectKnowledge.js`), deterministic 0ms compaction (`compactionManager.js`), planning, and workspace/git intelligence.
+   * `src/extension/context/{compaction,knowledge,planning,session,workspace}/` manages unified 4-stage wire compaction (`buildWireMessages.js`), SQLite indexing (`projectKnowledge.js`), planning, session state, and workspace/git intelligence.
    * `src/extension/tools/{browser,fs,interaction,media,planning,registry,search,shared,subagent,terminal,utility}/` organizes tool implementations into single-purpose category modules.
 5. **Anti-Collision Namespacing:**
    * Isolate command names (`coderun.*`), view container IDs, terminal session names (`CodeRun(main)` and `CodeRun(BG)`), and storage under `context.globalStorageUri`.
@@ -127,7 +127,7 @@ The repository enforces strict physical and logical separation between the Backe
 * **Quality Gates:** Every commit must pass:
   1. `node --check <file>`: Strict JavaScript syntax verification.
   2. `npm run lint`: ESLint with custom AST rules (`local/no-jsdoc-tags`, no arrows, no anonymous functions, no `class`, no `.bind()`, no empty catches) enforcing **0 errors**.
-  3. `npm test`: Full adversarial regression suite with **all 105 test groups passing cleanly across 11 suites**.
+  3. `npm test`: Full adversarial regression suite with **all 114 test groups passing cleanly across 17 suites**.
 
 ---
 
@@ -253,22 +253,17 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 *   **Single-Click Undo:** Real-time **Undo** buttons appear directly under assistant responses for instant rollback.
 *   **Command Palette Integration:** Run `CodeRun: Undo Last Edit` at any time.
 
-### 📦 0ms Local Context Compaction & Checkpoint Cards
-*   **Deterministic Local Compaction:** Automatically compacts verbose conversational turns, inspection tools, and directory listings into concise status summaries (`Read file`, `Wrote file`, `Patched file`) with 0ms execution time and zero token costs.
-*   **Turn Range Boundaries:** Displays explicit turn boundary counters `(Turns 1 - N)` on the checkpoint bubble header, protected against overflow or truncation.
-*   **Unified Native Tool Card Styling:** Collapsible sub-sections use the project's native card design (`.cr-tool-card.cr-cp-card`) with dark backgrounds (`#0b0f17`), subtle borders, inline icons, timing metadata, and rotating chevrons:
-    *   💬 **User Message (N):** Expands to show formatted user inputs.
-    *   🕒 **Thought Process:** Captures model thinking steps with duration timing.
-    *   🔧 **Tool Calls (N):** Shows full executed tools table with tool names, parameters, execution times, and success/failure badges, immune to boundary overflow on long names.
-    *   ✨ **Response Summary:** Completely preserves the model's full final response, numbered lists, and instructions without premature truncation.
-*   **Instant Local Execution:** Runs 100% on the client machine without external LLM summarization API overhead.
+### 📦 Unified Non-Destructive Context Compaction & Checkpoint Cards
+*   **Full History & UI Preservation (Zero Overwrite):** Raw `tool_calls`, `tool_call_id`, arguments, `thinking` / `reasoning_content`, full tool outputs, unified diffs (`<= 50 KB` snapshots + patch), permission cards (`Allowed` / `Denied`), and relative screenshot media URIs remain intact in VS Code storage and UI — sample stubs never replace saved outputs.
+*   **External Frontier Storage (`coderun_compaction_checkpoints`):** Compaction checkpoints and monotonic stage frontiers persist separately from conversation messages and render via non-destructive checkpoint banners (`isV2` / legacy compatibility).
+*   **Turn-Boundary Auto-Compaction (`>= 80%`) & Emergency In-Loop Guard (`>= 92%`):** Below `80%` with no active compaction checkpoint, `promptBuilder.js` sends the full uncompacted history verbatim to preserve prompt KV caches. Automatic compaction down to `50%` runs on manual **Compact** or idle turn boundaries (`>= 80%`), while active running loops leave prefixes untouched up to a `92%` emergency guard (plus single HTTP `400` overflow recovery).
+*   **Adaptive Per-Chat Atomic Storage & MRU Sidebar:** Once serialized chats exceed `2.5 MB` (`coderun.storage.perChatThresholdBytes`), `conversationStorageAdapter.js` offloads each conversation atomically to `globalStorageUri/chats/<id>.json` + `.meta.json` (serialized per-file write queue, unique `.tmp.<pid>` files, Windows rename retries). The sidebar sorts conversations by **most recent activity** at the top both live and across reloads, and supports drag-resizing down to a `230px` minimum width.
 
-### ⚡ Multi-Turn Context Optimization & Historical Tool Compaction
-*   **Active Turn Full-Fidelity:** In the active agent loop iteration, tools like `read_file` and `run_terminal` deliver complete, raw outputs so the LLM has full fidelity to reason, analyze code, and execute changes.
-*   **Automatic Historical Compaction:** In subsequent conversation turns, historical inspection, search, and terminal outputs are automatically compacted into lightweight status lines (e.g. `✅ Read file 'main.py' successfully` or `✅ Command 'npm test' executed successfully (exit code 0)`), reducing context payload by up to 90%.
-*   **Selective Failure & Mutation Retention:** If any tool fails, the complete error message, stack trace, and exit codes are preserved in full so the model remembers what went wrong. Code mutation tools (`write_file`, `edit_file`, `patch_file`, `delete_file`) retain full responses and diff details.
-*   **100% Wire Protocol & UI Integrity:** Historical tool call schemas and `tool_call_id` pairing remain strictly compliant with OpenAI, Anthropic, Gemini, and Ollama specifications. Webviews, real-time tool cards, execution traces, checkpoints, and SQLite logs retain complete, unadulterated history.
-*   **Local LLM Immunity:** Completely eliminates context saturation crashes and VRAM swapping on local Ollama models (such as Qwen 2.5 Coder or DeepSeek-R1) with 8K–32K context limits.
+### ⚡ 4-Stage Projection Engine & Selective Retention
+*   **Stage 1 – Completed-Turn Reasoning Trim:** Strips `thinking` / `reasoning_content` / `thought` from completed older turns while respecting active-chain reasoning requirements per provider (`providerCapsTable.js`).
+*   **Stage 2 – Tool Call Pairing, Fact Stubs & Outcome Fidelity:** Maintains strict 1:1 `tool_call_id` pairing, compacts bulky old `write_file` / `edit_file` / `patch_file` content args to `[omitted N lines]`, converts succeeded re-fetchable reads/searches (`read_file`, `read_file_lines`, `list_directory`, `search_files`, `find_in_files`, `list_symbols`, `document_symbols`, `recall_tool_result`) into count-bearing stubs with a `recall_tool_result(seq=...)` recovery pointer, and preserves explicit outcome badges (`denied`, `failed`, `stopped`, `cancelled`, `timeout`, `unknown`) + UTF-16 head/tail snippets (`<= 3000` chars) for non-reproducible or failed calls.
+*   **Stage 3 & Stage 4 – Narration & Bounded Turn Ledger:** Trims verbose inter-tool narration while keeping each turn's concluding summary intact, and folds oldest completed turn groups (or oldest non-tail active exchanges under extreme single-turn growth) into a bounded ledger (`6%` budget cap).
+*   **Provider Calibration & Ollama Discovery:** Combines calibrated token estimation, live Ollama `/api/ps` runtime `context_length` / `coderun.ollama.numCtx` resolution, sent `max_tokens` clamping (`<= 35%`), silent-truncation detection, and cache-immune usage tracking.
 
 ### 🪵 Real-Time Visual Execution Traces & Multi-View Navigation
 *   **Unified Multi-View Navigation Bar (`[ 💬 Agent Chats ]` / `[ ⚡ Agent Traces ]` / `[ 🤖 Subagents ]` / `[ 🔀 Subagent Traces ]`):** Seamlessly switch between the primary conversational chatspace, real-time parent agent execution traces, autonomous subagents management, and dedicated subagent execution traces.
@@ -286,7 +281,7 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 
 ### 📊 Monotonic Token Tracking & Context Budgeting
 *   **Monotonic Cumulative Token Accumulation:** Token counts strictly accumulate across all conversational turns and tool iterations. Total Consumed never decrements or resets when continuing conversations.
-*   **Dynamic Context Limit Discovery & Pre-Flight Guard:** Automatically fetches accurate context window sizes (`context_length`, `context_window`, `inputTokenLimit`, plus `/api/show` fallback for Ollama) with ordered architectural fallbacks (`8K`–`1M`) to drive backend pre-flight auto-compaction (`78%`) and tool trimming (`85%`).
+*   **Dynamic Context Limit Discovery & Budget Guard:** Automatically fetches accurate context window sizes (`context_length`, `context_window`, `inputTokenLimit`, plus Ollama live `/api/ps` and `/api/show` lookup) with ordered fallbacks (`8K`–`1M`) to drive non-destructive turn-boundary auto-compaction (`80%` → `50%`) and emergency in-loop protection (`92%`).
 *   **Clean Session Info Popover:** Click the token badge anytime to inspect **Total Consumed**, **Input Consumed**, **Output Consumed**, **API Requests**, **Session Duration**, and trigger 1-click **Compact Conversation** (the cumulative Context Window bar/percentage UI section is intentionally hidden via `.cr-usage-context-section` while underlying state & pre-flight budgeting remain active).
 
 ### 📦 Transparent User Sandbox Directory & Terminal CWD Synchronization
@@ -388,25 +383,25 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **On-Install Browser & Puppeteer MCP** | Embedded browser discovery in `src/extension/mcp/mcpManager.js` + Puppeteer MCP server | ✅ **Auto-detects Chrome/Edge/Brave** or installs Chromium with screenshot capture |
 | **Persistent Memory Graph MCP** | Built-in `memory` preset launching `@modelcontextprotocol/server-memory` (`src/extension/mcp/mcpManager.js`) | ✅ **Pre-configured built-in catalog** for cross-session entity & relation tracking |
 | **Media Model Routing & Persistence** | Dual-strategy classifier in `src/extension/providers/modelClassifier.js` + `src/extension/media/mediaManager.js` | ✅ **Automatic routing** to `/v1/images/generations` and `/v1/videos` with persistent disk storage in VS Code `globalStorage` |
-| **Deterministic Context Compaction** | Local 0ms checkpoint generator (`src/extension/context/session/compactionManager.js`) | ✅ **0ms Instant Local Checkpoints** with zero external API calls or token cost |
-| **Historical Tool Compaction** | Wire-protocol optimizer in `src/extension/context/session/contextManager.js` | ✅ **Automatic** reduction of old tool turns by up to 90% while retaining full active outputs & failure diffs |
+| **Non-Destructive 4-Stage Compaction** | Pure wire projection engine (`src/extension/context/compaction/`) + external `coderun_compaction_checkpoints` | ✅ **Non-Destructive** Fires at 80% idle / 92% in-loop emergency toward 50% target; UI & storage stay 100% intact |
+| **Tool Outcome Fidelity & Recall** | Explicit `outcomeStatus` classifier (`toolOutcomeClassifier.js`) + `recall_tool_result` snapshot lookup | ✅ **Lossless Audit** Denials, stops, cancellations, errors & write diffs preserved verbatim with on-demand recall |
 | **Local SQLite Codebase Index** | Embedded SQL.js database (`src/extension/context/knowledge/projectKnowledge.js`) with serialized disk persistence | ✅ **Embedded SQL.js** for fast local symbol & file indexing with zero cloud upload |
 | **Interactive Terminal REPLs** | VS Code Terminal API bridge with shell integration & prompt detection (`src/extension/tools/terminalManager.js`) | ✅ **Full lifecycle** (`terminal_input`, prompt detection, `stop_terminal` Ctrl+C) |
 | **Dynamic Card Error Containment** | Dynamic card sizing & auto-wrapping CSS (`overflow-wrap: anywhere`) | ✅ **Auto-wrapping & no boundary overflow** on long uninterrupted URLs and JSON payloads |
-| **Monotonic Token Tracking & Budget Guard** | Cumulative session usage tracking (`tokenManager.js`) + backend pre-flight estimator & trim guard (`tokenEstimator.js`, `contextBudgetGuard.js`) | ✅ **Clean Session Info metrics** (Total/Input/Output, Requests, Duration, Compact) with hidden context bar UI and active backend 78%/85% overflow protection |
+| **Monotonic Token Tracking & Budget Guard** | Cumulative session usage tracking (`tokenManager.js`) + calibrated estimator & overflow retry (`contextBudgetGuard.js`) | ✅ **Clean Session Info metrics** (`prompt_tokens + completion_tokens`, Requests, Duration, Compact) with hidden context bar UI, 80% idle / 92% emergency limits & atomic >2.5 MB chat offload |
 | **Interactive User Questions** | Session-isolated question lifecycle manager (`src/extension/tools/questionManager.js`) | ✅ **`ask_question` with interactive option chips & custom write-in** |
 | **Model-Initiated OS Voice Output (TTS)** | OS built-in sequential speech queue (`src/extension/manager/ttsManager.js`) + `speak` tool | ✅ **Proactive conversational voice updates (`speak`)** mid-iteration & at completion, with **`AGENT SPEAKING`** Mute/Stop banner above chat input |
 | **Native VS Code LSP & Diagnostics** | Language Server Protocol integration in `src/extension/tools/tools.js` & `src/extension/execution/reviewEngine.js` | ✅ **Native LSP** (`get_definition`, `find_references`, `document_symbols`) + live compiler diagnostic self-healing |
 | **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/manager/chats/chatStreamEngine.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation + automatic startup model preload |
 | **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
-| **Adversarial Regression Tests** | Modular unit & integration test harness (`test/runAllTests.js`, `test/unit/`, `test/integration/`) with 0 external dependencies | ✅ **105 Test Groups across 11 suites** covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, terminal introspection, browser tools, line-ranged reads, clash-free shortcuts, speech download consent & RAM lifecycle, health-check caching, OS TTS `speak`, atomic trace saving, compatible provider `/models` sync, token/context accuracy & full security/UI/controller hardening |
+| **Adversarial Regression Tests** | Modular unit & integration test harness (`test/runAllTests.js`, `test/unit/`, `test/integration/`) with 0 external dependencies | ✅ **114 Test Groups across 17 unit suites** (+4 integration specs) covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, browser tools (`selectOption`), reload state parity, MCP HTTP/SSE hardening, explicit outcome badges, monotonic `seq`/ID migration, 4-stage compaction projection & atomic per-chat offload + MRU sorting |
 
 
 ---
 
-## 🧰 Complete Tool Matrix (48 Core & Integrated Browser Tools)
+## 🧰 Complete Tool Matrix (50 Core & Integrated Browser Tools)
 
-CodeRun exposes **48 registered tools** organized across **10 operational categories** (`query_project_db` is internal/hidden, and `generate_image`/`generate_video` are filtered out for chat-only models, leaving 45 default chat definitions when OS TTS is enabled). Heavy index operations (such as SQLite indexing) run deterministically in the background.
+CodeRun exposes **50 registered tools** organized across **10 operational categories** (`query_project_db` is internal/hidden, and `generate_image`/`generate_video` are filtered out for chat-only models). Heavy index operations (such as SQLite indexing) run deterministically in the background.
 
 | Category | Tool | Description | Dangerous / Permissions |
 | :--- | :--- | :--- | :--- |
@@ -434,7 +429,8 @@ CodeRun exposes **48 registered tools** organized across **10 operational catego
 | | `readPage` (`read_page`) | Read rendered page text, DOM elements, and console errors/warnings | No |
 | | `clickElement` (`click_element`) | Click an element by numeric element ref or CSS selector | ⚠️ Yes |
 | | `typeInPage` (`type_in_page`) | Type text into an input field or textarea with optional `submit` | ⚠️ Yes |
-| | `navigatePage` (`navigate_page`) | Navigate active browser tab directly to a new URL | ⚠️ Yes |
+| | `navigatePage` (`navigate_page`) | Navigate active integrated browser tab directly to a new URL | ⚠️ Yes |
+| | `selectOption` (`select_option`) | Select an option cleanly on a `<select>` element in the active integrated browser tab with DOM verification | ⚠️ Yes |
 | | `screenshotPage` (`screenshot_page`) | Capture a visual PNG screenshot of the current browser tab | No |
 | | `hoverElement` (`hover_element`) | Hover over an element to reveal tooltips or flyout submenus | No |
 | | `dragElement` (`drag_element`) | Drag an element from source to target coordinates or refs | ⚠️ Yes |
@@ -457,6 +453,7 @@ CodeRun exposes **48 registered tools** organized across **10 operational catego
 | **🌐 Utilities & Web** | `web_request` | Perform HTTP requests (GET, POST, PUT, DELETE) | No |
 | | `get_current_datetime` | Retrieve current date and time in ISO format | No |
 | **📦 Utilities & Sandbox** | `sandbox` | Inspect, list, or clean the transparent user sandbox directory (`~/.coderun/sandbox/`) | No |
+| **📜 History Recall** | `recall_tool_result` | Retrieve full uncompacted historical tool output by message `seq` or `tool_call_id` (`startChar`/`endChar` range) | No |
 | **🗄️ Database** | `query_project_db` | Execute safe read-only SQL queries on the project knowledge database | No |
 
 ### 🔌 Model Context Protocol (MCP) Dynamic Tools
@@ -508,9 +505,10 @@ cd coderun-agent
 # Install dependencies
 npm install
 
-# Run lint and the complete test suite (105 groups across 11 suites)
+# Run lint and the complete test suite (114 groups across 17 suites)
 npm run lint
 npm test
+node scripts/compareCompactionEngines.js
 
 # Launch Extension Host in VS Code: Press F5
 ```
@@ -527,7 +525,7 @@ npm test
 
 ## 🧪 Adversarial Test Suite
 
-CodeRun features a comprehensive modular test harness (`test/runAllTests.js` orchestrating 11 unit suites in `test/unit/`, plus dedicated suites in `test/integration/`) covering **105 adversarial test groups** with 0 external dependencies:
+CodeRun features a comprehensive modular test harness (`test/runAllTests.js` orchestrating 17 unit suites in `test/unit/`, plus dedicated suites in `test/integration/`) covering **114 adversarial test groups** with 0 external dependencies:
 * Session isolation across terminal instances and permission choices.
 * Concurrency protection via SHA-256 optimistic locking and hierarchical file locks.
 * SSRF protection blocking all private and loopback subnets.
@@ -575,6 +573,8 @@ CodeRun features a comprehensive modular test harness (`test/runAllTests.js` orc
 * Top-level array `/models` endpoint support (`providerCompatible.js`) & saved compatible provider dashboard activation and dropdown reflection (Vector 98).
 * VS Code browser resilience (omitting empty `pageId`, aria-ref propagation, locator error surfacing, snapshot budget capping) & accurate context-window limits, token estimation, pre-flight trimming, and real API request tracking (Vectors 91 & 99).
 * End-to-end security boundaries (SSRF, canonical paths, media/web security), provider streaming unification, tool/diff/MCP hardening, agent/compaction/verification lifecycle, extension IPC, webview XSS/state isolation & clash-free shortcuts validation (Vectors 100–104).
+* GlobalStorage schema v3 migration with atomic file backups, full UI reload parity (tool outputs, diffs, permission cards, portable relative media URIs), cold-reload orphan status reconciliation, MCP HTTP/SSE handshake & crash reconnect, sequential stateful-tool serialization, verified `selectOption` + `liveExecutionLedger` server counts, and extendable MRU sidebar layout (Vectors 106–114).
+* Structured outcome classification (`outcomeStatus` + MCP `isError` + UTF-16 head/tail formatter), host-stamped monotonic `seq` + unique `<= 40`-char `tool_call_id` normalization, unified `providerCapsTable` + scaled reserves/clamped `max_tokens` + Ollama `/api/ps`, pure 4-stage frontier projection (`buildWireMessages` + `recall_tool_result`), and atomic per-chat `globalStorageUri/chats/*.json` offload storage (PR A – PR C suites).
 
 Run all tests anytime:
 ```bash
@@ -595,9 +595,9 @@ coderun-ollama/
 │   ├── media-generation.png
 │   └── user-avatar.svg
 │
-├── test/                             ← Modular regression & integration suite (105 test groups)
-│   ├── runAllTests.js                ← Unified test orchestrator across 11 unit suites
-│   ├── unit/                         ← Domain suites (securityAndPaths, diffsAndCheckpoints, subagents, etc.)
+├── test/                             ← Modular regression & integration suite (114 test groups)
+│   ├── runAllTests.js                ← Unified test orchestrator across 17 unit suites
+│   ├── unit/                         ← Domain suites (securityAndPaths, diffsAndCheckpoints, compactionV2Engine, storageAdapterAndUiParity, etc.)
 │   ├── integration/                  ← Standalone integration specs (binaryCheckpoint, mcpIntegration, qwenCleanup, traceConcurrentSave)
 │   ├── helpers/ & mocks/             ← Isolated test harness helpers & VS Code API mocks
 │   └── manual/                       ← Manual provider probing utilities
@@ -637,7 +637,8 @@ coderun-ollama/
 │   │   │   ├── state/                ← agentState.js, events.js, runtime.js, tokenManager.js
 │   │   │   └── subagents/            ← delegationEngine.js, subagentLifecycle.js, subagentManager.js, subagentTypes.js
 │   │   │
-│   │   ├── context/                  ← Context extraction, compaction, planning & workspace intelligence
+│   │   ├── context/                  ← Context extraction, unified 4-stage compaction, planning & workspace intelligence
+│   │   │   ├── compaction/           ← budget/, config/, engine/ (buildWireMessages, stages 1–4, sanitizeProviderWire)
 │   │   │   ├── knowledge/            ← projectKnowledge.js (SQL.js), searchManager.js, symbolParser.js
 │   │   │   ├── planning/             ← planningEngine.js, planningManager.js
 │   │   │   ├── session/              ← compactionManager.js, contextManager.js, goalTracker.js, memoryManager.js
