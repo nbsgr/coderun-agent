@@ -138,9 +138,6 @@
 /* Duplicate terminal styles removed — primary definitions are above */
 
 @media (max-width: 760px) {
-  .cr-sidebar {
-    width: 210px;
-  }
   .cr-title {
     display: none;
   }

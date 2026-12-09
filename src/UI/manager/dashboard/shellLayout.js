@@ -5,6 +5,7 @@
 import * as cs from './conversationStore.js';
 import * as ds from './dashboardState.js';
 import * as sb from './sidebarThreads.js';
+import * as sr from './sidebarResizer.js';
 import * as mf from '../mcp/mcpModalForm.js';
 import * as mp from '../mcp/mcpPanelManager.js';
 import * as ms from '../models/modelSelector.js';
@@ -31,9 +32,11 @@ export function renderDashboard(container) {
   sb.renderSidebar();
 
   var sidebar = document.getElementById("cr-chat-sidebar");
+  var resizer = document.getElementById("cr-sidebar-resizer");
   if (sidebar) {
     sidebar.classList.toggle("open", ds.state.sidebarOpen);
     sidebar.classList.toggle("closed", !ds.state.sidebarOpen);
+    sr.initSidebarResizer(sidebar, resizer);
   }
 
   var hasActive = false;
@@ -98,6 +101,7 @@ function buildShell() {
               '<aside id="cr-chat-sidebar" class="cr-sidebar open">' +
                 '<div class="cr-sidebar-head"><span>Chats</span><button id="newChatBtn" class="cr-mini-btn" title="New chat">+</button></div>' +
                 '<div id="thread-list" class="cr-thread-list"></div>' +
+                '<div id="cr-sidebar-resizer" class="cr-sidebar-resizer" title="Drag to resize sidebar (double-click to reset)"></div>' +
               '</aside>' +
               '<section class="cr-chat-main">' +
                 '<div class="cr-model-bar">' +

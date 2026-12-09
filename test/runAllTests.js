@@ -72,7 +72,7 @@ async function runAllSuites() {
       executed++;
     }
     console.log('\n================================================================');
-    console.log('=== ALL 113 ADVERSARIAL TEST GROUPS PASSED CLEANLY (' + executed + ' suites) ===');
+    console.log('=== ALL 114 ADVERSARIAL TEST GROUPS PASSED CLEANLY (' + executed + ' suites) ===');
     console.log('================================================================\n');
   } finally {
     teardownRuntime();

@@ -26,6 +26,8 @@ import * as vscodeShortcutTest from 'vscode';
 import { checkProviderHealth } from '../../src/extension/controller/models/healthController.js';
 import { invalidateHealthCache } from '../../src/extension/manager/models/healthCache.js';
 import { handleSaveSettings } from '../../src/extension/controller/settings/settingsController.js';
+import * as sbResizer114 from '../../src/UI/manager/dashboard/sidebarResizer.js';
+import * as ds114 from '../../src/UI/manager/dashboard/dashboardState.js';
 import { ensureToolsRegistered, createVmMockElement } from '../helpers/testEnv.js';
 import { readContractSource } from '../helpers/sourceContract.js';
 
@@ -1176,4 +1178,76 @@ export async function runUiAndShortcutsTests(ctx) {
 
   console.log('✓ Vector 104 Passed: Batch 5-7 handlers, markdown, UI state, shortcuts & manifest integrity verified.');
 
+  // --- TEST 114: Extendable Chat Sidebar (230px Floor, Pointer Drag Resize, Reset & Persistence) ---
+  console.log('--- TEST 114: Extendable Chat Sidebar Resizer, 230px Floor & Persistence ---');
+  assert.strictEqual(sbResizer114.MIN_SIDEBAR_WIDTH, 230, 'Sidebar minimum width equals current 230px width');
+  assert.strictEqual(sbResizer114.clampSidebarWidth(120, { getBoundingClientRect: function r() { return { width: 900 }; } }), 230, 'Cannot shrink below 230px floor');
+  assert.strictEqual(sbResizer114.clampSidebarWidth(360, { getBoundingClientRect: function r() { return { width: 900 }; } }), 360, 'Allows extending sidebar width cleanly when space allows');
+  assert.strictEqual(sbResizer114.clampSidebarWidth(900, { getBoundingClientRect: function r() { return { width: 900 }; } }), 580, 'Caps extended width cleanly on wide panel');
+
+  var prevSbWidth114 = ds114.state.sidebarWidth;
+  var origWin114 = globalThis.window;
+  var origDoc114 = globalThis.document;
+  var origLs114 = globalThis.localStorage;
+  try {
+    var winListeners114 = {};
+    var lsStore114 = {};
+    globalThis.localStorage = {
+      getItem: function gLs114(k) { return lsStore114[k] || null; },
+      setItem: function sLs114(k, v) { lsStore114[k] = String(v); }
+    };
+    globalThis.window = {
+      addEventListener: function wAdd114(t, fn) { winListeners114[t] = fn; },
+      removeEventListener: function wRem114(t) { delete winListeners114[t]; },
+      innerWidth: 960
+    };
+    globalThis.document = { body: { style: { cursor: '' } } };
+
+    var styleVars114 = {};
+    var sbClasses114 = { resizing: false, closed: false };
+    var rsClasses114 = { active: false };
+    var rsListeners114 = {};
+    var mockSidebar114 = {
+      parentElement: { getBoundingClientRect: function pr() { return { width: 960 }; } },
+      getBoundingClientRect: function sr() { return { width: 230 }; },
+      style: { setProperty: function sp(k, v) { styleVars114[k] = v; } },
+      classList: {
+        contains: function c114(n) { return Boolean(sbClasses114[n]); },
+        add: function a114(n) { sbClasses114[n] = true; },
+        remove: function rem114(n) { sbClasses114[n] = false; }
+      }
+    };
+    var mockResizer114 = {
+      addEventListener: function rAdd114(t, fn) { rsListeners114[t] = fn; },
+      classList: {
+        add: function ra114(n) { rsClasses114[n] = true; },
+        remove: function rrem114(n) { rsClasses114[n] = false; }
+      }
+    };
+
+    ds114.state.sidebarWidth = 230;
+    sbResizer114.initSidebarResizer(mockSidebar114, mockResizer114);
+    assert.strictEqual(styleVars114['--cr-sidebar-width'], '230px', 'Initializes --cr-sidebar-width to 230px');
+
+    rsListeners114.mousedown({ button: 0, clientX: 230, preventDefault: function p114() {} });
+    assert.strictEqual(sbClasses114.resizing, true, 'Adds resizing class on drag start');
+    winListeners114.mousemove({ clientX: 350 });
+    assert.strictEqual(styleVars114['--cr-sidebar-width'], '350px', 'Dragging handle right extends sidebar to 350px');
+    winListeners114.mousemove({ clientX: 100 });
+    assert.strictEqual(styleVars114['--cr-sidebar-width'], '230px', 'Dragging past left edge stops at 230px minimum');
+    winListeners114.mousemove({ clientX: 380 });
+    winListeners114.mouseup();
+    assert.strictEqual(sbClasses114.resizing, false, 'Removes resizing class on drag end');
+    assert.strictEqual(lsStore114.coderun_sidebar_width, '380', 'Persists extended sidebar width');
+
+    rsListeners114.dblclick();
+    assert.strictEqual(styleVars114['--cr-sidebar-width'], '230px', 'Double-clicking resizer resets sidebar to 230px');
+    assert.strictEqual(lsStore114.coderun_sidebar_width, '230', 'Persists reset width');
+  } finally {
+    ds114.state.sidebarWidth = prevSbWidth114;
+    if (origWin114 === undefined) delete globalThis.window; else globalThis.window = origWin114;
+    if (origDoc114 === undefined) delete globalThis.document; else globalThis.document = origDoc114;
+    if (origLs114 === undefined) delete globalThis.localStorage; else globalThis.localStorage = origLs114;
+  }
+  console.log('✓ Vector 114 Passed: Extendable chat sidebar resizer, 230px floor & persistence verified.');
 }

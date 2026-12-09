@@ -32,6 +32,7 @@ if (typeof window !== "undefined" && !!window.VSCODE && window.VSCODE_API) {
 
 export var state = {
   sidebarOpen: vscodeState.sidebarOpen !== undefined ? vscodeState.sidebarOpen : true,
+  sidebarWidth: Math.max(230, Number(vscodeState.sidebarWidth || (typeof localStorage !== "undefined" ? localStorage.getItem("coderun_sidebar_width") : 0)) || 230),
   conversations: vscodeState.conversations || [],
   activeConversationId: vscodeState.activeConversationId || null,
   renamingId: null,

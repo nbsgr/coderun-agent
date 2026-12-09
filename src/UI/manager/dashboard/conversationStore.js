@@ -15,6 +15,7 @@ export function saveStateToVscode() {
     try {
       window.VSCODE_API.setState({
         sidebarOpen: ds.state.sidebarOpen,
+        sidebarWidth: ds.state.sidebarWidth,
         conversations: ds.state.conversations,
         activeConversationId: ds.state.activeConversationId,
         selectedModel: ds.state.selectedModel,
