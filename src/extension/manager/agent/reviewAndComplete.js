@@ -143,13 +143,15 @@ export async function concludeTurnOrRequestRefinement(ctx) {
   var isTrulyVerified = (!hasReviewIssues) && (failedMutationsCount === 0) &&
     (modifiedCount === 0 ? true : (verificationRan && verificationPassed));
 
-  var verifiedReportData = sg.buildVerifiedExecutionReport(sessionId, sessionCtx, activeTrace);
+  var verifiedReportData = sg.buildVerifiedExecutionReport(sessionId, sessionCtx, activeTrace, activeToolDefinitions);
   var completionEvidence = {
     modelCompleted: true,
     reviewPassed: !hasReviewIssues,
     modifiedFilesCount: modifiedCount,
     failedMutationsCount: failedMutationsCount,
     verifiedCounts: verifiedReportData.verifiedCounts,
+    toolCoverage: verifiedReportData.toolCoverage,
+    persistedSideEffects: verifiedReportData.persistedSideEffects,
     verification: {
       required: modifiedCount > 0,
       executed: verificationRan,

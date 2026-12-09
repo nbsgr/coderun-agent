@@ -505,6 +505,13 @@ function defaultFormatResult(toolName, result) {
   if (res.output !== undefined) parts.push('Output:' + res.output);
   if (res.message !== undefined) parts.push('Message: ' + res.message);
   if (res.entries !== undefined) parts.push('Entries: ' + JSON.stringify(res.entries));
+  if (res.symbols !== undefined) parts.push('Symbols: ' + JSON.stringify(res.symbols));
+  if (res.definitions !== undefined) parts.push('Definitions: ' + JSON.stringify(res.definitions));
+  if (res.references !== undefined) parts.push('References: ' + JSON.stringify(res.references));
+  if (res.subagents !== undefined) {
+    parts.push('Count: ' + (res.count !== undefined ? res.count : (Array.isArray(res.subagents) ? res.subagents.length : 0)));
+    parts.push('Subagents: ' + JSON.stringify(res.subagents));
+  }
   if (res.matches !== undefined) parts.push('Matches: ' + JSON.stringify(res.matches));
   if (res.results !== undefined) {
     if (Array.isArray(res.results)) {

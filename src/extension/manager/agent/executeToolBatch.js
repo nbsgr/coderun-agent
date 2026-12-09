@@ -15,6 +15,9 @@ import {
   checkToolFailureRepetition
 } from '../../agents/prompt/toolContextBuilder.js';
 import * as pp from './planProgressSync.js';
+import * as tua from './toolUsageAudit.js';
+import * as sel from './sideEffectLedger.js';
+import * as voh from './visualObservationHelper.js';
 
 // ==========================================
 // TOOL BATCH EXECUTION & HYGIENE GUARDS
@@ -150,6 +153,9 @@ export async function runToolCallBatch(batchCtx) {
     var rItem = results[vrIdx];
     var tcItem = completedToolCalls[vrIdx];
     var parsedArgs = (tcItem && tcItem.function && tcItem.function.arguments) || {};
+    var itemSucceeded = !(rItem.result && rItem.result.success === false);
+    tua.recordToolInvocation(sessionCtx, rItem.tool_name, itemSucceeded);
+    sel.recordSideEffectMutation(sessionCtx, rItem.tool_name, parsedArgs, rItem.result);
     if (pp.isVerificationToolOrCommand(rItem.tool_name, parsedArgs)) {
       sessionCtx.verificationRan = true;
       sessionCtx.verificationPassed = Boolean(rItem.result && rItem.result.success !== false && (rItem.result.exit_code === undefined || rItem.result.exit_code === 0));
@@ -216,6 +222,11 @@ export async function runToolCallBatch(batchCtx) {
       tool_name: toolResults[j].tool_name,
       result: toolResults[j].result
     });
+  }
+
+  var visualObsMsg = await voh.buildScreenshotObservationMessage(toolResults);
+  if (visualObsMsg) {
+    messages.push(visualObsMsg);
   }
 
   var repeatWarning = null;

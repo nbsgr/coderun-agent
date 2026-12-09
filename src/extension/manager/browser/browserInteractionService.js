@@ -124,37 +124,144 @@ export async function evaluateCode(code, pageId, sessionId, options) {
   return { evalResult: await nl.invokeNativeLmTool(nativeEval, evalParams) };
 }
 
-export async function selectDropdownOption(selector, selectOpts, pageId, options) {
-  if (!selector) throw new Error('selector is required');
-  selectOpts = selectOpts || {};
-  var targetValue = selectOpts.value ? String(selectOpts.value) : '';
-  var targetLabel = selectOpts.label ? String(selectOpts.label) : '';
-  var code = '(async function selectOptionOnPage() {\n' +
-    '  var sel = ' + JSON.stringify(selector) + ';\n' +
-    '  var val = ' + JSON.stringify(targetValue) + ';\n' +
-    '  var lbl = ' + JSON.stringify(targetLabel) + ';\n' +
-    '  if (typeof page !== "undefined" && typeof page.selectOption === "function") {\n' +
-    '    var arg = val ? val : { label: lbl };\n' +
-    '    return await page.selectOption(sel, arg);\n' +
+// Build Playwright/DOM script that selects a dropdown option and reads back the confirmed state
+function buildSelectOptionScript(targetSelector, targetRef, targetValue, targetLabel) {
+  return 'return await (async function selectOptionOnPage() {\n' +
+    '  var sel = ' + JSON.stringify(targetSelector || '') + ';\n' +
+    '  var refAttr = ' + JSON.stringify(targetRef || '') + ';\n' +
+    '  var val = ' + JSON.stringify(targetValue || '') + ';\n' +
+    '  var lbl = ' + JSON.stringify(targetLabel || '') + ';\n' +
+    '  function domSelectAndVerify(el, wantVal, wantLbl) {\n' +
+    '    if (!el || String(el.tagName || "").toUpperCase() !== "SELECT") {\n' +
+    '      return { ok: false, error: "Target is not a <select> element: " + sel };\n' +
+    '    }\n' +
+    '    var opts = el.options || [];\n' +
+    '    var matchedIdx = -1;\n' +
+    '    var wValLow = String(wantVal || "").toLowerCase();\n' +
+    '    var wLblLow = String(wantLbl || "").toLowerCase();\n' +
+    '    for (var i = 0; i < opts.length; i++) {\n' +
+    '      var oVal = String(opts[i].value || "");\n' +
+    '      var oTxt = String(opts[i].textContent || "").trim();\n' +
+    '      if ((wantVal && oVal === wantVal) || (wantLbl && oTxt === wantLbl)) { matchedIdx = i; break; }\n' +
+    '    }\n' +
+    '    if (matchedIdx === -1) {\n' +
+    '      for (var j = 0; j < opts.length; j++) {\n' +
+    '        var oValL = String(opts[j].value || "").toLowerCase();\n' +
+    '        var oTxtL = String(opts[j].textContent || "").trim().toLowerCase();\n' +
+    '        if ((wValLow && (oValL === wValLow || oTxtL === wValLow)) || (wLblLow && (oTxtL === wLblLow || oValL === wLblLow))) { matchedIdx = j; break; }\n' +
+    '      }\n' +
+    '    }\n' +
+    '    if (matchedIdx === -1) {\n' +
+    '      return { ok: false, error: "Matching <option> not found for value=" + wantVal + " label=" + wantLbl };\n' +
+    '    }\n' +
+    '    var chosenVal = opts[matchedIdx].value;\n' +
+    '    el.selectedIndex = matchedIdx;\n' +
+    '    el.value = chosenVal;\n' +
+    '    el.dispatchEvent(new Event("input", { bubbles: true }));\n' +
+    '    el.dispatchEvent(new Event("change", { bubbles: true }));\n' +
+    '    var selOpt = el.options[el.selectedIndex];\n' +
+    '    return { ok: el.value === chosenVal, value: el.value, label: selOpt ? String(selOpt.textContent || "").trim() : "" };\n' +
     '  }\n' +
-    '  var el = document.querySelector(sel);\n' +
-    '  if (!el) throw new Error("Select element not found: " + sel);\n' +
-    '  var opts = el.options || [];\n' +
-    '  for (var i = 0; i < opts.length; i++) {\n' +
-    '    if ((val && opts[i].value === val) || (lbl && String(opts[i].textContent || "").trim() === lbl)) {\n' +
-    '      el.value = opts[i].value;\n' +
+    '  if (typeof page !== "undefined" && typeof page.locator === "function") {\n' +
+    '    var loc = page.locator(sel).first();\n' +
+    '    var matchedOption = await loc.evaluate(function findOpt(el, p) {\n' +
+    '      if (!el || String(el.tagName || "").toUpperCase() !== "SELECT") return { ok: false, error: "Element is not a <select>" };\n' +
+    '      var opts = el.options || [];\n' +
+    '      var wv = String(p.val || "").toLowerCase();\n' +
+    '      var wl = String(p.lbl || "").toLowerCase();\n' +
+    '      for (var i = 0; i < opts.length; i++) {\n' +
+    '        if ((p.val && opts[i].value === p.val) || (p.lbl && String(opts[i].textContent || "").trim() === p.lbl)) return { ok: true, targetValue: opts[i].value };\n' +
+    '      }\n' +
+    '      for (var j = 0; j < opts.length; j++) {\n' +
+    '        var ov = String(opts[j].value || "").toLowerCase();\n' +
+    '        var ot = String(opts[j].textContent || "").trim().toLowerCase();\n' +
+    '        if ((wv && (ov === wv || ot === wv)) || (wl && (ot === wl || ov === wl))) return { ok: true, targetValue: opts[j].value };\n' +
+    '      }\n' +
+    '      return { ok: false, error: "No matching option in <select>" };\n' +
+    '    }, { val: val, lbl: lbl });\n' +
+    '    if (!matchedOption || !matchedOption.ok) return JSON.stringify(matchedOption || { ok: false, error: "Failed to resolve <select>" });\n' +
+    '    await loc.selectOption(matchedOption.targetValue);\n' +
+    '    var readBack = await loc.evaluate(function verifySel(el, expectedVal) {\n' +
+    '      var selOpt = el.options && el.options[el.selectedIndex];\n' +
+    '      return { ok: el.value === expectedVal, value: el.value, label: selOpt ? String(selOpt.textContent || "").trim() : "" };\n' +
+    '    }, matchedOption.targetValue);\n' +
+    '    return JSON.stringify(readBack);\n' +
+    '  }\n' +
+    '  if (typeof page !== "undefined" && typeof page.evaluate === "function") {\n' +
+    '    var cdpOut = await page.evaluate(function runCdpSelect(p) {\n' +
+    '      var el = null;\n' +
+    '      try { el = document.querySelector(p.sel); } catch (e) { el = null; }\n' +
+    '      if (!el && p.refAttr) el = document.querySelector(\'[data-aria-ref="\' + p.refAttr + \'"]\');\n' +
+    '      if (!el || String(el.tagName || "").toUpperCase() !== "SELECT") return JSON.stringify({ ok: false, error: "Select element not found: " + p.sel });\n' +
+    '      var opts = el.options || [];\n' +
+    '      var idx = -1;\n' +
+    '      var wv = String(p.val || "").toLowerCase();\n' +
+    '      var wl = String(p.lbl || "").toLowerCase();\n' +
+    '      for (var i = 0; i < opts.length; i++) {\n' +
+    '        if ((p.val && opts[i].value === p.val) || (p.lbl && String(opts[i].textContent || "").trim() === p.lbl)) { idx = i; break; }\n' +
+    '      }\n' +
+    '      if (idx === -1) {\n' +
+    '        for (var j = 0; j < opts.length; j++) {\n' +
+    '          var ov = String(opts[j].value || "").toLowerCase();\n' +
+    '          var ot = String(opts[j].textContent || "").trim().toLowerCase();\n' +
+    '          if ((wv && (ov === wv || ot === wv)) || (wl && (ot === wl || ov === wl))) { idx = j; break; }\n' +
+    '        }\n' +
+    '      }\n' +
+    '      if (idx === -1) return JSON.stringify({ ok: false, error: "Matching option not found in " + p.sel });\n' +
+    '      var chosen = opts[idx].value;\n' +
+    '      el.selectedIndex = idx;\n' +
+    '      el.value = chosen;\n' +
     '      el.dispatchEvent(new Event("input", { bubbles: true }));\n' +
     '      el.dispatchEvent(new Event("change", { bubbles: true }));\n' +
-    '      return opts[i].value;\n' +
-    '    }\n' +
+    '      return JSON.stringify({ ok: el.value === chosen, value: el.value, label: String(opts[idx].textContent || "").trim() });\n' +
+    '    }, { sel: sel, refAttr: refAttr, val: val, lbl: lbl });\n' +
+    '    return typeof cdpOut === "string" ? cdpOut : JSON.stringify(cdpOut);\n' +
     '  }\n' +
-    '  throw new Error("Matching option not found in " + sel);\n' +
+    '  if (typeof document !== "undefined") {\n' +
+    '    return JSON.stringify(domSelectAndVerify(document.querySelector(sel), val, lbl));\n' +
+    '  }\n' +
+    '  return JSON.stringify({ ok: false, error: "No Playwright page or DOM context available." });\n' +
     '})();';
-  var evalOut = await evaluateCode(code, pageId, selectOpts.sessionId || 'browser', options);
+}
+
+// Parse JSON confirmation payload from runPlaywrightCode or CDP evaluation text
+function parseVerifiedSelectResult(rawEval) {
+  if (!rawEval) return null;
+  if (typeof rawEval === 'object') return rawEval;
+  var text = String(rawEval).trim();
+  if (!text) return null;
+  var jsonMatch = text.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) return null;
+  try {
+    return JSON.parse(jsonMatch[0]);
+  } catch (parseErr) {
+    console.debug('[CODERUN BROWSER] selectOption verify parse fallback:', parseErr ? parseErr.message : parseErr);
+    return null;
+  }
+}
+
+export async function selectDropdownOption(selector, selectOpts, pageId, options) {
+  selectOpts = selectOpts || {};
+  var target = bp.resolveNativeTargetOptions(selector, selectOpts.ref);
+  if (!target.selector) throw new Error('selector or ref is required');
+  var targetValue = selectOpts.value ? String(selectOpts.value) : '';
+  var targetLabel = selectOpts.label ? String(selectOpts.label) : '';
+  var code = buildSelectOptionScript(target.selector, target.ref, targetValue, targetLabel);
+  var evalOut = await evaluateCode(code, pageId || selectOpts.pageId, selectOpts.sessionId || 'browser', options);
+  var rawResult = evalOut && evalOut.evalResult;
+  bp.throwOnNativeLocatorFailure(rawResult);
+
+  var verified = parseVerifiedSelectResult(rawResult);
+  if (!verified || !verified.ok) {
+    var failReason = (verified && verified.error) ? verified.error : ('selectOption did not verify change (raw result: ' + String(rawResult) + ')');
+    throw new Error(failReason);
+  }
   return {
     status: 200,
-    message: 'Selected option (' + (targetValue || targetLabel) + ') in ' + selector,
-    evalResult: evalOut && evalOut.evalResult
+    selectedValue: verified.value,
+    selectedLabel: verified.label || verified.value,
+    message: 'Verified selected value="' + verified.value + '" (label="' + (verified.label || verified.value) + '") in ' + target.selector,
+    evalResult: rawResult
   };
 }
 

@@ -23,9 +23,9 @@ export async function* selectOptionTool(args, context) {
   yield { type: 'action', action: 'Selecting option in ' + (selector || ('ref=' + ref)) + '...' };
 
   try {
-    var targetSelector = selector || ('[aria-ref="' + ref + '"]');
     var sessionId = (context && context.sessionId) ? context.sessionId : 'browser';
-    var res = await bm.selectDropdownOption(targetSelector, {
+    var res = await bm.selectDropdownOption(selector, {
+      ref: ref,
       value: value,
       label: label,
       pageId: pageId,
@@ -33,7 +33,7 @@ export async function* selectOptionTool(args, context) {
     });
     yield {
       type: 'result',
-      result: (res && res.message) ? res.message : ('Selected option in ' + targetSelector)
+      result: (res && res.message) ? res.message : ('Selected option in ' + (selector || ('ref=' + ref)))
     };
   } catch (err) {
     yield { type: 'error', error: 'Failed to select option: ' + err.message };

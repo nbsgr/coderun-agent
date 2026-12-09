@@ -109,6 +109,7 @@ export async function* spawnSubagentTool(args, context) {
       return;
     }
 
+    var startedAt = Date.now();
     yield {
       type: 'tool_result',
       tool: 'spawn_subagent',
@@ -123,8 +124,9 @@ export async function* spawnSubagentTool(args, context) {
       task: task,
       execution: execution,
       status: 'running',
-      output: "Subagent '" + name + "' is running on the assigned task and will return the response.",
-      message: "Subagent '" + name + "' (" + id + ") started successfully in " + execution + " mode. It is running on the assigned task and will return the response.",
+      started_at: startedAt,
+      output: "Subagent '" + name + "' is running on the assigned task and will return the response (id: " + id + ", mode: " + execution + ", started_at: " + startedAt + ").",
+      message: "Subagent '" + name + "' (" + id + ") started successfully in non-blocking " + execution + " mode (started_at: " + startedAt + "). It is running on the assigned task and will return the response.",
       result: {
         agentId: id,
         subagent_id: id,
@@ -134,6 +136,7 @@ export async function* spawnSubagentTool(args, context) {
         task: task,
         execution: execution,
         status: 'running',
+        started_at: startedAt,
         summary: "Subagent '" + name + "' is running on the assigned task and will return the response.",
         output: "Subagent '" + name + "' is running on the assigned task and will return the response."
       }

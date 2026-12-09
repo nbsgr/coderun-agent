@@ -25,6 +25,16 @@ import * as shu from '../../src/extension/agents/subagents/subagentHistoryUpdate
 import * as csr from '../../src/extension/manager/chats/conversationStatusReconciler.js';
 import * as tcCtrl from '../../src/extension/manager/terminal/terminalControls.js';
 import * as tss from '../../src/extension/manager/terminal/sessionStore.js';
+import * as tcc from '../../src/extension/tools/shared/toolConcurrencyClassifier.js';
+import * as sp from '../../src/extension/context/knowledge/symbolParser.js';
+import * as tua from '../../src/extension/manager/agent/toolUsageAudit.js';
+import * as sel from '../../src/extension/manager/agent/sideEffectLedger.js';
+import * as voh from '../../src/extension/manager/agent/visualObservationHelper.js';
+import * as lel from '../../src/extension/manager/agent/liveExecutionLedger.js';
+import * as ce from '../../src/extension/agents/prompt/contextEngine.js';
+import * as bis from '../../src/extension/manager/browser/browserInteractionService.js';
+import * as bState from '../../src/extension/manager/browser/browserState.js';
+import * as vscodeMock111 from 'vscode';
 import * as mus from '../../src/UI/manager/media/mediaUriSanitizer.js';
 import * as te from '../../src/extension/tools/toolExecutor.js';
 import * as tr from '../../src/extension/tools/toolRegistry.js';
@@ -740,10 +750,152 @@ async function verifyTerminalSubagentAndReloadStatusSettlement() {
   console.log('✓ Vector 109 Passed: Terminal exit/stop persistence, subagent launch settlement & cold-reload orphan reconciliation verified.');
 }
 
+// Verify MCP/browser concurrency classification, symbolParser arrow/CRLF fixes, LSP/subagent formatting, side effects & visual observation
+async function verifyConcurrencySymbolsCoverageSideEffectsAndVision(ctx) {
+  console.log('--- TEST 110: UI Concurrency Serialization, SymbolParser, Formatters, Tool Coverage, Side Effects & Visual Screenshot Loop ---');
+  ensureToolsRegistered();
+
+  // 1. Verify MCP UI & mutation tools classify as serialized while pure reads stay parallel-safe
+  assert.strictEqual(tcc.classifyMcpToolConcurrency('puppeteer_type', 'Type into element').concurrency, 'serialized', 'MCP puppeteer_type is serialized');
+  assert.strictEqual(tcc.classifyMcpToolConcurrency('puppeteer_click', 'Click button').concurrency, 'serialized', 'MCP puppeteer_click is serialized');
+  assert.strictEqual(tcc.classifyMcpToolConcurrency('create_entities', 'Create entities').concurrency, 'serialized', 'MCP create_entities is serialized');
+  assert.strictEqual(tcc.classifyMcpToolConcurrency('read_graph', 'Read memory graph').concurrency, 'parallel-safe', 'MCP read_graph stays parallel-safe');
+  assert.strictEqual(tr.isReadOnly('typeInPage'), false, 'typeInPage is non-readOnly (serialized)');
+  assert.strictEqual(tr.getExecutionSemantics('typeInPage').concurrency, 'serialized', 'typeInPage executes sequentially');
+
+  // 2. Verify symbolParser extracts exported/unparenthesized arrows, function expressions, CommonJS exports & CRLF files
+  var sampleSymCode = [
+    'export function lowercase(s) { return String(s).toLowerCase(); }',
+    'export const square = x => x * x;',
+    'export const cube = (x) => x * x * x;',
+    'const helperExpr = function(v) { return v; };',
+    'exports.legacyFn = function(a) { return a; };'
+  ].join('\r\n');
+  var parsedSyms = sp.parseSymbols(sampleSymCode, 'helpers.js');
+  var symNames = parsedSyms.map(function pickSymName(s) { return s.name; });
+  assert.deepStrictEqual(symNames, ['lowercase', 'square', 'cube', 'helperExpr', 'legacyFn'], 'symbolParser extracts all JS function variants cleanly');
+
+  // 3. Verify toolRegistry.formatResult serializes document_symbols, get_definition, find_references & subagents_list
+  var fmtDocSym = tr.formatResult('document_symbols', { success: true, symbols: [{ name: 'square', kind: 'Function', line: 2 }] });
+  var fmtDef = tr.formatResult('get_definition', { success: true, definitions: [{ file_path: 'helpers.js', line: 2 }] });
+  var fmtRefs = tr.formatResult('find_references', { success: true, references: [{ file_path: 'app.js', line: 10 }] });
+  var fmtSubs = tr.formatResult('subagents_list', { success: true, count: 1, subagents: [{ id: 'fs-explorer', status: 'running' }] });
+  assert.ok(fmtDocSym.indexOf('square') !== -1, 'formatResult includes document_symbols entries');
+  assert.ok(fmtDef.indexOf('helpers.js') !== -1, 'formatResult includes get_definition entries');
+  assert.ok(fmtRefs.indexOf('app.js') !== -1, 'formatResult includes find_references entries');
+  assert.ok(fmtSubs.indexOf('fs-explorer') !== -1 && fmtSubs.indexOf('Count: 1') !== -1, 'formatResult includes subagents_list count and items');
+
+  // 4. Verify toolUsageAudit X-of-Y coverage & sideEffectLedger persisted MCP tracking
+  var auditCtx110 = {};
+  tua.recordToolInvocation(auditCtx110, 'read_file', true);
+  tua.recordToolInvocation(auditCtx110, 'list_symbols', true);
+  var covReport = tua.buildToolCoverageReport(auditCtx110, [{ name: 'read_file' }, { name: 'list_symbols' }, { name: 'write_file' }, { name: 'delete_file' }]);
+  assert.strictEqual(covReport.invokedCount, 2, 'Invoked count tracks distinct executed tools');
+  assert.strictEqual(covReport.availableCount, 4, 'Available count tracks exposed tool count');
+
+  sel.recordSideEffectMutation(auditCtx110, 'mcp__memory__create_entities', { entities: [{ name: 'DemoWorkspace' }, { name: 'Inception' }] }, { success: true });
+  sel.recordSideEffectMutation(auditCtx110, 'mcp__memory__delete_entities', { entityNames: ['Inception'] }, { success: true });
+  var persistedEffects = sel.summarizePersistedSideEffects(auditCtx110);
+  assert.deepStrictEqual(persistedEffects.persistedMcpEntities, ['DemoWorkspace'], 'Side-effect ledger tracks created vs deleted MCP memory entities');
+
+  // 5. Verify visualObservationHelper encodes captured screenshot PNG into vision observation payload
+  var pngPath110 = path.join(ctx.testDir, 'shot_110.png');
+  fs.writeFileSync(pngPath110, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+  var obsMsg = await voh.buildScreenshotObservationMessage([
+    { tool_name: 'screenshotPage', result: { success: true, media: { type: 'image', filePath: pngPath110, filename: 'shot_110.png' } } }
+  ]);
+  assert.ok(obsMsg && obsMsg.source === 'tool_visual_observation' && obsMsg.isSystemFeedback === true, 'Screenshot produces transient visual observation message');
+  assert.ok(Array.isArray(obsMsg.images) && obsMsg.images.length === 1 && obsMsg.images[0].indexOf('data:image/png;base64,') === 0, 'Screenshot image encoded as data URI for vision models');
+
+  console.log('✓ Vector 110 Passed: Concurrency serialization, symbolParser, result formatters, X-of-Y audit, side-effect ledger & screenshot vision inspection verified.');
+}
+
+// Verify selectOption return/await + DOM verification, media side-effect tracking & live execution ledger injection
+async function verifySelectOptionAndLiveLedger(ctx) {
+  console.log('--- TEST 111: selectOption Verified Selection & Ref Handling, Media Tracking & Live Execution Ledger ---');
+
+  var origLmTools = vscodeMock111.lm.tools;
+  var origInvokeLm = vscodeMock111.lm.invokeTool;
+  var origBrowserState = Object.assign({}, bState.getBrowserState());
+  var recordedScripts = [];
+
+  vscodeMock111.lm.tools = [{ name: 'run_playwright_code' }];
+  bState.getBrowserState().activePageId = 'page_111';
+  bState.getBrowserState().currentUrl = 'http://127.0.0.1:8123/form.html';
+
+  try {
+    // 1. Successful verified selectOption returns selectedValue & starts script with return await
+    vscodeMock111.lm.invokeTool = async function invokeOk111(name, opts) {
+      recordedScripts.push(opts && opts.input && opts.input.code ? opts.input.code : '');
+      return { content: [{ text: JSON.stringify({ ok: true, value: 'groq', label: 'Groq' }) }] };
+    };
+    var selOkRes = await bis.selectDropdownOption('#provider', { label: 'Groq', pageId: 'page_111' }, 'page_111');
+    assert.strictEqual(selOkRes.selectedValue, 'groq', 'selectDropdownOption returns verified value');
+    assert.ok(selOkRes.message.indexOf('value="groq"') !== -1, 'selectDropdownOption message cites verified selected value');
+    assert.ok(recordedScripts[0].indexOf('return await (async function selectOptionOnPage()') === 0, 'selectOption script uses return await so Playwright awaits selection');
+
+    // 2. Aria ref passes aria-ref=e12 instead of invalid DOM [aria-ref]
+    await bis.selectDropdownOption('', { ref: 'e12', value: 'groq', pageId: 'page_111' }, 'page_111');
+    assert.ok(recordedScripts[1].indexOf('"aria-ref=e12"') !== -1, 'selectDropdownOption normalizes ref into Playwright aria-ref selector');
+    assert.strictEqual(recordedScripts[1].indexOf('[aria-ref='), -1, 'Does not mangle ref into invalid CSS attribute selector');
+
+    // 3. Unchanged/undefined evaluation MUST throw rather than returning fake success
+    vscodeMock111.lm.invokeTool = async function invokeEmpty111() {
+      return { content: [{ text: 'undefined' }] };
+    };
+    var threwOnUndefined = false;
+    try {
+      await bis.selectDropdownOption('#provider', { label: 'Groq', pageId: 'page_111' }, 'page_111');
+    } catch (selErr1) {
+      threwOnUndefined = selErr1 && selErr1.message.indexOf('did not verify change') !== -1;
+    }
+    assert.strictEqual(threwOnUndefined, true, 'selectDropdownOption rejects instead of faking success when Playwright returns undefined');
+
+    vscodeMock111.lm.invokeTool = async function invokeMismatch111() {
+      return { content: [{ text: JSON.stringify({ ok: false, error: 'No matching option in <select>' }) }] };
+    };
+    var threwOnNoMatch = false;
+    try {
+      await bis.selectDropdownOption('#provider', { label: 'Missing', pageId: 'page_111' }, 'page_111');
+    } catch (selErr2) {
+      threwOnNoMatch = selErr2 && selErr2.message.indexOf('No matching option') !== -1;
+    }
+    assert.strictEqual(threwOnNoMatch, true, 'selectDropdownOption surfaces explicit option-match failure');
+  } finally {
+    vscodeMock111.lm.tools = origLmTools;
+    vscodeMock111.lm.invokeTool = origInvokeLm;
+    bState.getBrowserState().activePageId = origBrowserState.activePageId;
+    bState.getBrowserState().currentUrl = origBrowserState.currentUrl;
+  }
+
+  // 4. Verify liveExecutionLedger + mediaFiles + refreshIterationContext injection
+  var ledgerCtx = {};
+  tua.recordToolInvocation(ledgerCtx, 'read_file', true);
+  tua.recordToolInvocation(ledgerCtx, 'read_file', true);
+  tua.recordToolInvocation(ledgerCtx, 'screenshotPage', true);
+  sel.recordSideEffectMutation(ledgerCtx, 'write_file', { file_path: '.coderun-tmp/form.html' }, { success: true });
+  sel.recordSideEffectMutation(ledgerCtx, 'screenshotPage', {}, { success: true, media: { type: 'image', filePath: 'media/shot_111.png' } });
+  sel.recordSideEffectMutation(ledgerCtx, 'mcp__memory__create_entities', { entities: [{ name: 'DemoNode' }] }, { success: true });
+
+  var ledgerText = lel.formatLiveExecutionLedger(ledgerCtx);
+  assert.ok(ledgerText.indexOf('Total tool calls executed: 3 across 2 distinct tools.') !== -1, 'Live ledger computes exact server-side total and distinct counts');
+  assert.ok(ledgerText.indexOf('read_file=2, screenshotPage=1') !== -1, 'Live ledger includes per-tool breakdown');
+  assert.ok(ledgerText.indexOf('media/shot_111.png') !== -1, 'Live ledger discloses persisted screenshot media files');
+
+  var sysMsgs = [{ role: 'system', content: 'Base system instructions' }];
+  await ce.refreshIterationContext(sysMsgs, 'thinking', ledgerCtx, 'sess_ledger_111', ctx.testDir);
+  assert.ok(sysMsgs[0].content.indexOf('## LIVE EXECUTION LEDGER (AUTHORITATIVE SERVER COUNTS)') !== -1, 'refreshIterationContext injects live ledger before final model response');
+  assert.ok(sysMsgs[0].content.indexOf('DemoNode') !== -1, 'Injected ledger keeps persisted MCP entities visible to model');
+
+  console.log('✓ Vector 111 Passed: selectOption return/await + DOM verification, media tracking & live execution ledger verified.');
+}
+
 // Execute reload parity and tool remediation tests
 export async function runReloadParityAndFixesTests(ctx) {
   await verifyReloadParityAndPersistence(ctx);
   await verifyToolAndAgentRemediation(ctx);
   await verifyFullPersistenceAndScreenshotParity(ctx);
   await verifyTerminalSubagentAndReloadStatusSettlement();
+  await verifyConcurrencySymbolsCoverageSideEffectsAndVision(ctx);
+  await verifySelectOptionAndLiveLedger(ctx);
 }

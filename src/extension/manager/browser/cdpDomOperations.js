@@ -221,6 +221,9 @@ export async function evaluateCode(code, pageId, sessionId) {
     if (m === 'screenshot') {
       return await pm.captureScreenshot(Boolean(a[0] && a[0].fullPage), pageState.id, sessionId);
     }
+    if (m === 'selectOption') {
+      return await pm.selectDropdownOption(a[0], (a[1] && typeof a[1] === 'object') ? a[1] : { value: a[1] }, pageState.id);
+    }
     throw new Error('Unsupported page method: ' + m);
   }
 

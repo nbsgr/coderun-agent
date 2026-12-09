@@ -76,6 +76,20 @@ function accumulateChunkToolCalls(chunkToolCalls, toolCalls) {
   return streamingView;
 }
 
+function stripTransientVisualObservationImages(messages) {
+  if (!Array.isArray(messages)) return false;
+  var strippedAny = false;
+  for (var i = 0; i < messages.length; i++) {
+    var msg = messages[i];
+    if (msg && msg.source === 'tool_visual_observation' && Array.isArray(msg.images) && msg.images.length > 0) {
+      delete msg.images;
+      msg.content = '[Visual screenshot inspection unavailable because the active model does not support image inputs; rely on DOM/text outputs.]';
+      strippedAny = true;
+    }
+  }
+  return strippedAny;
+}
+
 export async function executeStreamingModelTurn(turnCtx) {
   var provider = turnCtx.provider;
   var config = turnCtx.config;
@@ -155,55 +169,71 @@ export async function executeStreamingModelTurn(turnCtx) {
     });
 
     var stream = provider.chat(config, messages, activeToolDefinitions, { signal: chatSignal });
-    for await (var chunk of stream) {
-      if (signal && (signal.stopped || signal.aborted)) {
-        break;
-      }
-      if (chunk.usage) {
-        var usageUpdate = tokenManager.updateUsage(chunk.usage);
-        if (usageUpdate) {
-          sessionUsage = usageUpdate.sessionUsage;
-          sessionUsage.context_limit = modelInputLimit;
-          if (usageUpdate.currentUsage.prompt_tokens > 0 && currentRawPromptEstimate > 0) {
-            lastActualPromptTokens = usageUpdate.currentUsage.prompt_tokens;
-            lastRawPromptEstimate = currentRawPromptEstimate;
-          }
-          sendEvent({ type: 'usage', usage: usageUpdate.currentUsage, totalUsage: sessionUsage });
+    async function consumeProviderStream(activeStream) {
+      for await (var chunk of activeStream) {
+        if (signal && (signal.stopped || signal.aborted)) {
+          break;
         }
-      }
-      if (chunk.thinking) {
-        if (chunk.thinkingKey && !iterationThinkingKey) {
-          iterationThinkingKey = chunk.thinkingKey;
-        }
-        iterationThinking += chunk.thinking;
-        fullThinking += chunk.thinking;
-        sendEvent({ message: { role: 'assistant', thinking: chunk.thinking, thinkingKey: chunk.thinkingKey || iterationThinkingKey || 'reasoning_content' } });
-      }
-      if (chunk.content) {
-        var parsed = tp.processThinkTags(chunk.content, inThinkTag, streamBuffer);
-        inThinkTag = parsed.inThinkTag;
-        streamBuffer = parsed.buffer;
-        if (parsed.thinking) {
-          iterationThinking += parsed.thinking;
-          fullThinking += parsed.thinking;
-          sendEvent({ message: { role: 'assistant', thinking: parsed.thinking, thinkingKey: iterationThinkingKey || 'reasoning_content' } });
-        }
-        if (parsed.content) {
-          iterationContent += parsed.content;
-          var trimmedCurrent = iterationContent.trimStart();
-          if (!isBufferingPotentialToolCall && (trimmedCurrent.startsWith('{') || trimmedCurrent.startsWith('```json') || trimmedCurrent.startsWith('```\n{'))) {
-            isBufferingPotentialToolCall = true;
-          }
-          if (isBufferingPotentialToolCall) {
-            bufferedJsonContent += parsed.content;
-          } else {
-            sendEvent({ message: { role: 'assistant', content: parsed.content } });
+        if (chunk.usage) {
+          var usageUpdate = tokenManager.updateUsage(chunk.usage);
+          if (usageUpdate) {
+            sessionUsage = usageUpdate.sessionUsage;
+            sessionUsage.context_limit = modelInputLimit;
+            if (usageUpdate.currentUsage.prompt_tokens > 0 && currentRawPromptEstimate > 0) {
+              lastActualPromptTokens = usageUpdate.currentUsage.prompt_tokens;
+              lastRawPromptEstimate = currentRawPromptEstimate;
+            }
+            sendEvent({ type: 'usage', usage: usageUpdate.currentUsage, totalUsage: sessionUsage });
           }
         }
+        if (chunk.thinking) {
+          if (chunk.thinkingKey && !iterationThinkingKey) {
+            iterationThinkingKey = chunk.thinkingKey;
+          }
+          iterationThinking += chunk.thinking;
+          fullThinking += chunk.thinking;
+          sendEvent({ message: { role: 'assistant', thinking: chunk.thinking, thinkingKey: chunk.thinkingKey || iterationThinkingKey || 'reasoning_content' } });
+        }
+        if (chunk.content) {
+          var parsed = tp.processThinkTags(chunk.content, inThinkTag, streamBuffer);
+          inThinkTag = parsed.inThinkTag;
+          streamBuffer = parsed.buffer;
+          if (parsed.thinking) {
+            iterationThinking += parsed.thinking;
+            fullThinking += parsed.thinking;
+            sendEvent({ message: { role: 'assistant', thinking: parsed.thinking, thinkingKey: iterationThinkingKey || 'reasoning_content' } });
+          }
+          if (parsed.content) {
+            iterationContent += parsed.content;
+            var trimmedCurrent = iterationContent.trimStart();
+            if (!isBufferingPotentialToolCall && (trimmedCurrent.startsWith('{') || trimmedCurrent.startsWith('```json') || trimmedCurrent.startsWith('```\n{'))) {
+              isBufferingPotentialToolCall = true;
+            }
+            if (isBufferingPotentialToolCall) {
+              bufferedJsonContent += parsed.content;
+            } else {
+              sendEvent({ message: { role: 'assistant', content: parsed.content } });
+            }
+          }
+        }
+        if (chunk.tool_calls && chunk.tool_calls.length) {
+          var streamingView = accumulateChunkToolCalls(chunk.tool_calls, toolCalls);
+          sendEvent({ message: { role: 'assistant', tool_calls: streamingView } });
+        }
       }
-      if (chunk.tool_calls && chunk.tool_calls.length) {
-        var streamingView = accumulateChunkToolCalls(chunk.tool_calls, toolCalls);
-        sendEvent({ message: { role: 'assistant', tool_calls: streamingView } });
+    }
+
+    try {
+      await consumeProviderStream(stream);
+    } catch (streamErr) {
+      var errLower = String((streamErr && streamErr.message) || streamErr || '').toLowerCase();
+      var isVisionReject = errLower.indexOf('image') !== -1 || errLower.indexOf('vision') !== -1 || errLower.indexOf('multimodal') !== -1 || errLower.indexOf('content') !== -1;
+      if (isVisionReject && !iterationContent && !iterationThinking && toolCalls.length === 0 && stripTransientVisualObservationImages(messages)) {
+        console.warn('[AGENT LOOP] Active model rejected visual screenshot input; retrying text-only turn.');
+        stream = provider.chat(config, messages, activeToolDefinitions, { signal: chatSignal });
+        await consumeProviderStream(stream);
+      } else {
+        throw streamErr;
       }
     }
 

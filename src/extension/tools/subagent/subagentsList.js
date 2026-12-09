@@ -4,6 +4,20 @@
 
 import * as sm from '../../agents/subagents/subagentManager.js';
 
+// Format compact summary string of active and finished child subagents
+function formatSubagentsSummary(list) {
+  if (!Array.isArray(list) || list.length === 0) {
+    return 'No child subagents found in this session.';
+  }
+  var lines = ['Found ' + list.length + ' child subagent(s):'];
+  for (var i = 0; i < list.length; i++) {
+    var item = list[i];
+    if (!item) continue;
+    lines.push('- [' + String(item.role || 'coder').toUpperCase() + '] ' + (item.name || item.id) + ' (' + item.id + '): ' + (item.status || 'unknown'));
+  }
+  return lines.join('\n');
+}
+
 // List all child subagents created in the active parent session
 export async function* subagentsListTool(args, context) {
   var parentSessionId = context ? context.sessionId : 'default';
@@ -17,6 +31,7 @@ export async function* subagentsListTool(args, context) {
   };
 
   var list = sm.listSubagents(parentSessionId);
+  var summaryMsg = formatSubagentsSummary(list);
 
   yield {
     type: 'tool_result',
@@ -25,6 +40,8 @@ export async function* subagentsListTool(args, context) {
     args: args,
     success: true,
     count: list.length,
-    subagents: list
+    subagents: list,
+    message: summaryMsg,
+    output: summaryMsg
   };
 }

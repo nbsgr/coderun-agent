@@ -1,0 +1,40 @@
+// ==========================================
+// LIVE EXECUTION LEDGER CONTEXT FORMATTER
+// ==========================================
+
+import * as sel from './sideEffectLedger.js';
+
+// Format authoritative tool invocation counts and persisted side effects for system context injection
+export function formatLiveExecutionLedger(sessionCtx) {
+  if (!sessionCtx || !sessionCtx.invokedToolsMap) return '';
+  var map = sessionCtx.invokedToolsMap;
+  var names = Object.keys(map).sort();
+  if (names.length === 0) return '';
+
+  var totalCalls = 0;
+  var breakdown = [];
+  for (var i = 0; i < names.length; i++) {
+    var tName = names[i];
+    var entry = map[tName];
+    var count = (entry && entry.count) || 0;
+    totalCalls += count;
+    breakdown.push(tName + '=' + count);
+  }
+
+  var sideEffects = sel.summarizePersistedSideEffects(sessionCtx);
+  var lines = [
+    '## LIVE EXECUTION LEDGER (AUTHORITATIVE SERVER COUNTS)',
+    '- Total tool calls executed: ' + totalCalls + ' across ' + names.length + ' distinct tools.',
+    '- Per-tool invocation counts: ' + breakdown.join(', ')
+  ];
+  if (sideEffects.persistedFiles.length > 0) {
+    lines.push('- Persisted files created (not yet deleted): ' + sideEffects.persistedFiles.join(', '));
+  }
+  if (sideEffects.persistedMcpEntities.length > 0) {
+    lines.push('- Persisted MCP memory entities still present: ' + sideEffects.persistedMcpEntities.join(', '));
+  }
+  if (sideEffects.persistedMediaFiles.length > 0) {
+    lines.push('- Persisted screenshots/media in extension storage: ' + sideEffects.persistedMediaFiles.join(', '));
+  }
+  return lines.join('\n');
+}

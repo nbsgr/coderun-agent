@@ -52,6 +52,7 @@ export function registerVscodeBrowserTools(reg) {
         dangerous: def.dangerous || false,
         needsPermission: def.dangerous || false,
         readOnly: def.readOnly || false,
+        concurrency: def.readOnly ? 'parallel-safe' : 'serialized',
         description: def.description,
         parameters: def.parameters,
         required: def.required

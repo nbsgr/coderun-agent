@@ -4,6 +4,8 @@
 
 import * as mm from '../../context/session/memoryManager.js';
 import * as pm from '../../context/planning/planningManager.js';
+import * as tua from './toolUsageAudit.js';
+import * as sel from './sideEffectLedger.js';
 
 // Normalize trace steps into compact step entries for formatExecutionReport
 function collectTraceSteps(trace) {
@@ -50,7 +52,7 @@ function computeVerifiedCounts(sessionId, sessionCtx, steps) {
 }
 
 // Build authoritative execution report payload passed to formatExecutionReport and completionEvidence
-export function buildVerifiedExecutionReport(sessionId, sessionCtx, trace) {
+export function buildVerifiedExecutionReport(sessionId, sessionCtx, trace, activeToolDefinitions) {
   var plans = pm.getSessionPlans(sessionId) || [];
   var activePlan = (sessionCtx && sessionCtx.plan) || (plans.length ? plans[plans.length - 1] : null);
   var steps = collectTraceSteps(trace);
@@ -62,12 +64,16 @@ export function buildVerifiedExecutionReport(sessionId, sessionCtx, trace) {
     totalDuration = trace.durationMs;
   }
   var verifiedCounts = computeVerifiedCounts(sessionId, sessionCtx, steps);
+  var toolCoverage = tua.buildToolCoverageReport(sessionCtx, activeToolDefinitions);
+  var persistedSideEffects = sel.summarizePersistedSideEffects(sessionCtx);
 
   return {
     planId: (activePlan && activePlan.id) ? activePlan.id : 'none',
     status: verifiedCounts.failedMutationsCount > 0 ? 'completed_with_errors' : 'completed',
     totalDuration: totalDuration,
     steps: steps,
-    verifiedCounts: verifiedCounts
+    verifiedCounts: verifiedCounts,
+    toolCoverage: toolCoverage,
+    persistedSideEffects: persistedSideEffects
   };
 }

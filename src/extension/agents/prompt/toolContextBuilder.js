@@ -36,6 +36,10 @@ export function isReadOnlyTool(toolName) {
   var canonical = (toolRegistry && typeof toolRegistry.resolveAlias === 'function')
     ? (toolRegistry.resolveAlias(toolName) || toolName)
     : toolName;
+  if (toolRegistry && typeof toolRegistry.getExecutionSemantics === 'function' && toolRegistry.get(canonical)) {
+    var semantics = toolRegistry.getExecutionSemantics(canonical);
+    return Boolean(semantics && semantics.concurrency === 'parallel-safe' && toolRegistry.isReadOnly(canonical));
+  }
   if (toolRegistry && typeof toolRegistry.isReadOnly === 'function' && toolRegistry.isReadOnly(canonical)) {
     return true;
   }

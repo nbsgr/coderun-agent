@@ -9,7 +9,7 @@ import * as path from 'path';
 export function parseSymbols(content, filePath) {
   if (!content || typeof content !== 'string') return [];
   var ext = path.extname(filePath || '').toLowerCase();
-  var lines = content.split('\n');
+  var lines = content.split(/\r?\n/);
   var symbols = [];
 
   for (var i = 0; i < lines.length; i++) {
@@ -31,10 +31,16 @@ export function parseSymbols(content, filePath) {
         symbols.push({ name: match[5], type: 'function', line: lineNum });
         continue;
       }
-      // 3. Arrow function variables
-      match = line.match(/^\s*(const|let|var)\s+([a-zA-Z0-9_$]+)\s*=\s*(async\s*)?\([^)]*\)\s*=\x3e/);
+      // 3. Arrow functions (parenthesized or single-arg) and function expressions (with optional export)
+      match = line.match(/^\s*(export\s+)?(const|let|var)\s+([a-zA-Z0-9_$]+)\s*=\s*(async\s*)?(?:\([^)]*\)\s*=\x3e|[a-zA-Z0-9_$]+\s*=\x3e|function\s*(\*)?\s*(?:[a-zA-Z0-9_$]+\s*)?\()/);
       if (match) {
-        symbols.push({ name: match[2], type: 'function', line: lineNum });
+        symbols.push({ name: match[3], type: 'function', line: lineNum });
+        continue;
+      }
+      // 3b. CommonJS exports assignments (exports.fn = ... / module.exports.fn = ...)
+      match = line.match(/^\s*(?:module\.)?exports\.([a-zA-Z0-9_$]+)\s*=\s*(async\s*)?(?:function|\([^)]*\)\s*=\x3e|[a-zA-Z0-9_$]+\s*=\x3e)/);
+      if (match) {
+        symbols.push({ name: match[1], type: 'function', line: lineNum });
         continue;
       }
       // 4. Object/Class methods

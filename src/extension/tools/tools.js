@@ -16,6 +16,7 @@ function registerDescriptor(name, handler, opts) {
   var isReadOnly = opts.readOnly || false;
   var isMutation = opts.mutation || false;
   var sideEffect = opts.sideEffect || (isReadOnly ? 'none' : (isMutation ? 'mutation' : 'unknown'));
+  var concurrency = opts.concurrency || (isReadOnly ? 'parallel-safe' : 'serialized');
   tr.register({
     name: name,
     handler: handler,
@@ -28,6 +29,7 @@ function registerDescriptor(name, handler, opts) {
     readOnly: isReadOnly,
     mutation: isMutation,
     sideEffect: sideEffect,
+    concurrency: concurrency,
     metadata: {
       dangerous: opts.dangerous || false,
       needsPermission: opts.needsPermission || opts.dangerous || false,
@@ -37,7 +39,8 @@ function registerDescriptor(name, handler, opts) {
       rootOnly: opts.rootOnly || false,
       readOnly: isReadOnly,
       mutation: isMutation,
-      sideEffect: sideEffect
+      sideEffect: sideEffect,
+      concurrency: concurrency
     }
   });
 }

@@ -15,6 +15,7 @@ import * as multiAgentRuntime from '../../execution/multiAgentRuntime.js';
 import * as gitIntelligence from '../../context/workspace/gitIntelligence.js';
 import * as runtime from '../state/runtime.js';
 import * as events from '../state/events.js';
+import * as lel from '../../manager/agent/liveExecutionLedger.js';
 
 /**
  * Gather everything needed at agent startup: knowledge base, project metadata,
@@ -146,13 +147,15 @@ export async function refreshIterationContext(messages, targetState, sessionCtx,
     var activePlanCtx = planningManager.getActivePlansContext(sessionId);
 
     if (messages && messages.length > 0 && messages[0].role === 'system') {
+      var ledgerPrompt = lel.formatLiveExecutionLedger(sessionCtx);
       messages[0].content = messages[0].content.split('\n\n## ACTIVE EXECUTION CONTEXT')[0] +
         '\n\n## ACTIVE EXECUTION CONTEXT\n' +
         rolePrompt + '\n\n' +
         (activePlanCtx ? activePlanCtx + '\n\n' : '') +
         goalPrompt + '\n\n' +
         gitPrompt + '\n\n' +
-        memPrompt;
+        memPrompt +
+        (ledgerPrompt ? ('\n\n' + ledgerPrompt) : '');
     }
   } catch (e) {
     console.error('[CONTEXT ENGINE] Failed to refresh iteration context:', e);

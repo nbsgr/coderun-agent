@@ -3,6 +3,7 @@
 // Pure functions, traditional function declarations only.
 
 import * as tr from '../../tools/toolRegistry.js';
+import * as tcc from '../../tools/shared/toolConcurrencyClassifier.js';
 import * as mm from '../../media/mediaManager.js';
 import * as mc from './mcpConfigService.js';
 
@@ -145,6 +146,9 @@ export async function registerServerTools(client, serverConfig) {
     var isToolDisabled = !!disabledMap[t.name];
 
     var isDangerous = isPotentiallyDangerousTool(t.name, t.description);
+    var concurrencyMeta = isDangerous
+      ? { readOnly: false, concurrency: 'serialized', workspaceAccess: 'write' }
+      : tcc.classifyMcpToolConcurrency(t.name, t.description, t.annotations);
     var needsPerm = !alwaysAllow || isDangerous;
 
     var descriptor = {
@@ -159,9 +163,9 @@ export async function registerServerTools(client, serverConfig) {
         mcpServer: serverId,
         dangerous: isDangerous || !alwaysAllow,
         needsPermission: needsPerm,
-        readOnly: !isDangerous && (t.description || '').toLowerCase().indexOf('read') !== -1,
-        concurrency: isDangerous ? 'serialized' : 'parallel-safe',
-        workspaceAccess: isDangerous ? 'write' : 'read'
+        readOnly: concurrencyMeta.readOnly,
+        concurrency: concurrencyMeta.concurrency,
+        workspaceAccess: concurrencyMeta.workspaceAccess
       },
       handler: createMcpHandler(client, t.name, serverId)
     };
