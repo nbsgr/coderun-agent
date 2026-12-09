@@ -5,8 +5,12 @@
 //   - Old toolDefinitions.js (LLM schemas)
 //   - Old toolExecutor.js (result formatting)
 
+import * as cs from './registry/compactToolSchema.js';
+import * as ag from './shared/mcpAliasGuard.js';
+
 var _tools = Object.create(null);
 var _aliasMap = Object.create(null);
+var _ambiguousAliases = Object.create(null);
 var _definitions = [];
 var _dirty = true;
 var _middleware = [];
@@ -83,17 +87,9 @@ export function register(descriptor) {
   }
 
   _tools[name] = descriptor;
-  _aliasMap[name] = name;
-
-  var aliases = descriptor.aliases || [];
-  for (var i = 0; i < aliases.length; i++) {
-    var alias = aliases[i];
-    if (_aliasMap[alias] && _aliasMap[alias] !== name) {
-      console.warn('[TR] Alias "' + alias + '" already maps to "' + _aliasMap[alias] + '" — skipping');
-      continue;
-    }
-    _aliasMap[alias] = name;
-  }
+  var rebuiltAliases = ag.rebuildToolAliasIndex(_tools);
+  _aliasMap = rebuiltAliases.aliasMap;
+  _ambiguousAliases = rebuiltAliases.ambiguousMap;
 
   _dirty = true;
   return true;
@@ -102,15 +98,10 @@ export function register(descriptor) {
 export function unregister(name) {
   var canonical = resolveAlias(name);
   if (!canonical || !_tools[canonical]) return false;
-  var descriptor = _tools[canonical];
   delete _tools[canonical];
-  delete _aliasMap[canonical];
-  var aliases = (descriptor && descriptor.aliases) || [];
-  for (var i = 0; i < aliases.length; i++) {
-    if (_aliasMap[aliases[i]] === canonical) {
-      delete _aliasMap[aliases[i]];
-    }
-  }
+  var rebuiltAliases = ag.rebuildToolAliasIndex(_tools);
+  _aliasMap = rebuiltAliases.aliasMap;
+  _ambiguousAliases = rebuiltAliases.ambiguousMap;
   _dirty = true;
   return true;
 }
@@ -171,7 +162,15 @@ export function execute(name, args, context) {
   args = args || {};
 
   var canonicalName = resolveAlias(name);
-  if (!canonicalName) return notFoundGenerator(name);
+  if (!canonicalName) {
+    var candidates = getAmbiguousAliasCandidates(name);
+    if (candidates.length > 1) {
+      return validationErrorGenerator(name, [
+        'Tool alias "' + name + '" is ambiguous across multiple MCP servers (' + candidates.join(', ') + '). Call one of the fully-qualified names instead.'
+      ]);
+    }
+    return notFoundGenerator(name);
+  }
 
   var tool = _tools[canonicalName];
   if (!tool) return notFoundGenerator(name);
@@ -241,6 +240,13 @@ export function listByCategory() {
     grouped[cat].push(name);
   }
   return grouped;
+}
+
+export function getAmbiguousAliasCandidates(name) {
+  if (!name) return [];
+  var lower = name.toLowerCase ? name.toLowerCase() : name;
+  var list = _ambiguousAliases[name] || _ambiguousAliases[lower];
+  return Array.isArray(list) ? list.slice() : [];
 }
 
 export function resolveAlias(name) {
@@ -438,28 +444,7 @@ function rebuildDefinitions() {
 }
 
 function buildDefinition(tool) {
-  var props = tool.parameters || {};
-  var rawRequired = tool.required || [];
-  var validRequired = [];
-  for (var i = 0; i < rawRequired.length; i++) {
-    var reqKey = rawRequired[i];
-    if (props[reqKey]) {
-      validRequired.push(reqKey);
-    }
-  }
-
-  return {
-    type: 'function',
-    function: {
-      name: tool.name,
-      description: tool.description || '',
-      parameters: {
-        type: 'object',
-        properties: props,
-        required: validRequired
-      }
-    }
-  };
+  return cs.buildCompactToolDefinition(tool);
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -639,7 +624,12 @@ function executeWithMiddleware(canonicalName, tool, args, context) {
 }
 
 export function clear() {
-  _tools = {}; _aliasMap = {}; _definitions = []; _dirty = true; _middleware = [];
+  _tools = Object.create(null);
+  _aliasMap = Object.create(null);
+  _ambiguousAliases = Object.create(null);
+  _definitions = [];
+  _dirty = true;
+  _middleware = [];
 }
 
 export function clearDefinitions() {

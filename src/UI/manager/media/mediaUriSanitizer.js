@@ -14,6 +14,20 @@ function stripTransientWebviewUris(obj) {
     delete mediaCopy.webviewUri;
     copy.media = mediaCopy;
   }
+  if (Array.isArray(copy.mediaList)) {
+    var cleanMediaList = [];
+    for (var mli = 0; mli < copy.mediaList.length; mli++) {
+      var mItem = copy.mediaList[mli];
+      if (mItem && typeof mItem === 'object') {
+        var mCopy = Object.assign({}, mItem);
+        delete mCopy.webviewUri;
+        cleanMediaList.push(mCopy);
+      } else {
+        cleanMediaList.push(mItem);
+      }
+    }
+    copy.mediaList = cleanMediaList;
+  }
   if (copy.result && typeof copy.result === 'object') {
     copy.result = stripTransientWebviewUris(copy.result);
   }

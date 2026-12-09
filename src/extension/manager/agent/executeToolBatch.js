@@ -9,11 +9,8 @@ import * as executionTrace from '../../execution/executionTrace.js';
 import * as delegationEngine from '../../agents/subagents/delegationEngine.js';
 import * as shu from '../../agents/subagents/subagentHistoryUpdater.js';
 import { executeSingleToolCall } from '../../tools/toolExecutor.js';
-import {
-  isReadOnlyTool,
-  checkLoopHygiene,
-  checkToolFailureRepetition
-} from '../../agents/prompt/toolContextBuilder.js';
+import * as tc from '../../agents/prompt/toolContextBuilder.js';
+import * as pb from './partitionToolBatch.js';
 import * as pp from './planProgressSync.js';
 import * as tua from './toolUsageAudit.js';
 import * as sel from './sideEffectLedger.js';
@@ -45,14 +42,7 @@ export async function runToolCallBatch(batchCtx) {
   events.emit('state_changed', { state: 'executing', sessionId: sessionId });
   sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'executing_tools', count: completedToolCalls.length });
 
-  var allReadOnly = true;
-  for (var tpiCheck = 0; tpiCheck < completedToolCalls.length; tpiCheck++) {
-    var fnName = (completedToolCalls[tpiCheck].function && completedToolCalls[tpiCheck].function.name) || '';
-    if (!isReadOnlyTool(fnName)) {
-      allReadOnly = false;
-      break;
-    }
-  }
+  var toolPartitions = pb.partitionToolCallBatch(completedToolCalls);
 
   // Persist initial pending assistant(tool_calls) + placeholder tool entries for ALL tool batches
   var pendingStartIndex = -1;
@@ -98,31 +88,47 @@ export async function runToolCallBatch(batchCtx) {
     sendHistoryUpdate();
   }
 
-  var results = [];
+  var results = new Array(completedToolCalls.length);
   try {
-    if (allReadOnly && completedToolCalls.length > 1) {
-      var parallelExecPromises = [];
-      for (var pIdx = 0; pIdx < completedToolCalls.length; pIdx++) {
-        parallelExecPromises.push(
-          executeSingleToolCall(
+    // Execute ordered contiguous partitions: concurrent read-only waves separated by sequential barriers
+    for (var partIdx = 0; partIdx < toolPartitions.length; partIdx++) {
+      var part = toolPartitions[partIdx];
+      if (part.parallel && part.items.length > 1) {
+        var parallelExecPromises = [];
+        for (var pIdx = 0; pIdx < part.items.length; pIdx++) {
+          var pEntry = part.items[pIdx];
+          parallelExecPromises.push(
+            executeSingleToolCall(
+              workspace, sessionId, traceStepIndex, sendEvent, askPermission,
+              promptText, history, sessionCtx, pEntry.call, pEntry.index, signal
+            )
+          );
+        }
+        var parallelResults = await Promise.all(parallelExecPromises);
+        for (var prIdx = 0; prIdx < part.items.length; prIdx++) {
+          var origIdx = part.items[prIdx].index;
+          var parRes = parallelResults[prIdx];
+          results[origIdx] = parRes;
+          if (pendingToolPlaceholders[origIdx] && parRes) {
+            pendingToolPlaceholders[origIdx].content = parRes.formattedResult;
+            pendingToolPlaceholders[origIdx].result = parRes.result;
+          }
+        }
+        sendHistoryUpdate();
+      } else {
+        for (var sIdx = 0; sIdx < part.items.length; sIdx++) {
+          var sEntry = part.items[sIdx];
+          var singleResult = await executeSingleToolCall(
             workspace, sessionId, traceStepIndex, sendEvent, askPermission,
-            promptText, history, sessionCtx, completedToolCalls[pIdx], pIdx, signal
-          )
-        );
-      }
-      results = await Promise.all(parallelExecPromises);
-    } else {
-      for (var tpi = 0; tpi < completedToolCalls.length; tpi++) {
-        var singleResult = await executeSingleToolCall(
-          workspace, sessionId, traceStepIndex, sendEvent, askPermission,
-          promptText, history, sessionCtx, completedToolCalls[tpi], tpi, signal
-        );
-        results.push(singleResult);
-        // Persist completed tool result incrementally so subsequent stop/abort never loses it
-        if (pendingToolPlaceholders[tpi] && singleResult) {
-          pendingToolPlaceholders[tpi].content = singleResult.formattedResult;
-          pendingToolPlaceholders[tpi].result = singleResult.result;
-          sendHistoryUpdate();
+            promptText, history, sessionCtx, sEntry.call, sEntry.index, signal
+          );
+          results[sEntry.index] = singleResult;
+          // Persist completed tool result incrementally so subsequent stop/abort never loses it
+          if (pendingToolPlaceholders[sEntry.index] && singleResult) {
+            pendingToolPlaceholders[sEntry.index].content = singleResult.formattedResult;
+            pendingToolPlaceholders[sEntry.index].result = singleResult.result;
+            sendHistoryUpdate();
+          }
         }
       }
     }
@@ -234,12 +240,12 @@ export async function runToolCallBatch(batchCtx) {
     var resObj = results[chkIdx];
     var chkItem = completedToolCalls[chkIdx];
     var chkArgs = chkItem && chkItem.function ? chkItem.function.arguments : {};
-    var hygieneMsg = checkLoopHygiene(sessionCtx, resObj.tool_name, chkArgs, resObj.result, resObj.formattedResult);
+    var hygieneMsg = tc.checkLoopHygiene(sessionCtx, resObj.tool_name, chkArgs, resObj.result, resObj.formattedResult);
     if (hygieneMsg) {
       repeatWarning = hygieneMsg;
       break;
     }
-    var failWarnMsg = checkToolFailureRepetition(sessionCtx, resObj.tool_name, chkArgs, resObj.result);
+    var failWarnMsg = tc.checkToolFailureRepetition(sessionCtx, resObj.tool_name, chkArgs, resObj.result);
     if (failWarnMsg) {
       repeatWarning = failWarnMsg;
       break;

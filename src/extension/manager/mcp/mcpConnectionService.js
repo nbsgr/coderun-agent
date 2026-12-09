@@ -13,8 +13,28 @@ import * as ms from './mcpMemoryScopeService.js';
 // MCP SERVER CONNECTIONS & LIFECYCLE
 // ==========================================
 
+function scheduleToolsListRefresh(serverId, client) {
+  var state = mc.getMcpRuntimeState();
+  state.listChangedTimers = state.listChangedTimers || {};
+  if (state.listChangedTimers[serverId]) {
+    clearTimeout(state.listChangedTimers[serverId]);
+  }
+  state.listChangedTimers[serverId] = setTimeout(async function runToolsListRefresh() {
+    delete state.listChangedTimers[serverId];
+    if (state.activeClients[serverId] !== client) return;
+    try {
+      var cfg = await mc.loadConfig();
+      var latestCfg = (cfg && cfg.servers && cfg.servers[serverId]) || { id: serverId, name: serverId };
+      await mt.registerServerTools(client, latestCfg);
+    } catch (refreshErr) {
+      console.warn('[MCP] Failed dynamic tools/list refresh for ' + serverId + ':', refreshErr ? refreshErr.message : refreshErr);
+    }
+  }, 150);
+}
+
 export async function startServer(serverConfig) {
   var state = mc.getMcpRuntimeState();
+  state.reconnectServerFn = startServer;
   var serverId = serverConfig.id || serverConfig.name;
   if (state.pendingStartPromises[serverId]) {
     return state.pendingStartPromises[serverId];
@@ -52,6 +72,22 @@ export async function startServer(serverConfig) {
     }
 
     var client = createMcpClient(clientConfig);
+    client.setDisconnectHandler(function onClientDisconnect(info) {
+      if (state.activeClients[serverId] !== client) return;
+      var cur = state.serverStatusMap[serverId] || { tools: [], toolCount: 0 };
+      state.serverStatusMap[serverId] = {
+        connected: false,
+        connecting: false,
+        error: (info && info.reason) || 'MCP server disconnected',
+        tools: cur.tools || [],
+        toolCount: (cur.tools && cur.tools.length) || cur.toolCount || 0
+      };
+    });
+    client.setNotificationHandler(function onClientNotification(msg) {
+      if (msg && msg.method === 'notifications/tools/list_changed') {
+        scheduleToolsListRefresh(serverId, client);
+      }
+    });
     state.activeClients[serverId] = client;
 
     try {
@@ -95,6 +131,10 @@ export async function startServer(serverConfig) {
 
 export function stopServer(serverId) {
   var state = mc.getMcpRuntimeState();
+  if (state.listChangedTimers && state.listChangedTimers[serverId]) {
+    clearTimeout(state.listChangedTimers[serverId]);
+    delete state.listChangedTimers[serverId];
+  }
   if (state.activeClients[serverId]) {
     try {
       state.activeClients[serverId].stop();
@@ -370,6 +410,12 @@ export async function initMcpManager() {
 
 export function stopAllServers() {
   var state = mc.getMcpRuntimeState();
+  if (state.listChangedTimers) {
+    for (var tid in state.listChangedTimers) {
+      clearTimeout(state.listChangedTimers[tid]);
+    }
+    state.listChangedTimers = {};
+  }
   for (var id in state.activeClients) {
     try {
       state.activeClients[id].stop();

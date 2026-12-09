@@ -25,18 +25,23 @@ export async function buildScreenshotObservationMessage(results) {
   for (var i = 0; i < results.length; i++) {
     var item = results[i];
     var res = item && item.result ? item.result : null;
-    var media = res && res.media ? res.media : null;
-    if (!media || media.type !== 'image' || !media.filePath) continue;
+    var mediaItems = (res && Array.isArray(res.mediaList) && res.mediaList.length > 0)
+      ? res.mediaList
+      : ((res && res.media) ? [res.media] : []);
+    for (var mi = 0; mi < mediaItems.length; mi++) {
+      var media = mediaItems[mi];
+      if (!media || media.type !== 'image' || !media.filePath) continue;
 
-    try {
-      var stat = await fs.stat(media.filePath);
-      if (!stat || stat.size <= 0 || stat.size > MAX_VISUAL_IMAGE_BYTES) continue;
-      var buf = await fs.readFile(media.filePath);
-      var mime = resolveImageMimeType(media.filePath);
-      capturedImages.push('data:' + mime + ';base64,' + buf.toString('base64'));
-      capturedNames.push(media.filename || path.basename(media.filePath));
-    } catch (readImgErr) {
-      console.debug('[VISUAL OBS] Skipped unreadable screenshot for model inspection:', readImgErr ? readImgErr.message : readImgErr);
+      try {
+        var stat = await fs.stat(media.filePath);
+        if (!stat || stat.size <= 0 || stat.size > MAX_VISUAL_IMAGE_BYTES) continue;
+        var buf = await fs.readFile(media.filePath);
+        var mime = resolveImageMimeType(media.filePath);
+        capturedImages.push('data:' + mime + ';base64,' + buf.toString('base64'));
+        capturedNames.push(media.filename || path.basename(media.filePath));
+      } catch (readImgErr) {
+        console.debug('[VISUAL OBS] Skipped unreadable screenshot for model inspection:', readImgErr ? readImgErr.message : readImgErr);
+      }
     }
   }
 

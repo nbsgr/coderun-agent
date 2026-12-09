@@ -129,7 +129,7 @@ export async function runProvidersAndModelsTests(ctx) {
     toolResults: activeTurnToolResults
   });
 
-  // 1. Verify successful historical read_file was compacted
+  // 1. Verify historical and active tool outputs preserve full actual tool content (no 'successfully' stubs)
   var histReadSuccessMsg = null;
   var histReadFailMsg = null;
   var histWriteMsg = null;
@@ -150,9 +150,8 @@ export async function runProvidersAndModelsTests(ctx) {
   }
 
   assert.ok(histReadSuccessMsg, 'Historical read success message exists');
-  assert.ok(histReadSuccessMsg.content.includes('Read file'), 'Compacted to read file status');
-  assert.ok(histReadSuccessMsg.content.length < 200, 'Historical read success is dramatically compacted (< 200 chars vs 50000+ chars)');
-  assert.ok(!histReadSuccessMsg.content.includes(massiveContent), 'Does not include 50k raw content in history');
+  assert.ok(histReadSuccessMsg.content.includes(massiveContent), 'Historical read_file preserves full actual output for LLM');
+  assert.strictEqual(histReadSuccessMsg.content.indexOf('successfully'), -1, 'No stub summary sent for read_file');
 
   assert.ok(histReadFailMsg, 'Historical read fail message exists');
   assert.ok(histReadFailMsg.content.includes('File not found: src/missing.js'), 'Full failure message preserved');
@@ -161,16 +160,16 @@ export async function runProvidersAndModelsTests(ctx) {
   assert.ok(histWriteMsg.content.includes('Wrote 18 bytes to src/new.js'), 'Mutation tool response preserved in full');
 
   assert.ok(histTermSuccessMsg, 'Historical terminal success message exists');
-  assert.ok(histTermSuccessMsg.content.includes("Command 'npm test' executed successfully"), 'Compacted to terminal success summary');
-  assert.ok(histTermSuccessMsg.content.length < 200, 'Terminal success is compacted (< 200 chars vs 50000+ chars)');
+  assert.ok(histTermSuccessMsg.content.includes(massiveContent), 'Historical run_terminal preserves full actual output for LLM');
+  assert.strictEqual(histTermSuccessMsg.content.indexOf('executed successfully'), -1, 'No stub summary sent for run_terminal');
 
   assert.ok(histTermFailMsg, 'Historical terminal fail message exists');
   assert.ok(histTermFailMsg.content.includes('Command failed with exit code 1: SyntaxError'), 'Terminal failure output preserved in full');
 
   assert.ok(activeToolMsg, 'Active turn tool result exists');
-  assert.ok(activeToolMsg.content.includes(massiveContent), 'Active turn tool result preserves full raw output without compaction');
+  assert.ok(activeToolMsg.content.includes(massiveContent), 'Active turn tool result preserves full raw output');
 
-  console.log('✓ Vector 45 Passed: Historical tool result optimization, mutation preservation, failure retention, and active raw output verified.');
+  console.log('✓ Vector 45 Passed: Actual historical and active tool outputs preserved without stub substitution.');
 
 
   // ============================================================================

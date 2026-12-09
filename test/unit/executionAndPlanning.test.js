@@ -13,6 +13,10 @@ import * as agentState from '../../src/extension/agents/state/agentState.js';
 import * as planningManager from '../../src/extension/context/planning/planningManager.js';
 import * as terminalManager from '../../src/extension/tools/terminalManager.js';
 import * as permissions from '../../src/extension/tools/permissions.js';
+import * as ce112 from '../../src/extension/agents/prompt/contextEngine.js';
+import * as bs112 from '../../src/extension/manager/browser/browserState.js';
+import * as pb112 from '../../src/extension/manager/agent/partitionToolBatch.js';
+import * as cs112 from '../../src/extension/tools/registry/compactToolSchema.js';
 import { readContractSource } from '../helpers/sourceContract.js';
 
 export async function runExecutionAndPlanningTests(ctx) {
@@ -362,4 +366,70 @@ export async function runExecutionAndPlanningTests(ctx) {
 
   console.log('✓ Vector 103 Passed: Batch 4 agents, context, compaction & execution fixes verified.');
 
+  // 112A. Live Browser Refresh Per Iteration, Partitioned Tool Batching & Compact Tool Schemas
+  console.log('--- TEST 112A: Live Browser Refresh, Partitioned Batching & Compact Tool Schemas ---');
+  var browserState112 = bs112.getBrowserState();
+  var prevUrl112 = browserState112.currentUrl;
+  var prevTitle112 = browserState112.currentPageTitle;
+  var prevPageId112 = browserState112.activePageId;
+  try {
+    browserState112.currentUrl = 'http://localhost:9100/old.html';
+    browserState112.currentPageTitle = 'Old Page';
+    browserState112.activePageId = 'page_old_112';
+    var sysMsgs112 = [{
+      role: 'system',
+      content: 'Base Prompt\n\n## ACTIVE BROWSER CONTEXT\n- Current Integrated Browser URL: http://localhost:9100/old.html (Old Page)\n\n## OTHER SECTION\nKeep me\n\n## ACTIVE EXECUTION CONTEXT\nOld block'
+    }];
+
+    browserState112.currentUrl = 'http://localhost:9100/updated.html';
+    browserState112.currentPageTitle = 'Updated Page';
+    browserState112.activePageId = 'page_new_112';
+    await ce112.refreshIterationContext(sysMsgs112, 'executing', {}, 'sess_112a', ctx.wsRoot);
+
+    assert.ok(sysMsgs112[0].content.indexOf('http://localhost:9100/updated.html (Updated Page)') !== -1, 'refreshIterationContext injects live updated browser URL and title');
+    assert.ok(sysMsgs112[0].content.indexOf('page_new_112') !== -1, 'refreshIterationContext injects updated activePageId');
+    assert.strictEqual(sysMsgs112[0].content.indexOf('http://localhost:9100/old.html'), -1, 'refreshIterationContext removes stale startup browser section');
+    assert.ok(sysMsgs112[0].content.indexOf('## OTHER SECTION') !== -1, 'refreshIterationContext preserves adjacent prompt sections');
+  } finally {
+    browserState112.currentUrl = prevUrl112;
+    browserState112.currentPageTitle = prevTitle112;
+    browserState112.activePageId = prevPageId112;
+  }
+
+  var batchCalls112 = [
+    { function: { name: 'read_file' } },
+    { function: { name: 'list_directory' } },
+    { function: { name: 'write_file' } },
+    { function: { name: 'find_in_files' } },
+    { function: { name: 'readPage' } },
+    { function: { name: 'clickElement' } }
+  ];
+  var partitions112 = pb112.partitionToolCallBatch(batchCalls112);
+  assert.strictEqual(partitions112.length, 4, 'Partitions read-read | write | find-readPage | click cleanly');
+  assert.strictEqual(partitions112[0].parallel, true, 'First contiguous read pair runs in parallel');
+  assert.deepStrictEqual([partitions112[0].items[0].index, partitions112[0].items[1].index], [0, 1], 'Preserves indices 0,1');
+  assert.strictEqual(partitions112[1].parallel, false, 'write_file runs as serialized barrier');
+  assert.strictEqual(partitions112[1].items[0].index, 2, 'Preserves index 2');
+  assert.strictEqual(partitions112[2].parallel, true, 'Second contiguous read pair runs in parallel');
+  assert.deepStrictEqual([partitions112[2].items[0].index, partitions112[2].items[1].index], [3, 4], 'Preserves indices 3,4');
+  assert.strictEqual(partitions112[3].parallel, false, 'clickElement runs serialized after readPage');
+  assert.strictEqual(partitions112[3].items[0].index, 5, 'Preserves index 5');
+
+  var longMcpDesc = 'Fetch   details   ' + 'x'.repeat(420);
+  var compactDef112 = cs112.buildCompactToolDefinition({
+    name: 'mcp__srv__sample',
+    description: longMcpDesc,
+    metadata: { category: 'mcp' },
+    parameters: {
+      query: { type: 'string', title: 'query', $schema: 'http://json-schema.org/draft-07/schema#', examples: ['a'], description: 'Search   ' + 'y'.repeat(240) }
+    },
+    required: []
+  });
+  assert.strictEqual(compactDef112.function.parameters.required, undefined, 'Omits empty required array to save schema tokens');
+  assert.strictEqual(compactDef112.function.parameters.properties.query.$schema, undefined, 'Strips $schema metadata noise');
+  assert.strictEqual(compactDef112.function.parameters.properties.query.title, undefined, 'Strips redundant title matching property name');
+  assert.ok(compactDef112.function.description.length <= 320, 'Clamps verbose MCP tool description');
+  assert.ok(compactDef112.function.parameters.properties.query.description.length <= 180, 'Clamps verbose MCP parameter description');
+
+  console.log('✓ Vector 112A Passed: Live browser refresh, partitioned batching & compact schemas verified.');
 }

@@ -4,6 +4,7 @@
 
 import * as ds from './dashboardState.js';
 import * as ms from '../media/mediaUriSanitizer.js';
+import * as pt from './preserveToolHistoryFields.js';
 
 // ==========================================
 // DASHBOARD CONVERSATION STORE & SYNC
@@ -279,7 +280,6 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
       )
     );
     var firstOld = (conversation.messages && conversation.messages[0]) ? conversation.messages[0] : null;
-    var firstOldText = firstOld && typeof firstOld.content === 'string' ? firstOld.content.trim() : '';
     var canSafelyReplaceHistory = Boolean(
       firstNew &&
       firstNew.role === 'user' &&
@@ -287,11 +287,17 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
       (
         !firstOld ||
         firstOld.role !== 'user' ||
-        newMessages.length >= conversation.messages.length ||
-        firstNewText === firstOldText
+        newMessages.length >= conversation.messages.length
       )
     );
     if (canSafelyReplaceHistory) {
+      var existingToolById = {};
+      for (var oti = 0; oti < (conversation.messages || []).length; oti++) {
+        var oldEntry = conversation.messages[oti];
+        if (oldEntry && oldEntry.role === 'tool' && oldEntry.tool_call_id) {
+          existingToolById[oldEntry.tool_call_id] = oldEntry;
+        }
+      }
       var mergedAll = [];
       for (var ma = 0; ma < newMessages.length; ma++) {
         if (newMessages[ma] && (
@@ -304,7 +310,9 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
           continue;
         }
         var nMsg = Object.assign({}, newMessages[ma]);
-        var oldMsg = (conversation.messages && conversation.messages[ma]) ? conversation.messages[ma] : null;
+        var oldMsg = (nMsg.role === 'tool' && nMsg.tool_call_id && existingToolById[nMsg.tool_call_id])
+          ? existingToolById[nMsg.tool_call_id]
+          : ((conversation.messages && conversation.messages[ma]) ? conversation.messages[ma] : null);
         if (!nMsg.model) {
           nMsg.model = (oldMsg && oldMsg.model) || (nMsg.role === 'user' ? ds.state.selectedModel : '') || '';
         }
@@ -335,6 +343,7 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
         if (!nMsg.media && oldMsg && oldMsg.media) {
           nMsg.media = oldMsg.media;
         }
+        pt.preserveExistingToolFields(nMsg, oldMsg);
         mergedAll.push(nMsg);
       }
       if (mergedAll.length > 0) {

@@ -17,6 +17,7 @@ import * as pc from '../permissions/permissionCoordinator.js';
 import * as mu from '../media/mediaUriRewriter.js';
 import * as ts from '../tts/ttsControlService.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
+import * as hh from './hydrateChatHistoryFromStorage.js';
 
 // ==========================================
 // AGENT RUN LIFECYCLE & EVENT STREAMING
@@ -162,6 +163,7 @@ export async function startChatSession(message, webview, extensionContext) {
 
     providerConfig.sessionId = convSessionId;
     providerConfig.conversationId = convSessionId;
+    history = hh.hydrateHistoryFromStorage(extensionContext, convSessionId, history);
     await runAgent(userPrompt, providerConfig.model, workspaceFolder, history, providerConfig, onAgentEvent, onAskPermission, {
       signal: abortCtrl,
       image: userImage,

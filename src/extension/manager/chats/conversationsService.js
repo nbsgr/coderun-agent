@@ -8,6 +8,7 @@ import * as mu from '../media/mediaUriRewriter.js';
 import * as cm from './conversationSchemaMigrator.js';
 import * as csr from './conversationStatusReconciler.js';
 import * as lsh from './liveStatusHooks.js';
+import * as ps from './preserveStoredConversations.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
 
 // ==========================================
@@ -17,8 +18,10 @@ import * as wr from '../../controller/ipc/webviewResponder.js';
 export async function saveConversations(message, extensionContext) {
   if (message && message.conversations && extensionContext) {
     try {
+      var existingRaw = cs.loadStoredConversations(extensionContext);
       var stampedPayload = cm.migrateConversationsPayload(message.conversations);
-      await cs.saveStoredConversations(extensionContext, stampedPayload);
+      var protectedPayload = ps.preserveStoredConversationToolData(existingRaw, stampedPayload);
+      await cs.saveStoredConversations(extensionContext, protectedPayload);
     } catch (e) {
       console.error('[CODERUN] Failed to save conversations:', e ? e.message : e);
     }

@@ -57,6 +57,14 @@ export function rewriteToolResultMedia(webview, toolResultObj) {
   if (toolResultObj.media && typeof toolResultObj.media === 'object' && typeof toolResultObj.media.filePath === 'string') {
     toolResultObj.media.webviewUri = toWebviewUriString(webview, toolResultObj.media.filePath);
   }
+  if (Array.isArray(toolResultObj.mediaList)) {
+    for (var mli = 0; mli < toolResultObj.mediaList.length; mli++) {
+      var mlItem = toolResultObj.mediaList[mli];
+      if (mlItem && typeof mlItem === 'object' && typeof mlItem.filePath === 'string') {
+        mlItem.webviewUri = toWebviewUriString(webview, mlItem.filePath);
+      }
+    }
+  }
   if (typeof toolResultObj.filePath === 'string') {
     toolResultObj.webviewUri = toWebviewUriString(webview, toolResultObj.filePath);
   }

@@ -15,6 +15,7 @@ import * as multiAgentRuntime from '../../execution/multiAgentRuntime.js';
 import * as gitIntelligence from '../../context/workspace/gitIntelligence.js';
 import * as runtime from '../state/runtime.js';
 import * as events from '../state/events.js';
+import * as bc from '../../context/workspace/browserContextProvider.js';
 import * as lel from '../../manager/agent/liveExecutionLedger.js';
 
 /**
@@ -127,9 +128,23 @@ export async function gatherStartupContext(
   return { knowledge: knowledge, currentPlan: currentPlan, mcpCtx: mcpCtx, activeTrace: activeTrace };
 }
 
+// Remove stale startup browser summary so live iteration state owns ACTIVE BROWSER CONTEXT
+function stripStaleBrowserContextSection(basePrompt) {
+  var text = String(basePrompt || '');
+  var marker = '## ACTIVE BROWSER CONTEXT';
+  var idx = text.indexOf(marker);
+  if (idx === -1) return text;
+  var prefixStart = idx >= 2 && text.slice(idx - 2, idx) === '\n\n' ? idx - 2 : idx;
+  var nextHeadingIdx = text.indexOf('\n\n## ', idx + marker.length);
+  if (nextHeadingIdx === -1) {
+    return text.slice(0, prefixStart);
+  }
+  return text.slice(0, prefixStart) + text.slice(nextHeadingIdx);
+}
+
 /**
  * Refresh the system prompt (messages[0].content) at the start of each iteration.
- * Injects current role, plan, goal status, git state, and memory fragment.
+ * Injects current role, plan, goal status, git state, live browser state, memory, and ledger.
  *
  * Mutates messages[0].content in-place — same behaviour as the inline code it replaces.
  * All failures are swallowed individually so one bad module cannot break the iteration.
@@ -145,13 +160,16 @@ export async function refreshIterationContext(messages, targetState, sessionCtx,
     var memPrompt = memoryManager.getPromptFragment(sessionId);
     var goalPrompt = goalTracker.getStatusReport(sessionId);
     var activePlanCtx = planningManager.getActivePlansContext(sessionId);
+    var browserPrompt = bc.getBrowserContextSummary();
 
     if (messages && messages.length > 0 && messages[0].role === 'system') {
       var ledgerPrompt = lel.formatLiveExecutionLedger(sessionCtx);
-      messages[0].content = messages[0].content.split('\n\n## ACTIVE EXECUTION CONTEXT')[0] +
+      var basePrompt = stripStaleBrowserContextSection(messages[0].content.split('\n\n## ACTIVE EXECUTION CONTEXT')[0]);
+      messages[0].content = basePrompt +
         '\n\n## ACTIVE EXECUTION CONTEXT\n' +
         rolePrompt + '\n\n' +
         (activePlanCtx ? activePlanCtx + '\n\n' : '') +
+        (browserPrompt ? browserPrompt + '\n\n' : '') +
         goalPrompt + '\n\n' +
         gitPrompt + '\n\n' +
         memPrompt +

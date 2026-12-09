@@ -203,13 +203,18 @@ async function consumeToolGenerator(generator, opts) {
         event.message = event.error || 'Failed';
       }
 
-      if (event.media) {
+  var mediaEvents = (Array.isArray(event.mediaList) && event.mediaList.length > 0)
+        ? event.mediaList
+        : (event.media ? [event.media] : []);
+      for (var mi = 0; mi < mediaEvents.length; mi++) {
+        var mediaItem = mediaEvents[mi];
+        if (!mediaItem) continue;
         sendEvent({
           type: 'media_generated',
-          mediaType: (event.media && event.media.type) || 'image',
-          filePath: event.media && event.media.filePath,
-          filename: event.media && event.media.filename,
-          model: event.media && event.media.model,
+          mediaType: mediaItem.type || 'image',
+          filePath: mediaItem.filePath,
+          filename: mediaItem.filename,
+          model: mediaItem.model,
           toolCallId: tcId,
           sessionId: sessionId
         });

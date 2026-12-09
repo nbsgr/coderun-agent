@@ -6,17 +6,18 @@ import * as tr from '../../tools/toolRegistry.js';
 import * as tcc from '../../tools/shared/toolConcurrencyClassifier.js';
 import * as mm from '../../media/mediaManager.js';
 import * as mc from './mcpConfigService.js';
+import * as mr from './mcpRecoveryService.js';
 
 // ==========================================
 // MCP TOOL REGISTRATION & PROMPT CONTEXT
 // ==========================================
 
 async function formatMcpContent(result, serverId) {
-  if (!result) return { text: 'Done (no output)', media: null };
-  if (typeof result === 'string') return { text: result, media: null };
+  if (!result) return { text: 'Done (no output)', media: null, mediaList: [] };
+  if (typeof result === 'string') return { text: result, media: null, mediaList: [] };
   if (Array.isArray(result.content)) {
     var out = [];
-    var capturedMedia = null;
+    var capturedMediaList = [];
     for (var i = 0; i < result.content.length; i++) {
       var item = result.content[i];
       if (item && typeof item.text === 'string') {
@@ -34,7 +35,7 @@ async function formatMcpContent(result, serverId) {
           }
         }
         if (savedImg && savedImg.filePath) {
-          capturedMedia = { type: 'image', filePath: savedImg.filePath, filename: savedImg.filename, url: null };
+          capturedMediaList.push({ type: 'image', filePath: savedImg.filePath, filename: savedImg.filename, url: null });
           out.push('![MCP Screenshot](' + savedImg.filePath + ')');
         } else {
           out.push('[Image data: ' + mime + ']');
@@ -45,9 +46,13 @@ async function formatMcpContent(result, serverId) {
         out.push(JSON.stringify(item));
       }
     }
-    return { text: out.join('\n'), media: capturedMedia };
+    return {
+      text: out.join('\n'),
+      media: capturedMediaList.length > 0 ? capturedMediaList[0] : null,
+      mediaList: capturedMediaList
+    };
   }
-  return { text: JSON.stringify(result, null, 2), media: null };
+  return { text: JSON.stringify(result, null, 2), media: null, mediaList: [] };
 }
 
 function createMcpHandler(client, rawToolName, serverId) {
@@ -64,7 +69,7 @@ function createMcpHandler(client, rawToolName, serverId) {
     };
 
     try {
-      var result = await client.callTool(rawToolName, args);
+      var result = await mr.callMcpToolWithRecovery(client, serverId, rawToolName, args);
       var formattedObj = await formatMcpContent(result, serverId);
       var formatted = formattedObj.text;
       var isError = !!(result && result.isError);
@@ -83,6 +88,9 @@ function createMcpHandler(client, rawToolName, serverId) {
       };
       if (formattedObj.media) {
         resultPayload.media = formattedObj.media;
+      }
+      if (formattedObj.mediaList && formattedObj.mediaList.length > 0) {
+        resultPayload.mediaList = formattedObj.mediaList;
       }
       yield resultPayload;
     } catch (callErr) {

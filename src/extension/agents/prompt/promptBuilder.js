@@ -3,73 +3,37 @@
 
 import { SYSTEM_PROMPT, SUBAGENT_SYSTEM_PROMPT, TTS_SYSTEM_GUIDANCE } from '../config/constants.js';
 import { loadRules } from '../../context/workspace/rulesLoader.js';
-import { compactToolResult } from '../../context/session/compactionManager.js';
 import * as pathSecurity from '../../tools/pathSecurity.js';
 
 function formatMemoryItem(m) {
   return '- ' + m;
 }
 
-function isMutationTool(toolName) {
-  var name = String(toolName || '').toLowerCase();
-  return name === 'write_file' ||
-    name === 'edit_file' ||
-    name === 'patch_file' ||
-    name === 'delete_file' ||
-    name === 'create_folder' ||
-    name === 'delete_folder' ||
-    name === 'create_plan' ||
-    name === 'update_plan';
-}
-
-function isToolResultFailed(toolMsg) {
-  if (!toolMsg) return false;
-  if (toolMsg.result && toolMsg.result.success === false) return true;
-  if (toolMsg.result && toolMsg.result.exit_code !== undefined && toolMsg.result.exit_code !== null && toolMsg.result.exit_code !== 0) return true;
-  if (toolMsg.error) return true;
-  var content = String(toolMsg.content || '');
-  if (content.indexOf('Success: false') !== -1) return true;
-  if (content.indexOf('Command failed with exit code') !== -1) return true;
-  if (content.indexOf('File not found:') !== -1) return true;
-  if (content.indexOf('Execution error:') !== -1) return true;
-  return false;
-}
-
-function optimizeHistoricalToolMessage(msg, toolCallMap) {
-  if (!msg || msg.role !== 'tool') return msg;
-
-  var callId = msg.tool_call_id || '';
-  var callInfo = (callId && toolCallMap && toolCallMap[callId]) || {};
-  var toolName = msg.tool_name || callInfo.name || '';
-  if (!toolName && msg.content) {
-    var toolMatch = String(msg.content).match(/^Tool:\s*(\S+)/);
-    if (toolMatch) {
-      toolName = toolMatch[1];
+function resolveToolMessageOutputContent(msg) {
+  if (!msg) return '';
+  if (typeof msg.content === 'string' && msg.content.length > 0) {
+    return msg.content;
+  }
+  if (msg.content !== undefined && msg.content !== null && msg.content !== '') {
+    return msg.content;
+  }
+  if (msg.result && typeof msg.result === 'object') {
+    var r = msg.result;
+    if (typeof r.content === 'string' && r.content.length > 0) return r.content;
+    if (typeof r.output === 'string' && r.output.length > 0) return r.output;
+    if (typeof r.stdout === 'string' && r.stdout.length > 0) return r.stdout;
+    if (typeof r.message === 'string' && r.message.length > 0) return r.message;
+    try {
+      return JSON.stringify(r);
+    } catch (_) {
+      return String(r);
     }
   }
+  return '';
+}
 
-  // 1. If tool failed, preserve full output so LLM understands the error
-  if (isToolResultFailed(msg)) {
-    return msg;
-  }
-
-  // 2. If tool is a mutation tool (write, edit, patch), preserve full output
-  if (isMutationTool(toolName)) {
-    return msg;
-  }
-
-  // 3. For read, search, terminal, and inspection tools that succeeded:
-  var mergedResult = Object.assign({}, callInfo.args || {}, msg.result || {});
-  var syntheticMsg = {
-    result: mergedResult,
-    content: msg.content || ''
-  };
-
-  var compactedContent = compactToolResult(toolName, syntheticMsg);
-
-  var optimized = Object.assign({}, msg);
-  optimized.content = compactedContent;
-  return optimized;
+function optimizeHistoricalToolMessage(msg) {
+  return msg;
 }
 
 function sanitizeMessageSequence(messages) {
@@ -345,51 +309,39 @@ export async function buildMessages(userPrompt, options) {
     historyStartIndex = resolveSafeHistoryStartIndex(history, compactCheckpoint.compactedUpTo);
   }
 
-  // 3. History (skip system messages, start after checkpoint boundary)
-  var toolCallMap = {};
-  for (var hi = historyStartIndex; hi < history.length; hi++) {
-    var hMsg = history[hi];
-    if (hMsg && hMsg.tool_calls && Array.isArray(hMsg.tool_calls)) {
-      for (var tci = 0; tci < hMsg.tool_calls.length; tci++) {
-        var tc = hMsg.tool_calls[tci];
-        if (tc && tc.id) {
-          var tcName = (tc.function && tc.function.name) || tc.name || '';
-          var tcArgs = (tc.function && tc.function.arguments) || tc.arguments || {};
-          if (typeof tcArgs === 'string') {
-            try {
-              tcArgs = JSON.parse(tcArgs);
-            } catch (_) {
-              tcArgs = {};
-            }
-          }
-          toolCallMap[tc.id] = {
-            name: tcName,
-            args: tcArgs
-          };
-        }
-      }
-    }
-  }
-
+  // 3. History (skip system messages, start after checkpoint boundary, preserve actual tool outputs)
   for (var i = historyStartIndex; i < history.length; i++) {
     var msg = history[i];
     if (msg.role === 'system') continue;
 
     var targetMsg = msg;
     if (msg.role === 'tool') {
-      targetMsg = optimizeHistoricalToolMessage(msg, toolCallMap);
+      targetMsg = optimizeHistoricalToolMessage(msg);
     }
+
+    var msgContent = targetMsg.role === 'tool'
+      ? resolveToolMessageOutputContent(targetMsg)
+      : (targetMsg.content !== undefined && targetMsg.content !== null ? targetMsg.content : '');
 
     var historyMsg = {
       role: targetMsg.role,
-      content: targetMsg.content || '',
+      content: msgContent,
       model: targetMsg.model || '',
       provider: targetMsg.provider || ''
     };
     if (targetMsg.thinking) historyMsg.thinking = targetMsg.thinking;
+    if (targetMsg.thinkingKey) historyMsg.thinkingKey = targetMsg.thinkingKey;
+    if (targetMsg.reasoning_content) historyMsg.reasoning_content = targetMsg.reasoning_content;
+    if (targetMsg.reasoning) historyMsg.reasoning = targetMsg.reasoning;
+    if (targetMsg.thought) historyMsg.thought = targetMsg.thought;
     if (targetMsg.error) historyMsg.error = targetMsg.error;
     if (targetMsg.tool_calls) historyMsg.tool_calls = targetMsg.tool_calls;
     if (targetMsg.tool_call_id) historyMsg.tool_call_id = targetMsg.tool_call_id;
+    if (targetMsg.tool_name) historyMsg.tool_name = targetMsg.tool_name;
+    if (targetMsg.name) historyMsg.name = targetMsg.name;
+    if (targetMsg.role === 'tool' && !historyMsg.name && historyMsg.tool_name) {
+      historyMsg.name = historyMsg.tool_name;
+    }
     if (targetMsg.images) historyMsg.images = targetMsg.images;
     if (targetMsg.image && !historyMsg.images) historyMsg.images = [targetMsg.image];
     messages.push(historyMsg);
@@ -398,11 +350,17 @@ export async function buildMessages(userPrompt, options) {
   // 4. Tool results (if any from previous iteration)
   for (var j = 0; j < toolResults.length; j++) {
     var tr = toolResults[j];
-    messages.push({
+    var activeToolName = tr.tool_name || tr.name || '';
+    var activeToolMsg = {
       role: 'tool',
       tool_call_id: tr.tool_call_id,
       content: tr.formattedResult
-    });
+    };
+    if (activeToolName) {
+      activeToolMsg.tool_name = activeToolName;
+      activeToolMsg.name = activeToolName;
+    }
+    messages.push(activeToolMsg);
   }
 
   // 5. Current user prompt (skip if subagent history was already seeded cleanly with trailing user task prompt)

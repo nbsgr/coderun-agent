@@ -59,6 +59,8 @@ var mcpRuntimeState = {
   activeClients: {},
   serverStatusMap: {},
   pendingStartPromises: {},
+  listChangedTimers: {},
+  reconnectServerFn: null,
   isInitialized: false
 };
 

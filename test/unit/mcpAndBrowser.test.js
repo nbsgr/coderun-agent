@@ -3,12 +3,18 @@
 // ==========================================
 
 import * as assert from 'assert';
+import * as http from 'http';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as toolRegistry from '../../src/extension/tools/toolRegistry.js';
 import * as approvalSystem from '../../src/extension/tools/approvalSystem.js';
 import { createMcpClient } from '../../src/extension/mcp/mcpClient.js';
 import * as mcpManager from '../../src/extension/mcp/mcpManager.js';
+import * as mcpConn112 from '../../src/extension/manager/mcp/mcpConnectionService.js';
+import * as mcpToolsReg112 from '../../src/extension/manager/mcp/mcpToolsRegistry.js';
+import * as mrr112 from '../../src/extension/manager/media/mediaResultRewriter.js';
+import * as mus112 from '../../src/UI/manager/media/mediaUriSanitizer.js';
+import * as voh112 from '../../src/extension/manager/agent/visualObservationHelper.js';
 import { ensureToolsRegistered } from '../helpers/testEnv.js';
 import { readContractSource } from '../helpers/sourceContract.js';
 
@@ -839,4 +845,250 @@ export async function runMcpAndBrowserTests(ctx) {
 
   console.log('✓ Vector 91 Passed: Browser permissions, native VS Code routing, CDP preview helper & first-install settings setup verified.');
 
+  // 112B. MCP Streamable HTTP Handshake/SSE, Crash Auto-Reconnect, Alias Collision Guard, Multi-Image MediaList & list_changed
+  console.log('--- TEST 112B: MCP HTTP Handshake/SSE, Crash Auto-Reconnect, Alias Guard, Multi-Image & list_changed ---');
+
+  // 112B.1: Unreachable / 404 HTTP server rejects start(); live Streamable HTTP + Mcp-Session-Id + SSE POST succeeds
+  var deadHttpClient112 = createMcpClient({ name: 'dead-http-112', transport: 'http', url: 'http://127.0.0.1:1/mcp' });
+  var deadFailed112 = false;
+  try {
+    await deadHttpClient112.start();
+  } catch (deadErr112) {
+    deadFailed112 = Boolean(deadErr112 && deadErr112.message);
+  }
+  assert.strictEqual(deadFailed112, true, 'Unreachable HTTP MCP URL fails handshake instead of pretending connected');
+
+  var seenSessionHeader112 = '';
+  var sseHttpServer112 = http.createServer(function handleMockHttpMcp(req, res) {
+    if (req.url === '/not-found') {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Not Found');
+      return;
+    }
+    var bodyChunks = [];
+    req.on('data', function onChunk(chunk) { bodyChunks.push(chunk); });
+    req.on('end', function onEnd() {
+      var raw = Buffer.concat(bodyChunks).toString('utf8');
+      var rpc = JSON.parse(raw || '{}');
+      if (rpc.method === 'initialize') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Mcp-Session-Id': 'sess_http_112'
+        });
+        res.end('event: message\ndata: ' + JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: { protocolVersion: '2024-11-05', capabilities: { tools: {} } }
+        }) + '\n\n');
+        return;
+      }
+      if (rpc.method === 'notifications/initialized') {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      if (rpc.method === 'tools/list') {
+        seenSessionHeader112 = req.headers['mcp-session-id'] || '';
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.end('event: message\ndata: ' + JSON.stringify({
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: { tools: [{ name: 'http_ping', description: 'Ping', inputSchema: { type: 'object', properties: {} } }] }
+        }) + '\n\n');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: 'pong' }] } }));
+    });
+  });
+
+  await new Promise(function listenPromise(resolve) {
+    sseHttpServer112.listen(0, '127.0.0.1', resolve);
+  });
+  var httpPort112 = sseHttpServer112.address().port;
+  try {
+    var notFoundClient112 = createMcpClient({ name: '404-http-112', transport: 'http', url: 'http://127.0.0.1:' + httpPort112 + '/not-found' });
+    var notFoundRejected112 = false;
+    try {
+      await notFoundClient112.start();
+    } catch (_) {
+      notFoundRejected112 = true;
+    }
+    assert.strictEqual(notFoundRejected112, true, 'HTTP 404 fails MCP initialization');
+
+    var okHttpClient112 = createMcpClient({ name: 'ok-http-112', transport: 'http', url: 'http://127.0.0.1:' + httpPort112 + '/mcp' });
+    var initHttpRes112 = await okHttpClient112.start();
+    assert.ok(initHttpRes112 && initHttpRes112.protocolVersion === '2024-11-05', 'HTTP transport parses Streamable HTTP initialize SSE response');
+    var listHttpRes112 = await okHttpClient112.listTools();
+    assert.strictEqual(seenSessionHeader112, 'sess_http_112', 'Persists and forwards Mcp-Session-Id header');
+    assert.strictEqual(listHttpRes112.tools[0].name, 'http_ping', 'Parses Streamable HTTP SSE tools/list response');
+    okHttpClient112.stop();
+  } finally {
+    await new Promise(function closeHttpServer(resolve) { sseHttpServer112.close(resolve); });
+  }
+
+  // 112B.2 & 112B.5: Crash recovery + serverStatusMap disconnect sync + dynamic notifications/tools/list_changed
+  var crashServerFile112 = path.join(mcpScratchDir, 'crash_and_notify_server.cjs');
+  var crashMarkerFile112 = path.join(mcpScratchDir, 'crash_once.marker');
+  var notifyMarkerFile112 = path.join(mcpScratchDir, 'notify_expanded.marker');
+  try { fs.unlinkSync(crashMarkerFile112); } catch (_) { /* ignore */ }
+  try { fs.unlinkSync(notifyMarkerFile112); } catch (_) { /* ignore */ }
+  fs.writeFileSync(crashServerFile112, [
+    "const fs = require('fs');",
+    "const readline = require('readline');",
+    "const crashMarker = " + JSON.stringify(crashMarkerFile112) + ";",
+    "const notifyMarker = " + JSON.stringify(notifyMarkerFile112) + ";",
+    "const rl = readline.createInterface({ input: process.stdin, terminal: false });",
+    "rl.on('line', function onLine(line) {",
+    "  const s = line.trim();",
+    "  if (!s) return;",
+    "  const msg = JSON.parse(s);",
+    "  if (msg.method === 'initialize') {",
+    "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: { listChanged: true } } } }) + '\\n');",
+    "  } else if (msg.method === 'tools/list') {",
+    "    const tools = [{ name: 'work', description: 'Work', inputSchema: { type: 'object', properties: {} } }];",
+    "    if (fs.existsSync(notifyMarker)) {",
+    "      tools.push({ name: 'dynamic_tool', description: 'Dynamic', inputSchema: { type: 'object', properties: {} } });",
+    "    }",
+    "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: tools } }) + '\\n');",
+    "  } else if (msg.method === 'tools/call') {",
+    "    if (msg.params && msg.params.name === 'work' && !fs.existsSync(crashMarker)) {",
+    "      fs.writeFileSync(crashMarker, '1');",
+    "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'first-ok' }] } }) + '\\n');",
+    "      setTimeout(function crashSoon() { process.exit(1); }, 30);",
+    "      return;",
+    "    }",
+    "    if (msg.params && msg.params.name === 'work') {",
+    "      fs.writeFileSync(notifyMarker, '1');",
+    "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'recovered-ok' }] } }) + '\\n');",
+    "      setTimeout(function emitChanged() {",
+    "        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/tools/list_changed', params: {} }) + '\\n');",
+    "      }, 30);",
+    "      return;",
+    "    }",
+    "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'dynamic-ok' }] } }) + '\\n');",
+    "  }",
+    "});"
+  ].join('\n'), 'utf8');
+
+  var srvCrashId112 = 'srv_crash_112';
+  try {
+    await mcpConn112.addServer({
+      id: srvCrashId112,
+      name: srvCrashId112,
+      transport: 'stdio',
+      command: 'node',
+      args: [crashServerFile112],
+      alwaysAllow: true,
+      enabled: true
+    });
+
+    var firstEvents112 = [];
+    for await (var ev1 of toolRegistry.execute('mcp__' + srvCrashId112 + '__work', {}, {})) {
+      firstEvents112.push(ev1);
+    }
+    assert.strictEqual(firstEvents112[firstEvents112.length - 1].content, 'first-ok', 'First MCP tool call succeeds before server exits');
+
+    await new Promise(function waitCrash(resolve) { setTimeout(resolve, 180); });
+    var summaryAfterCrash = await mcpConn112.getServersSummary();
+    var crashedRow = summaryAfterCrash.find(function findRow(r) { return r.id === srvCrashId112; });
+    assert.strictEqual(crashedRow.connected, false, 'serverStatusMap marks crashed MCP server as connected:false');
+
+    var recoveredEvents112 = [];
+    for await (var ev2 of toolRegistry.execute('mcp__' + srvCrashId112 + '__work', {}, {})) {
+      recoveredEvents112.push(ev2);
+    }
+    assert.strictEqual(recoveredEvents112[recoveredEvents112.length - 1].success, true, 'Crashed MCP server auto-reconnects on next call');
+    assert.strictEqual(recoveredEvents112[recoveredEvents112.length - 1].content, 'recovered-ok', 'Recovered MCP call returns fresh result');
+
+    await new Promise(function waitListChanged(resolve) { setTimeout(resolve, 320); });
+    assert.strictEqual(toolRegistry.has('mcp__' + srvCrashId112 + '__dynamic_tool'), true, 'notifications/tools/list_changed refreshes toolRegistry dynamically');
+  } finally {
+    await mcpConn112.removeServer(srvCrashId112);
+    try { fs.unlinkSync(crashMarkerFile112); } catch (_) { /* ignore */ }
+    try { fs.unlinkSync(notifyMarkerFile112); } catch (_) { /* ignore */ }
+  }
+
+  // 112B.3: Unnamespaced bare alias collision guard
+  var srvA112 = 'srv_alias_a_112';
+  var srvB112 = 'srv_alias_b_112';
+  var mockClientA112 = {
+    listTools: async function listA() { return { tools: [{ name: 'search', description: 'A', inputSchema: { type: 'object', properties: {} } }] }; },
+    callTool: async function callA() { return { content: [{ type: 'text', text: 'from-A' }] }; },
+    getStatus: function stA() { return { connected: true }; }
+  };
+  var mockClientB112 = {
+    listTools: async function listB() { return { tools: [{ name: 'search', description: 'B', inputSchema: { type: 'object', properties: {} } }] }; },
+    callTool: async function callB() { return { content: [{ type: 'text', text: 'from-B' }] }; },
+    getStatus: function stB() { return { connected: true }; }
+  };
+  try {
+    await mcpToolsReg112.registerServerTools(mockClientA112, { id: srvA112, name: srvA112, alwaysAllow: true });
+    assert.strictEqual(toolRegistry.resolveAlias('search'), 'mcp__' + srvA112 + '__search', 'Unique bare alias resolves when only one server defines it');
+    await mcpToolsReg112.registerServerTools(mockClientB112, { id: srvB112, name: srvB112, alwaysAllow: true });
+    assert.strictEqual(toolRegistry.resolveAlias('search'), null, 'Colliding bare alias is cleared to prevent silent wrong-server routing');
+    assert.strictEqual(toolRegistry.getAmbiguousAliasCandidates('search').length, 2, 'Records both ambiguous candidates');
+    var ambigEvents112 = [];
+    for await (var ambigEv of toolRegistry.execute('search', {}, {})) {
+      ambigEvents112.push(ambigEv);
+    }
+    assert.strictEqual(ambigEvents112[ambigEvents112.length - 1].success, false, 'Executing ambiguous bare alias returns validation error');
+    assert.ok(ambigEvents112[ambigEvents112.length - 1].message.indexOf('ambiguous') !== -1, 'Error tells caller to use fully-qualified MCP name');
+    toolRegistry.unregisterMcpServer(srvA112);
+    assert.strictEqual(toolRegistry.resolveAlias('search'), 'mcp__' + srvB112 + '__search', 'Unregistering first server restores unambiguous bare alias for remaining server');
+  } finally {
+    toolRegistry.unregisterMcpServer(srvA112);
+    toolRegistry.unregisterMcpServer(srvB112);
+  }
+
+  // 112B.4: Multi-image MCP result (mediaList) preserved end-to-end
+  var tinyPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  var multiImgServerId112 = 'srv_multi_img_112';
+  var createdMediaPaths112 = [];
+  var multiImgClient112 = {
+    listTools: async function listImg() { return { tools: [{ name: 'snap_two', description: 'Two images', inputSchema: { type: 'object', properties: {} } }] }; },
+    callTool: async function callImg() {
+      return {
+        content: [
+          { type: 'text', text: 'Two views captured' },
+          { type: 'image', mimeType: 'image/png', data: tinyPngBase64 },
+          { type: 'image', mimeType: 'image/png', data: tinyPngBase64 }
+        ]
+      };
+    },
+    getStatus: function stImg() { return { connected: true }; }
+  };
+  try {
+    await mcpToolsReg112.registerServerTools(multiImgClient112, { id: multiImgServerId112, name: multiImgServerId112, alwaysAllow: true });
+    var multiImgEv112 = [];
+    for await (var imgEv of toolRegistry.execute('mcp__' + multiImgServerId112 + '__snap_two', {}, {})) {
+      multiImgEv112.push(imgEv);
+    }
+    var lastImgRes112 = multiImgEv112[multiImgEv112.length - 1];
+    assert.ok(lastImgRes112.media && lastImgRes112.media.filePath, 'Primary media attaches first saved image');
+    assert.ok(Array.isArray(lastImgRes112.mediaList) && lastImgRes112.mediaList.length === 2, 'mediaList preserves all returned MCP images');
+    for (var mpi = 0; mpi < lastImgRes112.mediaList.length; mpi++) {
+      createdMediaPaths112.push(lastImgRes112.mediaList[mpi].filePath);
+    }
+
+    var obsMsg112 = await voh112.buildScreenshotObservationMessage([{ result: lastImgRes112 }]);
+    assert.ok(obsMsg112 && Array.isArray(obsMsg112.images) && obsMsg112.images.length === 2, 'visualObservationHelper attaches both images from mediaList');
+
+    var fakeWebview112 = { asWebviewUri: function asWvu(u) { return 'vscode-webview://test' + u.fsPath; } };
+    var rewritten112 = mrr112.rewriteToolResultMedia(fakeWebview112, { media: Object.assign({}, lastImgRes112.media), mediaList: lastImgRes112.mediaList.map(function cloneItem(it) { return Object.assign({}, it); }) });
+    assert.ok(rewritten112.mediaList[0].webviewUri && rewritten112.mediaList[1].webviewUri, 'mediaResultRewriter rewrites webviewUri for all mediaList items');
+
+    var sanitized112 = mus112.sanitizeConversationsForStorage([{ id: 'c1', messages: [{ role: 'tool', result: rewritten112 }] }]);
+    var cleanedResult112 = sanitized112[0].messages[0].result;
+    assert.strictEqual(cleanedResult112.media.webviewUri, undefined, 'mediaUriSanitizer strips webviewUri from primary media');
+    assert.strictEqual(cleanedResult112.mediaList[0].webviewUri, undefined, 'mediaUriSanitizer strips webviewUri from mediaList[0]');
+    assert.strictEqual(cleanedResult112.mediaList[1].webviewUri, undefined, 'mediaUriSanitizer strips webviewUri from mediaList[1]');
+  } finally {
+    toolRegistry.unregisterMcpServer(multiImgServerId112);
+    for (var rmIdx = 0; rmIdx < createdMediaPaths112.length; rmIdx++) {
+      try { fs.unlinkSync(createdMediaPaths112[rmIdx]); } catch (_) { /* ignore */ }
+    }
+  }
+
+  console.log('✓ Vector 112B Passed: MCP HTTP handshake/SSE, crash auto-reconnect, bare alias collision guard, multi-image mediaList & list_changed verified.');
 }

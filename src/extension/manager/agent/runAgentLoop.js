@@ -21,6 +21,7 @@ import * as appConfig from '../../agents/config/config.js';
 import * as diffManager from '../../tools/diffManager.js';
 import * as te from './tokenEstimator.js';
 import * as hs from './historySync.js';
+import * as uh from './uiHistoryMirrorService.js';
 import * as st from './streamTurn.js';
 import * as eb from './executeToolBatch.js';
 import * as rc from './reviewAndComplete.js';
@@ -209,6 +210,7 @@ export async function runAgentLoop(userPrompt, config, options) {
     failedMutations: [],
     rootSessionId: options.rootSessionId || (agentIdentity && agentIdentity.rootSessionId) || (agentIdentity && agentIdentity.parentSessionId) || sessionId
   };
+  uh.seedImmutableUiHistory(sessionCtx, history);
   function sendHistoryUpdate() {
     hs.forwardHistoryUpdate(messages, initialLength, sendEvent, sessionCtx, config);
   }

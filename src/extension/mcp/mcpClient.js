@@ -8,6 +8,7 @@ import * as https from 'https';
 import { StringDecoder } from 'string_decoder';
 import { URL } from 'url';
 import { isPythonCommand, preparePythonSpawn, formatPythonMissingModuleTip } from './pythonMcpManager.js';
+import * as ps from './transport/parseStreamableHttpResponse.js';
 
 function noopRequestCallback() {}
 
@@ -87,6 +88,19 @@ export function createMcpClient(serverConfig) {
   var sseReq = null;
   var sseRes = null;
   var sseMessageEndpoint = null;
+  var httpSessionId = null;
+  var stoppedByClient = false;
+  var disconnectHandler = typeof config.onDisconnect === 'function' ? config.onDisconnect : null;
+  var notificationHandler = typeof config.onNotification === 'function' ? config.onNotification : null;
+
+  function notifyDisconnect(reason) {
+    if (stoppedByClient || typeof disconnectHandler !== 'function') return;
+    try {
+      disconnectHandler({ serverName: serverName, reason: reason });
+    } catch (cbErr) {
+      console.debug('[MCP CLIENT] Disconnect callback failed:', cbErr ? cbErr.message : cbErr);
+    }
+  }
 
   function recordStderr(data) {
     if (!data) return;
@@ -108,6 +122,17 @@ export function createMcpClient(serverConfig) {
 
     var msg = parseJsonSafe(trimmed);
     if (!msg || typeof msg !== 'object') return;
+
+    if (msg.id === undefined && typeof msg.method === 'string') {
+      if (typeof notificationHandler === 'function') {
+        try {
+          notificationHandler(msg);
+        } catch (notifErr) {
+          console.debug('[MCP CLIENT] Notification handler failed:', notifErr ? notifErr.message : notifErr);
+        }
+      }
+      return;
+    }
 
     if (msg.id !== undefined && pendingRequests[msg.id]) {
       var req = pendingRequests[msg.id];
@@ -144,6 +169,7 @@ export function createMcpClient(serverConfig) {
       req.reject(new Error(exitReason));
     }
     pendingRequests = {};
+    notifyDisconnect(exitReason);
   }
 
   function handleProcessError(err) {
@@ -156,6 +182,7 @@ export function createMcpClient(serverConfig) {
       req.reject(new Error(errorMsg));
     }
     pendingRequests = {};
+    notifyDisconnect(errorMsg);
   }
 
   function sendRpcRequest(method, params, timeoutMs) {
@@ -242,6 +269,7 @@ export function createMcpClient(serverConfig) {
 
     var reqHeaders = {
       'Content-Type': 'application/json',
+      'Accept': 'application/json, text/event-stream',
       'Content-Length': Buffer.byteLength(postData)
     };
 
@@ -249,6 +277,10 @@ export function createMcpClient(serverConfig) {
       for (var h in config.headers) {
         reqHeaders[h] = config.headers[h];
       }
+    }
+
+    if (transport === 'http' && httpSessionId && !reqHeaders['Mcp-Session-Id'] && !reqHeaders['mcp-session-id']) {
+      reqHeaders['Mcp-Session-Id'] = httpSessionId;
     }
 
     var reqOptions = {
@@ -272,6 +304,11 @@ export function createMcpClient(serverConfig) {
     }
 
     var req = clientLib.request(reqOptions, function handleResponse(res) {
+      var respSessionId = res.headers && (res.headers['mcp-session-id'] || res.headers['Mcp-Session-Id']);
+      if (respSessionId && typeof respSessionId === 'string') {
+        httpSessionId = respSessionId;
+      }
+
       var chunks = [];
       res.on('data', function handleChunk(chunk) {
         chunks.push(chunk);
@@ -287,7 +324,8 @@ export function createMcpClient(serverConfig) {
 
       res.on('end', function handleEnd() {
         var body = Buffer.concat(chunks).toString('utf8');
-        var parsed = parseJsonSafe(body);
+        var contentType = (res.headers && res.headers['content-type']) || '';
+        var parsed = ps.extractJsonRpcFromHttpResponse(body, contentType, id);
         if (res.statusCode && res.statusCode >= 400) {
           if (!isNotification && transport === 'sse' && pendingRequests[id]) {
             clearTimeout(pendingRequests[id].timer);
@@ -550,6 +588,7 @@ export function createMcpClient(serverConfig) {
           }
           clearTimeout(endpointWaitTimer);
           isConnected = false;
+          notifyDisconnect('MCP SSE stream closed for "' + serverName + '"');
         });
 
         res.on('error', function handleSseErr(err) {
@@ -563,6 +602,7 @@ export function createMcpClient(serverConfig) {
             req.reject(new Error('MCP SSE stream error: ' + (err ? err.message : 'unknown error')));
           }
           pendingRequests = {};
+          notifyDisconnect('MCP SSE stream error: ' + (err ? err.message : 'unknown error'));
         });
       });
 
@@ -589,13 +629,48 @@ export function createMcpClient(serverConfig) {
         reject(new Error('Invalid HTTP URL for "' + serverName + '": ' + err.message));
         return;
       }
-      isConnected = true;
-      resolve();
+
+      httpSessionId = null;
+      isConnected = false;
+      serverCapabilities = null;
+
+      sendRpcRequest('initialize', {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: {
+          name: 'CodeRun-Agent',
+          version: '1.9.0'
+        }
+      }, 30000).then(function onHttpInitSuccess(initResult) {
+        isConnected = true;
+        serverCapabilities = initResult ? initResult.capabilities : null;
+        sendRpcNotification('notifications/initialized', {});
+        resolve(initResult);
+      }).catch(function onHttpInitError(err) {
+        var errMsg = (err && err.message) ? String(err.message) : String(err || '');
+        var isUnsupportedInitialize = /method not found|-32601|unknown method/i.test(errMsg);
+        if (!isUnsupportedInitialize) {
+          isConnected = false;
+          httpSessionId = null;
+          reject(new Error('Failed to initialize HTTP MCP server "' + serverName + '": ' + errMsg));
+          return;
+        }
+        // Fallback probe for legacy stateless HTTP endpoints that skip initialize
+        sendRpcRequest('tools/list', {}, 15000).then(function onLegacyProbeSuccess() {
+          isConnected = true;
+          resolve({ legacyStatelessHttp: true });
+        }).catch(function onLegacyProbeFail(probeErr) {
+          isConnected = false;
+          httpSessionId = null;
+          reject(probeErr);
+        });
+      });
     }
     return new Promise(httpPromise);
   }
 
   function start() {
+    stoppedByClient = false;
     stderrBuffer = [];
     if (transport === 'stdio') {
       return startStdio();
@@ -619,7 +694,9 @@ export function createMcpClient(serverConfig) {
   }
 
   function stop() {
+    stoppedByClient = true;
     isConnected = false;
+    httpSessionId = null;
     if (readlineInterface) {
       try {
         readlineInterface.close();
@@ -679,12 +756,22 @@ export function createMcpClient(serverConfig) {
     return serverName;
   }
 
+  function setDisconnectHandler(handler) {
+    disconnectHandler = typeof handler === 'function' ? handler : null;
+  }
+
+  function setNotificationHandler(handler) {
+    notificationHandler = typeof handler === 'function' ? handler : null;
+  }
+
   return {
     start: start,
     listTools: listTools,
     callTool: callTool,
     stop: stop,
     getStatus: getStatus,
-    getServerName: getServerName
+    getServerName: getServerName,
+    setDisconnectHandler: setDisconnectHandler,
+    setNotificationHandler: setNotificationHandler
   };
 }

@@ -43,6 +43,10 @@ import { writeFileTool } from '../../src/extension/tools/fs/writeFile.js';
 import { editFileTool } from '../../src/extension/tools/fs/editFile.js';
 import { patchFileTool } from '../../src/extension/tools/fs/patchFile.js';
 import { findInFilesTool } from '../../src/extension/tools/search/findInFiles.js';
+import { buildMessages } from '../../src/extension/agents/prompt/promptBuilder.js';
+import * as pth113 from '../../src/UI/manager/dashboard/preserveToolHistoryFields.js';
+import * as convSvc113 from '../../src/extension/manager/chats/conversationsService.js';
+import * as hh113 from '../../src/extension/manager/chats/hydrateChatHistoryFromStorage.js';
 import { ensureToolsRegistered, createVmMockElement } from '../helpers/testEnv.js';
 
 // Create recursive DOM mock element with classList.contains and deep descendant query helpers
@@ -890,6 +894,176 @@ async function verifySelectOptionAndLiveLedger(ctx) {
   console.log('✓ Vector 111 Passed: selectOption return/await + DOM verification, media tracking & live execution ledger verified.');
 }
 
+// Verify Turn-2+ LLM history optimization never overwrites full UI/DB tool outputs or edit diffs
+async function verifyMultiTurnUiToolOutputAndDiffPreservation(ctx) {
+  console.log('--- TEST 113: Multi-Turn UI Tool Output & Edit Diff Persistence Protection ---');
+
+  var fullListContent = 'Tool: list_directory\nSuccess: true\nEntries: [{"name":"src","type":"dir"},{"name":"package.json","type":"file"}]';
+  var fullFindContent = 'Tool: find_in_files\nSuccess: true\nResults:\n- README.md (2 matches): c-ruuuuu demo';
+  var fullEditContent = 'Tool: edit_file\nSuccess: true\nMessage: File edited: ~/.coderun/sandbox/demo-fs/greeter.js';
+  var sampleDiffSnap = {
+    diffId: 'diff_113',
+    tool: 'edit_file',
+    filePath: '~/.coderun/sandbox/demo-fs/greeter.js',
+    isNewFile: false,
+    additions: 3,
+    deletions: 0,
+    original_content: 'export function a() {}\n',
+    new_content: 'export function a() {}\nexport function customGreet() {}\n',
+    status: 'approved'
+  };
+
+  var turn1SavedHistory = [
+    { role: 'user', content: 'Inspect and edit' },
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [
+        { id: 'tc_ld_113', type: 'function', function: { name: 'list_directory', arguments: JSON.stringify({ folder_path: '.' }) } },
+        { id: 'tc_fif_113', type: 'function', function: { name: 'find_in_files', arguments: JSON.stringify({ query: 'c-ruuuuu' }) } },
+        { id: 'tc_ef_113', type: 'function', function: { name: 'edit_file', arguments: JSON.stringify({ file_path: '~/.coderun/sandbox/demo-fs/greeter.js', old_string: 'a', new_string: 'b' }) } }
+      ]
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'tc_ld_113',
+      tool_name: 'list_directory',
+      content: fullListContent,
+      result: { success: true, entries: [{ name: 'src', type: 'dir' }, { name: 'package.json', type: 'file' }] }
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'tc_fif_113',
+      tool_name: 'find_in_files',
+      content: fullFindContent,
+      result: { success: true, results: [{ path: 'README.md', matches: 2, snippet: 'c-ruuuuu demo' }] }
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'tc_ef_113',
+      tool_name: 'edit_file',
+      content: fullEditContent,
+      result: {
+        success: true,
+        file_path: '~/.coderun/sandbox/demo-fs/greeter.js',
+        message: 'File edited: ~/.coderun/sandbox/demo-fs/greeter.js',
+        checkpoint_id: 'cp_113',
+        diffSnapshot: sampleDiffSnap
+      }
+    },
+    { role: 'assistant', content: 'Done inspecting and editing.' }
+  ];
+
+  // Simulate Turn 2 starting: buildMessages compacts LLM prompt copy & omits result fields
+  var turn2LlmMessages = await buildMessages('Follow-up question', {
+    workspace: ctx.wsRoot,
+    history: turn1SavedHistory,
+    toolResults: []
+  });
+
+  // Confirm LLM copy sends full actual tool outputs, tool_name/name, tool_calls (id+name+args), and actual assistant response content
+  var llmAsstCallMsg = turn2LlmMessages.find(function isAsstTc(m) { return m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length > 0; });
+  var llmAsstFinalMsg = turn2LlmMessages.find(function isAsstFin(m) { return m.role === 'assistant' && m.content === 'Done inspecting and editing.'; });
+  var llmListMsg = turn2LlmMessages.find(function isLd(m) { return m.role === 'tool' && m.tool_call_id === 'tc_ld_113'; });
+  var llmFindMsg = turn2LlmMessages.find(function isFif(m) { return m.role === 'tool' && m.tool_call_id === 'tc_fif_113'; });
+  assert.ok(llmAsstCallMsg && llmAsstCallMsg.tool_calls[0].id === 'tc_ld_113' && llmAsstCallMsg.tool_calls[0].function.name === 'list_directory' && llmAsstCallMsg.tool_calls[0].function.arguments.indexOf('.') !== -1, 'LLM prompt preserves assistant tool_calls id, name, and arguments');
+  assert.ok(llmAsstFinalMsg && llmAsstFinalMsg.content === 'Done inspecting and editing.', 'LLM prompt preserves actual assistant response content');
+  assert.strictEqual(llmListMsg.tool_name, 'list_directory', 'LLM prompt preserves tool_name on historical tool message');
+  assert.strictEqual(llmListMsg.name, 'list_directory', 'LLM prompt preserves name on historical tool message');
+  assert.strictEqual(llmListMsg.content, fullListContent, 'LLM prompt preserves full actual list_directory output');
+  assert.strictEqual(llmFindMsg.content, fullFindContent, 'LLM prompt preserves full actual find_in_files output');
+  assert.strictEqual(llmListMsg._isHistoricalCompactedStub, undefined, 'No compacted stub tag emitted');
+
+  // Seed immutableUiMessages BEFORE forwardHistoryUpdate runs (matches runAgentLoop.js)
+  var sessionCtx113 = {};
+  uhm.seedImmutableUiHistory(sessionCtx113, turn1SavedHistory);
+  var syncedUiMsgs = [];
+  hs.forwardHistoryUpdate(turn2LlmMessages, 0, function captureEv113(ev) {
+    if (ev && ev.type === 'chat_history_update') {
+      syncedUiMsgs = ev.messages;
+    }
+  }, sessionCtx113, { model: 'mercury-3', provider: 'compatible:inception' });
+
+  var uiLdMsg = syncedUiMsgs.find(function isUiLd(m) { return m.role === 'tool' && m.tool_call_id === 'tc_ld_113'; });
+  var uiFifMsg = syncedUiMsgs.find(function isUiFif(m) { return m.role === 'tool' && m.tool_call_id === 'tc_fif_113'; });
+  var uiEfMsg = syncedUiMsgs.find(function isUiEf(m) { return m.role === 'tool' && m.tool_call_id === 'tc_ef_113'; });
+
+  assert.strictEqual(uiLdMsg.content, fullListContent, 'UI history preserves full list_directory output instead of stub');
+  assert.ok(Array.isArray(uiLdMsg.result && uiLdMsg.result.entries) && uiLdMsg.result.entries.length === 2, 'UI history preserves list_directory entries');
+  assert.strictEqual(uiFifMsg.content, fullFindContent, 'UI history preserves full find_in_files output instead of stub');
+  assert.ok(uiEfMsg.result && uiEfMsg.result.diffSnapshot && uiEfMsg.result.diffSnapshot.diffId === 'diff_113', 'UI history preserves edit_file diffSnapshot');
+  assert.strictEqual(uiEfMsg.result.checkpoint_id, 'cp_113', 'UI history preserves edit_file checkpoint_id');
+  assert.strictEqual(uiLdMsg._isHistoricalCompactedStub, undefined, 'Internal stub tag is stripped from synced UI payload');
+
+  // Verify UI-side store merge guard ALSO protects stored messages even if a stub reaches it
+  var preservedUiRec = pth113.preserveExistingToolFields(
+    { role: 'tool', tool_call_id: 'tc_ld_113', content: "✅ Listed directory '.' successfully" },
+    turn1SavedHistory[2]
+  );
+  assert.strictEqual(preservedUiRec.content, fullListContent, 'UI store guard refuses to overwrite full output with stub text');
+  assert.ok(preservedUiRec.result && preservedUiRec.result.entries.length === 2, 'UI store guard preserves result object');
+
+  // Verify Extension Host VS Code globalState write protection & hydration
+  var globalStoreMap113 = {};
+  var mockExtCtx113 = {
+    globalState: {
+      get: function getGs113(k, defVal) {
+        return Object.prototype.hasOwnProperty.call(globalStoreMap113, k) ? globalStoreMap113[k] : defVal;
+      },
+      update: async function updGs113(k, val) {
+        globalStoreMap113[k] = val;
+      }
+    }
+  };
+  await convSvc113.saveConversations({
+    conversations: JSON.stringify([{ id: 'conv_gs_113', messages: turn1SavedHistory }])
+  }, mockExtCtx113);
+
+  // Attempt to overwrite VS Code globalState with compacted stubs & result-stripped edit message
+  await convSvc113.saveConversations({
+    conversations: JSON.stringify([{
+      id: 'conv_gs_113',
+      messages: [
+        { role: 'user', content: 'Inspect and edit' },
+        turn1SavedHistory[1],
+        { role: 'tool', tool_call_id: 'tc_ld_113', content: "✅ Listed directory '.' successfully" },
+        { role: 'tool', tool_call_id: 'tc_fif_113', content: "✅ Found matches for 'c-ruuuuu' successfully" },
+        { role: 'tool', tool_call_id: 'tc_ef_113', content: fullEditContent }
+      ]
+    }])
+  }, mockExtCtx113);
+
+  var savedAfterOverwrite = JSON.parse(globalStoreMap113.coderun_conversations);
+  var savedMsgs113 = savedAfterOverwrite[0].messages;
+  assert.strictEqual(savedMsgs113[2].content, fullListContent, 'VS Code globalState preserves full list_directory output against stub overwrite');
+  assert.strictEqual(savedMsgs113[3].content, fullFindContent, 'VS Code globalState preserves full find_in_files output against stub overwrite');
+  assert.ok(savedMsgs113[4].result && savedMsgs113[4].result.diffSnapshot && savedMsgs113[4].result.diffSnapshot.diffId === 'diff_113', 'VS Code globalState preserves edit_file diffSnapshot against overwrite');
+
+  // Hydrate stripped Turn 2 history directly from VS Code globalState
+  var hydratedHist113 = hh113.hydrateHistoryFromStorage(mockExtCtx113, 'conv_gs_113', [
+    { role: 'user', content: 'Inspect and edit' },
+    turn1SavedHistory[1],
+    { role: 'tool', tool_call_id: 'tc_ef_113', content: fullEditContent }
+  ]);
+  assert.ok(hydratedHist113[2].result && hydratedHist113[2].result.diffSnapshot, 'hydrateHistoryFromStorage restores edit diffSnapshot from VS Code globalState');
+
+  // Verify requestConversations returns the full untouched history (never sample/stub results)
+  var loadedPayload113 = null;
+  var mockWebview113 = {
+    asWebviewUri: function asWvu113(u) { return 'vscode-webview://test' + (u.fsPath || ''); },
+    postMessage: function onPost113(msg) { loadedPayload113 = msg; }
+  };
+  convSvc113.requestConversations(mockWebview113, mockExtCtx113);
+  assert.ok(loadedPayload113 && loadedPayload113.type === 'loadConversations', 'requestConversations posts loadConversations');
+  var loadedConvs113 = JSON.parse(loadedPayload113.conversations);
+  assert.strictEqual(loadedConvs113[0].messages.length, turn1SavedHistory.length, 'requestConversations sends back every message in the conversation');
+  assert.strictEqual(loadedConvs113[0].messages[2].content, fullListContent, 'requestConversations sends full list_directory output, not sample stub');
+  assert.strictEqual(loadedConvs113[0].messages[3].content, fullFindContent, 'requestConversations sends full find_in_files output, not sample stub');
+  assert.ok(loadedConvs113[0].messages[4].result && loadedConvs113[0].messages[4].result.diffSnapshot, 'requestConversations sends full edit_file diffSnapshot');
+
+  console.log('✓ Vector 113 Passed: Multi-turn LLM compaction never overwrites stored UI tool outputs or edit diffs.');
+}
+
 // Execute reload parity and tool remediation tests
 export async function runReloadParityAndFixesTests(ctx) {
   await verifyReloadParityAndPersistence(ctx);
@@ -898,4 +1072,5 @@ export async function runReloadParityAndFixesTests(ctx) {
   await verifyTerminalSubagentAndReloadStatusSettlement();
   await verifyConcurrencySymbolsCoverageSideEffectsAndVision(ctx);
   await verifySelectOptionAndLiveLedger(ctx);
+  await verifyMultiTurnUiToolOutputAndDiffPreservation(ctx);
 }

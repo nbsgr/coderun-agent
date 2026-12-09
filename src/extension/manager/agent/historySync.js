@@ -58,6 +58,7 @@ export function forwardHistoryUpdate(messages, initialLength, sendEvent, session
       var m = convMsgs[i];
       if (!m.model && config && config.model) m.model = config.model;
       if (!m.provider && config && config.provider) m.provider = config.provider;
+      if (m._isHistoricalCompactedStub) delete m._isHistoricalCompactedStub;
     }
     if (convMsgs.length === 0) return;
     sendEvent({

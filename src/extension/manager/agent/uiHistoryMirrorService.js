@@ -25,22 +25,84 @@ function cloneMessageSafely(msg) {
   if (msg.result && typeof msg.result === 'object') {
     cloned.result = Object.assign({}, msg.result);
   }
+  if (Array.isArray(msg.mediaList)) {
+    var copiedMedia = [];
+    for (var mi = 0; mi < msg.mediaList.length; mi++) {
+      copiedMedia.push(msg.mediaList[mi] && typeof msg.mediaList[mi] === 'object' ? Object.assign({}, msg.mediaList[mi]) : msg.mediaList[mi]);
+    }
+    cloned.mediaList = copiedMedia;
+  }
   return cloned;
+}
+
+// Detect compacted or pre-flight trimmed wire summaries so they never overwrite full UI tool outputs
+function isCompactedOrTrimmedToolStub(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (msg._isHistoricalCompactedStub) return true;
+  var text = typeof msg.content === 'string' ? msg.content.trim() : '';
+  if (!text) return false;
+  if (text.indexOf('[... Tool output trimmed pre-flight') !== -1) return true;
+  if (/^(?:✅|❌)\s+.+\s+(?:successfully|failed)\.?$/i.test(text)) return true;
+  return false;
+}
+
+// Seed immutableUiMessages from raw untouched history before buildMessages compacts LLM prompt messages
+export function seedImmutableUiHistory(sessionCtx, rawHistory) {
+  if (!sessionCtx || !Array.isArray(rawHistory) || rawHistory.length === 0) return [];
+  var seeded = [];
+  for (var i = 0; i < rawHistory.length; i++) {
+    var rawMsg = rawHistory[i];
+    if (!rawMsg || rawMsg.role === 'system' || rawMsg._isPreFlightNotice) continue;
+    if (rawMsg.isSystemFeedback || rawMsg.source === 'runtime_feedback') continue;
+    var rawText = typeof rawMsg.content === 'string' ? rawMsg.content : '';
+    if (rawText.startsWith('[SYSTEM RUNTIME NOTICE:')) continue;
+    if (rawMsg._isCompactedCheckpoint || rawText.startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+      if (rawMsg._hasCompactedCheckpointPrefix && typeof rawMsg._originalUserContent === 'string') {
+        var restored = cloneMessageSafely(rawMsg);
+        restored.content = rawMsg._originalUserContent;
+        delete restored._hasCompactedCheckpointPrefix;
+        delete restored._originalUserContent;
+        delete restored._isCompactedCheckpoint;
+        seeded.push(restored);
+      }
+      continue;
+    }
+    seeded.push(cloneMessageSafely(rawMsg));
+  }
+  sessionCtx.immutableUiMessages = seeded;
+  return seeded;
 }
 
 // Merge updated tool message without overwriting full un-trimmed output or pending->done transitions
 function mergePreservedToolMessage(existingMsg, incomingMsg) {
   var next = cloneMessageSafely(incomingMsg);
-  var incomingTrimmed = typeof next.content === 'string' && next.content.indexOf('[... Tool output trimmed pre-flight') !== -1;
+  var incomingTrimmedOrStub = isCompactedOrTrimmedToolStub(next);
   var existingPending = Boolean(existingMsg.result && (existingMsg.result.status === 'pending' || existingMsg.result.status === 'running'));
+  var existingRich = Boolean(
+    typeof existingMsg.content === 'string' &&
+    existingMsg.content.length > 0 &&
+    !isCompactedOrTrimmedToolStub(existingMsg)
+  );
 
-  // Never let LLM pre-flight trimming shorten an already captured full tool output in persisted UI state
-  if (incomingTrimmed && typeof existingMsg.content === 'string' && existingMsg.content.length > 0) {
+  // Never let LLM compaction stubs or pre-flight trimming shorten captured UI tool outputs
+  if (incomingTrimmedOrStub && existingRich) {
+    next.content = existingMsg.content;
+  } else if (!next.content && existingRich) {
     next.content = existingMsg.content;
   }
-  if (!existingPending && existingMsg.result && !next.result) {
+  if (!next.tool_name && existingMsg.tool_name) {
+    next.tool_name = existingMsg.tool_name;
+  }
+  if (!next.result && existingMsg.result && (!existingPending || incomingTrimmedOrStub)) {
     next.result = Object.assign({}, existingMsg.result);
   }
+  if (!next.media && existingMsg.media) {
+    next.media = Object.assign({}, existingMsg.media);
+  }
+  if (!next.mediaList && Array.isArray(existingMsg.mediaList)) {
+    next.mediaList = existingMsg.mediaList.slice();
+  }
+  delete next._isHistoricalCompactedStub;
   return next;
 }
 
@@ -78,10 +140,17 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
     var msg = cleanMessages[ri];
     if (!msg) continue;
 
-    if (msg.role === 'tool' && msg.tool_call_id && Object.prototype.hasOwnProperty.call(toolIndexById, msg.tool_call_id)) {
-      var existToolIdx = toolIndexById[msg.tool_call_id];
-      mirror[existToolIdx] = mergePreservedToolMessage(mirror[existToolIdx], msg);
-      continue;
+    if (msg.role === 'tool') {
+      var matchedToolIdx = -1;
+      if (msg.tool_call_id && Object.prototype.hasOwnProperty.call(toolIndexById, msg.tool_call_id)) {
+        matchedToolIdx = toolIndexById[msg.tool_call_id];
+      } else if (!isCompactedView && ri < mirror.length && mirror[ri] && mirror[ri].role === 'tool') {
+        matchedToolIdx = ri;
+      }
+      if (matchedToolIdx !== -1) {
+        mirror[matchedToolIdx] = mergePreservedToolMessage(mirror[matchedToolIdx], msg);
+        continue;
+      }
     }
 
     if (msg.role === 'assistant' && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {

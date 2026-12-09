@@ -18,8 +18,13 @@ export function recordSideEffectMutation(sessionCtx, toolName, args, result) {
   var ledger = ensureSideEffectState(sessionCtx);
   var parsedArgs = args && typeof args === 'object' ? args : {};
 
-  if (result && result.media && result.media.filePath) {
-    ledger.mediaFiles[result.media.filePath] = true;
+  var mediaItems = (result && Array.isArray(result.mediaList) && result.mediaList.length > 0)
+    ? result.mediaList
+    : ((result && result.media) ? [result.media] : []);
+  for (var mi = 0; mi < mediaItems.length; mi++) {
+    if (mediaItems[mi] && mediaItems[mi].filePath) {
+      ledger.mediaFiles[mediaItems[mi].filePath] = true;
+    }
   }
 
   if (toolName === 'write_file' && parsedArgs.file_path && !(result && result.rejected)) {

@@ -731,7 +731,7 @@ export async function runTerminalAndToolsTests(ctx) {
       compactedReadLines92 = compactMsgs92[cmi92].content;
     }
   }
-  assert.ok(compactedReadLines92 && compactedReadLines92.includes('(lines 100-103)'), 'Historical read_file_lines compacts cleanly with line range summary');
+  assert.ok(compactedReadLines92 && compactedReadLines92.includes(massiveContent), 'Historical read_file_lines sends actual raw output to LLM instead of stub summary');
   assert.ok(chatSpaceCode74.includes("'read_file_lines': 'Read File Lines'"), 'chats.js formats read_file_lines tool card title');
 
   console.log('✓ Vector 92 Passed: read_file_lines line slicing, caps, safety guards, engine integration & UI formatting verified.');
