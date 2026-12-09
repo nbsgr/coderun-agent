@@ -237,6 +237,33 @@ async function verifySlimDiffsRelativeMediaAndNoTripleWrite() {
     assert.strictEqual(capturedSetState.conversations, undefined, 'setState does NOT store full conversations array in VS Code mode');
     assert.strictEqual(localStorageCalls, 0, 'localStorage NOT written with full conversations in VS Code mode');
     assert.ok(capturedPostMsgs.some(function hasSaveMsg(m) { return m.type === 'saveConversations'; }), 'Still posts saveConversations cleanly to extension host');
+
+    // 4. Verify sidebar MRU recent-activity ordering on load and on live message activity
+    var origHooks = Object.assign({}, uiDs.hooks);
+    var prevDoc = globalThis.document;
+    globalThis.document = { getElementById: function gidStub() { return null; } };
+    uiDs.hooks.renderSidebar = function rsNoop() {};
+    uiDs.hooks.selectConversation = function scNoop() {};
+    uiDs.hooks.updateModelSelectValue = function umsNoop() {};
+    uiDs.hooks.updateModelBadge = function umbNoop() {};
+    try {
+      uiStore.loadConversationsFromExtension(JSON.stringify([
+        { id: 'c_old', title: 'Oldest', createdAt: 1000, messages: [{ role: 'user', content: 'old', timestamp: 1500 }] },
+        { id: 'c_newest', title: 'Newest', createdAt: 1000, updatedAt: 9000, messages: [] },
+        { id: 'c_mid', title: 'Middle', createdAt: 2000, messages: [{ role: 'user', content: 'mid', timestamp: 5000 }] }
+      ]), '', '');
+      assert.strictEqual(uiDs.state.conversations[0].id, 'c_newest', 'Newest activity thread sits at index 0 after load');
+      assert.strictEqual(uiDs.state.conversations[1].id, 'c_mid', 'Middle activity thread sits second (from message timestamp)');
+      assert.strictEqual(uiDs.state.conversations[2].id, 'c_old', 'Oldest activity thread sits last');
+
+      // New user message in c_old updates activity timestamp and promotes c_old to top (index 0)
+      uiStore.saveConversationMessage('c_old', 'user', 'Follow up on old thread');
+      assert.strictEqual(uiDs.state.conversations[0].id, 'c_old', 'Using an older chat promotes it to index 0 immediately');
+      assert.strictEqual(uiDs.state.conversations[1].id, 'c_newest', 'Previously newest chat moves cleanly to second position');
+    } finally {
+      Object.assign(uiDs.hooks, origHooks);
+      globalThis.document = prevDoc;
+    }
   } finally {
     globalThis.window = prevWin;
     globalThis.localStorage = prevLocalStorage;

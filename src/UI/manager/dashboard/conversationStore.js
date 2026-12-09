@@ -28,12 +28,38 @@ export function saveStateToVscode() {
   }
 }
 
+// Compute a conversation's latest activity timestamp across updatedAt, message timestamps, and createdAt
+export function getConversationLastActivityMs(conversation) {
+  if (!conversation || typeof conversation !== 'object') return 0;
+  var latest = Math.max(Number(conversation.updatedAt) || 0, Number(conversation.createdAt) || 0);
+  var msgs = Array.isArray(conversation.messages) ? conversation.messages : [];
+  for (var i = msgs.length - 1; i >= 0; i--) {
+    var msgTs = msgs[i] && Number(msgs[i].timestamp);
+    if (Number.isFinite(msgTs) && msgTs > latest) {
+      latest = msgTs;
+    }
+  }
+  return latest;
+}
+
+function compareConversationsByRecentActivity(a, b) {
+  return getConversationLastActivityMs(b) - getConversationLastActivityMs(a);
+}
+
+// Sort conversations in-place from most recent activity (top) to oldest (bottom)
+export function sortConversationsByRecentActivity(list) {
+  if (!Array.isArray(list) || list.length <= 1) return list;
+  list.sort(compareConversationsByRecentActivity);
+  return list;
+}
+
 export function loadConversations() {
   if (ds.state.isVsCode) {
     return;
   }
   try {
     ds.state.conversations = JSON.parse(localStorage.getItem(ds.STORAGE_KEY) || "[]");
+    sortConversationsByRecentActivity(ds.state.conversations);
   } catch (_) {
     // Intentionally fall back to empty list if localStorage access is disabled or parsing fails
     ds.state.conversations = [];
@@ -127,6 +153,7 @@ export function loadConversationsFromExtension(conversationsJson, selectedModel,
           cleanConvs.push(c);
         }
       }
+      sortConversationsByRecentActivity(cleanConvs);
       ds.state.conversations = cleanConvs;
       saveStateToVscode();
       try {
@@ -244,6 +271,8 @@ export function saveConversationMessage(convId, role, content, extra) {
     conversation.title = content.slice(0, 44) + (content.length > 44 ? "..." : "");
   }
 
+  conversation.updatedAt = message.timestamp || Date.now();
+  sortConversationsByRecentActivity(ds.state.conversations);
   saveConversations();
   ds.hooks.renderSidebar();
 }
@@ -420,6 +449,8 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
     conversation.plan = plan;
   }
 
+  conversation.updatedAt = Date.now();
+  sortConversationsByRecentActivity(ds.state.conversations);
   saveConversations();
   ds.hooks.renderSidebar();
 }

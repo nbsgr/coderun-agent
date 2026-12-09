@@ -89,14 +89,9 @@ function getConversationPreview(conversation) {
 
 function getConversationTime(conversation) {
   if (!conversation) return "";
-  if (conversation.messages && conversation.messages.length) {
-    var lastMsg = conversation.messages[conversation.messages.length - 1];
-    if (lastMsg && lastMsg.timestamp) {
-      return formatRelativeTime(lastMsg.timestamp);
-    }
-  }
-  if (conversation.createdAt) {
-    return formatRelativeTime(conversation.createdAt);
+  var latestMs = cs.getConversationLastActivityMs(conversation);
+  if (latestMs > 0) {
+    return formatRelativeTime(latestMs);
   }
   return "";
 }
@@ -110,6 +105,8 @@ export function renderSidebar() {
     list.innerHTML = '<div class="cr-empty">No chats yet</div>';
     return;
   }
+
+  cs.sortConversationsByRecentActivity(ds.state.conversations);
 
   for (var i = 0; i < ds.state.conversations.length; i++) {
     var conversation = ds.state.conversations[i];
@@ -190,13 +187,16 @@ function handleChatStreamError() {
 }
 
 function createNewChatWithPrompt(initialPrompt) {
+  var nowTs = Date.now();
   var conversation = {
     id: ds.sharedGenId(),
     title: "New chat",
     messages: [],
-    createdAt: Date.now()
+    createdAt: nowTs,
+    updatedAt: nowTs
   };
   ds.state.conversations.unshift(conversation);
+  cs.sortConversationsByRecentActivity(ds.state.conversations);
   cs.saveConversations();
   selectConversation(conversation.id);
   if (initialPrompt) {
@@ -417,13 +417,16 @@ export function createNewChat() {
   if (typeof window.switchDashboardSubView === "function") {
     window.switchDashboardSubView("chats");
   }
+  var nowTs = Date.now();
   var conversation = {
     id: ds.sharedGenId(),
     title: "New chat",
     messages: [],
-    createdAt: Date.now()
+    createdAt: nowTs,
+    updatedAt: nowTs
   };
   ds.state.conversations.unshift(conversation);
+  cs.sortConversationsByRecentActivity(ds.state.conversations);
   cs.saveConversations();
   selectConversation(conversation.id);
   setTimeout(focusComposerTextareaLater, 20);

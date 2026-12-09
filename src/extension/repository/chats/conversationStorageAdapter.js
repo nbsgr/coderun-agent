@@ -50,6 +50,19 @@ export function resolveChatsDir(globalStorageUri) {
 }
 
 // Sanitize conversation ID cleanly to prevent path traversal in chats/<convId>.json
+function resolveConversationActivityTimestamp(conv) {
+  if (!conv || typeof conv !== 'object') return Date.now();
+  var latest = Math.max(Number(conv.updatedAt) || 0, Number(conv.createdAt) || 0);
+  var msgs = Array.isArray(conv.messages) ? conv.messages : [];
+  for (var i = msgs.length - 1; i >= 0; i--) {
+    var msgTs = msgs[i] && Number(msgs[i].timestamp);
+    if (Number.isFinite(msgTs) && msgTs > latest) {
+      latest = msgTs;
+    }
+  }
+  return latest || Date.now();
+}
+
 function sanitizeConvFileId(convId) {
   var safe = String(convId || 'default').replace(/[^A-Za-z0-9_-]/g, '_');
   return safe || 'default';
@@ -106,13 +119,13 @@ export async function sweepStaleChatTempFiles(globalStorageUri) {
 // Persist one conversation atomically under per-file serialized lock (unique temp -> rename -> verify -> .meta.json last)
 export async function saveConversationFileAtomic(chatsDir, conv) {
   if (!chatsDir || !conv || !conv.id) return { ok: false, error: 'Missing chatsDir or conv.id' };
-  await fs.promises.mkdir(chatsDir, { recursive: true });
 
   var safeId = sanitizeConvFileId(conv.id);
   var chatPath = path.join(chatsDir, safeId + '.json');
   var metaPath = path.join(chatsDir, safeId + '.meta.json');
 
   return await enqueueSerializedWrite(chatPath, async function executeLockedChatWrite() {
+    await fs.promises.mkdir(chatsDir, { recursive: true });
     var tmpChatPath = buildUniqueTempPath(chatPath);
     var tmpMetaPath = buildUniqueTempPath(metaPath);
     var serialized = JSON.stringify(conv);
@@ -140,7 +153,7 @@ export async function saveConversationFileAtomic(chatsDir, conv) {
     var metaObj = {
       id: conv.id,
       title: conv.title || 'New Chat',
-      updatedAt: conv.updatedAt || Date.now(),
+      updatedAt: resolveConversationActivityTimestamp(conv),
       sizeBytes: byteLen,
       schemaVersion: conv.schemaVersion || 3
     };
@@ -214,7 +227,7 @@ export async function reconcileChatDirectoryMeta(globalStorageUri) {
       var rebuiltMeta = {
         id: (parsedChat && parsedChat.id) || cKey,
         title: (parsedChat && parsedChat.title) || 'New Chat',
-        updatedAt: (parsedChat && parsedChat.updatedAt) || Date.now(),
+        updatedAt: resolveConversationActivityTimestamp(parsedChat),
         sizeBytes: Buffer.byteLength(rawChat, 'utf8'),
         schemaVersion: (parsedChat && parsedChat.schemaVersion) || 3
       };
@@ -258,6 +271,9 @@ export async function loadStoredConversationsUnified(context) {
       console.warn('[STORAGE] Skipped unreadable per-chat file ' + safeId + ':', readErr ? readErr.message : readErr);
     }
   }
+  loaded.sort(function sortLoadedByRecentActivity(a, b) {
+    return resolveConversationActivityTimestamp(b) - resolveConversationActivityTimestamp(a);
+  });
   return JSON.stringify(loaded);
 }
 
