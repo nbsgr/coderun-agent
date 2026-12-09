@@ -435,7 +435,7 @@ export function createMcpClient(serverConfig) {
           capabilities: {},
           clientInfo: {
             name: 'CodeRun-Agent',
-            version: '1.9.0'
+            version: '1.9.1'
           }
         }, 30000).then(function onInitSuccess(initResult) {
           isConnected = true;
@@ -533,7 +533,7 @@ export function createMcpClient(serverConfig) {
             capabilities: {},
             clientInfo: {
               name: 'CodeRun-Agent',
-              version: '1.9.0'
+              version: '1.9.1'
             }
           }, 30000).then(function onSseInitSuccess(initResult) {
             serverCapabilities = initResult ? initResult.capabilities : null;
@@ -639,7 +639,7 @@ export function createMcpClient(serverConfig) {
         capabilities: {},
         clientInfo: {
           name: 'CodeRun-Agent',
-          version: '1.9.0'
+          version: '1.9.1'
         }
       }, 30000).then(function onHttpInitSuccess(initResult) {
         isConnected = true;
