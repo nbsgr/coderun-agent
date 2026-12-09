@@ -23,7 +23,7 @@ export function resolveDiffFromUi(diffId, accepted, sessionId) {
 
 export function handleDiffResult(message) {
   var diffId = message.diffId;
-  var card = document.getElementById('diff_' + diffId);
+  var card = document.getElementById('diff_' + diffId) || document.querySelector('.cr-diff-card[data-diff-id="' + diffId + '"]');
   if (card) {
     var actionDiv = card.querySelector('.cr-diff-actions');
     if (actionDiv) {

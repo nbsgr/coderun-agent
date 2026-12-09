@@ -5,8 +5,11 @@
 import * as cb from './chatBubbles.js';
 import * as cx from './chatContextState.js';
 import * as ck from '../diffs/checkpointRenderer.js';
+import * as ud from '../diffs/unifiedDiffCardRenderer.js';
+import * as up from '../permissions/unifiedPermissionCardRenderer.js';
 import * as tr from '../tools/terminalCardRenderer.js';
 import * as tx from '../tools/toolCardRenderer.js';
+import * as hsr from '../tools/historyStatusReconciler.js';
 
 // ==========================================
 // CHAT CONVERSATION HISTORY HYDRATION
@@ -215,11 +218,9 @@ export function loadHistory(chatCtx, msgList, messages) {
                 }
                 if (matchingResultMsg.result) {
                   resultObj = matchingResultMsg.result;
-                  if (resultObj.success === false) {
-                    status = 'error';
-                  } else if (resultObj.exit_code != null && resultObj.exit_code !== 0) {
-                    status = 'error';
-                  }
+                  var resolvedIdx = matchedIdx !== -1 ? matchedIdx : mi;
+                  var isActiveChatRun = Boolean(chatCtx && chatCtx.isStreaming);
+                  status = hsr.resolveHistoryToolStatus(turn.botMessages, resolvedIdx, toolName, toolArgs, resultObj, isActiveChatRun);
                 } else {
                   resultObj = {
                     content: resContent,
@@ -236,10 +237,48 @@ export function loadHistory(chatCtx, msgList, messages) {
               var cardKey = 'card_' + toolId + '_' + Date.now();
               if (toolName === 'run_terminal') {
                 var termCard = tr.appendTerminalCard(chatCtx.S, targetListContainer, body, cardKey, toolName, toolArgs, status, resultObj);
-                if (termCard) termCard.open = false;
+                if (termCard) {
+                  var termContainer = termCard.querySelector('.cr-terminal-container');
+                  if (termContainer && resultObj && resultObj.permissionRecord) {
+                    termCard.dataset.hasPermission = '1';
+                    up.renderUnifiedPermissionCard(chatCtx, termContainer, resultObj.permissionRecord, { isEmbedded: true });
+                    termCard.open = true;
+                  } else {
+                    termCard.open = status === 'running';
+                  }
+                }
               } else {
                 var toolCard = tx.appendToolCard(chatCtx.S, targetListContainer, body, cardKey, toolName, toolArgs, status, resultObj);
-                if (toolCard) toolCard.open = false;
+                if (toolCard) {
+                  var toolCardBody = toolCard.querySelector('.cr-tool-card-body');
+                  var keepToolOpen = status === 'running' || toolCard.dataset.hasVisualMedia === '1';
+
+                  if (toolCardBody && resultObj && resultObj.permissionRecord) {
+                    toolCard.dataset.hasPermission = '1';
+                    up.renderUnifiedPermissionCard(chatCtx, toolCardBody, resultObj.permissionRecord, { isEmbedded: true });
+                    keepToolOpen = true;
+                  }
+
+                  if (toolCardBody && resultObj && resultObj.diffSnapshot) {
+                    toolCard.dataset.hasDiff = '1';
+                    var inputBlock = toolCardBody.querySelector('.cr-tool-card-input-block');
+                    if (inputBlock) inputBlock.style.display = 'none';
+                    var argsBlock = toolCardBody.querySelector('.cr-tool-card-args-block');
+                    if (argsBlock) argsBlock.style.display = 'none';
+                    var hydratedDiff = Object.assign({}, resultObj.diffSnapshot, {
+                      checkpointId: resultObj.checkpoint_id || null,
+                      sessionId: chatCtx.convId || '',
+                      openDetails: true
+                    });
+                    ud.renderUnifiedDiffCard(chatCtx, toolCardBody, hydratedDiff, null);
+                    keepToolOpen = true;
+                  } else if (resultObj && resultObj.checkpoint_id) {
+                    var reloadFilePath = resultObj.file_path || toolArgs.file_path || toolArgs.folder_path || '';
+                    ck.appendCheckpointUndoForCard(toolCard, resultObj.checkpoint_id, reloadFilePath, resultObj.message || reloadFilePath, chatCtx.convId);
+                  }
+
+                  toolCard.open = keepToolOpen;
+                }
               }
             }
           }
@@ -280,12 +319,16 @@ export function loadHistory(chatCtx, msgList, messages) {
 
   var allHistoryDetails = msgList.querySelectorAll('details');
   for (var ahd = 0; ahd < allHistoryDetails.length; ahd++) {
-    if (allHistoryDetails[ahd].classList && allHistoryDetails[ahd].classList.contains('cr-checkpoint-bubble')) {
+    var detEl = allHistoryDetails[ahd];
+    if (detEl.classList && (detEl.classList.contains('cr-checkpoint-bubble') || detEl.classList.contains('cr-diff-details'))) {
       continue;
     }
-    allHistoryDetails[ahd].open = false;
-    delete allHistoryDetails[ahd].dataset.userOpened;
-    delete allHistoryDetails[ahd].dataset.userClosed;
+    if (detEl.dataset && (detEl.dataset.hasVisualMedia === '1' || detEl.dataset.hasDiff === '1' || detEl.dataset.hasPermission === '1' || detEl.dataset.status === 'running')) {
+      continue;
+    }
+    detEl.open = false;
+    delete detEl.dataset.userOpened;
+    delete detEl.dataset.userClosed;
   }
 
   cx.scrollBottom(msgList, true);

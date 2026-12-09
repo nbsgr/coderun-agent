@@ -58,8 +58,8 @@ export function getBuiltinToolDescriptors() {
       aliases: ['read'],
       category: 'filesystem',
       readOnly: true,
-      description: 'Read the full contents of a file at the given relative path inside the workspace.',
-      parameters: { file_path: { type: 'string', description: "Relative path e.g. 'src/main.py'" } },
+      description: 'Read the full contents of a file at the given relative workspace path or ~/.coderun/sandbox/ path.',
+      parameters: { file_path: { type: 'string', description: "Workspace relative path e.g. 'src/main.py' or sandbox path '~/.coderun/sandbox/demo.js'" } },
       required: ['file_path'],
       dangerous: true
     },
@@ -69,9 +69,9 @@ export function getBuiltinToolDescriptors() {
       aliases: ['read_lines', 'read_file_range'],
       category: 'filesystem',
       readOnly: true,
-      description: 'Read a 1-based inclusive line range from a file (defaults to 200 lines; max 500 lines per call). Prefer this over read_file for large files.',
+      description: 'Read a 1-based inclusive line range from a workspace or ~/.coderun/sandbox/ file (defaults to 200 lines; max 500 lines per call). Prefer this over read_file for large files.',
       parameters: {
-        file_path: { type: 'string', description: "Relative path e.g. 'src/main.js'" },
+        file_path: { type: 'string', description: "Workspace relative path e.g. 'src/main.js' or sandbox path '~/.coderun/sandbox/demo.js'" },
         start_line: { type: 'integer', description: '1-based inclusive start line number (>= 1)' },
         end_line: { type: 'integer', description: '1-based inclusive end line number (optional; defaults to start_line + 199)' },
         include_line_numbers: { type: 'boolean', description: 'Prefix each line with its 1-based line number (default: true)' }
@@ -85,8 +85,8 @@ export function getBuiltinToolDescriptors() {
       aliases: ['write'],
       category: 'filesystem',
       mutation: true,
-      description: 'Create a new file or completely overwrite an existing file.',
-      parameters: { file_path: { type: 'string', description: "Relative path e.g. 'src/app.js'" }, content: { type: 'string', description: 'The complete file content' } },
+      description: 'Create a new file or completely overwrite an existing file in the workspace or ~/.coderun/sandbox/.',
+      parameters: { file_path: { type: 'string', description: "Workspace relative path e.g. 'src/app.js' or '~/.coderun/sandbox/demo.js'" }, content: { type: 'string', description: 'The complete file content' } },
       required: ['file_path', 'content'],
       dangerous: true
     },
@@ -96,8 +96,8 @@ export function getBuiltinToolDescriptors() {
       aliases: ['edit'],
       category: 'filesystem',
       mutation: true,
-      description: 'Replace the first occurrence of an exact string in a file with a new string.',
-      parameters: { file_path: { type: 'string', description: 'Relative path' }, old_string: { type: 'string', description: 'The exact string to find' }, new_string: { type: 'string', description: 'The replacement string' } },
+      description: 'Replace the first occurrence of an exact string in a workspace or ~/.coderun/sandbox/ file with a new string.',
+      parameters: { file_path: { type: 'string', description: 'Relative workspace path or ~/.coderun/sandbox/ path' }, old_string: { type: 'string', description: 'The exact string to find' }, new_string: { type: 'string', description: 'The replacement string' } },
       required: ['file_path', 'old_string', 'new_string'],
       dangerous: true
     },
@@ -106,8 +106,8 @@ export function getBuiltinToolDescriptors() {
       handler: deleteFileTool,
       category: 'filesystem',
       mutation: true,
-      description: 'Permanently delete a file from the workspace.',
-      parameters: { file_path: { type: 'string', description: 'Relative path' } },
+      description: 'Permanently delete a file from the workspace or ~/.coderun/sandbox/.',
+      parameters: { file_path: { type: 'string', description: 'Relative workspace path or ~/.coderun/sandbox/ path' } },
       required: ['file_path'],
       dangerous: true
     },
@@ -116,8 +116,8 @@ export function getBuiltinToolDescriptors() {
       handler: createFolderTool,
       category: 'filesystem',
       mutation: true,
-      description: 'Create a directory (and any parent directories) in the workspace.',
-      parameters: { folder_path: { type: 'string', description: "Relative path e.g. 'src/components'" } },
+      description: 'Create a directory (and any parent directories) in the workspace or ~/.coderun/sandbox/.',
+      parameters: { folder_path: { type: 'string', description: "Relative workspace path e.g. 'src/components' or '~/.coderun/sandbox/demo'" } },
       required: ['folder_path'],
       dangerous: true
     },
@@ -126,8 +126,8 @@ export function getBuiltinToolDescriptors() {
       handler: deleteFolderTool,
       category: 'filesystem',
       mutation: true,
-      description: 'Delete a folder and ALL its contents recursively.',
-      parameters: { folder_path: { type: 'string', description: 'Relative path to delete' } },
+      description: 'Delete a folder and ALL its contents recursively from the workspace or ~/.coderun/sandbox/.',
+      parameters: { folder_path: { type: 'string', description: 'Relative workspace path or ~/.coderun/sandbox/ path to delete' } },
       required: ['folder_path'],
       dangerous: true
     },
@@ -136,8 +136,8 @@ export function getBuiltinToolDescriptors() {
       handler: listDirectoryTool,
       category: 'filesystem',
       readOnly: true,
-      description: 'List all files and folders in a directory.',
-      parameters: { folder_path: { type: 'string', description: "Relative path. Use '.' for root." } },
+      description: 'List all files and folders in a workspace or ~/.coderun/sandbox/ directory.',
+      parameters: { folder_path: { type: 'string', description: "Relative workspace path (use '.' for root) or '~/.coderun/sandbox'" } },
       required: []
     },
     {
@@ -145,8 +145,8 @@ export function getBuiltinToolDescriptors() {
       handler: getFileInfoTool,
       category: 'filesystem',
       readOnly: true,
-      description: 'Get metadata about a file or folder (size, modified, type).',
-      parameters: { file_path: { type: 'string', description: 'Relative path' } },
+      description: 'Get metadata about a workspace or ~/.coderun/sandbox/ file or folder (size, modified, type).',
+      parameters: { file_path: { type: 'string', description: 'Relative workspace path or ~/.coderun/sandbox/ path' } },
       required: ['file_path']
     },
     {
@@ -154,9 +154,9 @@ export function getBuiltinToolDescriptors() {
       handler: patchFileTool,
       category: 'filesystem',
       mutation: true,
-      description: 'Apply multiple search-and-replace blocks to a single file at once.',
+      description: 'Apply multiple search-and-replace blocks to a single workspace or ~/.coderun/sandbox/ file at once.',
       parameters: {
-        file_path: { type: 'string', description: 'Relative path' },
+        file_path: { type: 'string', description: 'Relative workspace path or ~/.coderun/sandbox/ path' },
         patches: { type: 'array', description: 'Search-replace blocks.', items: { type: 'object', properties: { find: { type: 'string' }, replace: { type: 'string' } }, required: ['find', 'replace'] } }
       },
       required: ['file_path', 'patches'],
@@ -169,10 +169,10 @@ export function getBuiltinToolDescriptors() {
       handler: searchFilesTool,
       category: 'search',
       readOnly: true,
-      description: 'Recursively search for files matching a glob pattern.',
+      description: 'Recursively search for files matching a glob pattern in the workspace or ~/.coderun/sandbox/.',
       parameters: {
         glob_pattern: { type: 'string', description: "Glob pattern e.g. '*.py' or '**/*.js'" },
-        folder_path: { type: 'string', description: 'Relative path to search in' }
+        folder_path: { type: 'string', description: "Optional workspace path or '~/.coderun/sandbox' directory to search in" }
       },
       required: ['glob_pattern']
     },
@@ -181,8 +181,11 @@ export function getBuiltinToolDescriptors() {
       handler: findInFilesTool,
       category: 'search',
       readOnly: true,
-      description: 'Search file contents for a text query. Returns matching files with snippets.',
-      parameters: { query: { type: 'string', description: 'Text to search for' } },
+      description: 'Search file contents for a text query across the workspace or inside folder_path / ~/.coderun/sandbox/. Returns matching files with snippets.',
+      parameters: {
+        query: { type: 'string', description: 'Text to search for' },
+        folder_path: { type: 'string', description: "Optional workspace folder or '~/.coderun/sandbox' path to scope search" }
+      },
       required: ['query']
     },
     {
@@ -415,14 +418,14 @@ export function getBuiltinToolDescriptors() {
       category: 'subagent',
       rootOnly: true,
       dangerous: true,
-      description: 'Create and start a subagent — another AI agent running the same execution loop independently. Use "sync" (or "parallel"/"async") to launch in background and return immediately with confirmation, or "wait" to block until completion.',
+      description: 'Create and start a subagent — another AI agent running the same execution loop independently. Use "background" (or "async", default) to launch non-blocking in the background, or "wait" to block until completion.',
       parameters: {
         id: { type: 'string', description: 'Unique machine identifier for this subagent within current run' },
         name: { type: 'string', description: 'Human-readable role name (e.g. Authentication Researcher)' },
         task: { type: 'string', description: 'The objective to delegate' },
         role: { type: 'string', description: 'Role specialization for the subagent (e.g. coder, architect, reviewer, debugger, researcher)' },
         context: { type: 'string', description: 'Additional instructions or context for the subagent' },
-        execution: { type: 'string', enum: ['sync', 'wait', 'parallel', 'async'], description: 'sync = run in background, returns immediately confirming subagent started; wait = block until completion and return final response; parallel or async = run in background parallel to main agent' }
+        execution: { type: 'string', enum: ['background', 'async', 'parallel', 'wait'], description: 'background / async / parallel (default) = non-blocking background launch returning immediately; wait = block until completion and return final response' }
       },
       required: ['id', 'name', 'task']
     },

@@ -7,6 +7,7 @@ import { existsSync } from 'fs';
 import * as th from '../shared/toolHelpers.js';
 import * as fm from '../shared/fuzzyMatch.js';
 import * as lw from '../shared/lockedFileWrite.js';
+import * as dr from '../shared/diffRequestHelper.js';
 
 // Replace a unique occurrence in a file using 3-tier matching, diff approval, and checkpointing
 export async function* editFileTool(args, context) {
@@ -35,28 +36,27 @@ export async function* editFileTool(args, context) {
       return;
     }
 
-    var deferred = th.createDeferredPromise();
-    var diffId = 'diff_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-    yield {
-      type: 'request_diff',
-      id: diffId,
+    var diffOutcome = yield* dr.requestAndAwaitDiffApproval({
       tool: 'edit_file',
-      file_path: filePath,
-      original_content: content,
-      new_content: replaced.content,
-      is_new_file: false,
-      deferred: deferred,
+      filePath: filePath,
+      originalContent: content,
+      newContent: replaced.content,
+      isNewFile: false,
       sessionId: sessionId,
-      agentId: context && context.agentId,
-      parentAgentId: context && context.parentAgentId,
-      parentSessionId: context && context.parentSessionId,
-      rootSessionId: context && context.rootSessionId
-    };
+      context: context
+    });
 
-    var diffResult = await deferred.promise;
-    if (!diffResult || !diffResult.accepted) {
-      var editRejectMsg = diffResult && diffResult.message ? diffResult.message : 'Edit rejected by user.';
-      yield { type: 'tool_result', tool: 'edit_file', success: false, file_path: filePath, message: editRejectMsg, rejected: true };
+    if (!diffOutcome || !diffOutcome.accepted) {
+      var editRejectMsg = diffOutcome && diffOutcome.message ? diffOutcome.message : 'Edit rejected by user.';
+      yield {
+        type: 'tool_result',
+        tool: 'edit_file',
+        success: false,
+        file_path: filePath,
+        message: editRejectMsg,
+        rejected: true,
+        diffSnapshot: diffOutcome ? diffOutcome.diffSnapshot : null
+      };
       return;
     }
 
@@ -75,11 +75,27 @@ export async function* editFileTool(args, context) {
 
     if (!editResult || !editResult.success) {
       var editErrMsg = editResult && editResult.message ? editResult.message : 'Edit failed under file lock.';
-      yield { type: 'tool_result', tool: 'edit_file', success: false, file_path: filePath, message: editErrMsg, conflict: editResult && editResult.conflict };
+      yield {
+        type: 'tool_result',
+        tool: 'edit_file',
+        success: false,
+        file_path: filePath,
+        message: editErrMsg,
+        conflict: editResult && editResult.conflict,
+        diffSnapshot: diffOutcome.diffSnapshot
+      };
       return;
     }
 
-    yield { type: 'tool_result', tool: 'edit_file', success: true, file_path: filePath, message: 'File edited: ' + filePath, checkpoint_id: editResult.checkpointId };
+    yield {
+      type: 'tool_result',
+      tool: 'edit_file',
+      success: true,
+      file_path: filePath,
+      message: 'File edited: ' + filePath,
+      checkpoint_id: editResult.checkpointId,
+      diffSnapshot: diffOutcome.diffSnapshot
+    };
   } catch (err) {
     yield { type: 'tool_result', tool: 'edit_file', success: false, message: err.message };
   }

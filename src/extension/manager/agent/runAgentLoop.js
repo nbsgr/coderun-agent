@@ -24,6 +24,7 @@ import * as hs from './historySync.js';
 import * as st from './streamTurn.js';
 import * as eb from './executeToolBatch.js';
 import * as rc from './reviewAndComplete.js';
+import * as thu from '../terminal/terminalHistoryUpdater.js';
 
 // ==========================================
 // MAIN AGENT EXECUTION LOOP ORCHESTRATOR
@@ -210,6 +211,16 @@ export async function runAgentLoop(userPrompt, config, options) {
   };
   function sendHistoryUpdate() {
     hs.forwardHistoryUpdate(messages, initialLength, sendEvent, sessionCtx, config);
+  }
+  if (typeof terminalManager.getSession === 'function') {
+    var liveTermSession = terminalManager.getSession(sessionId);
+    if (liveTermSession) {
+      liveTermSession.onTerminalExitCallback = function onSessionTerminalExit(exitUpdate) {
+        if (thu.reconcileTerminalMessageStatus(sessionCtx, exitUpdate)) {
+          sendHistoryUpdate();
+        }
+      };
+    }
   }
   var baseStepOffset = (isContinuation && startupCtx.activeTrace && startupCtx.activeTrace.steps) ? startupCtx.activeTrace.steps.length : 0;
 

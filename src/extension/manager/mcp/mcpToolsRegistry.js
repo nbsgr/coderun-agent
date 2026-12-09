@@ -3,32 +3,50 @@
 // Pure functions, traditional function declarations only.
 
 import * as tr from '../../tools/toolRegistry.js';
+import * as mm from '../../media/mediaManager.js';
 import * as mc from './mcpConfigService.js';
 
 // ==========================================
 // MCP TOOL REGISTRATION & PROMPT CONTEXT
 // ==========================================
 
-function formatMcpContent(result) {
-  if (!result) return 'Done (no output)';
-  if (typeof result === 'string') return result;
+async function formatMcpContent(result, serverId) {
+  if (!result) return { text: 'Done (no output)', media: null };
+  if (typeof result === 'string') return { text: result, media: null };
   if (Array.isArray(result.content)) {
     var out = [];
+    var capturedMedia = null;
     for (var i = 0; i < result.content.length; i++) {
       var item = result.content[i];
       if (item && typeof item.text === 'string') {
         out.push(item.text);
       } else if (item && item.type === 'image') {
-        out.push('[Image data: ' + (item.mimeType || 'binary') + ']');
+        var mime = item.mimeType || 'image/png';
+        var ext = mime.indexOf('jpeg') !== -1 || mime.indexOf('jpg') !== -1 ? 'jpg' : (mime.indexOf('webp') !== -1 ? 'webp' : 'png');
+        var savedImg = null;
+        if (item.data && typeof item.data === 'string') {
+          try {
+            var dataUri = item.data.startsWith('data:') ? item.data : ('data:' + mime + ';base64,' + item.data);
+            savedImg = await mm.saveMediaFromDataOrUrl(null, 'mcp_' + (serverId || 'browser'), dataUri, ext);
+          } catch (imgErr) {
+            console.debug('[MCP] Image persistence fallback:', imgErr ? imgErr.message : imgErr);
+          }
+        }
+        if (savedImg && savedImg.filePath) {
+          capturedMedia = { type: 'image', filePath: savedImg.filePath, filename: savedImg.filename, url: null };
+          out.push('![MCP Screenshot](' + savedImg.filePath + ')');
+        } else {
+          out.push('[Image data: ' + mime + ']');
+        }
       } else if (item && item.type === 'resource') {
         out.push('[Resource: ' + (item.resource && item.resource.uri ? item.resource.uri : 'unknown') + ']');
       } else {
         out.push(JSON.stringify(item));
       }
     }
-    return out.join('\n');
+    return { text: out.join('\n'), media: capturedMedia };
   }
-  return JSON.stringify(result, null, 2);
+  return { text: JSON.stringify(result, null, 2), media: null };
 }
 
 function createMcpHandler(client, rawToolName, serverId) {
@@ -46,14 +64,15 @@ function createMcpHandler(client, rawToolName, serverId) {
 
     try {
       var result = await client.callTool(rawToolName, args);
-      var formatted = formatMcpContent(result);
+      var formattedObj = await formatMcpContent(result, serverId);
+      var formatted = formattedObj.text;
       var isError = !!(result && result.isError);
 
       if (isError && formatted.indexOf('Could not find Chrome') !== -1) {
         formatted += '\n\nTip: CodeRun auto-detects installed Chrome, Edge, and Brave. If no Chromium browser is installed on your system, please run `npx puppeteer browsers install chrome` in a terminal to install one.';
       }
 
-      yield {
+      var resultPayload = {
         type: 'tool_result',
         tool: namespacedName,
         toolCallId: tcId,
@@ -61,6 +80,10 @@ function createMcpHandler(client, rawToolName, serverId) {
         message: formatted,
         success: !isError
       };
+      if (formattedObj.media) {
+        resultPayload.media = formattedObj.media;
+      }
+      yield resultPayload;
     } catch (callErr) {
       var errText = callErr.message || String(callErr);
       if (errText.indexOf('Could not find Chrome') !== -1) {
@@ -175,6 +198,9 @@ export function getMcpPromptContext() {
     var status = state.serverStatusMap[id];
     if (status && status.connected && status.tools && status.tools.length > 0) {
       lines.push('### MCP Server: ' + id);
+      if (id === 'puppeteer') {
+        lines.push('Note: `mcp__puppeteer__*` runs inside an isolated headless Chromium browser separate from tabs open in the VS Code Integrated Browser (`openBrowserPage`/`readPage`).');
+      }
       for (var i = 0; i < status.tools.length; i++) {
         var t = status.tools[i];
         if (t.enabled !== false) {

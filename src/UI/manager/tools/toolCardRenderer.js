@@ -3,6 +3,9 @@
 // Pure functions, traditional function declarations only.
 
 import * as cx from '../chats/chatContextState.js';
+import * as um from './unifiedToolMediaRenderer.js';
+import * as ti from './toolInputBlockUpdater.js';
+import * as al from './toolActionLogRenderer.js';
 
 // ==========================================
 // CHAT TOOL CARD RENDERER
@@ -14,6 +17,7 @@ export function formatToolName(name) {
     'read_file_lines': 'Read File Lines',
     'write_file': 'Write File',
     'edit_file': 'Edit File',
+    'patch_file': 'Patch File',
     'delete_file': 'Delete File',
     'create_folder': 'Create Folder',
     'delete_folder': 'Delete Folder',
@@ -92,15 +96,15 @@ export function getToolSubtitle(toolName, args) {
     return args.text || '';
   }
   if (toolName === 'list_directory' || toolName === 'create_folder' || toolName === 'delete_folder') {
-    return args.path || args.dir_path || args.directory_path || '';
+    return args.folder_path || args.path || args.dir_path || args.directory_path || '';
   }
-  if (toolName === 'search_files') {
-    return args.query || args.regex || args.pattern || '';
+  if (toolName === 'search_files' || toolName === 'find_in_files') {
+    return args.query || args.glob_pattern || args.regex || args.pattern || '';
   }
   if (toolName === 'get_file_info') {
-    return args.path || '';
+    return args.file_path || args.path || '';
   }
-  return args.command || args.path || args.file_path || args.target_file || args.url || args.message || args.query || '';
+  return args.url || args.command || args.path || args.file_path || args.folder_path || args.glob_pattern || args.target_file || args.message || args.query || '';
 }
 
 export function sanitizeToolArgs(args) {
@@ -122,6 +126,7 @@ export function getToolIcon(name) {
     'read_file_lines': '📄',
     'write_file': '✏️',
     'edit_file': '📝',
+    'patch_file': '📝',
     'delete_file': '🗑️',
     'create_folder': '📁',
     'delete_folder': '🗑️',
@@ -138,6 +143,7 @@ export function getToolIcon(name) {
     'sandbox': '📦',
     'ask_question': '❓',
     'speak': '🔊',
+    'screenshotPage': '📸',
     'spawn_subagent': '🤖',
     'subagent_response': '🤖',
     'wait_for_subagent': '⏳',
@@ -361,19 +367,37 @@ export function findPendingCardByToolName(S, toolName, toolId) {
   return null;
 }
 
+var TOOL_CARD_STATUS_META = {
+  running: { norm: 'running', label: 'Running', active: true, iconState: 'pending' },
+  pending: { norm: 'pending', label: 'Pending', active: true, iconState: 'pending' },
+  waiting: { norm: 'pending', label: 'Pending', active: true, iconState: 'pending' },
+  success: { norm: 'completed', label: 'Completed', active: false, iconState: 'completed' },
+  completed: { norm: 'completed', label: 'Completed', active: false, iconState: 'completed' },
+  stopped: { norm: 'stopped', label: 'Stopped', active: false, iconState: 'failed' },
+  cancelled: { norm: 'stopped', label: 'Stopped', active: false, iconState: 'failed' },
+  interrupted: { norm: 'interrupted', label: 'Interrupted', active: false, iconState: 'failed' },
+  error: { norm: 'failed', label: 'Failed', active: false, iconState: 'failed' },
+  failed: { norm: 'failed', label: 'Failed', active: false, iconState: 'failed' }
+};
+
+function resolveToolCardStatusMeta(statusVal) {
+  var key = String(statusVal || '').toLowerCase();
+  return TOOL_CARD_STATUS_META[key] || { norm: 'pending', label: 'Pending', active: true, iconState: 'pending' };
+}
+
 export function appendToolCard(S, msgList, body, cardKey, toolName, args, status, result) {
   if (!body) return null;
   status = status || 'running';
-  var card = cx.mk('details', 'cr-tool-card cr-tool-card--' + status);
-  var _isFinished = (status === 'success' || status === 'completed' || status === 'error' || status === 'failed');
+  var meta = resolveToolCardStatusMeta(status);
+  var card = cx.mk('details', 'cr-tool-card cr-tool-card--' + meta.norm);
   if (toolName === 'check_terminal_state' || toolName === 'get_terminal_state') {
     card.open = true;
   } else {
-    card.open = !_isFinished;
+    card.open = meta.active;
   }
   card.dataset.cardKey = cardKey;
   card.dataset.toolName = toolName;
-  card.dataset.status = status;
+  card.dataset.status = meta.norm;
   var rawSubId = (args && (args.agentId || args.subagent_id || args.id)) || (result && (result.agentId || result.subagent_id || result.id)) || '';
   if (rawSubId) card.dataset.subagentId = rawSubId;
   if (args && args.execution) card.dataset.execution = args.execution;
@@ -383,33 +407,44 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
   var subtitle = getToolSubtitle(toolName, args);
   var iconHtml = getToolIcon(toolName);
 
-  var isComplete = status === 'success' || status === 'completed';
-  var isFailed = status === 'error' || status === 'failed';
-  var statusLabel = isComplete ? 'Completed' : isFailed ? 'Failed' : 'Pending';
-  var statusClass = 'cr-tool-card-status--' + (isComplete ? 'completed' : isFailed ? 'failed' : 'pending');
-  var iconClass = 'cr-tool-card-icon--' + (isComplete ? 'completed' : isFailed ? 'failed' : 'pending');
+  var statusLabel = meta.label;
+  var statusClass = 'cr-tool-card-status--' + meta.norm;
+  var iconClass = 'cr-tool-card-icon--' + meta.iconState;
 
   var head = cx.mk('summary', 'cr-tool-card-head');
-  head.innerHTML =
-    '<span class="cr-tool-card-icon ' + iconClass + '">' + (isComplete || isFailed ? iconHtml : cx.I.spin) + '</span>' +
-    '<span class="cr-tool-card-title-group">' +
-      '<span class="cr-tool-card-title">' + cx.esc(displayName) + '</span>' +
-      (subtitle ? '<span class="cr-tool-card-subtitle">' + cx.esc(subtitle) + '</span>' : '') +
-    '</span>' +
-    '<span class="cr-tool-card-status ' + statusClass + '">' + cx.esc(statusLabel) + '</span>' +
-    '<span class="cr-tool-card-chevron">' + cx.I.chevron + '</span>';
+  var iconSpan = cx.mk('span', 'cr-tool-card-icon ' + iconClass);
+  iconSpan.innerHTML = meta.active ? cx.I.spin : iconHtml;
+  var titleGroup = cx.mk('span', 'cr-tool-card-title-group');
+  var titleSpan = cx.mk('span', 'cr-tool-card-title');
+  titleSpan.textContent = displayName;
+  titleGroup.appendChild(titleSpan);
+  if (subtitle) {
+    var subtitleSpan = cx.mk('span', 'cr-tool-card-subtitle');
+    subtitleSpan.textContent = subtitle;
+    titleGroup.appendChild(subtitleSpan);
+  }
+  var statusSpan = cx.mk('span', 'cr-tool-card-status ' + statusClass);
+  statusSpan.textContent = statusLabel;
+  var chevronSpan = cx.mk('span', 'cr-tool-card-chevron');
+  chevronSpan.innerHTML = cx.I.chevron;
+  head.appendChild(iconSpan);
+  head.appendChild(titleGroup);
+  head.appendChild(statusSpan);
+  head.appendChild(chevronSpan);
   card.appendChild(head);
 
   var cardBody = cx.mk('div', 'cr-tool-card-body');
   cardBody.style.display = 'block';
 
-  var sanitizedArgs = sanitizeToolArgs(args);
+  var sanitizedArgs = (args && typeof args === 'object') ? sanitizeToolArgs(args) : null;
   var argsStr = '';
-  try {
-    argsStr = JSON.stringify(sanitizedArgs, null, 2);
-  } catch (_) {
-    // Intentionally fall back to string conversion if circular references prevent serialization
-    argsStr = String(sanitizedArgs || '');
+  if (sanitizedArgs) {
+    try {
+      argsStr = JSON.stringify(sanitizedArgs, null, 2);
+    } catch (serErr) {
+      console.debug('[UI TOOL] Tool args serialize skipped:', serErr ? serErr.message : serErr);
+      argsStr = '';
+    }
   }
   if (argsStr && argsStr !== '{}') {
     var inputBlock = cx.mk('div', 'cr-tool-card-input-block');
@@ -422,38 +457,19 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
   var actionsContainer = cx.mk('div', 'cr-tool-card-actions');
   actionsContainer.style.display = 'none';
   cardBody.appendChild(actionsContainer);
+  al.restoreToolActionLog(actionsContainer, result && result.actionLog);
 
   var resultContainer = cx.mk('div', 'cr-tool-card-result cr-tool-card-output-block');
   resultContainer.style.display = 'none';
   var planFromArgs = (toolName === 'create_plan' || toolName === 'update_plan') && args && args.plan ? args.plan : '';
   if (result || planFromArgs) {
     var resText = formatToolResultText(toolName, result) || planFromArgs;
-    if (status === 'error') {
-      resultContainer.style.display = 'block';
-      var errorMsg = (result && (result.message || result.error || result.content)) || (resText || 'Error');
-      resultContainer.innerHTML =
-        '<div class="cr-tool-card-block-label">Tool Output</div>' +
-        '<div class="cr-tool-card-error-msg">' + cx.I.err + ' ' + cx.esc(errorMsg) + '</div>';
-      if (resText && resText !== errorMsg && !resText.includes(errorMsg)) {
-        resultContainer.innerHTML += '<pre class="cr-tool-card-result-pre">' + cx.esc(resText) + '</pre>';
+    var hasVisualMedia = um.renderToolResultContent(resultContainer, toolName, status, result, resText);
+    if (hasVisualMedia) {
+      card.dataset.hasVisualMedia = '1';
+      if (card.dataset.userClosed !== 'true') {
+        card.open = true;
       }
-    } else if (resText) {
-      resultContainer.style.display = 'block';
-      if (toolName === 'generate_image' || toolName === 'generate_video' || (result && result.media) || resText.indexOf('![Generated Image') !== -1 || resText.indexOf('![Generated Video') !== -1 || resText.indexOf('![') !== -1) {
-        resultContainer.innerHTML =
-          '<div class="cr-tool-card-block-label">Tool Output</div>' +
-          '<div class="cr-tool-card-media-output">' + cx.md(resText) + '</div>';
-      } else {
-        resultContainer.innerHTML =
-          '<div class="cr-tool-card-block-label">Tool Output</div>' +
-          '<pre class="cr-tool-card-result-pre">' + cx.esc(resText) + '</pre>';
-      }
-    } else if (result && (result.message || result.output || result.stdout || result.content)) {
-      var initialFallback = result.message || result.output || result.stdout || result.content;
-      resultContainer.style.display = 'block';
-      resultContainer.innerHTML =
-        '<div class="cr-tool-card-block-label">Tool Output</div>' +
-        '<pre class="cr-tool-card-result-pre">' + cx.esc(typeof initialFallback === 'string' ? initialFallback : JSON.stringify(initialFallback, null, 2)) + '</pre>';
     }
     if (toolName === 'spawn_subagent' || toolName === 'wait_for_subagent' || toolName === 'subagent_response') {
       var subagentId = (result && (result.agentId || result.subagent_id || result.id)) || (args && (args.agentId || args.subagent_id || args.id)) || '';
@@ -491,7 +507,10 @@ export function reuseOrCreateToolCard(S, msgList, toolName, toolArgs, toolId, to
   if (typeof toolArgs === 'string') {
     try {
       toolArgs = JSON.parse(toolArgs);
-    } catch (_) { console.debug('[CHATSPACE] Non-fatal error:', _); }
+    } catch (parseErr) {
+      // Partial streaming JSON chunks naturally fail until closing braces arrive
+      console.debug('[UI TOOL] Partial streaming args skipped:', parseErr ? parseErr.message : parseErr);
+    }
   }
   var iter = S.iterationCount || 0;
   var idKey = toolId || '';
@@ -506,6 +525,7 @@ export function reuseOrCreateToolCard(S, msgList, toolName, toolArgs, toolId, to
       card.dataset.toolCallId = idKey;
       S.toolCards[idKey] = card;
     }
+    ti.syncToolCardInputAndSubtitle(card, toolName, toolArgs, sanitizeToolArgs, getToolSubtitle, cx.esc);
     return card;
   }
 
@@ -518,6 +538,7 @@ export function reuseOrCreateToolCard(S, msgList, toolName, toolArgs, toolId, to
       S.toolCards[idKey] = existingCard;
     }
     S.toolCards[indexKey] = existingCard;
+    ti.syncToolCardInputAndSubtitle(existingCard, toolName, toolArgs, sanitizeToolArgs, getToolSubtitle, cx.esc);
     return existingCard;
   }
 
@@ -545,14 +566,19 @@ export function reuseOrCreateToolCard(S, msgList, toolName, toolArgs, toolId, to
 
 export function updateToolCard(chatCtx, card, status, result) {
   if (!card) return;
-  var isComplete = status === 'success' || status === 'completed';
-  var isFailed = status === 'error' || status === 'failed';
-  var normStatus = isComplete ? 'completed' : isFailed ? 'failed' : 'pending';
+  var meta = resolveToolCardStatusMeta(status);
+  var normStatus = meta.norm;
   card.className = 'cr-tool-card cr-tool-card--' + normStatus;
   card.dataset.status = normStatus;
   var toolName = card.dataset.toolName;
-  if (card.dataset.userOpened !== 'true') {
-    if (toolName === 'check_terminal_state' || toolName === 'get_terminal_state') {
+  if (result && result.args) {
+    ti.syncToolCardInputAndSubtitle(card, toolName, result.args, sanitizeToolArgs, getToolSubtitle, cx.esc);
+  }
+
+  var hasPreservedVisual = card.dataset.hasVisualMedia === '1';
+  var hasPreservedDiffOrPerm = card.dataset.hasDiff === '1' || card.dataset.hasPermission === '1';
+  if (card.dataset.userOpened !== 'true' && card.dataset.userClosed !== 'true') {
+    if (toolName === 'check_terminal_state' || toolName === 'get_terminal_state' || hasPreservedVisual || hasPreservedDiffOrPerm || meta.active) {
       card.open = true;
     } else {
       card.open = false;
@@ -561,15 +587,15 @@ export function updateToolCard(chatCtx, card, status, result) {
 
   var iconEl = card.querySelector('.cr-tool-card-icon');
   if (iconEl) {
-    iconEl.className = 'cr-tool-card-icon cr-tool-card-icon--' + normStatus;
+    iconEl.className = 'cr-tool-card-icon cr-tool-card-icon--' + meta.iconState;
     var iconHtml = getToolIcon(toolName);
-    iconEl.innerHTML = isComplete ? iconHtml : isFailed ? iconHtml : cx.I.spin;
+    iconEl.innerHTML = meta.active ? cx.I.spin : iconHtml;
   }
 
   var statusEl = card.querySelector('.cr-tool-card-status');
   if (statusEl) {
     statusEl.className = 'cr-tool-card-status cr-tool-card-status--' + normStatus;
-    statusEl.textContent = isComplete ? 'Completed' : isFailed ? 'Failed' : 'Pending';
+    statusEl.textContent = meta.label;
   }
 
   var subtitleEl = card.querySelector('.cr-tool-card-subtitle');
@@ -593,36 +619,11 @@ export function updateToolCard(chatCtx, card, status, result) {
         resultContainer.className = 'cr-tool-card-result cr-tool-card-output-block';
       }
       resultContainer.style.display = 'block';
-      if (status === 'error') {
-        var rawErr = (result && (result.message || result.error || result.content)) || (resText || 'Error');
-        var errorMsg = '';
-        if (rawErr && typeof rawErr === 'object') {
-          errorMsg = rawErr.message || rawErr.error || JSON.stringify(rawErr);
-        } else {
-          errorMsg = String(rawErr || 'Error');
-        }
-        resultContainer.innerHTML =
-          '<div class="cr-tool-card-block-label">Tool Output</div>' +
-          '<div class="cr-tool-card-error-msg">' + cx.I.err + ' ' + cx.esc(errorMsg) + '</div>';
-        if (resText && resText !== errorMsg && !resText.includes(errorMsg)) {
-          resultContainer.innerHTML += '<pre class="cr-tool-card-result-pre">' + cx.esc(resText) + '</pre>';
-        }
-      } else if (resText) {
-        if (toolName === 'generate_image' || toolName === 'generate_video' || (result && result.media) || resText.indexOf('![Generated Image') !== -1 || resText.indexOf('![Generated Video') !== -1 || resText.indexOf('![') !== -1) {
-          resultContainer.innerHTML =
-            '<div class="cr-tool-card-block-label">Tool Output</div>' +
-            '<div class="cr-tool-card-media-output">' + cx.md(resText) + '</div>';
-        } else {
-          resultContainer.innerHTML =
-            '<div class="cr-tool-card-block-label">Tool Output</div>' +
-            '<pre class="cr-tool-card-result-pre">' + cx.esc(resText) + '</pre>';
-        }
-      } else {
-        var fallbackVal = (result && (result.message || result.output || result.stdout || result.content)) || '';
-        if (fallbackVal) {
-          resultContainer.innerHTML =
-            '<div class="cr-tool-card-block-label">Tool Output</div>' +
-            '<pre class="cr-tool-card-result-pre">' + cx.esc(typeof fallbackVal === 'string' ? fallbackVal : JSON.stringify(fallbackVal, null, 2)) + '</pre>';
+      var hasLiveVisualMedia = um.renderToolResultContent(resultContainer, toolName, status, result, resText);
+      if (hasLiveVisualMedia) {
+        card.dataset.hasVisualMedia = '1';
+        if (card.dataset.userClosed !== 'true') {
+          card.open = true;
         }
       }
 

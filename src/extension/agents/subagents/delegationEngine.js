@@ -4,6 +4,7 @@
 // getDelegationReason also lives here — it is delegation-domain logic.
 
 import * as subagentManager from './subagentManager.js';
+import * as shu from './subagentHistoryUpdater.js';
 import { EVENT_TYPES } from '../config/constants.js';
 
 /**
@@ -23,7 +24,7 @@ export function getDelegationReason(toolCalls) {
       }
       var sName = (sArgs && (sArgs.name || sArgs.id)) || 'subagent';
       var sTask = (sArgs && sArgs.task) || '';
-      var sExec = String((sArgs && sArgs.execution) || 'sync').toLowerCase();
+      var sExec = String((sArgs && sArgs.execution) || 'async').toLowerCase();
       if (fn.name === 'spawn_subagent') {
         if (sExec === 'wait') {
           return "I am delegating this task to the specialized '" + sName + "' subagent (" + (sTask || 'to execute the delegated objective') + ") and waiting for it to complete.";
@@ -53,8 +54,8 @@ export function trackSpawnedSubagents(completedToolCalls, pendingSyncSubagents, 
     if (typeof cArgs === 'string') {
       try { cArgs = JSON.parse(cArgs); } catch (_) { cArgs = {}; }
     }
-    var cExec = (cArgs.execution || 'sync').toLowerCase();
-    if (cExec !== 'sync' && cExec !== 'parallel' && cExec !== 'async') continue;
+    var cExec = (cArgs.execution || 'async').toLowerCase();
+    if (cExec !== 'background' && cExec !== 'async' && cExec !== 'parallel' && cExec !== 'sync') continue;
 
     var resItem = (Array.isArray(toolResults) && toolResults[i]) ? toolResults[i] : null;
     var resObj = resItem && resItem.result ? resItem.result : null;
@@ -223,6 +224,19 @@ export async function waitForPendingSubagents(
       var wsFormatted = (wsStatus === 'completed' ? '✓' : '✗') + ' Subagent [' + String(wsRole).toUpperCase() + '] ' +
         wsName + ' finished (' + wsStatus + ').\n\n' + wsOutput;
 
+      var settledResultObj = {
+        agentId: waitSub.id,
+        subagent_id: waitSub.id,
+        name: wsName,
+        role: wsRole,
+        status: wsStatus,
+        success: wsStatus === 'completed',
+        output: wsOutput,
+        summary: wsOutput,
+        result: waitSubRes,
+        args: wsRespArgs
+      };
+
       sendEvent({ type: 'tool_call', tool: 'subagent_response', id: wsCallId, args: wsRespArgs });
       sendEvent({
         type: 'tool_result',
@@ -234,19 +248,10 @@ export async function waitForPendingSubagents(
         output: wsOutput,
         summary: wsOutput,
         formattedResult: wsFormatted,
-        result: {
-          agentId: waitSub.id,
-          subagent_id: waitSub.id,
-          name: wsName,
-          role: wsRole,
-          status: wsStatus,
-          output: wsOutput,
-          summary: wsOutput,
-          result: waitSubRes,
-          args: wsRespArgs
-        }
+        result: settledResultObj
       });
 
+      shu.markSubagentLaunchMessageSettled(messages, waitSub.id, { status: wsStatus, output: wsOutput, success: wsStatus === 'completed' });
       messages.push({
         role: 'assistant',
         content: null,
@@ -260,7 +265,8 @@ export async function waitForPendingSubagents(
         role: 'tool',
         tool_name: 'subagent_response',
         tool_call_id: wsCallId,
-        content: wsFormatted
+        content: wsFormatted,
+        result: settledResultObj
       });
       messages.push({
         role: 'user',
@@ -286,6 +292,18 @@ export async function waitForPendingSubagents(
         error: failErrMsg
       };
 
+      var failedResultObj = {
+        agentId: waitSub.id,
+        subagent_id: waitSub.id,
+        name: failName,
+        role: failRole,
+        status: 'failed',
+        success: false,
+        error: failErrMsg,
+        remainingWork: true,
+        args: failRespArgs
+      };
+
       sendEvent({ type: 'tool_call', tool: 'subagent_response', id: failCallId, args: failRespArgs });
       sendEvent({
         type: 'tool_result',
@@ -297,18 +315,10 @@ export async function waitForPendingSubagents(
         output: failErrMsg,
         summary: failErrMsg,
         formattedResult: failFormatted,
-        result: {
-          agentId: waitSub.id,
-          subagent_id: waitSub.id,
-          name: failName,
-          role: failRole,
-          status: 'failed',
-          error: failErrMsg,
-          remainingWork: true,
-          args: failRespArgs
-        }
+        result: failedResultObj
       });
 
+      shu.markSubagentLaunchMessageSettled(messages, waitSub.id, { status: 'failed', output: failErrMsg, success: false });
       messages.push({
         role: 'assistant',
         content: null,
@@ -322,7 +332,8 @@ export async function waitForPendingSubagents(
         role: 'tool',
         tool_name: 'subagent_response',
         tool_call_id: failCallId,
-        content: failFormatted
+        content: failFormatted,
+        result: failedResultObj
       });
       messages.push({
         role: 'user',

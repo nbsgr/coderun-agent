@@ -1,0 +1,721 @@
+// ==========================================
+// RELOAD PARITY & REMEDIATION SUITE (TESTS 106-107)
+// ==========================================
+
+import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as ps from '../../src/extension/tools/pathSecurity.js';
+import * as dm from '../../src/extension/tools/diffManager.js';
+import * as pds from '../../src/extension/repository/permissions/permissionDecisionStore.js';
+import * as prh from '../../src/extension/tools/shared/permissionRecordHelper.js';
+import * as csm from '../../src/extension/manager/chats/conversationSchemaMigrator.js';
+import * as mur from '../../src/extension/manager/media/mediaUriRewriter.js';
+import * as mmr from '../../src/extension/repository/mcp/mcpMemoryRepo.js';
+import * as mms from '../../src/extension/manager/mcp/mcpMemoryScopeService.js';
+import * as bcp from '../../src/extension/context/workspace/browserContextProvider.js';
+import * as bs from '../../src/extension/manager/browser/browserState.js';
+import * as sgs from '../../src/extension/manager/agent/summaryGroundingService.js';
+import * as uhm from '../../src/extension/manager/agent/uiHistoryMirrorService.js';
+import * as hs from '../../src/extension/manager/agent/historySync.js';
+import * as cbg from '../../src/extension/manager/agent/contextBudgetGuard.js';
+import * as tal from '../../src/extension/tools/shared/toolActionLogHelper.js';
+import * as thu from '../../src/extension/manager/terminal/terminalHistoryUpdater.js';
+import * as shu from '../../src/extension/agents/subagents/subagentHistoryUpdater.js';
+import * as csr from '../../src/extension/manager/chats/conversationStatusReconciler.js';
+import * as tcCtrl from '../../src/extension/manager/terminal/terminalControls.js';
+import * as tss from '../../src/extension/manager/terminal/sessionStore.js';
+import * as mus from '../../src/UI/manager/media/mediaUriSanitizer.js';
+import * as te from '../../src/extension/tools/toolExecutor.js';
+import * as tr from '../../src/extension/tools/toolRegistry.js';
+import * as sm from '../../src/extension/context/knowledge/searchManager.js';
+import { writeFileTool } from '../../src/extension/tools/fs/writeFile.js';
+import { editFileTool } from '../../src/extension/tools/fs/editFile.js';
+import { patchFileTool } from '../../src/extension/tools/fs/patchFile.js';
+import { findInFilesTool } from '../../src/extension/tools/search/findInFiles.js';
+import { ensureToolsRegistered, createVmMockElement } from '../helpers/testEnv.js';
+
+// Create recursive DOM mock element with classList.contains and deep descendant query helpers
+function createDeepMockElement(tagName, className) {
+  var el = createVmMockElement(tagName, className);
+  var classSet = new Set(String(className || '').split(/\s+/).filter(Boolean));
+  el.classList = {
+    add: function addCls(cls) {
+      classSet.add(cls);
+      el.className = Array.from(classSet).join(' ');
+    },
+    remove: function remCls(cls) {
+      classSet.delete(cls);
+      el.className = Array.from(classSet).join(' ');
+    },
+    toggle: function togCls(cls) {
+      if (classSet.has(cls)) classSet.delete(cls);
+      else classSet.add(cls);
+      el.className = Array.from(classSet).join(' ');
+    },
+    contains: function hasCls(cls) {
+      return classSet.has(cls);
+    }
+  };
+  el.insertBefore = function insertChildBefore(newChild, refChild) {
+    if (!newChild) return newChild;
+    newChild.parentNode = el;
+    var idx = refChild ? el.children.indexOf(refChild) : -1;
+    if (idx === -1) {
+      el.children.push(newChild);
+    } else {
+      el.children.splice(idx, 0, newChild);
+    }
+    return newChild;
+  };
+  el.querySelector = function queryDeepFirst(sel) {
+    var list = el.querySelectorAll(sel);
+    return list.length ? list[0] : null;
+  };
+  el.querySelectorAll = function queryDeepAll(sel) {
+    var results = [];
+    function visit(node) {
+      if (!node || !node.children) return;
+      for (var i = 0; i < node.children.length; i++) {
+        var ch = node.children[i];
+        var cls = String(ch.className || '');
+        var tag = String(ch.tagName || '').toLowerCase();
+        var matched = false;
+        if (sel === 'details') matched = tag === 'details';
+        else if (sel.charAt(0) === '.') {
+          var targetCls = sel.slice(1);
+          matched = cls.split(/\s+/).indexOf(targetCls) !== -1;
+        }
+        if (matched) results.push(ch);
+        visit(ch);
+      }
+    }
+    visit(el);
+    return results;
+  };
+  return el;
+}
+
+// Verify schema migration, diff/permission capture, media URI rewriting, and loadHistory UI parity
+async function verifyReloadParityAndPersistence(ctx) {
+  console.log('--- TEST 106: GlobalStorage v2 Migration, Diff/Permission Capture, Media Rewriting & Reload UI Parity ---');
+  var testWs = path.join(ctx.testDir, 'reload_parity_ws');
+  fs.mkdirSync(testWs, { recursive: true });
+
+  // 1. Verify schema v2 migration upgrades legacy tool messages
+  var legacyJson = JSON.stringify([
+    {
+      id: 'conv_legacy_106',
+      title: 'Legacy Chat',
+      messages: [
+        { role: 'user', content: 'run test' },
+        { role: 'tool', tool_call_id: 'call_perm_1', tool_name: 'run_terminal', content: 'Permission denied by user.' }
+      ]
+    }
+  ]);
+  var migratedList = JSON.parse(csm.migrateConversationsPayload(legacyJson));
+  assert.strictEqual(migratedList[0].schemaVersion, 2, 'Migrated conversation carries schemaVersion 2');
+  assert.strictEqual(migratedList[0].messages[1].result.permissionRecord.decision, 'deny', 'Legacy denial string migrates to permissionRecord');
+
+  // 2. Verify write_file, edit_file, and patch_file share diffRequestHelper (with agentId + diffSnapshot)
+  var fileEvents = [];
+  var samplePath = 'sample_parity.js';
+  var toolsToVerify = [
+    { fn: writeFileTool, args: { file_path: samplePath, content: 'var a = 1;\nvar b = 2;\n' } },
+    { fn: editFileTool, args: { file_path: samplePath, old_string: 'var b = 2;', new_string: 'var b = 3;' } },
+    { fn: patchFileTool, args: { file_path: samplePath, patches: [{ find: 'var a = 1;', replace: 'var a = 10;' }] } }
+  ];
+  var snapshots = {};
+  for (var ti = 0; ti < toolsToVerify.length; ti++) {
+    var entry = toolsToVerify[ti];
+    var subCtx = {
+      workspace: testWs,
+      sessionId: 'sess_sub_106',
+      agentId: 'agent_sub_106',
+      parentAgentId: 'agent_root_106',
+      parentSessionId: 'sess_root_106',
+      rootSessionId: 'sess_root_106',
+      agentName: 'Parity Worker',
+      agentType: 'subagent'
+    };
+    var gen = entry.fn(entry.args, subCtx);
+    var step = await gen.next();
+    while (!step.done) {
+      var ev = step.value;
+      fileEvents.push(ev);
+      if (ev && ev.type === 'request_diff') {
+        assert.strictEqual(ev.agentId, 'agent_sub_106', ev.tool + ' emits agentId on request_diff');
+        assert.strictEqual(ev.parentAgentId, 'agent_root_106', ev.tool + ' emits parentAgentId on request_diff');
+        assert.strictEqual(ev.parentSessionId, 'sess_root_106', ev.tool + ' emits parentSessionId on request_diff');
+        ev.deferred.resolve({ accepted: true });
+      }
+      if (ev && ev.type === 'tool_result') {
+        assert.strictEqual(ev.success, true, ev.tool + ' succeeds');
+        assert.ok(ev.diffSnapshot && ev.diffSnapshot.diffId, ev.tool + ' returns diffSnapshot');
+        assert.strictEqual(ev.diffSnapshot.status, 'approved', ev.tool + ' records approved status in diffSnapshot');
+        snapshots[ev.tool] = ev.diffSnapshot;
+      }
+      step = await gen.next();
+    }
+  }
+  assert.strictEqual(snapshots.write_file.isNewFile, true, 'write_file snapshot tracks isNewFile');
+  assert.strictEqual(snapshots.edit_file.isNewFile, false, 'edit_file snapshot tracks isNewFile=false');
+  assert.ok(snapshots.patch_file.new_content.indexOf('var a = 10;') !== -1, 'patch_file snapshot retains patched content');
+
+  // 3. Verify permissionRecordHelper attaches stored Always/Auto outcomes cleanly
+  pds.recordCallOutcome('call_perm_always_106', { decision: 'always-allow', always: true, autoResolved: false });
+  var permAttached = prh.attachPermissionRecord({ success: true }, {
+    toolCallId: 'call_perm_always_106',
+    toolName: 'run_terminal',
+    args: { command: 'npm test' },
+    approved: true
+  });
+  assert.strictEqual(permAttached.permissionRecord.decision, 'always-allow', 'permissionRecord preserves always-allow');
+
+  // 4. Verify mediaResultRewriter rewrites nested tool result.media & markdown paths on reload
+  var shotDiskPath = path.join(testWs, 'shot_106.png');
+  fs.writeFileSync(shotDiskPath, 'pngdata');
+  var convForUri = JSON.stringify([
+    {
+      id: 'conv_media_106',
+      schemaVersion: 2,
+      messages: [
+        { role: 'user', content: 'take shot' },
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{ id: 'tc_shot_1', type: 'function', function: { name: 'screenshotPage', arguments: '{}' } }]
+        },
+        {
+          role: 'tool',
+          tool_call_id: 'tc_shot_1',
+          tool_name: 'screenshotPage',
+          content: '![Browser Screenshot](' + shotDiskPath + ')',
+          result: {
+            success: true,
+            content: '![Browser Screenshot](' + shotDiskPath + ')',
+            media: { type: 'image', filePath: shotDiskPath, filename: 'shot_106.png' }
+          }
+        }
+      ]
+    }
+  ]);
+  var mockWebview = {
+    asWebviewUri: function mockAsWebviewUri(uri) {
+      return {
+        toString: function uriToString() {
+          return 'vscode-webview://mock/' + path.basename(uri.fsPath);
+        }
+      };
+    }
+  };
+  var rewrittenConvs = JSON.parse(mur.convertStoredConversationsToWebviewUris(mockWebview, convForUri));
+  var reloadedShotTool = rewrittenConvs[0].messages[2];
+  assert.strictEqual(reloadedShotTool.result.media.webviewUri, 'vscode-webview://mock/shot_106.png', 'Nested result.media.filePath converts to webviewUri on load');
+  assert.ok(reloadedShotTool.result.content.indexOf('vscode-webview://mock/shot_106.png') !== -1, 'Nested result.content markdown converts to webviewUri on load');
+
+  // 5. Verify loadHistory renders diff cards + undo bars, permission badges, pending turns, and expanded screenshot cards
+  var origWin = globalThis.window;
+  var origDoc = globalThis.document;
+  var origCss = globalThis.CSS;
+  var origRaf = globalThis.requestAnimationFrame;
+
+  var mockMsgList = createDeepMockElement('div', 'cr-msg-list');
+  globalThis.document = {
+    createElement: function createElMock(tag) { return createDeepMockElement(tag, ''); },
+    createDocumentFragment: function createFragMock() { return createDeepMockElement('div', 'cr-fragment'); },
+    querySelector: function qDocMock() { return null; },
+    querySelectorAll: function qDocAllMock() { return []; }
+  };
+  globalThis.window = {
+    VSCODE_API: { postMessage: function mockPost() {} },
+    document: globalThis.document
+  };
+  globalThis.CSS = { escape: function cssEsc(v) { return String(v); } };
+  globalThis.requestAnimationFrame = function rafMock(fn) { fn(); return 1; };
+
+  try {
+    var hl = await import('../../src/UI/manager/chats/chatHistoryLoader.js');
+    var drh = await import('../../src/UI/manager/diffs/diffResultHandler.js');
+    var reloadCtx = { convId: 'conv_media_106', S: { toolCards: {}, _terminalCards: {}, _terminalCardOrder: [], _toolQueue: [], _toolIdCounter: 0 } };
+    var reloadMsgs = [
+      { role: 'user', content: 'apply edits, test perms, and screenshot' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          { id: 'tc_patch_1', type: 'function', function: { name: 'patch_file', arguments: JSON.stringify({ file_path: samplePath }) } },
+          { id: 'tc_perm_denied', type: 'function', function: { name: 'run_terminal', arguments: JSON.stringify({ command: 'rm -rf temp' }) } },
+          { id: 'tc_shot_1', type: 'function', function: { name: 'screenshotPage', arguments: '{}' } }
+        ]
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'tc_patch_1',
+        tool_name: 'patch_file',
+        content: 'File patched',
+        result: {
+          success: true,
+          file_path: samplePath,
+          checkpoint_id: 'cp_reload_106',
+          permissionRecord: { id: 'tc_patch_1', tool: 'patch_file', decision: 'always-allow', always: true },
+          diffSnapshot: snapshots.patch_file
+        }
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'tc_perm_denied',
+        tool_name: 'run_terminal',
+        content: 'Permission denied by user.',
+        result: {
+          success: false,
+          message: 'Permission denied by user.',
+          permissionRecord: { id: 'tc_perm_denied', tool: 'run_terminal', decision: 'deny', always: false }
+        }
+      },
+      reloadedShotTool
+    ];
+
+    hl.loadHistory(reloadCtx, mockMsgList, reloadMsgs);
+
+    var diffCards = mockMsgList.querySelectorAll('.cr-diff-card');
+    var undoBars = mockMsgList.querySelectorAll('.cr-tool-undo-bar');
+    var permSections = mockMsgList.querySelectorAll('.cr-permission-section');
+    var toolCards = mockMsgList.querySelectorAll('.cr-tool-card');
+    assert.strictEqual(diffCards.length, 1, 'loadHistory restores diff card for patch_file');
+    assert.strictEqual(undoBars.length, 1, 'loadHistory restores checkpoint undo bar below diff card');
+    assert.strictEqual(permSections.length, 2, 'loadHistory restores permission decision badges for both tool and terminal cards');
+    assert.strictEqual(toolCards[0].open, true, 'Tool card with restored diff + permission remains open');
+    assert.strictEqual(toolCards[1].open, true, 'Terminal card with restored permission remains open');
+    assert.strictEqual(toolCards[2].dataset.toolName, 'screenshotPage', 'Third card is screenshotPage');
+    assert.strictEqual(toolCards[2].open, true, 'Screenshot tool card stays open after reload');
+    assert.strictEqual(toolCards[2].dataset.hasVisualMedia, '1', 'Screenshot tool card marks visual media preserved');
+
+    // Verify diffResultHandler handles dataset.diffId selector fallback when #id is unavailable
+    var fakeDocCard = createDeepMockElement('div', 'cr-diff-card');
+    fakeDocCard.dataset.diffId = 'diff_sel_106';
+    var fakeActions = createDeepMockElement('div', 'cr-diff-actions');
+    fakeDocCard.appendChild(fakeActions);
+    globalThis.document.getElementById = function getElMock() { return null; };
+    globalThis.document.querySelector = function qSelMock(sel) {
+      return sel.indexOf('diff_sel_106') !== -1 ? fakeDocCard : null;
+    };
+    drh.handleDiffResult({ diffId: 'diff_sel_106', result: { success: true } });
+    assert.ok(fakeActions.innerHTML.indexOf('Changes Applied') !== -1, 'diffResultHandler updates card via [data-diff-id] fallback');
+  } finally {
+    globalThis.window = origWin;
+    globalThis.document = origDoc;
+    globalThis.CSS = origCss;
+    globalThis.requestAnimationFrame = origRaf;
+    dm.clearSessionPatches('sess_sub_106');
+  }
+  console.log('✓ Vector 106 Passed: GlobalStorage v2 migration, diff/permission capture, media URI rewriting & reload UI parity verified.');
+}
+
+// Verify find_in_files sandbox/unindexed search, browser context & selectOption, subagent aliases, MCP memory isolation & summary grounding
+async function verifyToolAndAgentRemediation(ctx) {
+  console.log('--- TEST 107: Sandbox Search, Browser Context/Tools, Subagent Aliases, MCP Memory Scope & Verified Report ---');
+  ensureToolsRegistered();
+
+  // 1. Verify find_in_files searches ~/.coderun/sandbox and fresh workspace files
+  var sandboxDir = ps.getCanonicalSandboxRoot();
+  var sandboxProbeFile = path.join(sandboxDir, 'probe_search_107.js');
+  fs.mkdirSync(sandboxDir, { recursive: true });
+  fs.writeFileSync(sandboxProbeFile, 'var uniqueToken107 = "SANDBOX_GREP_OK_107";\n', 'utf8');
+  try {
+    var sbSearchGen = findInFilesTool({ query: 'SANDBOX_GREP_OK_107', folder_path: '~/.coderun/sandbox' }, { workspace: ctx.testDir });
+    var sbStep = await sbSearchGen.next();
+    var sbResult = null;
+    while (!sbStep.done) {
+      if (sbStep.value && sbStep.value.type === 'tool_result') sbResult = sbStep.value;
+      sbStep = await sbSearchGen.next();
+    }
+    assert.ok(sbResult && sbResult.success && sbResult.results.length >= 1, 'find_in_files finds matches inside ~/.coderun/sandbox');
+
+    // Fresh unindexed workspace file search
+    var freshWs = path.join(ctx.testDir, 'fresh_grep_ws_107');
+    fs.mkdirSync(freshWs, { recursive: true });
+    fs.writeFileSync(path.join(freshWs, 'brand_new_107.js'), 'var marker107 = "UNINDEXED_GREP_107";\n', 'utf8');
+    var wsMatches = await sm.searchContent('UNINDEXED_GREP_107', freshWs);
+    assert.strictEqual(wsMatches.length, 1, 'searchContent finds unindexed newly written workspace files');
+  } finally {
+    if (fs.existsSync(sandboxProbeFile)) fs.unlinkSync(sandboxProbeFile);
+  }
+
+  // 2. Verify tool descriptors & browser tools schema improvements
+  var findDef = tr.get('find_in_files');
+  assert.ok(findDef && findDef.parameters && findDef.parameters.folder_path, 'find_in_files exposes folder_path parameter');
+  assert.ok(findDef.description.indexOf('~/.coderun/sandbox') !== -1, 'find_in_files states sandbox support');
+  var selectDef = tr.get('selectOption');
+  assert.ok(selectDef && selectDef.parameters && selectDef.parameters.value, 'selectOption integrated browser tool is registered');
+
+  // 3. Verify browserContextProvider injects active integrated browser tab info
+  var origPageId = bs.getActivePageId();
+  var origUrl = bs.getCurrentUrl();
+  bs.setActivePageId('page_ctx_107');
+  bs.getBrowserState().currentUrl = 'http://localhost:8000/form.html';
+  var browserSummary = bcp.getBrowserContextSummary();
+  assert.ok(browserSummary.indexOf('page_ctx_107') !== -1 && browserSummary.indexOf('http://localhost:8000/form.html') !== -1, 'browserContextProvider reports active integrated browser state');
+  bs.setActivePageId(origPageId);
+  bs.getBrowserState().currentUrl = origUrl;
+
+  // 4. Verify spawn_subagent schema + legacy sync alias acceptance
+  var spawnDef = tr.get('spawn_subagent');
+  assert.deepStrictEqual(spawnDef.parameters.execution.enum, ['background', 'async', 'parallel', 'wait'], 'spawn_subagent schema uses background/async/parallel/wait');
+
+  // 5. Verify MCP memory isolation and reset repo
+  var memCfg = { id: 'memory', env: {} };
+  mms.applyMemoryServerIsolationEnv(memCfg, 'memory', ctx.testDir);
+  assert.ok(memCfg.env.MEMORY_FILE_PATH && memCfg.env.MEMORY_FILE_PATH.indexOf('mcp-memory') !== -1, 'mcpMemoryScopeService scopes MEMORY_FILE_PATH per workspace');
+  var resetOutcome = await mmr.resetMemoryStorageFile(memCfg.env.MEMORY_FILE_PATH);
+  assert.strictEqual(resetOutcome.success, true, 'resetMemoryStorageFile resets scoped memory storage cleanly');
+  if (fs.existsSync(memCfg.env.MEMORY_FILE_PATH)) fs.unlinkSync(memCfg.env.MEMORY_FILE_PATH);
+
+  // 6. Verify summaryGroundingService + formatExecutionReport produce real report text
+  var reportData = sgs.buildVerifiedExecutionReport('sess_report_107', { failedMutations: [] }, { durationMs: 42, steps: [{ toolCalls: [{ toolName: 'read_file', success: true, durationMs: 12 }] }] });
+  var reportText = te.formatExecutionReport(reportData);
+  assert.ok(reportText.indexOf('## EXECUTION REPORT') !== -1 && reportText.indexOf('read_file') !== -1, 'formatExecutionReport produces real trace report instead of No execution report');
+  console.log('✓ Vector 107 Passed: Sandbox search, browser context/tools, subagent modes, MCP memory isolation & verified execution reports validated.');
+}
+
+// Verify full tool call/args/output persistence, actionLog restore, Permission Required heading, streaming input refresh & URI sanitization
+async function verifyFullPersistenceAndScreenshotParity(ctx) {
+  console.log('--- TEST 108: Full Tool Persistence Mirror, Streaming Input Fix, ActionLog Restore & Portable Media URIs ---');
+
+  // 1. Verify uiHistoryMirrorService shields persisted tool outputs from pre-flight context trimming/eviction
+  var longToolOutput = 'FULL_OUTPUT_' + new Array(5000).join('x');
+  var runtimeMsgs = [
+    { role: 'system', content: 'System prompt' },
+    { role: 'user', content: 'Fetch github zen' },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'tc_zen_108', type: 'function', function: { name: 'mcp__web-fetch__http_get', arguments: JSON.stringify({ url: 'https://api.github.com/zen' }) } }] },
+    { role: 'tool', tool_call_id: 'tc_zen_108', tool_name: 'mcp__web-fetch__http_get', content: longToolOutput, result: { success: true, content: 'Status: 200\n\nKeep it logically awesome.' } }
+  ];
+  var mirrorCtx = { plan: null };
+  var initialSynced = hs.extractCleanUiMessagesForSync(runtimeMsgs, mirrorCtx);
+  var persistedBeforeTrim = uhm.syncImmutableUiHistory(mirrorCtx, initialSynced);
+  assert.strictEqual(persistedBeforeTrim.length, 3, 'Mirror initializes with user, assistant(tool_calls), and tool message');
+
+  // Simulate aggressive context trim + eviction on prompt messages
+  cbg.autoTrimMessagesForContextLimit(runtimeMsgs, [], 500);
+  mirrorCtx.contextEvicted = true;
+  var syncedAfterTrim = hs.extractCleanUiMessagesForSync(runtimeMsgs, mirrorCtx);
+  var persistedAfterTrim = uhm.syncImmutableUiHistory(mirrorCtx, syncedAfterTrim);
+  var zenToolRec = null;
+  for (var zi = 0; zi < persistedAfterTrim.length; zi++) {
+    if (persistedAfterTrim[zi].role === 'tool' && persistedAfterTrim[zi].tool_call_id === 'tc_zen_108') {
+      zenToolRec = persistedAfterTrim[zi];
+      break;
+    }
+  }
+  assert.ok(zenToolRec && zenToolRec.content === longToolOutput, 'Immutable UI mirror preserves full un-trimmed tool output after context eviction/trimming');
+
+  // 2. Verify toolActionLogHelper collects unique action lines onto result
+  var collector = tal.createToolActionCollector();
+  collector.record({ type: 'action', action: 'mcp__web-fetch__http_get', message: 'Invoking MCP tool "http_get" on server "web-fetch"' });
+  collector.record({ type: 'action', action: 'mcp__web-fetch__http_get', message: 'Invoking MCP tool "http_get" on server "web-fetch"' });
+  var actionTargetRes = collector.attachTo({ success: true, content: 'Status: 200' });
+  assert.strictEqual(actionTargetRes.actionLog.length, 1, 'toolActionLogHelper deduplicates repeated action lines');
+
+  // 3. Verify mediaUriSanitizer strips transient webviewUri while keeping canonical filePath
+  var rawConvs = [
+    {
+      id: 'conv_108',
+      schemaVersion: 2,
+      messages: [
+        {
+          role: 'tool',
+          tool_call_id: 'tc_shot_108',
+          tool_name: 'screenshotPage',
+          content: 'Captured',
+          result: {
+            success: true,
+            webviewUri: 'https://file+.vscode-resource.vscode-cdn.net/shot.png',
+            media: {
+              type: 'image',
+              filePath: path.join(ctx.testDir, 'shot_108.png'),
+              webviewUri: 'https://file+.vscode-resource.vscode-cdn.net/shot.png'
+            }
+          }
+        }
+      ]
+    }
+  ];
+  var sanitizedConvs = mus.sanitizeConversationsForStorage(rawConvs);
+  assert.strictEqual(sanitizedConvs[0].messages[0].result.webviewUri, undefined, 'mediaUriSanitizer removes transient result.webviewUri');
+  assert.strictEqual(sanitizedConvs[0].messages[0].result.media.webviewUri, undefined, 'mediaUriSanitizer removes transient result.media.webviewUri');
+  assert.ok(sanitizedConvs[0].messages[0].result.media.filePath.endsWith('shot_108.png'), 'mediaUriSanitizer retains portable canonical filePath');
+
+  // 4. Verify live streaming partial Tool Input stub updates on full args + reload restores actionLog & "Permission Required"
+  var origWin = globalThis.window;
+  var origDoc = globalThis.document;
+  var origCss = globalThis.CSS;
+  var origRaf = globalThis.requestAnimationFrame;
+
+  var msgList108 = createDeepMockElement('div', 'cr-msg-list');
+  globalThis.document = {
+    createElement: function createEl108(tag) { return createDeepMockElement(tag, ''); },
+    createDocumentFragment: function createFrag108() { return createDeepMockElement('div', 'cr-fragment'); },
+    querySelector: function qDoc108() { return null; },
+    querySelectorAll: function qDocAll108() { return []; }
+  };
+  globalThis.window = {
+    VSCODE_API: { postMessage: function post108() {} },
+    document: globalThis.document
+  };
+  globalThis.CSS = { escape: function cssEsc108(v) { return String(v); } };
+  globalThis.requestAnimationFrame = function raf108(fn) { fn(); return 1; };
+
+  try {
+    var tx = await import('../../src/UI/manager/tools/toolCardRenderer.js');
+    var hl = await import('../../src/UI/manager/chats/chatHistoryLoader.js');
+
+    // Simulate live card created from partial streaming string chunk "{\"url\": \""
+    var liveBotBody = createDeepMockElement('div', 'cr-bot-body');
+    var liveS = { toolCards: {}, _seenToolIds: {}, _terminalCards: {}, _terminalCardOrder: [], _toolQueue: [], _toolIdCounter: 0, iterationCount: 1, botBody: liveBotBody };
+    var liveCtx = { convId: 'conv_108', msgList: msgList108, S: liveS };
+    var stubCard = tx.reuseOrCreateToolCard(liveS, msgList108, 'mcp__web-fetch__http_get', '{"url": "', 'tc_zen_108', 0);
+    // Simulate completed args arriving on updateToolCard
+    tx.updateToolCard(liveCtx, stubCard, 'success', {
+      args: { url: 'https://api.github.com/zen' },
+      content: 'Status: 200\n\nKeep it logically awesome.'
+    });
+    var updatedArgsPre = stubCard.querySelector('.cr-tool-card-args-pre');
+    var updatedArgsText = updatedArgsPre ? ((updatedArgsPre.children && updatedArgsPre.children[0] && updatedArgsPre.children[0].textContent) || updatedArgsPre.innerHTML || updatedArgsPre.textContent || '') : '';
+    var updatedSub = stubCard.querySelector('.cr-tool-card-subtitle');
+    assert.ok(updatedArgsText.indexOf('https://api.github.com/zen') !== -1, 'updateToolCard replaces partial JSON string input with parsed full args');
+    assert.strictEqual(updatedSub.textContent, 'https://api.github.com/zen', 'updateToolCard populates MCP URL subtitle');
+
+    // Verify reload renders identical Tool Input + Action Log + Tool Output + Permission Required ("✓ Allowed")
+    var reloadMsgList108 = createDeepMockElement('div', 'cr-msg-list');
+    var reloadCtx108 = { convId: 'conv_108', S: { toolCards: {}, _terminalCards: {}, _terminalCardOrder: [], _toolQueue: [], _toolIdCounter: 0 } };
+    hl.loadHistory(reloadCtx108, reloadMsgList108, [
+      { role: 'user', content: 'run http_get' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{ id: 'tc_zen_108', type: 'function', function: { name: 'mcp__web-fetch__http_get', arguments: JSON.stringify({ url: 'https://api.github.com/zen' }) } }]
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'tc_zen_108',
+        tool_name: 'mcp__web-fetch__http_get',
+        content: 'Status: 200\n\nKeep it logically awesome.',
+        result: {
+          success: true,
+          args: { url: 'https://api.github.com/zen' },
+          content: 'Status: 200\n\nKeep it logically awesome.',
+          actionLog: actionTargetRes.actionLog,
+          permissionRecord: {
+            id: 'tc_zen_108',
+            tool: 'mcp__web-fetch__http_get',
+            target: 'https://api.github.com/zen',
+            decision: 'allow',
+            always: false
+          }
+        }
+      }
+    ]);
+
+    var reloadedActionLines = reloadMsgList108.querySelectorAll('.cr-tool-card-action-line');
+    var reloadedPermSection = reloadMsgList108.querySelector('.cr-permission-section');
+    assert.strictEqual(reloadedActionLines.length, 1, 'loadHistory restores actionLog line');
+    assert.ok(reloadedPermSection && reloadedPermSection.innerHTML.indexOf('Permission Required') !== -1, 'Reload keeps exact Permission Required title matching Screenshot 1');
+    assert.ok(reloadedPermSection && reloadedPermSection.innerHTML.indexOf('cr-permission-actions') !== -1, 'Reload renders permission actions container');
+    assert.ok(reloadedPermSection && reloadedPermSection.innerHTML.indexOf('✓ Allowed') !== -1, 'Reload restores ✓ Allowed badge');
+  } finally {
+    globalThis.window = origWin;
+    globalThis.document = origDoc;
+    globalThis.CSS = origCss;
+    globalThis.requestAnimationFrame = origRaf;
+  }
+
+  console.log('✓ Vector 108 Passed: Full tool persistence mirror, streaming input sync, actionLog restore, Permission Required UI & portable screenshot URIs verified.');
+}
+
+// Verify background terminal stop/exit, subagent launch completion, and cold-reload orphan reconciliation
+async function verifyTerminalSubagentAndReloadStatusSettlement() {
+  console.log('--- TEST 109: Terminal Exit/Stop Persistence, Subagent Launch Settlement & Cold-Reload Orphan Reconciliation ---');
+
+  // 1. Verify stopTerminal emits terminal_exit even when background task is cancelled, and terminalHistoryUpdater settles uiMirror
+  var exitEvents = [];
+  var termSessId = 'sess_term_109';
+  var termSess = tss.getSession(termSessId);
+  tss.setSendEventCallback(function captureTermEv(ev) {
+    exitEvents.push(ev);
+  }, termSessId);
+  var histCtx109 = {
+    immutableUiMessages: [
+      { role: 'user', content: 'start bg server' },
+      {
+        role: 'tool',
+        tool_call_id: 'tc_bg_109',
+        tool_name: 'run_terminal',
+        content: 'Background server started',
+        result: { status: 'running', background: true, task_id: 'term_bg_109', success: true }
+      }
+    ]
+  };
+  termSess.onTerminalExitCallback = function onTestExit(upd) {
+    thu.reconcileTerminalMessageStatus(histCtx109, upd);
+  };
+  termSess.backgroundTasks.term_bg_109 = { id: 'term_bg_109', command: 'python -m http.server', status: 'running', childProcess: null };
+  termSess.activeBackgroundExecId = 'term_bg_109';
+  termSess.lastBackgroundActive = true;
+
+  await tcCtrl.stopTerminal(termSessId, 'background');
+  var hasTerminalExit = exitEvents.some(function isTermExit(e) { return e && e.type === 'terminal_exit' && e.taskId === 'term_bg_109' && e.stopped === true; });
+  assert.strictEqual(hasTerminalExit, true, 'stopTerminal emits terminal_exit with stopped:true for background task');
+  assert.strictEqual(histCtx109.immutableUiMessages[1].result.status, 'stopped', 'terminalHistoryUpdater settles run_terminal status to stopped');
+  tss.removeSession(termSessId);
+
+  // 2. Verify spawn_subagent launch message is settled automatically when subagent_response arrives in mirror
+  var mirrorCtx109 = { immutableUiMessages: [] };
+  var syncedSubMsgs = [];
+  hs.forwardHistoryUpdate([
+    { role: 'user', content: 'run subagent' },
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{ id: 'tc_spawn_109', type: 'function', function: { name: 'spawn_subagent', arguments: JSON.stringify({ id: 'fs-explorer', execution: 'background' }) } }]
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'tc_spawn_109',
+      tool_name: 'spawn_subagent',
+      content: 'running',
+      result: { status: 'running', agentId: 'fs-explorer', subagent_id: 'fs-explorer', success: true }
+    },
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{ id: 'tc_sr_109', type: 'function', function: { name: 'subagent_response', arguments: JSON.stringify({ id: 'fs-explorer' }) } }]
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'tc_sr_109',
+      tool_name: 'subagent_response',
+      content: 'Subagent finished report',
+      result: { agentId: 'fs-explorer', subagent_id: 'fs-explorer', status: 'completed', output: 'Done' }
+    }
+  ], 0, function captureSyncEv109(ev) {
+    if (ev && Array.isArray(ev.messages)) syncedSubMsgs = ev.messages;
+  }, mirrorCtx109, {});
+  assert.strictEqual(syncedSubMsgs[2].result.status, 'completed', 'uiHistoryMirror settles spawn_subagent launch message when subagent_response arrives');
+  assert.strictEqual(mirrorCtx109.immutableUiMessages[2].result.status, 'completed', 'immutableUiMessages persists settled spawn_subagent status');
+
+  // Direct check of markSubagentLaunchMessageSettled for failed subagents
+  var subFailMsgs = [
+    { role: 'tool', tool_name: 'resume_subagent', tool_call_id: 'tc_res_1', result: { subagent_id: 'sub_fail_1', status: 'running', success: true } }
+  ];
+  shu.markSubagentLaunchMessageSettled(subFailMsgs, 'sub_fail_1', { status: 'failed', success: false });
+  assert.strictEqual(subFailMsgs[0].result.status, 'failed', 'markSubagentLaunchMessageSettled transitions resume_subagent to failed');
+
+  // 3. Verify conversationStatusReconciler settles dead reload orphans while sparing live active tasks
+  var coldConvs = JSON.parse(csr.reconcileOrphanedToolStatuses(JSON.stringify([
+    {
+      id: 'conv_cold_109',
+      messages: [
+        { role: 'user', content: 'run tasks' },
+        { role: 'tool', tool_name: 'run_terminal', tool_call_id: 'tc_t1', result: { status: 'running', background: true, task_id: 'bg_dead', success: true } },
+        { role: 'tool', tool_name: 'spawn_subagent', tool_call_id: 'tc_s1', result: { status: 'running', subagent_id: 'sub_dead', success: true } },
+        { role: 'tool', tool_name: 'read_file', tool_call_id: 'tc_p1', content: 'Pending execution...', result: { status: 'pending', message: 'Pending execution...' } }
+      ]
+    },
+    {
+      id: 'conv_live_109',
+      messages: [
+        { role: 'tool', tool_name: 'run_terminal', tool_call_id: 'tc_t_live', result: { status: 'running', background: true, task_id: 'bg_alive', success: true } }
+      ]
+    }
+  ]), {
+    isConversationActive: function isActMock(cid) { return cid === 'conv_live_109'; },
+    isSubagentLive: function isSubLiveMock() { return false; },
+    isTerminalTaskLive: function isTermLiveMock(cid, tid) { return cid === 'conv_live_109' && tid === 'bg_alive'; }
+  }));
+
+  assert.strictEqual(coldConvs[0].messages[1].result.status, 'stopped', 'Cold reload settles orphaned background terminal to stopped');
+  assert.strictEqual(coldConvs[0].messages[2].result.status, 'completed', 'Cold reload settles orphaned spawn_subagent launch to completed');
+  assert.strictEqual(coldConvs[0].messages[3].result.status, 'interrupted', 'Cold reload settles aborted pending placeholder to interrupted');
+  assert.strictEqual(coldConvs[1].messages[0].result.status, 'running', 'Live active background task retains running status');
+
+  // 4. Verify chatHistoryLoader renders Stopped/Completed/Interrupted cards cleanly (never Pending spinners)
+  var origWin = globalThis.window;
+  var origDoc = globalThis.document;
+  var origCss = globalThis.CSS;
+  var origRaf = globalThis.requestAnimationFrame;
+  var reloadMsgList109 = createDeepMockElement('div', 'cr-msg-list');
+  globalThis.document = {
+    createElement: function createEl109(tag) { return createDeepMockElement(tag, ''); },
+    createDocumentFragment: function createFrag109() { return createDeepMockElement('div', 'cr-fragment'); },
+    querySelector: function qSel109() { return null; },
+    querySelectorAll: function qSelAll109() { return []; }
+  };
+  globalThis.window = {
+    VSCODE_API: { postMessage: function postMock109() {} },
+    document: globalThis.document
+  };
+  globalThis.CSS = { escape: function cssEsc109(v) { return String(v); } };
+  globalThis.requestAnimationFrame = function raf109(fn) { fn(); return 1; };
+
+  try {
+    var hl = await import('../../src/UI/manager/chats/chatHistoryLoader.js');
+    var reloadCtx109 = { convId: 'conv_109', S: { toolCards: {}, _terminalCards: {}, _terminalCardOrder: [], _toolQueue: [], _toolIdCounter: 0 } };
+    hl.loadHistory(reloadCtx109, reloadMsgList109, [
+      { role: 'user', content: 'reload check' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          { id: 'tc_rel_term', type: 'function', function: { name: 'run_terminal', arguments: JSON.stringify({ command: 'python -m http.server 8123', background: true }) } },
+          { id: 'tc_rel_sub', type: 'function', function: { name: 'spawn_subagent', arguments: JSON.stringify({ id: 'fs-explorer', execution: 'background' }) } },
+          { id: 'tc_rel_int', type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ file_path: 'a.js' }) } }
+        ]
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'tc_rel_term',
+        tool_name: 'run_terminal',
+        content: 'Background command started',
+        result: { status: 'running', background: true, success: true }
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'tc_rel_sub',
+        tool_name: 'spawn_subagent',
+        content: 'Subagent running',
+        result: { status: 'running', agentId: 'fs-explorer', success: true }
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'tc_rel_int',
+        tool_name: 'read_file',
+        content: 'Pending execution...',
+        result: { status: 'pending', message: 'Pending execution...' }
+      }
+    ]);
+
+    var reloadedCards109 = reloadMsgList109.querySelectorAll('.cr-tool-card');
+    assert.strictEqual(reloadedCards109.length, 3, 'All three historical cards render');
+    assert.strictEqual(reloadedCards109[0].dataset.status, 'stopped', 'Unreconciled stale background run_terminal renders as stopped on inactive reload');
+    assert.strictEqual(reloadedCards109[0].open, false, 'Stopped terminal card stays collapsed on reload');
+    assert.strictEqual(reloadedCards109[1].dataset.status, 'completed', 'Stale spawn_subagent renders as completed on reload');
+    assert.strictEqual(reloadedCards109[1].open, false, 'Completed spawn_subagent card stays collapsed on reload');
+    assert.strictEqual(reloadedCards109[2].dataset.status, 'interrupted', 'Stale pending placeholder renders as interrupted on reload');
+    assert.strictEqual(reloadedCards109[2].open, false, 'Interrupted placeholder card stays collapsed on reload');
+  } finally {
+    globalThis.window = origWin;
+    globalThis.document = origDoc;
+    globalThis.CSS = origCss;
+    globalThis.requestAnimationFrame = origRaf;
+  }
+
+  console.log('✓ Vector 109 Passed: Terminal exit/stop persistence, subagent launch settlement & cold-reload orphan reconciliation verified.');
+}
+
+// Execute reload parity and tool remediation tests
+export async function runReloadParityAndFixesTests(ctx) {
+  await verifyReloadParityAndPersistence(ctx);
+  await verifyToolAndAgentRemediation(ctx);
+  await verifyFullPersistenceAndScreenshotParity(ctx);
+  await verifyTerminalSubagentAndReloadStatusSettlement();
+}

@@ -84,24 +84,27 @@ export async function searchFiles(pattern, rootDir, subDir) {
  * Search file contents for a query string.
  * Uses SQLite chunks table when ready, falls back to filesystem grep.
  */
-export async function searchContent(query, rootDir) {
+export async function searchContent(query, rootDir, opts) {
   var safeRoot = typeof rootDir === 'string' ? rootDir : (rootDir && (rootDir.fsPath || rootDir.workspace || rootDir.path || '')) || '';
   if (!query || !safeRoot) return [];
+  opts = opts || {};
 
+  // Scoped folder searches and ~/.coderun/sandbox bypass the workspace SQLite index and grep the target tree directly
+  if (opts.bypassIndex || opts.isSandbox) {
+    return await fallbackGrep(query, safeRoot);
+  }
+
+  var indexedMatches = [];
   var status = projectKnowledge.getIndexStatus();
   if (status.ready && status.indexed) {
     try {
       var results = projectKnowledge.searchChunks(query);
       if (results && results.length) {
-        var existingChunks = [];
         for (var ci = 0; ci < results.length; ci++) {
           var checkFullChunk = path.resolve(safeRoot, results[ci].path);
           if (existsSync(checkFullChunk)) {
-            existingChunks.push(results[ci]);
+            indexedMatches.push(results[ci]);
           }
-        }
-        if (existingChunks.length > 0) {
-          return existingChunks;
         }
       }
     } catch (chunkErr) {
@@ -109,7 +112,29 @@ export async function searchContent(query, rootDir) {
     }
   }
 
-  return await fallbackGrep(query, safeRoot);
+  // Merge fresh/unindexed filesystem grep results with SQLite hits so newly written files are never shadowed
+  var fsMatches = await fallbackGrep(query, safeRoot);
+  if (indexedMatches.length === 0) {
+    return fsMatches;
+  }
+
+  var seenPaths = {};
+  var merged = [];
+  for (var ii = 0; ii < indexedMatches.length; ii++) {
+    var iPathKey = normalizePathSlashes(indexedMatches[ii].path).toLowerCase();
+    if (!seenPaths[iPathKey]) {
+      seenPaths[iPathKey] = true;
+      merged.push(indexedMatches[ii]);
+    }
+  }
+  for (var fi = 0; fi < fsMatches.length; fi++) {
+    var fPathKey = normalizePathSlashes(fsMatches[fi].path).toLowerCase();
+    if (!seenPaths[fPathKey]) {
+      seenPaths[fPathKey] = true;
+      merged.push(fsMatches[fi]);
+    }
+  }
+  return merged.slice(0, 20);
 }
 
 // ========================================================

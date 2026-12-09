@@ -18,6 +18,7 @@ import { runSubagentTests } from './unit/subagents.test.js';
 import { runProvidersAndModelsTests } from './unit/providersAndModels.test.js';
 import { runVoiceAndMediaTests } from './unit/voiceAndMedia.test.js';
 import { runUiAndShortcutsTests } from './unit/uiAndShortcuts.test.js';
+import { runReloadParityAndFixesTests } from './unit/reloadParityAndFixes.test.js';
 
 var SUITES = [
   { name: 'securityAndPaths', run: runSecurityAndPathsTests },
@@ -30,7 +31,8 @@ var SUITES = [
   { name: 'subagents', run: runSubagentTests },
   { name: 'providersAndModels', run: runProvidersAndModelsTests },
   { name: 'voiceAndMedia', run: runVoiceAndMediaTests },
-  { name: 'uiAndShortcuts', run: runUiAndShortcutsTests }
+  { name: 'uiAndShortcuts', run: runUiAndShortcutsTests },
+  { name: 'reloadParityAndFixes', run: runReloadParityAndFixesTests }
 ];
 
 function teardownRuntime() {
@@ -70,7 +72,7 @@ async function runAllSuites() {
       executed++;
     }
     console.log('\n================================================================');
-    console.log('=== ALL 105 ADVERSARIAL TEST GROUPS PASSED CLEANLY (' + executed + ' suites) ===');
+    console.log('=== ALL 109 ADVERSARIAL TEST GROUPS PASSED CLEANLY (' + executed + ' suites) ===');
     console.log('================================================================\n');
   } finally {
     teardownRuntime();

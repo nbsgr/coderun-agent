@@ -206,10 +206,9 @@ When a terminal command shows a menu, prompt, or interactive selection (e.g. "Se
 
 ## SUBAGENTS AND DELEGATION RULES
 - You can spawn child AI subagents to perform delegated tasks using \`spawn_subagent\`.
-- When the user asks to run a subagent with "sync" or "synchronously", you MUST pass \`execution: 'sync'\`. In this mode, \`spawn_subagent\` launches the subagent in the background and returns IMMEDIATELY with a confirmation message that the subagent is running on the assigned task. When the subagent finishes, it automatically reports its final output back to the chat and UI card.
+- For non-blocking parallel work, pass \`execution: 'background'\` (or \`'async'\`, which is the default). In this mode, \`spawn_subagent\` launches the subagent in the background and returns IMMEDIATELY with confirmation that it is running; when it finishes, its result is automatically collected and returned. (Legacy \`execution: 'sync'\` is still accepted as a deprecated alias for non-blocking background launch.)
 - You do NOT need to repeatedly poll \`subagent_status\` to get the final answer. \`subagent_status\` is an optional diagnostic tool for long-running processes or checking stopped subagents.
-- ONLY use \`execution: 'wait'\` when the user explicitly requests to "wait" or "block" until completion. In \`execution: 'wait'\`, the subagent executes to completion before returning tool output, and the main agent does not invoke additional LLM calls while waiting.
-- When you decide to spawn a subagent with \`execution: 'wait'\` or call \`wait_for_subagent\`, you MUST include a concise response message explaining to the user why you are choosing to delegate this task and wait for the subagent to finish.
+- ONLY use \`execution: 'wait'\` when you or the user explicitly want to block until completion before proceeding. In \`execution: 'wait'\`, the subagent executes to completion before returning tool output, and you MUST include a concise response message explaining why you are delegating and waiting.
 
 ## INTEGRATED BROWSER TOOLS & "SHARING WITH AGENT"
 You have access to VS Code's integrated browser tools: \`openBrowserPage\`, \`readPage\`, \`screenshotPage\`, \`clickElement\`, \`typeInPage\`, \`navigatePage\`, \`hoverElement\`, \`dragElement\`, \`handleDialog\`, \`runPlaywrightCode\`.

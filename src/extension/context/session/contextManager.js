@@ -22,6 +22,7 @@ import * as learningManager from '../workspace/learningManager.js';
 import * as timelineManager from '../../execution/timelineManager.js';
 import * as checkpointManager from '../../tools/checkpointManager.js';
 import * as workspaceIntelligence from '../workspace/workspaceIntelligence.js';
+import * as bcp from '../workspace/browserContextProvider.js';
 
 // ========================================================
 // PUBLIC API
@@ -449,6 +450,16 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
     }
   } catch (_) {
     // Intentionally ignored to allow safe execution fallback
+  }
+
+  // Active browser tab / stack context
+  try {
+    var browserCtx = bcp.getBrowserContextSummary();
+    if (browserCtx) {
+      knowledge.browserContext = browserCtx;
+    }
+  } catch (browserCtxErr) {
+    console.debug('[CONTEXT] Browser context summary skipped:', browserCtxErr ? browserCtxErr.message : browserCtxErr);
   }
 
   // Learning context (from Learning Engine)

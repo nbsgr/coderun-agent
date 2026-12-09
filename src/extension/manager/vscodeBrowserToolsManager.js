@@ -29,5 +29,6 @@ export {
   drag,
   handleDialogAction,
   evaluateCode,
+  selectDropdownOption,
   captureScreenshot
 } from './browser/browserInteractionService.js';

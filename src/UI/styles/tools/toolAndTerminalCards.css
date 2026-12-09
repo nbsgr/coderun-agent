@@ -339,9 +339,16 @@
 }
 
 .cr-tool-card-status--error,
-.cr-tool-card-status--failed {
+.cr-tool-card-status--failed,
+.cr-tool-card-status--interrupted {
   color: #f85149;
   background: rgba(248, 81, 73, 0.15);
+}
+
+.cr-tool-card-status--stopped,
+.cr-tool-card-status--cancelled {
+  color: #94a3b8;
+  background: rgba(148, 163, 184, 0.16);
 }
 
 .cr-tool-card-chevron {

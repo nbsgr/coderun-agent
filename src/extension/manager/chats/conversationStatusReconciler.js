@@ -1,0 +1,182 @@
+// ==========================================
+// CONVERSATION TOOL STATUS RECONCILER
+// ==========================================
+
+import * as shu from '../../agents/subagents/subagentHistoryUpdater.js';
+
+var ACTIVE_TOOL_STATUS_SET = {
+  pending: true,
+  running: true,
+  waiting: true,
+  waiting_for_input: true,
+  active: true,
+  submitted_to_terminal: true
+};
+
+// Collect deterministic settlements from later subagent_response and stop_terminal entries
+function collectConversationSettlements(messages) {
+  var stopIndices = [];
+  var subagentOutcomes = {};
+
+  for (var i = 0; i < messages.length; i++) {
+    var msg = messages[i];
+    if (!msg || msg.role !== 'tool') continue;
+
+    if (msg.tool_name === 'subagent_response') {
+      var res = msg.result && typeof msg.result === 'object' ? msg.result : null;
+      var args = msg.args && typeof msg.args === 'object' ? msg.args : null;
+      var subId = (res && (res.subagent_id || res.agentId || res.id)) ||
+        (args && (args.subagent_id || args.agentId || args.id)) || '';
+      if (subId) {
+        var rawSr = String((res && res.status) || '').toLowerCase();
+        var settledSr = (rawSr === 'stopped' || rawSr === 'cancelled')
+          ? 'stopped'
+          : (rawSr === 'failed' || rawSr === 'error' || (res && res.success === false))
+            ? 'failed'
+            : 'completed';
+        subagentOutcomes[subId] = {
+          status: settledSr,
+          output: (res && (res.summary || res.output)) || '',
+          success: settledSr === 'completed'
+        };
+      }
+    } else if (msg.tool_name === 'stop_terminal') {
+      var stopArgs = msg.args && typeof msg.args === 'object' ? msg.args : (msg.result && msg.result.args) || {};
+      var target = String((stopArgs && stopArgs.target) || (msg.result && msg.result.target) || 'foreground').toLowerCase();
+      stopIndices.push({ index: i, target: target });
+    }
+  }
+
+  return { stopIndices: stopIndices, subagentOutcomes: subagentOutcomes };
+}
+
+// Reconcile a single stale tool message against in-chat settlements and live runtime hooks
+function reconcileSingleToolMessage(msg, msgIndex, convId, settlements, liveStateHooks) {
+  if (!msg || msg.role !== 'tool' || !msg.result || typeof msg.result !== 'object') {
+    return msg;
+  }
+  var res = msg.result;
+  var statusKey = String(res.status || '').toLowerCase();
+  if (!ACTIVE_TOOL_STATUS_SET[statusKey]) {
+    return msg;
+  }
+
+  if (msg.tool_name === 'spawn_subagent' || msg.tool_name === 'resume_subagent') {
+    var launchArgs = msg.args && typeof msg.args === 'object' ? msg.args : {};
+    var launchSubId = res.subagent_id || res.agentId || res.id || launchArgs.subagent_id || launchArgs.agentId || launchArgs.id || '';
+    if (launchSubId && settlements.subagentOutcomes[launchSubId]) {
+      var matchedOutcome = settlements.subagentOutcomes[launchSubId];
+      return Object.assign({}, msg, {
+        result: Object.assign({}, res, {
+          status: matchedOutcome.status,
+          success: matchedOutcome.success
+        })
+      });
+    }
+    var subLive = launchSubId && liveStateHooks && typeof liveStateHooks.isSubagentLive === 'function'
+      ? liveStateHooks.isSubagentLive(launchSubId, convId)
+      : false;
+    if (subLive) {
+      return msg;
+    }
+    var launchFinal = res.success === false ? 'failed' : 'completed';
+    return Object.assign({}, msg, {
+      result: Object.assign({}, res, {
+        status: launchFinal,
+        success: launchFinal === 'completed'
+      })
+    });
+  }
+
+  if (msg.tool_name === 'run_terminal') {
+    var taskId = res.task_id || res.taskId || '';
+    var isBg = res.background === true;
+    for (var si = 0; si < settlements.stopIndices.length; si++) {
+      var st = settlements.stopIndices[si];
+      if (st.index <= msgIndex) continue;
+      if (st.target === 'all' || (isBg && (st.target === 'background' || st.target === 'bg')) || (!isBg && (st.target === 'foreground' || st.target === 'main'))) {
+        return Object.assign({}, msg, {
+          result: Object.assign({}, res, {
+            status: 'stopped',
+            stopped: true,
+            success: false
+          })
+        });
+      }
+    }
+
+    var termLive = liveStateHooks && typeof liveStateHooks.isTerminalTaskLive === 'function'
+      ? liveStateHooks.isTerminalTaskLive(convId, taskId, isBg)
+      : false;
+    if (termLive) {
+      return msg;
+    }
+    if (isBg || statusKey === 'running' || statusKey === 'submitted_to_terminal' || statusKey === 'waiting_for_input' || statusKey === 'waiting') {
+      var termFinal = res.exit_code === 0 ? 'completed' : 'stopped';
+      return Object.assign({}, msg, {
+        result: Object.assign({}, res, {
+          status: termFinal,
+          stopped: termFinal === 'stopped',
+          success: termFinal === 'completed'
+        })
+      });
+    }
+  }
+
+  var convLive = liveStateHooks && typeof liveStateHooks.isConversationActive === 'function'
+    ? liveStateHooks.isConversationActive(convId)
+    : false;
+  if (convLive) {
+    return msg;
+  }
+
+  var interruptedMsg = (res.message === 'Pending execution...' || !res.message)
+    ? 'Execution interrupted before completion.'
+    : res.message;
+  return Object.assign({}, msg, {
+    content: msg.content === 'Pending execution...' ? interruptedMsg : msg.content,
+    result: Object.assign({}, res, {
+      status: 'interrupted',
+      success: false,
+      message: interruptedMsg
+    })
+  });
+}
+
+// Reconcile orphaned pending/running tool statuses across serialized or parsed conversations
+export function reconcileOrphanedToolStatuses(rawOrList, liveStateHooks) {
+  var wasString = typeof rawOrList === 'string';
+  var parsed = rawOrList;
+  if (wasString) {
+    try {
+      parsed = JSON.parse(rawOrList || '[]');
+    } catch (parseErr) {
+      console.warn('[CHAT RECONCILER] Failed parsing conversations for status reconciliation:', parseErr ? parseErr.message : parseErr);
+      return rawOrList;
+    }
+  }
+  if (!Array.isArray(parsed)) return rawOrList;
+
+  var hooks = liveStateHooks || {};
+  var nextList = [];
+  for (var ci = 0; ci < parsed.length; ci++) {
+    var conv = parsed[ci];
+    if (!conv || typeof conv !== 'object' || !Array.isArray(conv.messages)) {
+      nextList.push(conv);
+      continue;
+    }
+    var copyMsgs = conv.messages.slice();
+    var settlements = collectConversationSettlements(copyMsgs);
+    for (var sKey in settlements.subagentOutcomes) {
+      if (Object.prototype.hasOwnProperty.call(settlements.subagentOutcomes, sKey)) {
+        shu.markSubagentLaunchMessageSettled(copyMsgs, sKey, settlements.subagentOutcomes[sKey]);
+      }
+    }
+    for (var mi = 0; mi < copyMsgs.length; mi++) {
+      copyMsgs[mi] = reconcileSingleToolMessage(copyMsgs[mi], mi, conv.id || '', settlements, hooks);
+    }
+    nextList.push(Object.assign({}, conv, { messages: copyMsgs }));
+  }
+
+  return wasString ? JSON.stringify(nextList) : nextList;
+}

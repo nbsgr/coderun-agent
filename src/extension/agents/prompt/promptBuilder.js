@@ -290,6 +290,11 @@ export async function buildMessages(userPrompt, options) {
     systemContent += '\n\n' + knowledge.editorContext;
   }
 
+  // Active browser context (VS Code Integrated Browser vs Puppeteer MCP)
+  if (knowledge.browserContext) {
+    systemContent += '\n\n' + knowledge.browserContext;
+  }
+
   // Existing plans (from Planning Engine)
   if (knowledge.activePlans) {
     systemContent += '\n\n' + knowledge.activePlans;

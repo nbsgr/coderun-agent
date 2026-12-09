@@ -13,6 +13,7 @@ import { hoverElementTool } from './hoverElement.js';
 import { dragElementTool } from './dragElement.js';
 import { handleDialogTool } from './handleDialog.js';
 import { runPlaywrightCodeTool } from './runPlaywrightCode.js';
+import { selectOptionTool } from './selectOption.js';
 
 var BROWSER_HANDLERS = {
   openBrowserPage: openBrowserPageTool,
@@ -24,7 +25,8 @@ var BROWSER_HANDLERS = {
   hoverElement: hoverElementTool,
   dragElement: dragElementTool,
   handleDialog: handleDialogTool,
-  runPlaywrightCode: runPlaywrightCodeTool
+  runPlaywrightCode: runPlaywrightCodeTool,
+  selectOption: selectOptionTool
 };
 
 // Register all VS Code integrated / CDP browser tools via declarative schema definitions

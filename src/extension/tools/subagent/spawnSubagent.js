@@ -14,8 +14,13 @@ export async function* spawnSubagentTool(args, context) {
     : ('subagent_' + role + '_' + Date.now());
   var name = (args && args.name) ? String(args.name).trim() : (role || id);
   var subContext = (args && args.context) ? String(args.context) : '';
-  var rawExec = (args && args.execution) ? String(args.execution).trim().toLowerCase() : 'sync';
-  var execution = rawExec === 'wait' ? 'wait' : ((rawExec === 'sync' || rawExec === 'parallel' || rawExec === 'async') ? rawExec : 'sync');
+  var rawExec = (args && args.execution) ? String(args.execution).trim().toLowerCase() : 'async';
+  if (rawExec === 'sync') {
+    console.debug('[SUBAGENT] Deprecated execution="sync" alias normalized to background/async mode.');
+  }
+  var execution = rawExec === 'wait'
+    ? 'wait'
+    : ((rawExec === 'background' || rawExec === 'async' || rawExec === 'parallel' || rawExec === 'sync') ? rawExec : 'async');
   var isWait = execution === 'wait';
 
   if (!task) {

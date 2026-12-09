@@ -29,6 +29,10 @@ export function getAbortControllers() {
   return abortControllers;
 }
 
+export function isSessionRunning(convSessionId) {
+  return Boolean(convSessionId && activeRunPromises[convSessionId]);
+}
+
 function resolveTrustedWorkspace(requestedWorkspace) {
   var trustedWs = wc.getWorkspaceFolder() || '';
   if (!requestedWorkspace || typeof requestedWorkspace !== 'string') {

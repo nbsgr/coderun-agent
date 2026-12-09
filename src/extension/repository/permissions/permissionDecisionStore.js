@@ -4,6 +4,7 @@
 
 var _pendingPermissions = {};
 var _chatDecisions = {};
+var _callOutcomes = {};
 
 // Return pending permission requests map
 export function getPendingPermissionsMap() {
@@ -31,4 +32,24 @@ export function clearSessionDecisionMap(sessionId) {
 // Check if a session currently has stored Always decisions
 export function hasSessionDecisionMap(sessionId) {
   return Boolean(sessionId && _chatDecisions[sessionId]);
+}
+
+// Store resolved permission outcome keyed by toolCallId for history persistence
+export function recordCallOutcome(toolCallId, outcome) {
+  if (!toolCallId || !outcome || typeof outcome !== 'object') return;
+  var keys = Object.keys(_callOutcomes);
+  if (keys.length > 500) {
+    for (var i = 0; i < 100; i++) {
+      delete _callOutcomes[keys[i]];
+    }
+  }
+  _callOutcomes[toolCallId] = Object.assign({}, outcome);
+}
+
+// Retrieve and clear stored permission outcome for a completed toolCallId
+export function consumeCallOutcome(toolCallId) {
+  if (!toolCallId || !_callOutcomes[toolCallId]) return null;
+  var out = _callOutcomes[toolCallId];
+  delete _callOutcomes[toolCallId];
+  return out;
 }

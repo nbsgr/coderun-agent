@@ -7,6 +7,7 @@ import { createMcpClient } from '../../mcp/mcpClient.js';
 import * as bi from '../browser/browserInstaller.js';
 import * as mc from './mcpConfigService.js';
 import * as mt from './mcpToolsRegistry.js';
+import * as ms from './mcpMemoryScopeService.js';
 
 // ==========================================
 // MCP SERVER CONNECTIONS & LIFECYCLE
@@ -30,6 +31,10 @@ export async function startServer(serverConfig) {
           clientConfig.env.PUPPETEER_EXECUTABLE_PATH = detectedBrowser;
         }
       }
+    }
+
+    if (serverId === 'memory') {
+      ms.applyMemoryServerIsolationEnv(clientConfig, serverId);
     }
 
     if (serverId === 'web-fetch' || (clientConfig.args && clientConfig.args.length > 0 && typeof clientConfig.args[0] === 'string' && clientConfig.args[0].indexOf('fetchServer.cjs') !== -1)) {

@@ -274,6 +274,21 @@ export async function getTerminalState(sessionId, options) {
   return isBackground ? buildBackgroundTerminalState(sess, sessionId) : buildMainTerminalState(sess, sessionId);
 }
 
+// Notify listeners and history updater when a terminal task stops cleanly
+function emitStopTerminalExit(sess, exitPayload) {
+  if (!sess || !exitPayload) return;
+  if (typeof sess.onTerminalExitCallback === 'function') {
+    try {
+      sess.onTerminalExitCallback(exitPayload);
+    } catch (cbErr) {
+      console.debug('[TERMINAL] Stop exit history callback skipped:', cbErr ? cbErr.message : cbErr);
+    }
+  }
+  if (typeof sess.sendEventCallback === 'function') {
+    sess.sendEventCallback(exitPayload);
+  }
+}
+
 export async function stopTerminal(sessionId, target) {
   var sess = ss.getSession(sessionId);
   var normTarget = String(target || 'all').toLowerCase();
@@ -281,6 +296,8 @@ export async function stopTerminal(sessionId, target) {
   var stopBg = normTarget === 'all' || normTarget === 'background' || normTarget === 'bg';
   var hadMainProcess = false;
   var hadBgProcess = false;
+  var prevMainExecId = sess.activeExecId || '';
+  var prevBgExecId = sess.activeBackgroundExecId || '';
 
   if (stopMain && sess.activeChildProcess) {
     console.log('[TERMINAL] Stopping active child process for session', sess.id);
@@ -298,7 +315,21 @@ export async function stopTerminal(sessionId, target) {
           bgTask.childProcess = null;
         }
         bgTask.status = 'cancelled';
+        bgTask.endedAt = Date.now();
         hadBgProcess = true;
+        if (!bgTask.exitEventSent) {
+          bgTask.exitEventSent = true;
+          emitStopTerminalExit(sess, {
+            type: 'terminal_exit',
+            terminalId: bgId,
+            taskId: bgId,
+            exitCode: 130,
+            stopped: true,
+            cancelled: true,
+            background: true,
+            command: bgTask.command || ''
+          });
+        }
       }
     }
     if (sess.lastBackgroundExecution && (sess.lastBackgroundExecution.status === 'running' || sess.lastBackgroundExecution.status === 'active')) {
@@ -318,6 +349,18 @@ export async function stopTerminal(sessionId, target) {
     sess.lastBackgroundActive = false;
     sess.activeBackgroundExecId = null;
     hadBgProcess = true;
+    if (prevBgExecId && (!sess.backgroundTasks[prevBgExecId] || !sess.backgroundTasks[prevBgExecId].exitEventSent)) {
+      if (sess.backgroundTasks[prevBgExecId]) sess.backgroundTasks[prevBgExecId].exitEventSent = true;
+      emitStopTerminalExit(sess, {
+        type: 'terminal_exit',
+        terminalId: prevBgExecId,
+        taskId: prevBgExecId,
+        exitCode: 130,
+        stopped: true,
+        cancelled: true,
+        background: true
+      });
+    }
   }
 
   if (stopMain && sess.terminal && (sess.lastSessionActive || sess.activeExecId || hadMainProcess)) {
@@ -332,10 +375,19 @@ export async function stopTerminal(sessionId, target) {
     if (sess.sendEventCallback) {
       sess.sendEventCallback({
         type: 'terminal_output',
-        terminalId: sess.activeExecId || ('term_stop_' + Date.now()),
+        terminalId: prevMainExecId || ('term_stop_' + Date.now()),
         chunk: '^C\n'
       });
     }
+    emitStopTerminalExit(sess, {
+      type: 'terminal_exit',
+      terminalId: prevMainExecId || '',
+      taskId: prevMainExecId || '',
+      exitCode: 130,
+      stopped: true,
+      cancelled: true,
+      background: false
+    });
 
     sess.lastSessionActive = false;
     sess.activeExecId = null;
@@ -454,9 +506,35 @@ export async function stopBackgroundTask(taskId, sessionId) {
     task.childProcess = null;
     task.status = 'cancelled';
     task.endedAt = Date.now();
+    if (!task.exitEventSent) {
+      task.exitEventSent = true;
+      emitStopTerminalExit(sess, {
+        type: 'terminal_exit',
+        terminalId: taskId,
+        taskId: taskId,
+        exitCode: 130,
+        stopped: true,
+        cancelled: true,
+        background: true,
+        command: task.command || ''
+      });
+    }
     return { success: true, message: 'Background task ' + taskId + ' cancelled.' };
   }
   task.status = 'cancel_requested';
+  if (!task.exitEventSent) {
+    task.exitEventSent = true;
+    emitStopTerminalExit(sess, {
+      type: 'terminal_exit',
+      terminalId: taskId,
+      taskId: taskId,
+      exitCode: 130,
+      stopped: true,
+      cancelled: true,
+      background: true,
+      command: task.command || ''
+    });
+  }
   if (sess.backgroundTerminal) {
     try {
       sess.backgroundTerminal.sendText('\u0003', false);

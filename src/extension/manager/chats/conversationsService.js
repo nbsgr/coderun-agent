@@ -5,6 +5,9 @@
 import * as cs from '../../repository/chats/conversationStore.js';
 import * as sm from '../../repository/models/selectedModelStore.js';
 import * as mu from '../media/mediaUriRewriter.js';
+import * as cm from './conversationSchemaMigrator.js';
+import * as csr from './conversationStatusReconciler.js';
+import * as lsh from './liveStatusHooks.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
 
 // ==========================================
@@ -14,7 +17,8 @@ import * as wr from '../../controller/ipc/webviewResponder.js';
 export async function saveConversations(message, extensionContext) {
   if (message && message.conversations && extensionContext) {
     try {
-      await cs.saveStoredConversations(extensionContext, message.conversations);
+      var stampedPayload = cm.migrateConversationsPayload(message.conversations);
+      await cs.saveStoredConversations(extensionContext, stampedPayload);
     } catch (e) {
       console.error('[CODERUN] Failed to save conversations:', e ? e.message : e);
     }
@@ -28,9 +32,11 @@ export function requestConversations(webview, extensionContext) {
   }
   try {
     var stored = cs.loadStoredConversations(extensionContext);
+    var migrated = cm.migrateConversationsPayload(stored);
+    var reconciled = csr.reconcileOrphanedToolStatuses(migrated, lsh.getLiveConversationHooks());
     var selectedModel = sm.getSelectedModel(extensionContext);
     var selectedProvider = sm.getSelectedProvider(extensionContext);
-    var storedWithWebviewUris = mu.convertStoredConversationsToWebviewUris(webview, stored);
+    var storedWithWebviewUris = mu.convertStoredConversationsToWebviewUris(webview, reconciled);
     wr.postWebviewMessage(webview, {
       type: 'loadConversations',
       conversations: storedWithWebviewUris,

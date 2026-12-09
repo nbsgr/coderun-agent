@@ -3,6 +3,7 @@
 // Pure functions, traditional function declarations only.
 
 import * as mm from '../../mcp/mcpManager.js';
+import * as cm from '../../manager/mcp/clearMcpMemoryService.js';
 import * as wr from '../ipc/webviewResponder.js';
 
 // ==========================================
@@ -69,5 +70,19 @@ export async function handleRefreshMcpServer(message, webview) {
   } catch (refErr) {
     console.error('[MCP] Failed to refresh MCP server:', refErr ? refErr.message : refErr);
     wr.postWebviewMessage(webview, { type: 'mcpServerError', error: refErr ? refErr.message : String(refErr) }, '[MCP]');
+  }
+}
+
+export async function handleClearMcpMemory(message, webview) {
+  try {
+    var result = await cm.clearMcpMemory(message && message.workspaceFolder ? message.workspaceFolder : '');
+    wr.postWebviewMessage(webview, {
+      type: 'mcpMemoryCleared',
+      success: Boolean(result && result.success),
+      filePath: result && result.filePath ? result.filePath : ''
+    }, '[MCP]');
+  } catch (clrErr) {
+    console.error('[MCP] Failed to clear MCP memory graph:', clrErr ? clrErr.message : clrErr);
+    wr.postWebviewMessage(webview, { type: 'mcpServerError', error: clrErr ? clrErr.message : String(clrErr) }, '[MCP]');
   }
 }

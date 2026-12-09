@@ -2,6 +2,8 @@
 // Extracts sanitized UI messages from agent message arrays and emits chat_history_update events.
 // Pure functions, traditional function declarations only.
 
+import * as uh from './uiHistoryMirrorService.js';
+
 // ==========================================
 // CONVERSATION HISTORY UI SYNC
 // ==========================================
@@ -49,6 +51,9 @@ export function extractCleanUiMessagesForSync(messages, sessionCtx) {
 export function forwardHistoryUpdate(messages, initialLength, sendEvent, sessionCtx, config) {
   try {
     var convMsgs = extractCleanUiMessagesForSync(messages, sessionCtx);
+    if (sessionCtx) {
+      convMsgs = uh.syncImmutableUiHistory(sessionCtx, convMsgs);
+    }
     for (var i = 0; i < convMsgs.length; i++) {
       var m = convMsgs[i];
       if (!m.model && config && config.model) m.model = config.model;

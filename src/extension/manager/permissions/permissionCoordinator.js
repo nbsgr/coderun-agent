@@ -3,6 +3,7 @@
 // Pure functions, traditional function declarations only.
 
 import * as pm from '../../tools/permissions.js';
+import * as ps from '../../repository/permissions/permissionDecisionStore.js';
 import * as sb from '../../agents/subagents/subagentManager.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
 
@@ -29,6 +30,13 @@ export function handleAskPermission(webview, toolName, args, id, sessionId, pare
   }
 
   if (chatDecision) {
+    ps.recordCallOutcome(id, {
+      decision: chatDecision === 'allow' ? 'auto-allow' : 'auto-deny',
+      always: true,
+      autoResolved: true,
+      subagentName: subagentRec && subagentRec.identity ? subagentRec.identity.name : null,
+      subagentRole: subagentRec && subagentRec.identity ? subagentRec.identity.role : null
+    });
     wr.postWebviewMessage(webview, {
       type: 'agentEvent',
       event: {

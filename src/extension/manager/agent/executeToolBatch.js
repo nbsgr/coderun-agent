@@ -7,6 +7,7 @@ import * as events from '../../agents/state/events.js';
 import * as agentState from '../../agents/state/agentState.js';
 import * as executionTrace from '../../execution/executionTrace.js';
 import * as delegationEngine from '../../agents/subagents/delegationEngine.js';
+import * as shu from '../../agents/subagents/subagentHistoryUpdater.js';
 import { executeSingleToolCall } from '../../tools/toolExecutor.js';
 import {
   isReadOnlyTool,
@@ -50,25 +51,81 @@ export async function runToolCallBatch(batchCtx) {
     }
   }
 
-  var results = [];
-  if (allReadOnly && completedToolCalls.length > 1) {
-    var parallelExecPromises = [];
-    for (var pIdx = 0; pIdx < completedToolCalls.length; pIdx++) {
-      parallelExecPromises.push(
-        executeSingleToolCall(
-          workspace, sessionId, traceStepIndex, sendEvent, askPermission,
-          promptText, history, sessionCtx, completedToolCalls[pIdx], pIdx, signal
-        )
-      );
+  // Persist initial pending assistant(tool_calls) + placeholder tool entries for ALL tool batches
+  var pendingStartIndex = -1;
+  var pendingInsertedCount = 0;
+  var pendingToolPlaceholders = [];
+  if (Array.isArray(messages) && completedToolCalls.length > 0) {
+    var pendingToolCalls = [];
+    for (var pi = 0; pi < completedToolCalls.length; pi++) {
+      var pCall = completedToolCalls[pi];
+      var pArgs = (pCall.function && pCall.function.arguments) || {};
+      var pArgsStr = typeof pArgs === 'string' ? pArgs : JSON.stringify(pArgs);
+      var pName = (pCall.function && pCall.function.name) || '';
+      var pId = pCall.id || ('call_' + traceStepIndex + '_' + pi);
+      pendingToolCalls.push({
+        id: pId,
+        type: pCall.type || 'function',
+        function: { name: pName, arguments: pArgsStr }
+      });
+      pendingToolPlaceholders.push({
+        role: 'tool',
+        tool_call_id: pId,
+        content: 'Pending execution...',
+        tool_name: pName,
+        result: {
+          status: 'pending',
+          tool: pName,
+          args: typeof pArgs === 'object' ? pArgs : undefined,
+          message: 'Pending execution...'
+        }
+      });
     }
-    results = await Promise.all(parallelExecPromises);
-  } else {
-    for (var tpi = 0; tpi < completedToolCalls.length; tpi++) {
-      var singleResult = await executeSingleToolCall(
-        workspace, sessionId, traceStepIndex, sendEvent, askPermission,
-        promptText, history, sessionCtx, completedToolCalls[tpi], tpi, signal
-      );
-      results.push(singleResult);
+    pendingStartIndex = messages.length;
+    messages.push({
+      role: 'assistant',
+      content: iterationContent || null,
+      thinking: iterationThinking || undefined,
+      tool_calls: pendingToolCalls
+    });
+    for (var pj = 0; pj < pendingToolPlaceholders.length; pj++) {
+      messages.push(pendingToolPlaceholders[pj]);
+    }
+    pendingInsertedCount = 1 + pendingToolPlaceholders.length;
+    sendHistoryUpdate();
+  }
+
+  var results = [];
+  try {
+    if (allReadOnly && completedToolCalls.length > 1) {
+      var parallelExecPromises = [];
+      for (var pIdx = 0; pIdx < completedToolCalls.length; pIdx++) {
+        parallelExecPromises.push(
+          executeSingleToolCall(
+            workspace, sessionId, traceStepIndex, sendEvent, askPermission,
+            promptText, history, sessionCtx, completedToolCalls[pIdx], pIdx, signal
+          )
+        );
+      }
+      results = await Promise.all(parallelExecPromises);
+    } else {
+      for (var tpi = 0; tpi < completedToolCalls.length; tpi++) {
+        var singleResult = await executeSingleToolCall(
+          workspace, sessionId, traceStepIndex, sendEvent, askPermission,
+          promptText, history, sessionCtx, completedToolCalls[tpi], tpi, signal
+        );
+        results.push(singleResult);
+        // Persist completed tool result incrementally so subsequent stop/abort never loses it
+        if (pendingToolPlaceholders[tpi] && singleResult) {
+          pendingToolPlaceholders[tpi].content = singleResult.formattedResult;
+          pendingToolPlaceholders[tpi].result = singleResult.result;
+          sendHistoryUpdate();
+        }
+      }
+    }
+  } finally {
+    if (pendingStartIndex !== -1 && pendingInsertedCount > 0 && Array.isArray(messages)) {
+      messages.splice(pendingStartIndex, pendingInsertedCount);
     }
   }
 
@@ -124,7 +181,16 @@ export async function runToolCallBatch(batchCtx) {
   var finishedSubagents = delegationEngine.collectFinishedSubagents(pendingSyncSubagents, sessionId, sendEvent);
   for (var faIdx = 0; faIdx < finishedSubagents.additionalToolCalls.length; faIdx++) {
     assistantToolCalls.push(finishedSubagents.additionalToolCalls[faIdx]);
-    toolResults.push(finishedSubagents.additionalToolResults[faIdx]);
+    var finResMsg = finishedSubagents.additionalToolResults[faIdx];
+    toolResults.push(finResMsg);
+    var finSubId = (finResMsg && finResMsg.result && (finResMsg.result.subagent_id || finResMsg.result.agentId)) || '';
+    if (finSubId) {
+      shu.markSubagentLaunchMessageSettled(messages, finSubId, {
+        status: finResMsg.result.status,
+        output: finResMsg.result.output,
+        success: finResMsg.result.status === 'completed'
+      });
+    }
   }
 
   if (!iterationContent) {

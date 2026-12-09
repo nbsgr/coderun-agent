@@ -95,6 +95,7 @@ export function requestPermission(toolName, args, id, sendEvent, sessionId, pare
     var timer = setTimeout(function onPermissionTimeout() {
       if (pendingPermissions[id]) {
         console.warn('[PERMISSIONS] Request timed out for tool:', toolName, 'id:', id);
+        ps.recordCallOutcome(id, { decision: 'cancelled', always: false, autoResolved: false, timedOut: true });
         delete pendingPermissions[id];
         resolve(false);
       }
@@ -136,6 +137,11 @@ export function resolvePermission(id, approved, options, sessionId) {
       // Scope always-decision cleanly to entry's session without escalating to parent or siblings
       setAlwaysDecision(toolName, approved ? 'allow' : 'deny', entry.sessionId || callerSid || 'default');
     }
+    ps.recordCallOutcome(id, {
+      decision: approved ? (options.always ? 'always-allow' : 'allow') : (options.always ? 'always-deny' : 'deny'),
+      always: Boolean(options.always),
+      autoResolved: false
+    });
     entry.resolve(approved);
     return true;
   }
@@ -156,6 +162,7 @@ export function cancelSessionPending(sessionId) {
     var entry = pendingPermissions[id];
     if (entry.sessionId === sid || entry.parentSessionId === sid) {
       clearTimeout(entry.timer);
+      ps.recordCallOutcome(id, { decision: 'cancelled', always: false, autoResolved: false, cancelled: true });
       try {
         entry.resolve(false);
       } catch (cancelErr) {
@@ -170,6 +177,7 @@ export function cancelAllPending() {
   for (var id in pendingPermissions) {
     var entry = pendingPermissions[id];
     clearTimeout(entry.timer);
+    ps.recordCallOutcome(id, { decision: 'cancelled', always: false, autoResolved: false, cancelled: true });
     try {
       entry.resolve(false);
     } catch (cancelAllErr) {

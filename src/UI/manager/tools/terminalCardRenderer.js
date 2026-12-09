@@ -9,25 +9,47 @@ import * as tx from './toolCardRenderer.js';
 // CHAT INLINE TERMINAL CARD RENDERER
 // ==========================================
 
+var TERM_STATUS_META = {
+  running: { norm: 'running', label: 'Running', active: true },
+  pending: { norm: 'pending', label: 'Pending', active: true },
+  waiting: { norm: 'waiting', label: 'Waiting', active: true },
+  success: { norm: 'success', label: 'Completed', active: false },
+  completed: { norm: 'success', label: 'Completed', active: false },
+  stopped: { norm: 'stopped', label: 'Stopped', active: false },
+  cancelled: { norm: 'stopped', label: 'Stopped', active: false },
+  interrupted: { norm: 'interrupted', label: 'Interrupted', active: false },
+  error: { norm: 'error', label: 'Failed', active: false },
+  failed: { norm: 'error', label: 'Failed', active: false }
+};
+
+function resolveTerminalStatusMeta(statusVal) {
+  var key = String(statusVal || '').toLowerCase();
+  return TERM_STATUS_META[key] || { norm: 'success', label: 'Completed', active: false };
+}
+
 export function appendTerminalCard(S, msgList, body, cardKey, toolName, args, status, result) {
   if (!body) return null;
   status = status || 'pending';
+  var meta = resolveTerminalStatusMeta(status);
 
-  var card = cx.mk('details', 'cr-tool-card cr-tool-card--' + status + ' cr-terminal-details');
-  var _isActive = (status === 'running' || status === 'pending' || status === 'waiting');
-  card.open = _isActive;
+  var card = cx.mk('details', 'cr-tool-card cr-tool-card--' + meta.norm + ' cr-terminal-details');
+  card.open = meta.active;
   card.dataset.cardKey = cardKey;
   card.dataset.toolName = 'run_terminal';
-  card.dataset.status = status;
+  card.dataset.status = meta.norm;
+  var resultTaskId = result && (result.task_id || result.taskId || result.terminalId);
+  if (resultTaskId) {
+    card.dataset.taskId = resultTaskId;
+  }
 
   var displayName = tx.formatToolName('run_terminal');
   card.dataset.toolDisplayName = displayName;
   var subtitle = tx.getToolSubtitle('run_terminal', args);
   var iconHtml = tx.getToolIcon('run_terminal');
 
-  var statusLabel = (status === 'running' || status === 'pending' || status === 'waiting') ? 'Pending' : (status === 'success' || status === 'completed') ? 'Completed' : 'Failed';
-  var statusClass = 'cr-tool-card-status--' + (status === 'completed' ? 'success' : status);
-  var iconClass = 'cr-tool-card-icon--' + (status === 'completed' ? 'success' : status);
+  var statusLabel = meta.label;
+  var statusClass = 'cr-tool-card-status--' + meta.norm;
+  var iconClass = 'cr-tool-card-icon--' + meta.norm;
 
   var isBg = !!(args && (args.background === true || args.is_background === true || args.isDaemon === true));
   if (isBg) {
@@ -41,7 +63,7 @@ export function appendTerminalCard(S, msgList, body, cardKey, toolName, args, st
 
   var head = cx.mk('summary', 'cr-tool-card-head');
   head.innerHTML =
-    '<span class="cr-tool-card-icon ' + iconClass + '">' + (status === 'running' ? cx.I.spin : iconHtml) + '</span>' +
+    '<span class="cr-tool-card-icon ' + iconClass + '">' + (meta.active ? cx.I.spin : iconHtml) + '</span>' +
     '<span class="cr-tool-card-title-group">' +
       '<span class="cr-tool-card-title-row">' +
         '<span class="cr-tool-card-title">' + cx.esc(displayName) + '</span>' +
@@ -76,7 +98,13 @@ export function appendTerminalCard(S, msgList, body, cardKey, toolName, args, st
   }
 
   var termId = card.dataset.terminalId || 'card_' + Date.now();
+  if (!S._terminalCards) S._terminalCards = {};
+  if (!S._terminalCardOrder) S._terminalCardOrder = [];
+  if (!S.toolCards) S.toolCards = {};
   S._terminalCards[termId] = card;
+  if (resultTaskId) {
+    S._terminalCards[resultTaskId] = card;
+  }
   S.toolCards[cardKey] = card;
   if (S._terminalCardOrder.indexOf(termId) === -1) {
     S._terminalCardOrder.push(termId);
@@ -166,8 +194,12 @@ export function appendTerminalCardOutput(msgList, card, cleanChunk) {
 
 export function setTerminalCardStatus(card, execStatus, exitCode, duration, extra) {
   if (!card) return;
-  var normStatus = (execStatus === 'completed' || execStatus === 'success') ? 'success' : (execStatus === 'failed' || execStatus === 'error') ? 'error' : (execStatus || 'success');
+  var meta = resolveTerminalStatusMeta(execStatus);
+  var normStatus = meta.norm;
   card.dataset.status = normStatus;
+  if (extra && (extra.task_id || extra.taskId || extra.terminalId)) {
+    card.dataset.taskId = extra.task_id || extra.taskId || extra.terminalId;
+  }
   
   var bodyEl = card.querySelector('.cr-terminal-body');
   if (bodyEl && card._termBuffer) {
@@ -187,7 +219,7 @@ export function setTerminalCardStatus(card, execStatus, exitCode, duration, extr
     container.className = 'cr-terminal-container cr-terminal-container--' + normStatus;
   }
 
-  var statusLabel = (normStatus === 'running' || normStatus === 'pending' || normStatus === 'waiting') ? 'Pending' : (normStatus === 'success') ? 'Completed' : 'Failed';
+  var statusLabel = meta.label;
   var statusClass = 'cr-tool-card-status--' + normStatus;
   var iconClass = 'cr-tool-card-icon--' + normStatus;
 
@@ -200,10 +232,10 @@ export function setTerminalCardStatus(card, execStatus, exitCode, duration, extr
   var iconEl = card.querySelector('.cr-tool-card-icon');
   if (iconEl) {
     iconEl.className = 'cr-tool-card-icon ' + iconClass;
-    iconEl.innerHTML = (normStatus === 'running' || normStatus === 'pending' || normStatus === 'waiting') ? cx.I.spin : tx.getToolIcon('run_terminal');
+    iconEl.innerHTML = meta.active ? cx.I.spin : tx.getToolIcon('run_terminal');
   }
 
-  if (normStatus !== 'running' && normStatus !== 'waiting' && normStatus !== 'pending') {
+  if (!meta.active) {
     if (card.dataset.userOpened !== 'true') {
       card.open = false;
     }
@@ -211,9 +243,9 @@ export function setTerminalCardStatus(card, execStatus, exitCode, duration, extr
 }
 
 export function determineExecStatus(exitCode, duration, ev) {
+  if (ev && (ev.stopped || ev.cancelled)) return 'stopped';
   if (ev && ev.error) return 'error';
   if (ev && ev.timedOut) return 'timeout';
-  if (ev && ev.cancelled) return 'cancelled';
   if (ev && ev.waitingForInput) return 'waiting';
   if (exitCode != null) {
     if (exitCode === 0) return 'success';

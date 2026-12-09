@@ -6,6 +6,7 @@ import * as cx from '../chats/chatContextState.js';
 import * as df from '../diffs/diffCardRenderer.js';
 import * as tr from '../tools/terminalCardRenderer.js';
 import * as tx from '../tools/toolCardRenderer.js';
+import * as up from './unifiedPermissionCardRenderer.js';
 
 // ==========================================
 // PERMISSION REQUEST & GLOBAL CONTROLS RENDERER
@@ -286,20 +287,7 @@ export function appendPermissionRequestBlock(chatCtx, body, tool, args, id, owne
   }
 
   if (!effectiveBody) return null;
-  var argsStr = '';
-  try {
-    argsStr = JSON.stringify(sanitizedArgs, null, 2);
-  } catch (_) {
-    // Intentionally fall back to string description if circular refs prevent stringification
-    argsStr = String(sanitizedArgs || '');
-  }
-
-  var displayName = tx.formatToolName(tool);
-  if (args && args._subagentName) {
-    displayName = '[' + (args._subagentRole ? String(args._subagentRole).toUpperCase() : 'SUBAGENT') + ': ' + args._subagentName + '] ' + displayName;
-  }
   var subtitle = tx.getToolSubtitle(tool, sanitizedArgs);
-  var shieldSvg = '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="#eab308" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
 
   var pendingCard = tx.findPendingCardByToolName(chatCtx.S, tool, id);
 
@@ -335,80 +323,33 @@ export function appendPermissionRequestBlock(chatCtx, body, tool, args, id, owne
   var targetParent = effectiveBody;
   var isEmbedded = false;
 
-  var isMatch = false;
-  if (pendingCard) {
-    if (pendingCard.dataset.toolName === tool) {
-      isMatch = true;
-    }
-  }
-
-  if (isMatch) {
+  if (pendingCard && pendingCard.dataset.toolName === tool) {
     var cardBody = pendingCard.querySelector('.cr-tool-card-body') || pendingCard.querySelector('.cr-terminal-container');
     if (cardBody) {
       targetParent = cardBody;
       isEmbedded = true;
       pendingCard.open = true;
+      pendingCard.dataset.hasPermission = '1';
     }
   }
 
-  var d;
-  if (isEmbedded) {
-    d = cx.mk('div', 'cr-permission-section');
-    d.dataset.tool = tool;
-    d.dataset.toolDisplayName = displayName;
-    d.innerHTML =
-      '<div class="cr-permission-prompt-box">' +
-        '<div class="cr-permission-prompt-header">' +
-          '<span class="cr-permission-prompt-icon">' + shieldSvg + '</span>' +
-          '<span class="cr-permission-prompt-title">Permission Required</span>' +
-          '<span class="cr-perm-tool-badge">' + cx.esc(displayName) + '</span>' +
-        '</div>' +
-        (subtitle ? '<div class="cr-permission-prompt-desc">' + cx.esc(subtitle) + '</div>' : '<div class="cr-permission-prompt-desc">Allow agent to execute this tool?</div>') +
-      '</div>' +
-      '<div class="cr-permission-actions" id="actions-' + cx.esc(id) + '">' +
-        '<button class="cr-btn cr-btn-allow" data-action="allow" data-id="' + cx.esc(id) + '" title="Allow this single call">Allow</button>' +
-        '<button class="cr-btn cr-btn-deny" data-action="deny" data-id="' + cx.esc(id) + '" title="Deny this single call">Deny</button>' +
-        '<span class="cr-permission-divider"></span>' +
-        '<button class="cr-btn cr-btn-always-allow" data-action="always-allow" data-id="' + cx.esc(id) + '" title="Allow this tool for the rest of the session, and remember the choice">Always Allow</button>' +
-        '<button class="cr-btn cr-btn-always-deny" data-action="always-deny" data-id="' + cx.esc(id) + '" title="Deny this tool for the rest of the session, and remember the choice">Always Deny</button>' +
-      '</div>';
-  } else {
-    d = cx.mk('div', 'cr-permission-card');
-    d.dataset.tool = tool;
-    d.dataset.toolDisplayName = displayName;
-    d.innerHTML =
-      '<div class="cr-permission-head">' +
-        shieldSvg +
-        '<span class="cr-permission-title">Permission Required</span>' +
-        '<span class="cr-perm-tool-badge">' + cx.esc(displayName) + '</span>' +
-        '<button class="cr-permission-info" title="This tool can modify files or run commands. Choose how to handle future calls of this tool.">ⓘ</button>' +
-      '</div>' +
-      '<div class="cr-permission-body">' +
-        (subtitle ? '<div class="cr-permission-target">' + cx.esc(subtitle) + '</div>' : '') +
-        (argsStr && argsStr !== '{}' ? '<pre class="cr-permission-args"><code>' + cx.esc(argsStr) + '</code></pre>' : '') +
-      '</div>' +
-      '<div class="cr-permission-actions" id="actions-' + cx.esc(id) + '">' +
-        '<button class="cr-btn cr-btn-allow" data-action="allow" data-id="' + cx.esc(id) + '" title="Allow this single call">Allow</button>' +
-        '<button class="cr-btn cr-btn-deny" data-action="deny" data-id="' + cx.esc(id) + '" title="Deny this single call">Deny</button>' +
-        '<span class="cr-permission-divider"></span>' +
-        '<button class="cr-btn cr-btn-always-allow" data-action="always-allow" data-id="' + cx.esc(id) + '" title="Allow this tool for the rest of the session, and remember the choice">Always Allow</button>' +
-        '<button class="cr-btn cr-btn-always-deny" data-action="always-deny" data-id="' + cx.esc(id) + '" title="Deny this tool for the rest of the session, and remember the choice">Always Deny</button>' +
-      '</div>';
-  }
-
-  targetParent.appendChild(d);
-  var actions = d.querySelector('.cr-permission-actions');
-  if (actions) {
-    actions.dataset.tool = tool;
-    actions.dataset.toolDisplayName = displayName;
-  }
   function onPermActionClick(ev) {
     handlePermissionActionClick(chatCtx, id, tool, ownerSessionId || chatCtx.convId, ev);
   }
-  actions.addEventListener('click', onPermActionClick);
+  var d = up.renderUnifiedPermissionCard(chatCtx, targetParent, {
+    id: id,
+    tool: tool,
+    target: subtitle,
+    args: sanitizedArgs,
+    decision: 'pending',
+    subagentName: args && args._subagentName ? args._subagentName : null,
+    subagentRole: args && args._subagentRole ? args._subagentRole : null
+  }, {
+    isEmbedded: isEmbedded,
+    onActionClick: onPermActionClick
+  });
   cx.scrollBottom(chatCtx.msgList);
   updateAgentControlsPanel(chatCtx);
-  cx.syncShortcutHints(d);
   return d;
 }
 

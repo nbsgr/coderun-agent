@@ -10,6 +10,9 @@ import * as cs from '../../repository/chats/conversationStore.js';
 import * as sm from '../../repository/models/selectedModelStore.js';
 import * as pms from '../../repository/models/pinnedModelsStore.js';
 import * as mu from '../media/mediaUriRewriter.js';
+import * as cm from './conversationSchemaMigrator.js';
+import * as csr from './conversationStatusReconciler.js';
+import * as lsh from './liveStatusHooks.js';
 import * as rs from '../settings/readSettingsService.js';
 import * as pr from '../models/providerRefreshService.js';
 import * as km from '../keybindingsManager.js';
@@ -29,10 +32,12 @@ export async function initializeWebviewState(webview, extensionContext, statusBa
   wr.postWebviewMessage(webview, { type: 'workspaceFolder', path: wsFolder }, '[CHAT]');
   try {
     var stored = cs.loadStoredConversations(extensionContext);
+    var migrated = cm.migrateConversationsPayload(stored);
+    var reconciled = csr.reconcileOrphanedToolStatuses(migrated, lsh.getLiveConversationHooks());
     var selectedModel = sm.getSelectedModel(extensionContext);
     var selectedProvider = sm.getSelectedProvider(extensionContext);
     var pinnedModels = pms.getPinnedModels(extensionContext);
-    var storedWithWebviewUris = mu.convertStoredConversationsToWebviewUris(webview, stored);
+    var storedWithWebviewUris = mu.convertStoredConversationsToWebviewUris(webview, reconciled);
     wr.postWebviewMessage(webview, {
       type: 'loadConversations',
       conversations: storedWithWebviewUris,

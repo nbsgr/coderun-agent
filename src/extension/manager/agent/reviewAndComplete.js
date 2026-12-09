@@ -13,6 +13,7 @@ import { formatExecutionReport } from '../../tools/toolExecutor.js';
 import * as te from './tokenEstimator.js';
 import * as hs from './historySync.js';
 import * as pp from './planProgressSync.js';
+import * as sg from './summaryGroundingService.js';
 
 // ==========================================
 // SELF-REFLECTION REVIEW & FINAL COMPLETION
@@ -142,11 +143,13 @@ export async function concludeTurnOrRequestRefinement(ctx) {
   var isTrulyVerified = (!hasReviewIssues) && (failedMutationsCount === 0) &&
     (modifiedCount === 0 ? true : (verificationRan && verificationPassed));
 
+  var verifiedReportData = sg.buildVerifiedExecutionReport(sessionId, sessionCtx, activeTrace);
   var completionEvidence = {
     modelCompleted: true,
     reviewPassed: !hasReviewIssues,
     modifiedFilesCount: modifiedCount,
     failedMutationsCount: failedMutationsCount,
+    verifiedCounts: verifiedReportData.verifiedCounts,
     verification: {
       required: modifiedCount > 0,
       executed: verificationRan,
@@ -156,7 +159,7 @@ export async function concludeTurnOrRequestRefinement(ctx) {
     verified: isTrulyVerified
   };
 
-  var executionReportText = formatExecutionReport();
+  var executionReportText = formatExecutionReport(verifiedReportData);
   sendEvent({
     type: EVENT_TYPES.AGENT_DONE,
     reason: 'completed',

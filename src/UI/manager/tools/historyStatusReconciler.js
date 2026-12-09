@@ -1,0 +1,93 @@
+// ==========================================
+// HISTORY TOOL STATUS RECONCILER
+// ==========================================
+
+var ACTIVE_HISTORY_STATUS_SET = {
+  pending: true,
+  running: true,
+  waiting: true,
+  waiting_for_input: true,
+  active: true,
+  submitted_to_terminal: true
+};
+
+// Inspect subsequent turn messages to find settled subagent or stop_terminal signals
+function findSubsequentSettlement(turnBotMessages, currentIndex, toolName, toolArgs, resultObj) {
+  if (!Array.isArray(turnBotMessages)) return null;
+
+  if (toolName === 'spawn_subagent' || toolName === 'resume_subagent') {
+    var targetSubId = (resultObj && (resultObj.subagent_id || resultObj.agentId || resultObj.id)) ||
+      (toolArgs && (toolArgs.subagent_id || toolArgs.agentId || toolArgs.id)) || '';
+    if (!targetSubId) return null;
+    for (var si = currentIndex + 1; si < turnBotMessages.length; si++) {
+      var m = turnBotMessages[si];
+      if (!m || m.role !== 'tool' || m.tool_name !== 'subagent_response') continue;
+      var sRes = m.result && typeof m.result === 'object' ? m.result : {};
+      var sArgs = m.args && typeof m.args === 'object' ? m.args : {};
+      var mSubId = sRes.subagent_id || sRes.agentId || sRes.id || sArgs.subagent_id || sArgs.agentId || sArgs.id || '';
+      if (mSubId && (mSubId === targetSubId || targetSubId.indexOf(mSubId) !== -1 || mSubId.indexOf(targetSubId) !== -1)) {
+        var rawSr = String(sRes.status || '').toLowerCase();
+        if (rawSr === 'stopped' || rawSr === 'cancelled') return 'stopped';
+        if (rawSr === 'failed' || rawSr === 'error' || sRes.success === false) return 'error';
+        return 'success';
+      }
+    }
+  }
+
+  if (toolName === 'run_terminal') {
+    var isBg = Boolean((resultObj && resultObj.background === true) || (toolArgs && (toolArgs.background === true || toolArgs.is_background === true)));
+    for (var ti = currentIndex + 1; ti < turnBotMessages.length; ti++) {
+      var tm = turnBotMessages[ti];
+      if (!tm || tm.role !== 'tool' || tm.tool_name !== 'stop_terminal') continue;
+      var tArgs = (tm.args && typeof tm.args === 'object') ? tm.args : ((tm.result && tm.result.args) || {});
+      var target = String((tArgs && tArgs.target) || (tm.result && tm.result.target) || 'foreground').toLowerCase();
+      if (target === 'all' || (isBg && (target === 'background' || target === 'bg')) || (!isBg && (target === 'foreground' || target === 'main'))) {
+        return 'stopped';
+      }
+    }
+  }
+
+  return null;
+}
+
+// Resolve accurate card status during history load without falsely resurrecting dead Pending spinners
+export function resolveHistoryToolStatus(turnBotMessages, currentIndex, toolName, toolArgs, resultObj, isActiveLiveChat) {
+  if (!resultObj || typeof resultObj !== 'object') {
+    return 'success';
+  }
+
+  var settledFromLater = findSubsequentSettlement(turnBotMessages, currentIndex, toolName, toolArgs, resultObj);
+  if (settledFromLater) {
+    return settledFromLater;
+  }
+
+  var rawStatus = String(resultObj.status || '').toLowerCase();
+  if (rawStatus === 'stopped' || rawStatus === 'cancelled' || resultObj.stopped === true) {
+    return 'stopped';
+  }
+  if (rawStatus === 'interrupted') {
+    return 'interrupted';
+  }
+  if (ACTIVE_HISTORY_STATUS_SET[rawStatus]) {
+    if (isActiveLiveChat) {
+      return 'running';
+    }
+    if (toolName === 'spawn_subagent' || toolName === 'resume_subagent') {
+      return resultObj.success === false ? 'error' : 'success';
+    }
+    if (toolName === 'run_terminal') {
+      if (resultObj.exit_code === 0) return 'success';
+      if (resultObj.exit_code != null && resultObj.exit_code !== 0) return 'error';
+      return 'stopped';
+    }
+    return rawStatus === 'pending' ? 'interrupted' : (resultObj.success === false ? 'error' : 'success');
+  }
+
+  if (resultObj.success === false) {
+    return 'error';
+  }
+  if (resultObj.exit_code != null && resultObj.exit_code !== 0) {
+    return 'error';
+  }
+  return 'success';
+}

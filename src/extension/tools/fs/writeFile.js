@@ -6,6 +6,7 @@ import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import * as th from '../shared/toolHelpers.js';
 import * as lw from '../shared/lockedFileWrite.js';
+import * as dr from '../shared/diffRequestHelper.js';
 
 // Create or overwrite a file with diff review, optimistic lock, and checkpoint safety
 export async function* writeFileTool(args, context) {
@@ -20,25 +21,28 @@ export async function* writeFileTool(args, context) {
     var originalContent = existed ? await fs.readFile(target, 'utf-8') : '';
     var originalHash = th.computeSha256(originalContent);
 
-    // Pause for interactive diff approval before mutating disk
-    var deferred = th.createDeferredPromise();
-    var diffId = 'diff_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-    yield {
-      type: 'request_diff',
-      id: diffId,
+    // Pause for unified diff approval before mutating disk
+    var diffOutcome = yield* dr.requestAndAwaitDiffApproval({
       tool: 'write_file',
-      file_path: filePath,
-      original_content: originalContent,
-      new_content: content,
-      is_new_file: !existed,
-      deferred: deferred,
-      sessionId: sessionId
-    };
+      filePath: filePath,
+      originalContent: originalContent,
+      newContent: content,
+      isNewFile: !existed,
+      sessionId: sessionId,
+      context: context
+    });
 
-    var diffResult = await deferred.promise;
-    if (!diffResult || !diffResult.accepted) {
-      var rejectMsg = diffResult && diffResult.message ? diffResult.message : 'Write rejected by user.';
-      yield { type: 'tool_result', tool: 'write_file', success: false, file_path: filePath, message: rejectMsg, rejected: true };
+    if (!diffOutcome || !diffOutcome.accepted) {
+      var rejectMsg = diffOutcome && diffOutcome.message ? diffOutcome.message : 'Write rejected by user.';
+      yield {
+        type: 'tool_result',
+        tool: 'write_file',
+        success: false,
+        file_path: filePath,
+        message: rejectMsg,
+        rejected: true,
+        diffSnapshot: diffOutcome ? diffOutcome.diffSnapshot : null
+      };
       return;
     }
 
@@ -57,11 +61,27 @@ export async function* writeFileTool(args, context) {
 
     if (!writeResult || !writeResult.success) {
       var writeErrMsg = writeResult && writeResult.message ? writeResult.message : 'Write failed under file lock.';
-      yield { type: 'tool_result', tool: 'write_file', success: false, file_path: filePath, message: writeErrMsg, conflict: writeResult && writeResult.conflict };
+      yield {
+        type: 'tool_result',
+        tool: 'write_file',
+        success: false,
+        file_path: filePath,
+        message: writeErrMsg,
+        conflict: writeResult && writeResult.conflict,
+        diffSnapshot: diffOutcome.diffSnapshot
+      };
       return;
     }
 
-    yield { type: 'tool_result', tool: 'write_file', success: true, file_path: filePath, message: 'File written: ' + filePath, checkpoint_id: writeResult.checkpointId };
+    yield {
+      type: 'tool_result',
+      tool: 'write_file',
+      success: true,
+      file_path: filePath,
+      message: 'File written: ' + filePath,
+      checkpoint_id: writeResult.checkpointId,
+      diffSnapshot: diffOutcome.diffSnapshot
+    };
   } catch (err) {
     yield { type: 'tool_result', tool: 'write_file', success: false, message: err.message };
   }

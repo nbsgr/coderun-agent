@@ -13,3 +13,4 @@ export { hoverElementTool as hoverElement } from './browser/hoverElement.js';
 export { dragElementTool as dragElement } from './browser/dragElement.js';
 export { handleDialogTool as handleDialog } from './browser/handleDialog.js';
 export { runPlaywrightCodeTool as runPlaywrightCode } from './browser/runPlaywrightCode.js';
+export { selectOptionTool as selectOption } from './browser/selectOption.js';

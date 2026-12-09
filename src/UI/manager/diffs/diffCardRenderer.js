@@ -5,6 +5,7 @@
 import * as cx from '../chats/chatContextState.js';
 import * as ck from './checkpointRenderer.js';
 import * as tx from '../tools/toolCardRenderer.js';
+import * as ud from './unifiedDiffCardRenderer.js';
 
 // ==========================================
 // CHAT INLINE DIFF & SUBAGENT DIFF CARD RENDERER
@@ -83,96 +84,7 @@ function buildDiffLines(originalText, modifiedText) {
 
 export function appendDiffCard(chatCtx, body, ev) {
   if (!body && (!chatCtx || !chatCtx.msgList)) return;
-  var diffId = ev.id || 'diff_' + Date.now();
-  var filePath = ev.file_path || 'unknown';
-  var isNew = ev.is_new_file || false;
-  var originalText = ev.original_content || '';
-  var modifiedText = ev.new_content || '';
   var toolName = ev.tool || 'edit';
-
-  var diffLines = buildDiffLines(originalText, modifiedText);
-
-  var additions = 0;
-  var deletions = 0;
-  for (var dli = 0; dli < diffLines.length; dli++) {
-    if (diffLines[dli].type === 'add') additions++;
-    else if (diffLines[dli].type === 'del') deletions++;
-  }
-
-  var card = cx.mk('div', 'cr-diff-card');
-  card.dataset.diffId = diffId;
-  card.dataset.diffStatus = 'pending';
-  card.dataset.filePath = filePath;
-  card.dataset.sessionId = ev.sessionId || (chatCtx && chatCtx.convId) || '';
-
-  var head = cx.mk('div', 'cr-diff-head');
-  var subagentTag = (ev.subagentName || ev.agentName || (ev.agentType === 'subagent' ? 'Subagent' : ''));
-  var subagentBadge = subagentTag ? ('<span class="cr-tool-badge" style="margin-left:6px;font-size:10px;padding:2px 6px;background:rgba(255,255,255,0.08);border-radius:3px;color:var(--vscode-descriptionForeground,#888);">' + cx.esc(subagentTag) + '</span>') : '';
-  head.innerHTML =
-    cx.I.file +
-    '<span class="cr-diff-title">' + cx.esc(filePath) + subagentBadge + '</span>' +
-    '<span class="cr-diff-stats">' +
-      '<span class="cr-diff-stat-add">+' + additions + '</span>' +
-      '<span class="cr-diff-stat-del">-' + deletions + '</span>' +
-    '</span>';
-  card.appendChild(head);
-
-  var details = cx.mk('details', 'cr-diff-details');
-  details.open = true;
-
-  var summary = cx.mk('summary', 'cr-diff-summary');
-  summary.textContent = isNew ? 'New File' : 'View Changes';
-  details.appendChild(summary);
-
-  var diffBody = cx.mk('div', 'cr-diff-body');
-  var maxLineNum = Math.max(originalText.split('\n').length, modifiedText.split('\n').length);
-  var lineDigitWidth = String(maxLineNum).length;
-
-  for (var li = 0; li < diffLines.length; li++) {
-    var dl = diffLines[li];
-    var lineEl = cx.mk('div', 'cr-diff-line');
-    var oldNum = dl.oldLine ? cx.padNum(dl.oldLine, lineDigitWidth) : '';
-    var newNum = dl.newLine ? cx.padNum(dl.newLine, lineDigitWidth) : '';
-
-    if (dl.type === 'context') {
-      lineEl.classList.add('cr-diff-line-context');
-      lineEl.innerHTML =
-        '<span class="cr-diff-ln">' + cx.padNum(dl.oldLine, lineDigitWidth) + '</span>' +
-        '<span class="cr-diff-ln">' + cx.padNum(dl.newLine, lineDigitWidth) + '</span>' +
-        '<span class="cr-diff-code">' + cx.esc(dl.text) + '</span>';
-    } else if (dl.type === 'del') {
-      lineEl.classList.add('cr-diff-line-del');
-      lineEl.innerHTML =
-        '<span class="cr-diff-ln">' + oldNum + '</span>' +
-        '<span class="cr-diff-ln"></span>' +
-        '<span class="cr-diff-code">' + cx.esc(dl.text) + '</span>';
-    } else if (dl.type === 'add') {
-      lineEl.classList.add('cr-diff-line-add');
-      lineEl.innerHTML =
-        '<span class="cr-diff-ln"></span>' +
-        '<span class="cr-diff-ln">' + newNum + '</span>' +
-        '<span class="cr-diff-code">' + cx.esc(dl.text) + '</span>';
-    }
-    diffBody.appendChild(lineEl);
-  }
-
-  details.appendChild(diffBody);
-  card.appendChild(details);
-
-  var actions = cx.mk('div', 'cr-diff-actions');
-  actions.innerHTML =
-    '<button class="cr-btn cr-btn-allow cr-diff-accept" data-diff-id="' + cx.esc(diffId) + '">Accept</button>' +
-    '<button class="cr-btn cr-btn-deny cr-diff-reject" data-diff-id="' + cx.esc(diffId) + '">Reject</button>' +
-    '<button class="cr-diff-full-btn" data-diff-id="' + cx.esc(diffId) + '" title="Open in VS Code diff editor">Open Full Diff</button>' +
-    '<span class="cr-diff-status" style="display:none"></span>';
-  card.appendChild(actions);
-
-  function onDiffAccept() { handleDiffAcceptClick(diffId, card, chatCtx.controlsPanel, chatCtx.msgList, ev.sessionId || chatCtx.convId); }
-  actions.querySelector('.cr-diff-accept').onclick = onDiffAccept;
-  function onDiffReject() { handleDiffRejectClick(diffId, card, chatCtx.controlsPanel, chatCtx.msgList, ev.sessionId || chatCtx.convId); }
-  actions.querySelector('.cr-diff-reject').onclick = onDiffReject;
-  function onDiffFull() { handleDiffFullClick(diffId, ev.sessionId || chatCtx.convId); }
-  actions.querySelector('.cr-diff-full-btn').onclick = onDiffFull;
 
   var targetParent = body;
   var pendingCard = null;
@@ -184,6 +96,7 @@ export function appendDiffCard(chatCtx, body, ev) {
   }
   if (pendingCard) {
     pendingCard.open = true;
+    pendingCard.dataset.hasDiff = '1';
     var cardBody = pendingCard.querySelector('.cr-tool-card-body');
     if (cardBody) {
       targetParent = cardBody;
@@ -202,7 +115,11 @@ export function appendDiffCard(chatCtx, body, ev) {
     }
   }
   if (targetParent) {
-    targetParent.appendChild(card);
+    ud.renderUnifiedDiffCard(chatCtx, targetParent, ev, {
+      onAccept: function onLiveAccept(id, cardEl) { handleDiffAcceptClick(id, cardEl, chatCtx.controlsPanel, chatCtx.msgList, ev.sessionId || chatCtx.convId); },
+      onReject: function onLiveReject(id, cardEl) { handleDiffRejectClick(id, cardEl, chatCtx.controlsPanel, chatCtx.msgList, ev.sessionId || chatCtx.convId); },
+      onFull: function onLiveFull(id) { handleDiffFullClick(id, ev.sessionId || chatCtx.convId); }
+    });
   }
   cx.scrollBottom(chatCtx.msgList);
   cx.hooks.updateAgentControlsPanel(chatCtx);
@@ -384,7 +301,7 @@ export function setDiffCardStatus(card, status) {
     statusEl.className = 'cr-diff-status cr-permission-status ' + (isOk ? 'allowed cr-diff-status--approved' : 'denied cr-diff-status--rejected');
   }
   var diffDet = card.querySelector('.cr-diff-details');
-  if (diffDet && diffDet.dataset.userOpened !== 'true') {
+  if (diffDet && diffDet.dataset.userClosed === 'true') {
     diffDet.open = false;
   }
 }

@@ -3,6 +3,7 @@
 // Pure functions, traditional function declarations only.
 
 import * as ds from './dashboardState.js';
+import * as ms from '../media/mediaUriSanitizer.js';
 
 // ==========================================
 // DASHBOARD CONVERSATION STORE & SYNC
@@ -35,7 +36,8 @@ export function loadConversations() {
 }
 
 export function saveConversations() {
-  var raw = JSON.stringify(ds.state.conversations);
+  var portableConversations = ms.sanitizeConversationsForStorage(ds.state.conversations);
+  var raw = JSON.stringify(portableConversations);
   saveStateToVscode();
   try {
     localStorage.setItem(ds.STORAGE_KEY, raw);
@@ -186,6 +188,7 @@ export function saveConversationMessage(convId, role, content, extra) {
     }
   }
   if (!conversation) return;
+  conversation.schemaVersion = 2;
   if (!conversation.messages) conversation.messages = [];
   if (!conversation.model && ds.state.selectedModel) conversation.model = ds.state.selectedModel;
   if (!conversation.provider && ds.state.selectedProvider) conversation.provider = ds.state.selectedProvider;
@@ -247,6 +250,7 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
     }
   }
   if (!conversation) return;
+  conversation.schemaVersion = 2;
   if (!conversation.messages) conversation.messages = [];
   if (!conversation.model && ds.state.selectedModel) conversation.model = ds.state.selectedModel;
   if (!conversation.provider && ds.state.selectedProvider) conversation.provider = ds.state.selectedProvider;

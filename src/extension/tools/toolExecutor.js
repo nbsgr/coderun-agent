@@ -16,6 +16,8 @@ import * as observationEngine from '../execution/observationEngine.js';
 import * as executionTrace from '../execution/executionTrace.js';
 import * as diffManager from './diffManager.js';
 import * as checkpointManager from './checkpointManager.js';
+import * as pr from './shared/permissionRecordHelper.js';
+import * as al from './shared/toolActionLogHelper.js';
 import * as agentState from '../agents/state/agentState.js';
 import * as events from '../agents/state/events.js';
 
@@ -164,6 +166,7 @@ async function consumeToolGenerator(generator, opts) {
   var trackCheckpoints = opts.trackCheckpoints !== false;
   var lastResult = null;
   var eventCount = 0;
+  var actionCollector = al.createToolActionCollector();
 
   try {
     for await (var event of generator) {
@@ -172,6 +175,9 @@ async function consumeToolGenerator(generator, opts) {
       }
       eventCount++;
       dbg('[AGENT LOOP] Generator event #' + eventCount + ' for', toolName, 'type:', event.type, 'success:', event.success);
+      if (event.type === 'action') {
+        actionCollector.record(event);
+      }
       event.toolCallId = tcId;
       if (!event.sessionId) {
         event.sessionId = sessionId;
@@ -211,6 +217,12 @@ async function consumeToolGenerator(generator, opts) {
 
       if (trackDiffs && event.type === 'request_diff' && event.id) {
         event.sessionId = sessionId;
+        if (!event.agentId && toolContext && toolContext.agentId) {
+          event.agentId = toolContext.agentId;
+        }
+        if (!event.parentAgentId && toolContext && toolContext.parentAgentId) {
+          event.parentAgentId = toolContext.parentAgentId;
+        }
         if (!event.parentSessionId && toolContext && toolContext.parentSessionId) {
           event.parentSessionId = toolContext.parentSessionId;
         }
@@ -277,6 +289,9 @@ async function consumeToolGenerator(generator, opts) {
       }
     }
   } finally {
+    if (lastResult && typeof lastResult === 'object') {
+      actionCollector.attachTo(lastResult);
+    }
     dbg('[AGENT LOOP] consumeToolGenerator finally for', toolName, 'eventCount:', eventCount, 'lastResult:', lastResult ? (lastResult.success !== false ? 'success' : 'fail') : 'null');
   }
   return lastResult;
@@ -323,7 +338,9 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
 
   // Permission check
   var approved = true;
+  var permissionPrompted = false;
   if (approvalSystem.requiresApproval(toolName, args, sessionCtx ? sessionCtx.config : null)) {
+    permissionPrompted = true;
     try {
       if (agentState.getState(sessionId) !== 'waiting') {
         agentState.transitionWithTrace('waiting', sessionId, executionTrace);
@@ -345,16 +362,23 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     }
   }
   if (!approved) {
-    sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, success: false, message: 'Permission denied by user.', toolCallId: tcId });
+    var deniedResult = {
+      success: false,
+      message: 'Permission denied by user.',
+      error: 'Permission denied by user.'
+    };
+    pr.attachPermissionRecord(deniedResult, {
+      toolCallId: tcId,
+      toolName: toolName,
+      args: args,
+      approved: false
+    });
+    sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, success: false, message: 'Permission denied by user.', toolCallId: tcId, permissionRecord: deniedResult.permissionRecord });
     return {
       tool_name: toolName,
       tool_call_id: tcId,
       formattedResult: 'Permission denied by user.',
-      result: {
-        success: false,
-        message: 'Permission denied by user.',
-        error: 'Permission denied by user.'
-      },
+      result: deniedResult,
       checkpoints: []
     };
   }
@@ -677,6 +701,18 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       tool: toolName,
       filePath: args.file_path || args.folder_path || '',
       message: lastResult.message || lastResult.error || 'Mutation failed'
+    });
+  }
+
+  if (lastResult && typeof lastResult === 'object' && !lastResult.args && args && typeof args === 'object') {
+    lastResult.args = args;
+  }
+  if (permissionPrompted && lastResult && typeof lastResult === 'object') {
+    pr.attachPermissionRecord(lastResult, {
+      toolCallId: tcId,
+      toolName: toolName,
+      args: args,
+      approved: approved
     });
   }
 

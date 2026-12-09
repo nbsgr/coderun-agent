@@ -45,7 +45,7 @@ export async function typeText(selector, text, options) {
   var state = bs.getBrowserState();
   var pId = options.pageId || state.activePageId || (await nl.ensureActivePageId(state.currentUrl));
   var target = bp.resolveNativeTargetOptions(selector, options.ref);
-  var params = { selector: target.selector, text: text || '' };
+  var params = { selector: target.selector, text: text || '', clearFirst: options.clearFirst !== false };
   if (pId) params.pageId = pId;
   if (target.ref) params.ref = target.ref;
   if (options.submit) params.submit = true;
@@ -106,7 +106,9 @@ export async function handleDialogAction(action, promptText, pageId, options) {
   if (!nativeDialog) throw nl.createNativeToolUnavailableError('handleDialog');
   var state = bs.getBrowserState();
   var pId = pageId || state.activePageId || (await nl.ensureActivePageId(state.currentUrl));
-  var res = await nl.invokeNativeLmTool(nativeDialog, { pageId: pId || '', action: action || 'accept', promptText: promptText || '' });
+  var dialogParams = { action: action || 'accept', promptText: promptText || '' };
+  if (pId) dialogParams.pageId = pId;
+  var res = await nl.invokeNativeLmTool(nativeDialog, dialogParams);
   return { status: 200, action: action, message: res };
 }
 
@@ -117,7 +119,43 @@ export async function evaluateCode(code, pageId, sessionId, options) {
   if (!nativeEval) throw nl.createNativeToolUnavailableError('runPlaywrightCode');
   var state = bs.getBrowserState();
   var pId = pageId || state.activePageId || (await nl.ensureActivePageId(state.currentUrl));
-  return { evalResult: await nl.invokeNativeLmTool(nativeEval, { pageId: pId || '', code: code }) };
+  var evalParams = { code: code };
+  if (pId) evalParams.pageId = pId;
+  return { evalResult: await nl.invokeNativeLmTool(nativeEval, evalParams) };
+}
+
+export async function selectDropdownOption(selector, selectOpts, pageId, options) {
+  if (!selector) throw new Error('selector is required');
+  selectOpts = selectOpts || {};
+  var targetValue = selectOpts.value ? String(selectOpts.value) : '';
+  var targetLabel = selectOpts.label ? String(selectOpts.label) : '';
+  var code = '(async function selectOptionOnPage() {\n' +
+    '  var sel = ' + JSON.stringify(selector) + ';\n' +
+    '  var val = ' + JSON.stringify(targetValue) + ';\n' +
+    '  var lbl = ' + JSON.stringify(targetLabel) + ';\n' +
+    '  if (typeof page !== "undefined" && typeof page.selectOption === "function") {\n' +
+    '    var arg = val ? val : { label: lbl };\n' +
+    '    return await page.selectOption(sel, arg);\n' +
+    '  }\n' +
+    '  var el = document.querySelector(sel);\n' +
+    '  if (!el) throw new Error("Select element not found: " + sel);\n' +
+    '  var opts = el.options || [];\n' +
+    '  for (var i = 0; i < opts.length; i++) {\n' +
+    '    if ((val && opts[i].value === val) || (lbl && String(opts[i].textContent || "").trim() === lbl)) {\n' +
+    '      el.value = opts[i].value;\n' +
+    '      el.dispatchEvent(new Event("input", { bubbles: true }));\n' +
+    '      el.dispatchEvent(new Event("change", { bubbles: true }));\n' +
+    '      return opts[i].value;\n' +
+    '    }\n' +
+    '  }\n' +
+    '  throw new Error("Matching option not found in " + sel);\n' +
+    '})();';
+  var evalOut = await evaluateCode(code, pageId, selectOpts.sessionId || 'browser', options);
+  return {
+    status: 200,
+    message: 'Selected option (' + (targetValue || targetLabel) + ') in ' + selector,
+    evalResult: evalOut && evalOut.evalResult
+  };
 }
 
 export async function captureScreenshot(fullPage, pageId, sessionId, options) {
@@ -127,7 +165,9 @@ export async function captureScreenshot(fullPage, pageId, sessionId, options) {
 
   var state = bs.getBrowserState();
   var pId = pageId || state.activePageId || (await nl.ensureActivePageId(state.currentUrl));
-  var nativeResult = await nl.invokeNativeLmToolResult(nativeShot, { pageId: pId || '', fullPage: Boolean(fullPage) });
+  var shotParams = { fullPage: Boolean(fullPage) };
+  if (pId) shotParams.pageId = pId;
+  var nativeResult = await nl.invokeNativeLmToolResult(nativeShot, shotParams);
   var imageData = bp.getToolResultImageData(nativeResult);
   if (imageData) {
     var savedImage = await mm.saveMediaFromDataOrUrl(null, sessionId || 'browser', imageData.dataUri, imageData.extension);

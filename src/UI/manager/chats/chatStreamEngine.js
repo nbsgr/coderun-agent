@@ -7,6 +7,7 @@ import * as cx from './chatContextState.js';
 import * as ck from '../diffs/checkpointRenderer.js';
 import * as df from '../diffs/diffCardRenderer.js';
 import * as pm from '../permissions/permissionCardRenderer.js';
+import * as up from '../permissions/unifiedPermissionCardRenderer.js';
 import * as qb from '../permissions/questionBannerRenderer.js';
 import * as td from '../planning/todosPanelRenderer.js';
 import * as tr from '../tools/terminalCardRenderer.js';
@@ -999,20 +1000,25 @@ export function handleEvent(chatCtx, ev, S) {
         cb.removeCallingIndicator(S);
         cb.removeTyping(S.botBody);
         if (ev.autoResolved) {
-          var autoLine = cx.mk('div', 'cr-permission-auto');
-          var decisionLabel = ev.decision === 'allow' ? '✓ Auto-allowed' : '✗ Auto-denied';
-          var decisionCls = ev.decision === 'allow' ? 'allowed' : 'denied';
-          var autoToolDisplayName = tx.formatToolName(ev.tool);
-          if (ev.subagentName) {
-            autoToolDisplayName = '[' + (ev.subagentRole ? String(ev.subagentRole).toUpperCase() : 'SUBAGENT') + ': ' + ev.subagentName + '] ' + autoToolDisplayName;
+          var autoArgs = ev.arguments || {};
+          var autoCard = (ev.id && S.toolCards[ev.id]) || tx.findPendingCardByToolName(S, ev.tool, ev.id);
+          var autoBody = (autoCard && (autoCard.querySelector('.cr-tool-card-body') || autoCard.querySelector('.cr-terminal-container'))) || S.botBody;
+          if (autoCard) {
+            autoCard.dataset.hasPermission = '1';
+            autoCard.open = true;
           }
-          autoLine.innerHTML =
-            '<span class="cr-permission-auto-icon">' + cx.I.tool + '</span>' +
-            '<span class="cr-permission-auto-text">' +
-              cx.esc(autoToolDisplayName) + ' — <span class="cr-permission-status ' + decisionCls + '">' + decisionLabel + '</span>' +
-              ' <span class="cr-permission-auto-hint">(Always ' + (ev.decision === 'allow' ? 'Allow' : 'Deny') + ')</span>' +
-            '</span>';
-          S.botBody.appendChild(autoLine);
+          up.renderUnifiedPermissionCard(chatCtx, autoBody, {
+            id: ev.id,
+            tool: ev.tool,
+            target: tx.getToolSubtitle(ev.tool, autoArgs),
+            args: autoArgs,
+            decision: ev.decision === 'allow' ? 'auto-allow' : 'auto-deny',
+            autoResolved: true,
+            subagentName: ev.subagentName || null,
+            subagentRole: ev.subagentRole || null
+          }, {
+            isEmbedded: Boolean(autoCard && autoBody !== S.botBody)
+          });
         } else {
           var permArgs = ev.arguments || {};
           if (ev.subagentName) {
@@ -1122,8 +1128,16 @@ export function handleEvent(chatCtx, ev, S) {
             }
           }
           if (termCardToUpdate) {
-            tr.updateTerminalCardResult(termCardToUpdate, resStatus, ev);
-            tr.setTerminalCardStatus(termCardToUpdate, resStatus, ev.exitCode != null ? ev.exitCode : (resSuccess ? 0 : 1), ev.durationMs || 0, ev);
+            var bgRunningStatus = (ev.background === true && (ev.status === 'running' || ev.status === 'submitted_to_terminal'))
+              ? 'running'
+              : resStatus;
+            var resBgTaskId = ev.task_id || ev.taskId || '';
+            if (resBgTaskId) {
+              termCardToUpdate.dataset.taskId = resBgTaskId;
+              S._terminalCards[resBgTaskId] = termCardToUpdate;
+            }
+            tr.updateTerminalCardResult(termCardToUpdate, bgRunningStatus, ev);
+            tr.setTerminalCardStatus(termCardToUpdate, bgRunningStatus, ev.exitCode != null ? ev.exitCode : (resSuccess ? 0 : 1), ev.durationMs || 0, ev);
           }
           break;
         }
@@ -1299,7 +1313,9 @@ export function handleEvent(chatCtx, ev, S) {
       case 'subagent_failed':
       case 'subagent_stopped': {
         var targetId = ev.subagent_id || ev.agentId || ev.id || '';
-        var subStatus = ev.type === 'subagent_completed' ? 'success' : 'error';
+        var subStatus = ev.type === 'subagent_completed'
+          ? 'completed'
+          : (ev.type === 'subagent_stopped' ? 'stopped' : 'failed');
         var subRes = ev.result || {};
         var subRole = ev.role || subRes.role || 'coder';
         var subName = ev.name || subRes.name || targetId;
@@ -1328,51 +1344,62 @@ export function handleEvent(chatCtx, ev, S) {
           td.updateRunningSubagentsPanel(chatCtx);
         }
 
-        if (ev.type === 'subagent_stopped') {
-          break;
-        }
-
         var allCards = chatCtx.msgList ? chatCtx.msgList.querySelectorAll('.cr-tool-card') : [];
 
-        var subExec = (ev.execution) || (ev.subagent && ev.subagent.execution) || (subRes && subRes.execution) || (ev.args && ev.args.execution) || (subRes && subRes.args && subRes.args.execution) || '';
-        if (!subExec) {
-          for (var scI = allCards.length - 1; scI >= 0; scI--) {
-            var scCard = allCards[scI];
-            if (scCard.dataset.toolName === 'spawn_subagent') {
-              var scSubId = scCard.dataset.subagentId;
-              if (!scSubId || candidateIds.indexOf(scSubId) !== -1) {
-                if (scCard.dataset.execution === 'wait') {
-                  subExec = 'wait';
-                  break;
-                }
+        // Settle all matching spawn_subagent / resume_subagent cards regardless of execution mode
+        for (var cIdx2 = allCards.length - 1; cIdx2 >= 0; cIdx2--) {
+          var cEl2 = allCards[cIdx2];
+          var cTool2 = cEl2.dataset.toolName;
+          if (cTool2 === 'spawn_subagent' || cTool2 === 'resume_subagent') {
+            var cSubId2 = cEl2.dataset.subagentId;
+            for (var cdI2 = 0; cdI2 < candidateIds.length; cdI2++) {
+              if (cSubId2 && (cSubId2 === candidateIds[cdI2] || candidateIds[cdI2].indexOf(cSubId2) !== -1 || cSubId2.indexOf(candidateIds[cdI2]) !== -1)) {
+                var isLaunchWait = cEl2.dataset.execution === 'wait';
+                tx.updateToolCard(chatCtx, cEl2, subStatus, isLaunchWait ? {
+                  agentId: targetId,
+                  subagent_id: targetId,
+                  name: subName,
+                  role: subRole,
+                  status: subStatus,
+                  output: subOutput,
+                  summary: subOutput,
+                  result: subRes,
+                  error: ev.error
+                } : null);
+                break;
               }
             }
           }
         }
 
-        if (subExec === 'wait') {
-          for (var cIdx2 = allCards.length - 1; cIdx2 >= 0; cIdx2--) {
-            var cEl2 = allCards[cIdx2];
-            if (cEl2.dataset.toolName === 'spawn_subagent') {
-              var cSubId2 = cEl2.dataset.subagentId;
-              for (var cdI2 = 0; cdI2 < candidateIds.length; cdI2++) {
-                if (!cSubId2 || cSubId2 === candidateIds[cdI2] || candidateIds[cdI2].indexOf(cSubId2) !== -1) {
-                  tx.updateToolCard(chatCtx, cEl2, subStatus, {
-                    agentId: targetId,
-                    subagent_id: targetId,
-                    name: subName,
-                    role: subRole,
-                    status: ev.type === 'subagent_completed' ? 'completed' : 'failed',
-                    output: subOutput,
-                    summary: subOutput,
-                    result: subRes,
-                    error: ev.error
-                  });
-                  break;
-                }
+        // Update matching spawn_subagent / resume_subagent entries in local conversation messages
+        if (chatCtx.conversation && Array.isArray(chatCtx.conversation.messages)) {
+          for (var smi = chatCtx.conversation.messages.length - 1; smi >= 0; smi--) {
+            var sMsg = chatCtx.conversation.messages[smi];
+            if (!sMsg || sMsg.role !== 'tool') continue;
+            if (sMsg.tool_name !== 'spawn_subagent' && sMsg.tool_name !== 'resume_subagent') continue;
+            var sMsgId = (sMsg.result && (sMsg.result.agentId || sMsg.result.subagent_id || sMsg.result.id)) ||
+              (sMsg.args && (sMsg.args.agentId || sMsg.args.subagent_id || sMsg.args.id)) || '';
+            if (!sMsgId) continue;
+            var matchedLaunchMsg = false;
+            for (var smc = 0; smc < candidateIds.length; smc++) {
+              if (sMsgId === candidateIds[smc] || candidateIds[smc].indexOf(sMsgId) !== -1 || sMsgId.indexOf(candidateIds[smc]) !== -1) {
+                matchedLaunchMsg = true;
+                break;
               }
             }
+            if (matchedLaunchMsg && sMsg.result && typeof sMsg.result === 'object') {
+              sMsg.result.status = subStatus;
+              sMsg.result.success = subStatus === 'completed';
+            }
           }
+        }
+
+        if (ev.type === 'subagent_stopped') {
+          if (window.saveConversationMessageBatch && chatCtx.conversation) {
+            window.saveConversationMessageBatch(chatCtx.convId, chatCtx.conversation.messages, chatCtx.conversation.plan);
+          }
+          break;
         }
 
         var responseCardExists = false;
@@ -1961,14 +1988,46 @@ export function handleEvent(chatCtx, ev, S) {
         break;
       }
       case 'terminal_exit': {
-        var termId = ev.terminalId;
+        var termId = ev.terminalId || ev.taskId || '';
         var exitCode = ev.exitCode;
         var duration = ev.duration;
         var execStatus = tr.determineExecStatus(exitCode, duration, ev);
-        if (termId && S._terminalCards[termId]) {
-          tr.setTerminalCardStatus(S._terminalCards[termId], execStatus, exitCode, duration, ev);
-          if (execStatus !== 'waiting') {
-            S._terminalCards[termId].open = false;
+        var exitTermCard = (termId && S._terminalCards[termId]) || null;
+        if (!exitTermCard && S.botBody && termId) {
+          var domTermCards = S.botBody.querySelectorAll('.cr-terminal-details');
+          for (var dti = domTermCards.length - 1; dti >= 0; dti--) {
+            if (domTermCards[dti].dataset && (domTermCards[dti].dataset.terminalId === termId || domTermCards[dti].dataset.taskId === termId)) {
+              exitTermCard = domTermCards[dti];
+              break;
+            }
+          }
+        }
+        if (exitTermCard) {
+          tr.setTerminalCardStatus(exitTermCard, execStatus, exitCode, duration, ev);
+          if (execStatus !== 'waiting' && exitTermCard.dataset.userOpened !== 'true') {
+            exitTermCard.open = false;
+          }
+        }
+        if (chatCtx.conversation && Array.isArray(chatCtx.conversation.messages)) {
+          var settledTermState = (ev.stopped || ev.cancelled || exitCode === 130)
+            ? 'stopped'
+            : (exitCode === 0 ? 'completed' : 'failed');
+          for (var tmi = chatCtx.conversation.messages.length - 1; tmi >= 0; tmi--) {
+            var tMsg = chatCtx.conversation.messages[tmi];
+            if (!tMsg || tMsg.role !== 'tool' || tMsg.tool_name !== 'run_terminal' || !tMsg.result) continue;
+            var msgTId = tMsg.result.task_id || tMsg.result.taskId || '';
+            if ((termId && msgTId && termId === msgTId) || (!msgTId && (tMsg.result.status === 'running' || tMsg.result.status === 'pending'))) {
+              tMsg.result.status = settledTermState;
+              tMsg.result.success = settledTermState === 'completed';
+              if (exitCode != null) {
+                tMsg.result.exit_code = exitCode;
+                tMsg.result.exitCode = exitCode;
+              }
+              break;
+            }
+          }
+          if (window.saveConversationMessageBatch) {
+            window.saveConversationMessageBatch(chatCtx.convId, chatCtx.conversation.messages, chatCtx.conversation.plan);
           }
         }
         if (S._activeTerminalId === termId) {

@@ -94,7 +94,7 @@ export function getVscodeBrowserToolDefinitions() {
       category: 'browser',
       dangerous: true,
       readOnly: false,
-      description: 'Click an interactive button, link, or component on the webpage using an element reference (ref) or CSS selector.',
+      description: 'Click an interactive button, link, or component on the active VS Code integrated browser webpage using an element reference (ref) or CSS selector.',
       parameters: {
         selector: {
           type: 'string',
@@ -129,7 +129,7 @@ export function getVscodeBrowserToolDefinitions() {
       category: 'browser',
       dangerous: true,
       readOnly: false,
-      description: 'Enter text into an input field, textarea, or search box on the active browser page.',
+      description: 'Enter text into an input field, textarea, or search box on the active VS Code integrated browser page.',
       parameters: {
         selector: {
           type: 'string',
@@ -163,7 +163,7 @@ export function getVscodeBrowserToolDefinitions() {
       category: 'browser',
       dangerous: false,
       readOnly: false,
-      description: 'Hover mouse cursor over a webpage element to trigger hover states, CSS tooltips, or dropdown navigation menus.',
+      description: 'Hover mouse cursor over a webpage element in the VS Code integrated browser to trigger hover states, CSS tooltips, or dropdown navigation menus.',
       parameters: {
         selector: {
           type: 'string',
@@ -185,7 +185,7 @@ export function getVscodeBrowserToolDefinitions() {
       category: 'browser',
       dangerous: true,
       readOnly: false,
-      description: 'Drag an element and drop it onto another element or specific destination coordinate.',
+      description: 'Drag an element and drop it onto another element or coordinate in the VS Code integrated browser.',
       parameters: {
         sourceSelector: {
           type: 'string',
@@ -215,7 +215,7 @@ export function getVscodeBrowserToolDefinitions() {
       category: 'browser',
       dangerous: true,
       readOnly: false,
-      description: 'Handle a pending browser dialog popup (alert, confirm, or prompt).',
+      description: 'Handle a pending browser dialog popup (alert, confirm, or prompt) in the VS Code integrated browser.',
       parameters: {
         action: {
           type: 'string',
@@ -249,6 +249,36 @@ export function getVscodeBrowserToolDefinitions() {
         }
       },
       required: ['code']
+    },
+    {
+      name: 'selectOption',
+      category: 'browser',
+      dangerous: true,
+      readOnly: false,
+      description: 'Select an option in a <select> dropdown element on the active VS Code integrated browser page by value or visible label.',
+      parameters: {
+        selector: {
+          type: 'string',
+          description: 'CSS selector of the <select> element (e.g. "#provider")'
+        },
+        ref: {
+          type: 'string',
+          description: 'Aria element reference number from readPage summary'
+        },
+        value: {
+          type: 'string',
+          description: 'Option value attribute to select'
+        },
+        label: {
+          type: 'string',
+          description: 'Visible option label text to select if value is omitted'
+        },
+        pageId: {
+          type: 'string',
+          description: 'Optional browser page ID'
+        }
+      },
+      required: []
     }
   ];
 }
@@ -275,6 +305,8 @@ export function getVscodeBrowserToolAliases() {
     'drag_element': 'dragElement',
     'handle_dialog': 'handleDialog',
     'run_playwright_code': 'runPlaywrightCode',
-    'playwright_code': 'runPlaywrightCode'
+    'playwright_code': 'runPlaywrightCode',
+    'select_option': 'selectOption',
+    'browser_select_option': 'selectOption'
   };
 }

@@ -12,6 +12,22 @@ import * as ob from './outputBuffer.js';
 // BACKGROUND TERMINAL & DAEMON RUNNER
 // ==========================================
 
+// Emit terminal_exit and notify history listeners at most once per background task
+function dispatchBackgroundExitOnce(sess, taskObj, payload) {
+  if (!taskObj || taskObj.exitEventSent) return;
+  taskObj.exitEventSent = true;
+  if (sess && typeof sess.onTerminalExitCallback === 'function') {
+    try {
+      sess.onTerminalExitCallback(payload);
+    } catch (cbErr) {
+      console.debug('[TERMINAL] Exit history callback skipped:', cbErr ? cbErr.message : cbErr);
+    }
+  }
+  if (sess && typeof sess.sendEventCallback === 'function') {
+    sess.sendEventCallback(payload);
+  }
+}
+
 export async function runBackgroundExecution(params) {
   var sess = params.sess;
   var command = params.command;
@@ -98,56 +114,64 @@ export async function runBackgroundExecution(params) {
             }
           }
           var taskObj = sess.backgroundTasks[bgExecId];
-          if (taskObj && taskObj.status !== 'cancelled') {
-            taskObj.status = 'completed';
+          if (taskObj) {
+            var wasCancelled = taskObj.status === 'cancelled' || taskObj.status === 'cancel_requested';
+            if (!wasCancelled) {
+              taskObj.status = 'completed';
+            }
             taskObj.endedAt = Date.now();
-            if (sess.lastBackgroundExecution && sess.lastBackgroundExecution.taskId === bgExecId) {
+            if (sess.lastBackgroundExecution && sess.lastBackgroundExecution.taskId === bgExecId && !wasCancelled) {
               sess.lastBackgroundExecution.status = 'completed';
               sess.lastBackgroundExecution.exitCode = 0;
               sess.lastBackgroundExecution.endedAt = Date.now();
               sess.lastBackgroundExecution.durationMs = Date.now() - startedAt;
             }
-            if (sendEvent) {
-              sendEvent({
-                type: 'terminal_exit',
-                terminalId: bgExecId,
-                exitCode: 0,
-                duration: Date.now() - startedAt,
-                shell: shellName,
-                platform: platformName,
-                cwd: cwd,
-                command: command,
-                background: true
-              });
-            }
+            dispatchBackgroundExitOnce(sess, taskObj, {
+              type: 'terminal_exit',
+              terminalId: bgExecId,
+              taskId: bgExecId,
+              exitCode: wasCancelled ? 130 : 0,
+              stopped: wasCancelled,
+              cancelled: wasCancelled,
+              duration: Date.now() - startedAt,
+              shell: shellName,
+              platform: platformName,
+              cwd: cwd,
+              command: command,
+              background: true
+            });
           }
         } catch (bgStreamErr) {
           console.debug('[TERMINAL] Background Shell Integration stream error:', bgStreamErr ? bgStreamErr.message : bgStreamErr);
           var failedTaskObj = sess.backgroundTasks[bgExecId];
-          if (failedTaskObj && failedTaskObj.status !== 'cancelled') {
-            failedTaskObj.status = 'failed';
-            failedTaskObj.exitCode = -1;
+          if (failedTaskObj) {
+            var errCancelled = failedTaskObj.status === 'cancelled' || failedTaskObj.status === 'cancel_requested';
+            if (!errCancelled) {
+              failedTaskObj.status = 'failed';
+              failedTaskObj.exitCode = -1;
+            }
             failedTaskObj.endedAt = Date.now();
-            if (sess.lastBackgroundExecution && sess.lastBackgroundExecution.taskId === bgExecId) {
+            if (sess.lastBackgroundExecution && sess.lastBackgroundExecution.taskId === bgExecId && !errCancelled) {
               sess.lastBackgroundExecution.status = 'failed';
               sess.lastBackgroundExecution.exitCode = -1;
               sess.lastBackgroundExecution.success = false;
               sess.lastBackgroundExecution.endedAt = Date.now();
               sess.lastBackgroundExecution.durationMs = Date.now() - startedAt;
             }
-            if (sendEvent) {
-              sendEvent({
-                type: 'terminal_exit',
-                terminalId: bgExecId,
-                exitCode: -1,
-                duration: Date.now() - startedAt,
-                shell: shellName,
-                platform: platformName,
-                cwd: cwd,
-                command: command,
-                background: true
-              });
-            }
+            dispatchBackgroundExitOnce(sess, failedTaskObj, {
+              type: 'terminal_exit',
+              terminalId: bgExecId,
+              taskId: bgExecId,
+              exitCode: errCancelled ? 130 : -1,
+              stopped: errCancelled,
+              cancelled: errCancelled,
+              duration: Date.now() - startedAt,
+              shell: shellName,
+              platform: platformName,
+              cwd: cwd,
+              command: command,
+              background: true
+            });
           }
         }
       }
@@ -206,30 +230,34 @@ export async function runBackgroundExecution(params) {
     };
     function onBgExit(error) {
       var t = sess.backgroundTasks[bgExecId];
-      if (t && t.status !== 'cancelled') {
-        t.status = error ? 'failed' : 'completed';
-        t.exitCode = error ? (error.code != null ? error.code : 1) : 0;
+      if (t) {
+        var childCancelled = t.status === 'cancelled' || t.status === 'cancel_requested';
+        if (!childCancelled) {
+          t.status = error ? 'failed' : 'completed';
+          t.exitCode = error ? (error.code != null ? error.code : 1) : 0;
+        }
         t.endedAt = Date.now();
-        if (sess.lastBackgroundExecution && sess.lastBackgroundExecution.taskId === bgExecId) {
+        if (sess.lastBackgroundExecution && sess.lastBackgroundExecution.taskId === bgExecId && !childCancelled) {
           sess.lastBackgroundExecution.status = t.status;
           sess.lastBackgroundExecution.exitCode = t.exitCode;
           sess.lastBackgroundExecution.endedAt = t.endedAt;
           sess.lastBackgroundExecution.durationMs = Date.now() - startedAt;
           sess.lastBackgroundExecution.success = !error;
         }
-        if (sendEvent) {
-          sendEvent({
-            type: 'terminal_exit',
-            terminalId: bgExecId,
-            exitCode: t.exitCode,
-            duration: Date.now() - startedAt,
-            shell: shellName,
-            platform: platformName,
-            cwd: cwd,
-            command: command,
-            background: true
-          });
-        }
+        dispatchBackgroundExitOnce(sess, t, {
+          type: 'terminal_exit',
+          terminalId: bgExecId,
+          taskId: bgExecId,
+          exitCode: childCancelled ? 130 : t.exitCode,
+          stopped: childCancelled,
+          cancelled: childCancelled,
+          duration: Date.now() - startedAt,
+          shell: shellName,
+          platform: platformName,
+          cwd: cwd,
+          command: command,
+          background: true
+        });
       }
     }
     bgProcess = execFile(shellSpec.shellExe, shellSpec.fullArgs, spawnOptions, onBgExit);

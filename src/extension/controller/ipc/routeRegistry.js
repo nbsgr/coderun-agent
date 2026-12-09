@@ -287,6 +287,10 @@ function routeResetKeybindings(ctx) {
   sh.handleResetKeybindings(ctx.message, ctx.webview, ctx.context);
 }
 
+function routeClearMcpMemory(ctx) {
+  m1.handleClearMcpMemory(ctx.message, ctx.webview);
+}
+
 var IPC_ROUTE_TABLE = {
   webviewReady: routeWebviewReady,
   getSettings: routeGetSettings,
@@ -350,7 +354,8 @@ var IPC_ROUTE_TABLE = {
   openExternal: routeOpenExternal,
   loadKeybindings: routeLoadKeybindings,
   saveKeybindings: routeSaveKeybindings,
-  resetKeybindings: routeResetKeybindings
+  resetKeybindings: routeResetKeybindings,
+  clearMcpMemory: routeClearMcpMemory
 };
 
 export function getRegisteredRoutes() {

@@ -7,6 +7,7 @@ import { existsSync } from 'fs';
 import * as th from '../shared/toolHelpers.js';
 import * as fm from '../shared/fuzzyMatch.js';
 import * as lw from '../shared/lockedFileWrite.js';
+import * as dr from '../shared/diffRequestHelper.js';
 
 // Apply multiple search-and-replace blocks sequentially to a single file
 export async function* patchFileTool(args, context) {
@@ -48,28 +49,27 @@ export async function* patchFileTool(args, context) {
       newContent = replaced.content;
     }
 
-    var deferred = th.createDeferredPromise();
-    var diffId = 'diff_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-    yield {
-      type: 'request_diff',
-      id: diffId,
+    var diffOutcome = yield* dr.requestAndAwaitDiffApproval({
       tool: 'patch_file',
-      file_path: filePath,
-      original_content: content,
-      new_content: newContent,
-      is_new_file: false,
-      deferred: deferred,
+      filePath: filePath,
+      originalContent: content,
+      newContent: newContent,
+      isNewFile: false,
       sessionId: sessionId,
-      agentId: context && context.agentId,
-      parentAgentId: context && context.parentAgentId,
-      parentSessionId: context && context.parentSessionId,
-      rootSessionId: context && context.rootSessionId
-    };
+      context: context
+    });
 
-    var diffResult = await deferred.promise;
-    if (!diffResult || !diffResult.accepted) {
-      var patchRejectMsg = diffResult && diffResult.message ? diffResult.message : 'Patch rejected by user.';
-      yield { type: 'tool_result', tool: 'patch_file', success: false, file_path: filePath, message: patchRejectMsg, rejected: true };
+    if (!diffOutcome || !diffOutcome.accepted) {
+      var patchRejectMsg = diffOutcome && diffOutcome.message ? diffOutcome.message : 'Patch rejected by user.';
+      yield {
+        type: 'tool_result',
+        tool: 'patch_file',
+        success: false,
+        file_path: filePath,
+        message: patchRejectMsg,
+        rejected: true,
+        diffSnapshot: diffOutcome ? diffOutcome.diffSnapshot : null
+      };
       return;
     }
 
@@ -88,11 +88,27 @@ export async function* patchFileTool(args, context) {
 
     if (!patchResult || !patchResult.success) {
       var patchErrMsg = patchResult && patchResult.message ? patchResult.message : 'Patch failed under file lock.';
-      yield { type: 'tool_result', tool: 'patch_file', success: false, file_path: filePath, message: patchErrMsg, conflict: patchResult && patchResult.conflict };
+      yield {
+        type: 'tool_result',
+        tool: 'patch_file',
+        success: false,
+        file_path: filePath,
+        message: patchErrMsg,
+        conflict: patchResult && patchResult.conflict,
+        diffSnapshot: diffOutcome.diffSnapshot
+      };
       return;
     }
 
-    yield { type: 'tool_result', tool: 'patch_file', success: true, file_path: filePath, message: 'File patched successfully: ' + filePath, checkpoint_id: patchResult.checkpointId };
+    yield {
+      type: 'tool_result',
+      tool: 'patch_file',
+      success: true,
+      file_path: filePath,
+      message: 'File patched successfully: ' + filePath,
+      checkpoint_id: patchResult.checkpointId,
+      diffSnapshot: diffOutcome.diffSnapshot
+    };
   } catch (err) {
     yield { type: 'tool_result', tool: 'patch_file', success: false, message: err.message };
   }

@@ -117,6 +117,11 @@ export async function executeStreamingModelTurn(turnCtx) {
     currentOutputReservation = te.getOutputTokenReservation(config);
     var availableInputBudget = Math.max(1, modelInputLimit - currentOutputReservation);
 
+    // Preserve untrimmed full history in UI mirror BEFORE LLM prompt compaction or eviction mutates messages
+    if (sessionCtx && typeof sendHistoryUpdate === 'function') {
+      sendHistoryUpdate();
+    }
+
     // Never auto-compact mid-loop during active agent iterations; only check before iteration 1 executes.
     if (iteration === 1) {
       var autoCompactRes = cb.tryAutoCompactInLoop(messages, activeToolDefinitions, availableInputBudget, sendEvent, sessionCtx, sessionId);

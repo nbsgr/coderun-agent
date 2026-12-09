@@ -267,7 +267,13 @@ export function escapeIdSelector(prefix, rawId) {
 }
 
 export function isTerminalCardStatus(status) {
-  return status === 'success' || status === 'completed' || status === 'error' || status === 'failed';
+  return status === 'success' ||
+    status === 'completed' ||
+    status === 'error' ||
+    status === 'failed' ||
+    status === 'stopped' ||
+    status === 'cancelled' ||
+    status === 'interrupted';
 }
 
 export function noop() {}

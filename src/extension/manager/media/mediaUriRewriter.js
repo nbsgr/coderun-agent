@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import * as path from 'node:path';
 import * as wc from '../../context/workspace/workspaceContext.js';
 import * as ps from '../../tools/pathSecurity.js';
+import * as mr from './mediaResultRewriter.js';
 
 // ==========================================
 // WEBVIEW MEDIA URI TRANSFORMATION
@@ -76,6 +77,11 @@ export function convertMediaPathsToWebviewUris(webview, obj) {
     }
     if (typeof obj.output === 'string') {
       obj.output = rewriteMarkdownMediaPaths(webview, obj.output);
+    }
+    if (obj.result && typeof obj.result === 'object') {
+      mr.rewriteToolResultMedia(webview, obj.result);
+    } else if (typeof obj.result === 'string') {
+      obj.result = rewriteMarkdownMediaPaths(webview, obj.result);
     }
   } catch (err) {
     console.debug('[MEDIA] convertMediaPathsToWebviewUris error:', err ? err.message : err);
