@@ -9,7 +9,8 @@ var activeDictationUi = {
   onTextChanged: null,
   enabled: false,
   status: 'stopped',
-  prefixText: ''
+  prefixText: '',
+  suppressFinalCommit: false
 };
 
 // ==========================================
@@ -110,8 +111,27 @@ export function setDictationEnabled(enabled) {
   activeDictationUi.enabled = Boolean(enabled);
   if (!activeDictationUi.enabled) {
     activeDictationUi.status = 'stopped';
+    activeDictationUi.prefixText = '';
+    activeDictationUi.suppressFinalCommit = false;
   }
   updateMicButtonState(activeDictationUi.status);
+}
+
+// Stop active voice dictation immediately when submitting a chat message without committing late transcript
+export function stopDictationOnSend() {
+  var st = activeDictationUi.status;
+  if (st !== 'listening' && st !== 'recognizing' && st !== 'loading') {
+    return false;
+  }
+  activeDictationUi.status = 'stopping';
+  activeDictationUi.prefixText = '';
+  activeDictationUi.suppressFinalCommit = true;
+  updateMicButtonState('stopping');
+  var api = getVscodeApi();
+  if (api && typeof api.postMessage === 'function') {
+    api.postMessage({ command: 'stopDictation' });
+  }
+  return true;
 }
 
 export function isDictationEnabled() {
@@ -142,8 +162,12 @@ export function toggleDictation() {
     activeDictationUi.prefixText = existing;
   }
 
+  activeDictationUi.suppressFinalCommit = false;
   activeDictationUi.status = 'loading';
   updateMicButtonState('loading');
+  if (activeDictationUi.input && typeof activeDictationUi.input.focus === 'function') {
+    activeDictationUi.input.focus();
+  }
   api.postMessage({
     command: 'startDictation',
     langTag: 'en-US'
@@ -166,12 +190,19 @@ export function handleDictationMessage(message) {
     updateMicButtonState(activeDictationUi.status);
     if (activeDictationUi.status === 'stopped' && activeDictationUi.input) {
       activeDictationUi.input.focus();
+    } else if ((activeDictationUi.status === 'listening' || activeDictationUi.status === 'recognizing') &&
+        typeof document !== 'undefined' && activeDictationUi.micBtn && document.activeElement === activeDictationUi.micBtn &&
+        activeDictationUi.input && typeof activeDictationUi.input.focus === 'function') {
+      activeDictationUi.input.focus();
     }
   } else if (msgType === 'dictationPartial') {
-    if (activeDictationUi.status === 'stopping') return;
+    if (activeDictationUi.status === 'stopping' || activeDictationUi.suppressFinalCommit) return;
     applyTranscriptText(message.text || '');
   } else if (msgType === 'dictationFinal') {
-    if (typeof message.text === 'string' && message.text.length > 0) {
+    var shouldCommitFinal = !activeDictationUi.suppressFinalCommit && activeDictationUi.status !== 'stopping';
+    activeDictationUi.suppressFinalCommit = false;
+    activeDictationUi.prefixText = '';
+    if (shouldCommitFinal && typeof message.text === 'string' && message.text.length > 0) {
       applyTranscriptText(message.text);
     }
     activeDictationUi.status = 'stopped';
@@ -180,6 +211,8 @@ export function handleDictationMessage(message) {
       activeDictationUi.input.focus();
     }
   } else if (msgType === 'dictationError') {
+    activeDictationUi.suppressFinalCommit = false;
+    activeDictationUi.prefixText = '';
     activeDictationUi.status = 'error';
     updateMicButtonState('error');
     if (activeDictationUi.micBtn && message.error) {
@@ -193,6 +226,7 @@ export function registerDictationGlobals() {
   if (typeof window !== 'undefined') {
     window.registerDictationUI = registerDictationUI;
     window.toggleDictation = toggleDictation;
+    window.stopDictationOnSend = stopDictationOnSend;
     window.handleDictationMessage = handleDictationMessage;
     window.setDictationEnabled = setDictationEnabled;
   }

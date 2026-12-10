@@ -23,6 +23,7 @@ import * as ccs from '../../repository/chats/compactionCheckpointStore.js';
 import * as csv from './conversationsService.js';
 import * as rocl from '../../context/compaction/budget/resolveOllamaContextLimit.js';
 import * as po from '../../providers/providerOllama.js';
+import * as dtm from '../dictationManager.js';
 import * as vs from 'vscode';
 
 // ==========================================
@@ -192,6 +193,12 @@ export async function startChatSession(message, webview, extensionContext) {
 
     providerConfig.sessionId = convSessionId;
     providerConfig.conversationId = convSessionId;
+    // Turn off any active speech recognition immediately before dispatching the agent turn asynchronously
+    if (dtm.isDictationActive()) {
+      dtm.stopDictationSession().catch(function onStopDictOnSendErr(dictErr) {
+        console.debug('[DICTATION] Non-fatal dictation stop during startChat:', dictErr ? dictErr.message : dictErr);
+      });
+    }
     history = await hh.hydrateHistoryFromStorageAsync(extensionContext, convSessionId, history);
 
     // Read external compaction checkpoint, budget ceiling, and per-model Ollama num_ctx

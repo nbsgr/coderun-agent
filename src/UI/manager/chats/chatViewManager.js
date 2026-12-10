@@ -313,7 +313,18 @@ export function renderChatSpace(container, conversation, options) {
           window.toggleDictation();
         }
       }
+      function onMicBtnKeyDown(e) {
+        if (e && e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          var hasComposerPayload = Boolean((input && input.value && input.value.trim()) || chatCtx.pendingImage);
+          if (hasComposerPayload) {
+            e.preventDefault();
+            e.stopPropagation();
+            se.doSend(chatCtx);
+          }
+        }
+      }
       micBtn.addEventListener('click', onMicBtnClick);
+      micBtn.addEventListener('keydown', onMicBtnKeyDown);
     }
 
     if (typeof window.registerTtsUI === 'function') {

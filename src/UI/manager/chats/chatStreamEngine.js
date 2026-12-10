@@ -12,6 +12,7 @@ import * as qb from '../permissions/questionBannerRenderer.js';
 import * as td from '../planning/todosPanelRenderer.js';
 import * as tr from '../tools/terminalCardRenderer.js';
 import * as tx from '../tools/toolCardRenderer.js';
+import * as vm from '../voiceMedia/chatDictationManager.js';
 
 // ==========================================
 // CHAT STREAMING ENGINE, COMPOSER ACTIONS & EVENT ROUTER
@@ -587,6 +588,9 @@ export function doSend(chatCtx) {
       }
       return;
     }
+
+    // Stop active speech recognition before clearing composer input on Enter/Send
+    vm.stopDictationOnSend();
 
     var imgB64 = chatCtx.pendingImage;
     chatCtx.pendingImage = null;

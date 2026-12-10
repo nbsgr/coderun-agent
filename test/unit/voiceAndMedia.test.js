@@ -25,6 +25,7 @@ import {
   handleGetSttState
 } from '../../src/extension/controller/dictation/dictationController.js';
 import * as chatDictUi from '../../src/UI/manager/voiceMedia/chatDictationManager.js';
+import * as chatStreamUi from '../../src/UI/manager/chats/chatStreamEngine.js';
 import * as ttsManager from '../../src/extension/manager/ttsManager.js';
 import { compactToolResult } from '../../src/extension/context/session/compactionManager.js';
 import { resolveAfter10, ensureToolsRegistered, createVmMockElement } from '../helpers/testEnv.js';
@@ -623,6 +624,84 @@ export async function runVoiceAndMediaTests(ctx) {
   await handleGetSttState(toggleWv116, dictCtx94);
   var sttStateMsg116 = toggleMsgs116.find(function isSttMsg116(m) { return m.type === 'sttState'; });
   assert.ok(sttStateMsg116 && sttStateMsg116.enabled === false && sttStateMsg116.modelLoaded === false, 'sttState reflects disabled & unloaded RAM status');
+
+  // 5. Pressing Enter or Send while actively dictating stops recognition immediately and prevents late transcript refill
+  var postedEnterMsgs116 = [];
+  var prevWin116 = globalThis.window;
+  var prevDoc116 = globalThis.document;
+  globalThis.window = {
+    VSCODE: true,
+    VSCODE_API: { postMessage: function recEnterMsg(m) { postedEnterMsgs116.push(m); } },
+    getDashboardModel: function getModel116() { return 'gpt-4o'; },
+    getDashboardProvider: function getProv116() { return 'openai'; },
+    getDashboardWorkspace: function getWs116() { return ctx.workspace; },
+    getDashboardBaseUrl: function getBase116() { return 'https://api.openai.com/v1'; }
+  };
+  globalThis.document = {
+    createElement: function createEl116(tag) { return createVmMockElement(tag, ''); },
+    getElementById: function gid116() { return null; }
+  };
+  try {
+    var inputFocusCount116 = 0;
+    mockInput116.value = '';
+    mockInput116.focus = function countFocus116() { inputFocusCount116++; };
+    chatDictUi.handleDictationMessage({ type: 'sttState', enabled: true });
+    chatDictUi.registerDictationUI(mockMicBtn116, mockInput116, null, mockStatus116);
+    chatDictUi.toggleDictation();
+    assert.ok(inputFocusCount116 >= 1, 'Starting dictation moves focus into composer input so Enter submits in 1 press');
+    chatDictUi.handleDictationMessage({ type: 'dictationStatus', status: 'listening' });
+    chatDictUi.handleDictationMessage({ type: 'dictationPartial', text: 'Send via Enter key' });
+    assert.strictEqual(mockInput116.value, 'Send via Enter key');
+
+    postedEnterMsgs116.length = 0;
+    var enterMockList = createVmMockElement('div', 'cr-messages');
+    enterMockList.querySelectorAll = function qsaEmpty() { return []; };
+    var enterChatCtx = {
+      convId: 'conv_enter_stt_116',
+      S: { isStreaming: false },
+      conversation: { id: 'conv_enter_stt_116', messages: [] },
+      msgList: enterMockList,
+      input: mockInput116,
+      sendBtn: createVmMockElement('button', 'cr-send-btn'),
+      model: 'gpt-4o',
+      workspace: ctx.workspace,
+      baseUrl: 'https://api.openai.com/v1',
+      onStreamStart: function noopSs() {},
+      onStreamEnd: function noopSe() {},
+      onStreamError: function noopSerr() {}
+    };
+    chatStreamUi.handleInputKeyDown(function fireSendOnEnter() { chatStreamUi.doSend(enterChatCtx); }, {
+      key: 'Enter',
+      shiftKey: false,
+      preventDefault: function noopPrev() {}
+    });
+
+    var stopIdx116 = postedEnterMsgs116.findIndex(function hasStopCmd(m) { return m && m.command === 'stopDictation'; });
+    var startIdx116 = postedEnterMsgs116.findIndex(function hasStartChatCmd(m) { return m && m.type === 'startChat' && m.message === 'Send via Enter key'; });
+    assert.ok(stopIdx116 !== -1 && startIdx116 !== -1 && stopIdx116 < startIdx116, 'Single Enter stops speech recognition first and then dispatches startChat');
+    assert.strictEqual(mockInput116.value, '', 'Composer input cleared on Enter');
+
+    var viewMgrSrc116 = readContractSource('src/UI/manager/chats/chatViewManager.js');
+    var agentRunnerSrc116 = readContractSource('src/extension/manager/chats/chatAgentRunner.js');
+    assert.ok(viewMgrSrc116.indexOf('onMicBtnKeyDown') !== -1 && viewMgrSrc116.indexOf('se.doSend(chatCtx)') !== -1, 'chatViewManager handles Enter directly on micBtn without requiring a 2nd press');
+    assert.ok(agentRunnerSrc116.indexOf('dtm.stopDictationSession()') !== -1, 'Host startChatSession defensively stops active dictation without blocking agent turn');
+
+    // Late partial and final flush after Enter must NOT repopulate cleared composer
+    chatDictUi.handleDictationMessage({ type: 'dictationPartial', text: 'ambient noise after send' });
+    assert.strictEqual(mockInput116.value, '', 'Late partial suppressed after Enter stop');
+    chatDictUi.handleDictationMessage({ type: 'dictationFinal', text: 'Send via Enter key' });
+    assert.strictEqual(mockInput116.value, '', 'Late dictationFinal does NOT refill already-sent prompt');
+
+    // Subsequent dictation session still commits normally
+    chatDictUi.toggleDictation();
+    chatDictUi.handleDictationMessage({ type: 'dictationStatus', status: 'listening' });
+    chatDictUi.handleDictationMessage({ type: 'dictationFinal', text: 'Next turn voice input' });
+    assert.strictEqual(mockInput116.value, 'Next turn voice input', 'New dictation session commits cleanly after prior Enter stop');
+  } finally {
+    chatDictUi.setDictationEnabled(false);
+    globalThis.window = prevWin116;
+    globalThis.document = prevDoc116;
+  }
 
   console.log('✓ Vector 116 Passed: Opt-in STT defaults, consent disclosure, hidden mic & immediate RAM unload verified.');
 
