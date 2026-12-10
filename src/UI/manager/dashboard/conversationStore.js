@@ -82,6 +82,9 @@ export function saveConversations(changedConvId) {
     if (typeof changedConvId === 'string' && changedConvId) {
       var targetConv = findConversationById(ds.state.conversations, changedConvId);
       if (targetConv) {
+        if (targetConv.isSummaryOnly === true) {
+          return;
+        }
         var portableSingle = ms.sanitizeConversationsForStorage([targetConv]);
         window.VSCODE_API.postMessage({
           type: "saveConversations",
@@ -91,7 +94,14 @@ export function saveConversations(changedConvId) {
         return;
       }
     }
-    var portableAll = ms.sanitizeConversationsForStorage(ds.state.conversations);
+    var loadedOnly = [];
+    for (var li = 0; li < ds.state.conversations.length; li++) {
+      var candidate = ds.state.conversations[li];
+      if (candidate && candidate.isSummaryOnly !== true) {
+        loadedOnly.push(candidate);
+      }
+    }
+    var portableAll = ms.sanitizeConversationsForStorage(loadedOnly);
     window.VSCODE_API.postMessage({
       type: "saveConversations",
       conversations: JSON.stringify(portableAll)
@@ -150,7 +160,7 @@ function areConversationMessagesEqual(prevConv, nextConv) {
   }
 }
 
-export function loadConversationsFromExtension(conversationsJson, selectedModel, selectedProvider) {
+export function loadConversationsFromExtension(conversationsJson, selectedModel, selectedProvider, metaExtras) {
   var prevActiveId = ds.state.activeConversationId;
   var prevActiveConv = null;
   if (prevActiveId) {
@@ -159,6 +169,31 @@ export function loadConversationsFromExtension(conversationsJson, selectedModel,
         prevActiveConv = ds.state.conversations[pIdx];
         break;
       }
+    }
+  }
+
+  if (metaExtras && typeof metaExtras === 'object') {
+    if (metaExtras.subagentCounts && typeof metaExtras.subagentCounts === 'object') {
+      ds.state.subagentCountsBySession = ds.state.subagentCountsBySession || {};
+      for (var scSid in metaExtras.subagentCounts) {
+        if (Object.prototype.hasOwnProperty.call(metaExtras.subagentCounts, scSid)) {
+          var nextCnt = Number(metaExtras.subagentCounts[scSid]) || 0;
+          if (nextCnt > (ds.state.subagentCountsBySession[scSid] || 0)) {
+            ds.state.subagentCountsBySession[scSid] = nextCnt;
+          }
+        }
+      }
+    }
+    if (metaExtras.pinnedModels && typeof metaExtras.pinnedModels === 'object') {
+      ds.state.pinnedModels = metaExtras.pinnedModels;
+      try {
+        localStorage.setItem("coderun_pinned_models", JSON.stringify(ds.state.pinnedModels));
+      } catch (pinLsErr) {
+        console.debug('[DASHBOARD] Ignored pinnedModels localStorage write error:', pinLsErr ? pinLsErr.message : pinLsErr);
+      }
+    }
+    if (metaExtras.decisions && typeof metaExtras.decisions === 'object') {
+      ds.state.alwaysDecisions = metaExtras.decisions;
     }
   }
 
@@ -226,18 +261,61 @@ export function loadConversationsFromExtension(conversationsJson, selectedModel,
   if (ds.state.activeConversationId && hasActive) {
     var chatContainer = document.getElementById("chat-area-container");
     var alreadyRenderedChat = Boolean(chatContainer && chatContainer.children && chatContainer.children.length > 0);
-    if (alreadyRenderedChat && areConversationMessagesEqual(prevActiveConv, nextActiveConv)) {
+    if (alreadyRenderedChat && prevActiveConv && prevActiveConv.isSummaryOnly !== true && nextActiveConv && nextActiveConv.isSummaryOnly !== true && areConversationMessagesEqual(prevActiveConv, nextActiveConv)) {
       prefetchSubagentsAndTraces(ds.state.activeConversationId);
     } else {
-      ds.hooks.selectConversation(ds.state.activeConversationId);
+      ds.hooks.selectConversation(ds.state.activeConversationId, { skipSidebarRender: true });
     }
   } else if (ds.state.conversations.length) {
-    ds.hooks.selectConversation(ds.state.conversations[0].id);
+    ds.hooks.selectConversation(ds.state.conversations[0].id, { skipSidebarRender: true });
   } else {
-    ds.hooks.selectConversation(null);
+    ds.hooks.selectConversation(null, { skipSidebarRender: true });
   }
   ds.hooks.updateModelSelectValue();
   ds.hooks.updateModelBadge();
+}
+
+// Merge an on-demand hydrated single conversation into UI state and render if active
+export function handleSingleConversationLoaded(msg) {
+  var convId = (msg && (msg.conversationId || (msg.conversation && msg.conversation.id))) || '';
+  if (convId && ds.state.loadingConversationIds) {
+    delete ds.state.loadingConversationIds[convId];
+  }
+  var conv = msg && msg.conversation;
+  if (!conv || !conv.id) {
+    if (convId && ds.state.activeConversationId === convId && typeof ds.hooks.selectConversation === 'function') {
+      ds.hooks.selectConversation(null);
+    }
+    return;
+  }
+
+  conv.isSummaryOnly = false;
+  if (Array.isArray(conv.messages)) {
+    var cleanMsgs = [];
+    for (var i = 0; i < conv.messages.length; i++) {
+      if (conv.messages[i]) cleanMsgs.push(conv.messages[i]);
+    }
+    conv.messages = cleanMsgs;
+  }
+
+  var replaced = false;
+  for (var ci = 0; ci < ds.state.conversations.length; ci++) {
+    if (ds.state.conversations[ci] && ds.state.conversations[ci].id === conv.id) {
+      ds.state.conversations[ci] = conv;
+      replaced = true;
+      break;
+    }
+  }
+  if (!replaced) {
+    ds.state.conversations.unshift(conv);
+  }
+  sortConversationsByRecentActivity(ds.state.conversations);
+
+  if (ds.state.activeConversationId === conv.id && typeof ds.hooks.selectConversation === 'function') {
+    ds.hooks.selectConversation(conv.id);
+  } else if (typeof ds.hooks.renderSidebar === 'function') {
+    ds.hooks.renderSidebar();
+  }
 }
 
 export function saveConversationMessage(convId, role, content, extra) {

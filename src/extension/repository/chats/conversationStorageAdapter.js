@@ -68,6 +68,43 @@ function sanitizeConvFileId(convId) {
   return safe || 'default';
 }
 
+// Derive a compact UI sidebar preview string without modifying source messages
+export function computeConversationPreview(conv) {
+  if (!conv || !Array.isArray(conv.messages) || conv.messages.length === 0) {
+    return typeof conv?.preview === 'string' && conv.preview ? conv.preview : 'No messages yet';
+  }
+  var lastUserMsg = null;
+  var lastMsg = conv.messages[conv.messages.length - 1];
+  for (var i = conv.messages.length - 1; i >= 0; i--) {
+    var msg = conv.messages[i];
+    if (msg && msg.role === 'user' && msg.content) {
+      lastUserMsg = msg;
+      break;
+    }
+  }
+  var targetMsg = lastUserMsg || lastMsg;
+  if (targetMsg && typeof targetMsg.content === 'string' && targetMsg.content) {
+    var clean = targetMsg.content.replace(/\s+/g, ' ').trim();
+    if (clean) {
+      return clean.length > 55 ? clean.slice(0, 52) + '...' : clean;
+    }
+  }
+  return 'No messages yet';
+}
+
+// Build lightweight metadata sidecar descriptor from a full conversation record
+function buildMetaDescriptorFromConversation(conv, convIdFallback, byteLenFallback) {
+  return {
+    id: (conv && conv.id) || convIdFallback,
+    title: (conv && conv.title) || 'New Chat',
+    updatedAt: resolveConversationActivityTimestamp(conv),
+    preview: computeConversationPreview(conv),
+    messageCount: (conv && Array.isArray(conv.messages)) ? conv.messages.length : 0,
+    sizeBytes: byteLenFallback || 0,
+    schemaVersion: (conv && conv.schemaVersion) || 3
+  };
+}
+
 // Execute atomic rename retried 2-3 times on transient Windows EPERM/EBUSY file locks (T11)
 export async function renameWithWindowsRetry(tempPath, targetPath) {
   var lastErr = null;
@@ -150,13 +187,7 @@ export async function saveConversationFileAtomic(chatsDir, conv) {
       throw new Error('Per-chat file verification mismatch for ' + safeId);
     }
 
-    var metaObj = {
-      id: conv.id,
-      title: conv.title || 'New Chat',
-      updatedAt: resolveConversationActivityTimestamp(conv),
-      sizeBytes: byteLen,
-      schemaVersion: conv.schemaVersion || 3
-    };
+    var metaObj = buildMetaDescriptorFromConversation(conv, conv.id, byteLen);
     try {
       await fs.promises.writeFile(tmpMetaPath, JSON.stringify(metaObj), 'utf8');
       await renameWithWindowsRetry(tmpMetaPath, metaPath);
@@ -211,7 +242,22 @@ export async function reconcileChatDirectoryMeta(globalStorageUri) {
     }
     try {
       var metaRaw = await fs.promises.readFile(path.join(chatsDir, metaFiles[mKey]), 'utf8');
-      metas.push(JSON.parse(metaRaw));
+      var parsedMeta = JSON.parse(metaRaw);
+      if (parsedMeta && typeof parsedMeta.preview === 'string' && typeof parsedMeta.messageCount === 'number') {
+        metas.push(parsedMeta);
+      } else {
+        // Backfill missing preview/messageCount into .meta.json once without touching <convId>.json
+        var srcChatRaw = await fs.promises.readFile(path.join(chatsDir, chatFiles[mKey]), 'utf8');
+        var srcChatObj = JSON.parse(srcChatRaw);
+        var enrichedMeta = buildMetaDescriptorFromConversation(srcChatObj, mKey, Buffer.byteLength(srcChatRaw, 'utf8'));
+        var enrichMetaPath = path.join(chatsDir, mKey + '.meta.json');
+        var enrichTmpMeta = buildUniqueTempPath(enrichMetaPath);
+        await enqueueSerializedWrite(enrichMetaPath, async function executeMetaBackfillWrite() {
+          await fs.promises.writeFile(enrichTmpMeta, JSON.stringify(enrichedMeta), 'utf8');
+          await renameWithWindowsRetry(enrichTmpMeta, enrichMetaPath);
+        });
+        metas.push(enrichedMeta);
+      }
     } catch (metaParseErr) {
       console.warn('[STORAGE] Rebuilding unreadable meta sidecar for ' + mKey + ':', metaParseErr ? metaParseErr.message : metaParseErr);
       delete metaFiles[mKey];
@@ -224,13 +270,7 @@ export async function reconcileChatDirectoryMeta(globalStorageUri) {
     try {
       var rawChat = await fs.promises.readFile(path.join(chatsDir, chatFiles[cKey]), 'utf8');
       var parsedChat = JSON.parse(rawChat);
-      var rebuiltMeta = {
-        id: (parsedChat && parsedChat.id) || cKey,
-        title: (parsedChat && parsedChat.title) || 'New Chat',
-        updatedAt: resolveConversationActivityTimestamp(parsedChat),
-        sizeBytes: Buffer.byteLength(rawChat, 'utf8'),
-        schemaVersion: (parsedChat && parsedChat.schemaVersion) || 3
-      };
+      var rebuiltMeta = buildMetaDescriptorFromConversation(parsedChat, cKey, Buffer.byteLength(rawChat, 'utf8'));
       var metaPath = path.join(chatsDir, cKey + '.meta.json');
       var tmpMeta = buildUniqueTempPath(metaPath);
       await enqueueSerializedWrite(metaPath, async function executeMetaRebuildWrite() {
@@ -275,6 +315,42 @@ export async function loadStoredConversationsUnified(context) {
     return resolveConversationActivityTimestamp(b) - resolveConversationActivityTimestamp(a);
   });
   return JSON.stringify(loaded);
+}
+
+// Read a single offloaded per-chat file cleanly without touching other threads on disk
+export async function loadSingleOffloadedConversation(context, convId) {
+  if (!context || !context.globalStorageUri || !convId) return null;
+  var chatsDir = resolveChatsDir(context.globalStorageUri);
+  if (!chatsDir) return null;
+  var safeId = sanitizeConvFileId(convId);
+  var chatPath = path.join(chatsDir, safeId + '.json');
+  try {
+    var raw = await fs.promises.readFile(chatPath, 'utf8');
+    return JSON.parse(raw);
+  } catch (readErr) {
+    if (!readErr || readErr.code !== 'ENOENT') {
+      console.warn('[STORAGE] Single chat load warning for ' + safeId + ':', readErr ? readErr.message : readErr);
+    }
+    return null;
+  }
+}
+
+// Update only title and updatedAt on an offloaded chat and its sidecar without dropping messages
+export async function patchOffloadedConversationTitle(context, convId, newTitle) {
+  if (!context || !context.globalStorageUri || !convId || !newTitle) {
+    return { ok: false, conversation: null };
+  }
+  var existing = await loadSingleOffloadedConversation(context, convId);
+  if (!existing || !existing.id) {
+    return { ok: false, conversation: null };
+  }
+  var updated = Object.assign({}, existing, {
+    title: String(newTitle),
+    updatedAt: Math.max(Number(existing.updatedAt) || 0, Date.now())
+  });
+  var chatsDir = resolveChatsDir(context.globalStorageUri);
+  await saveConversationFileAtomic(chatsDir, updated);
+  return { ok: true, conversation: updated };
 }
 
 // Persist conversations either to globalState or atomically offload per-chat files once above threshold (R9, S7, T12)

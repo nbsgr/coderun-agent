@@ -2,6 +2,7 @@
 // Subscribes to extension host IPC messages and dispatches dashboard updates to managers.
 // Pure functions, traditional function declarations only.
 
+import * as cv from '../../manager/dashboard/conversationStore.js';
 import * as ds from '../../manager/dashboard/dashboardState.js';
 import * as sb from '../../manager/dashboard/sidebarThreads.js';
 import * as mf from '../../manager/mcp/mcpModalForm.js';
@@ -41,20 +42,36 @@ function scheduleHealthUiFlush() {
 export function handleWindowMessage(event) {
   var message = event.data || {};
   if (message.type === "loadConversations") {
-    window.loadConversationsFromExtension(message.conversations, message.selectedModel, message.selectedProvider);
+    var metaExtras = {
+      subagentCounts: message.subagentCounts,
+      pinnedModels: message.pinnedModels,
+      decisions: message.decisions
+    };
+    if (typeof window.loadConversationsFromExtension === "function") {
+      window.loadConversationsFromExtension(message.conversations, message.selectedModel, message.selectedProvider, metaExtras);
+    } else {
+      cv.loadConversationsFromExtension(message.conversations, message.selectedModel, message.selectedProvider, metaExtras);
+    }
+  }
+  if (message.type === "singleConversationLoaded") {
+    cv.handleSingleConversationLoaded(message);
   }
   if (message.type === "subagentCountsLoaded") {
     if (message.counts && typeof message.counts === "object") {
       ds.state.subagentCountsBySession = ds.state.subagentCountsBySession || {};
+      var subCountChanged = false;
       for (var countSid in message.counts) {
         if (Object.prototype.hasOwnProperty.call(message.counts, countSid)) {
           var countVal = Number(message.counts[countSid]) || 0;
           if (countVal > (ds.state.subagentCountsBySession[countSid] || 0)) {
             ds.state.subagentCountsBySession[countSid] = countVal;
+            subCountChanged = true;
           }
         }
       }
-      sb.renderSidebar();
+      if (subCountChanged) {
+        sb.renderSidebar();
+      }
     }
   }
   if (message.type === "loadPinnedModels") {

@@ -61,6 +61,7 @@ export var state = {
   subagentCountsBySession: {},
   loadingSubagents: {},
   loadingSubagentTraces: {},
+  loadingConversationIds: {},
   settings: {
     provider: "ollama",
     baseUrl: DEFAULT_BASE_URL,

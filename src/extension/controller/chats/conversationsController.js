@@ -19,3 +19,23 @@ export function handleSaveConversations(message, extensionContext) {
 export function handleRequestConversations(webview, extensionContext) {
   return cs.requestConversations(webview, extensionContext);
 }
+
+export function handleRequestSingleConversation(message, webview, extensionContext) {
+  var convId = message && (message.conversationId || message.id);
+  return cs.loadAndSendSingleConversation(webview, extensionContext, convId);
+}
+
+export function handleRenameConversation(message, extensionContext) {
+  var convId = message && (message.conversationId || message.id);
+  var nextTitle = message && message.title;
+  return cs.renameConversationOnHost(extensionContext, convId, nextTitle);
+}
+
+export function handleDeleteConversation(message, extensionContext) {
+  var convId = message && (message.conversationId || message.id);
+  return cs.deleteConversationOnHost(extensionContext, convId);
+}
+
+export function handleClearAllConversations(extensionContext) {
+  return cs.clearAllConversationsOnHost(extensionContext);
+}

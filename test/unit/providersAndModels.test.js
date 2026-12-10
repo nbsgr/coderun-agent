@@ -570,7 +570,7 @@ export async function runProvidersAndModelsTests(ctx) {
   assert.ok(Boolean(completeMsg95), 'modelsRefreshComplete posted after initial webviewReady model fetch');
 
   var dashboardSrc95 = readContractSource('src/UI/manager') + '\n' + readContractSource('src/UI/controller/dashboard');
-  assert.ok(dashboardSrc95.includes('state.isLoadingModels = true;') && dashboardSrc95.includes('window.VSCODE_API.postMessage({ type: "webviewReady" });'), 'dashboard.js enters model loading state on VS Code startup');
+  assert.ok(dashboardSrc95.includes('state.isLoadingModels = true;') && dashboardSrc95.includes('window.VSCODE_API.postMessage') && dashboardSrc95.includes('type: "webviewReady"'), 'dashboard.js enters model loading state on VS Code startup');
   assert.ok(dashboardSrc95.includes('if (message.type === "modelsRefreshComplete")'), 'dashboard.js clears loading state when modelsRefreshComplete arrives');
   assert.ok(dashboardSrc95.includes('handleRefreshModelsBtnClick') && dashboardSrc95.includes('loadModels(false)') && dashboardSrc95.includes('force: isForce'), 'dashboard.js restricts dropdown opens when loaded and forces refresh only on refresh button click');
 

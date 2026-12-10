@@ -69,6 +69,9 @@ function formatRelativeTime(timestamp) {
 
 function getConversationPreview(conversation) {
   if (!conversation) return "";
+  if (conversation.isSummaryOnly === true && (!conversation.messages || conversation.messages.length === 0)) {
+    return conversation.preview || "No messages yet";
+  }
   if (conversation.messages && conversation.messages.length) {
     var lastUserMsg = null;
     var lastMsg = conversation.messages[conversation.messages.length - 1];
@@ -85,6 +88,37 @@ function getConversationPreview(conversation) {
     }
   }
   return "No messages yet";
+}
+
+var _adjacentPrefetchTimer = null;
+
+function scheduleAdjacentSummaryPrefetch() {
+  if (!ds.state.isVsCode || !window.VSCODE_API || _adjacentPrefetchTimer) return;
+  function runAdjacentSummaryPrefetch() {
+    _adjacentPrefetchTimer = null;
+    if (!ds.state.isVsCode || !window.VSCODE_API || !Array.isArray(ds.state.conversations)) return;
+    ds.state.loadingConversationIds = ds.state.loadingConversationIds || {};
+    for (var i = 0; i < ds.state.conversations.length; i++) {
+      var candidate = ds.state.conversations[i];
+      if (!candidate || !candidate.id || candidate.id === ds.state.activeConversationId) continue;
+      if (candidate.isSummaryOnly === true && !ds.state.loadingConversationIds[candidate.id]) {
+        ds.state.loadingConversationIds[candidate.id] = true;
+        window.VSCODE_API.postMessage({ type: "requestSingleConversation", conversationId: candidate.id });
+        break;
+      }
+    }
+  }
+  _adjacentPrefetchTimer = setTimeout(runAdjacentSummaryPrefetch, 180);
+}
+
+function renderLoadingConversationPlaceholder(container, conversation) {
+  if (!container) return;
+  var title = (conversation && conversation.title) ? ds.esc(conversation.title) : "Loading conversation";
+  container.innerHTML =
+    '<div class="cr-empty cr-loading-chat" style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:8px;opacity:0.8;">' +
+      '<div style="font-weight:600;">' + title + '</div>' +
+      '<div style="font-size:12px;">Loading chat history and tool cards...</div>' +
+    '</div>';
 }
 
 function getConversationTime(conversation) {
@@ -351,12 +385,14 @@ function renderDashboardWelcome(container) {
   container.scrollTop = 0;
 }
 
-export function selectConversation(id) {
+export function selectConversation(id, opts) {
   ds.state.activeConversationId = id || null;
   ds.state.activeTraceRunIndex = null;
   ds.state.renamingId = null;
   cs.saveStateToVscode();
-  renderSidebar();
+  if (!opts || !opts.skipSidebarRender) {
+    renderSidebar();
+  }
 
   var container = document.getElementById("chat-area-container");
   if (!container) return;
@@ -373,6 +409,18 @@ export function selectConversation(id) {
       break;
     }
   }
+  if (conversation && conversation.isSummaryOnly === true) {
+    renderLoadingConversationPlaceholder(container, conversation);
+    if (ds.state.isVsCode && window.VSCODE_API) {
+      ds.state.loadingConversationIds = ds.state.loadingConversationIds || {};
+      if (!ds.state.loadingConversationIds[id]) {
+        ds.state.loadingConversationIds[id] = true;
+        window.VSCODE_API.postMessage({ type: "requestSingleConversation", conversationId: id });
+      }
+    }
+    cs.prefetchSubagentsAndTraces(id);
+    return;
+  }
   if (conversation && typeof window.renderChatSpace === "function") {
     window.renderChatSpace(container, conversation, {
       model: ds.state.selectedModel,
@@ -382,6 +430,7 @@ export function selectConversation(id) {
       onStreamEnd: handleChatStreamEnd,
       onStreamError: handleChatStreamError
     });
+    scheduleAdjacentSummaryPrefetch();
   }
 
   var tracesArea = document.getElementById("traces-area-container");
@@ -457,7 +506,11 @@ function saveRename(id) {
   }
   if (conversation && title) {
     conversation.title = title;
-    cs.saveConversations(id);
+    if (ds.state.isVsCode && window.VSCODE_API && conversation.isSummaryOnly === true) {
+      window.VSCODE_API.postMessage({ type: "renameConversation", id: id, title: title });
+    } else {
+      cs.saveConversations(id);
+    }
   }
   ds.state.renamingId = null;
   renderSidebar();
@@ -490,10 +543,14 @@ export function performDelete(id) {
     if (window.activeChatStreamCallback) window.activeChatStreamCallback = null;
     ds.state.activeConversationId = ds.state.conversations[0] ? ds.state.conversations[0].id : null;
   }
-  cs.saveConversations();
+  if (ds.state.isVsCode && window.VSCODE_API) {
+    window.VSCODE_API.postMessage({ type: "deleteConversation", id: id });
+  } else {
+    cs.saveConversations();
+  }
   renderSidebar();
   if (deletingActiveConversation) {
-    selectConversation(ds.state.activeConversationId);
+    selectConversation(ds.state.activeConversationId, { skipSidebarRender: true });
   }
 }
 
@@ -504,7 +561,11 @@ export function performClearAll() {
   if (window.activeChatStreamCallback) window.activeChatStreamCallback = null;
   ds.state.conversations = [];
   ds.state.activeConversationId = null;
-  cs.saveConversations();
+  if (ds.state.isVsCode && window.VSCODE_API) {
+    window.VSCODE_API.postMessage({ type: "clearAllConversations" });
+  } else {
+    cs.saveConversations();
+  }
   renderSidebar();
-  selectConversation(null);
+  selectConversation(null, { skipSidebarRender: true });
 }

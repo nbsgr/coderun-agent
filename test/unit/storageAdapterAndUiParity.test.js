@@ -16,6 +16,8 @@ import * as mm from '../../src/extension/media/mediaManager.js';
 import * as udcr from '../../src/UI/manager/diffs/unifiedDiffCardRenderer.js';
 import * as uiStore from '../../src/UI/manager/dashboard/conversationStore.js';
 import * as uiDs from '../../src/UI/manager/dashboard/dashboardState.js';
+import * as tcr from '../../src/UI/manager/tools/toolCardRenderer.js';
+import { createVmMockElement } from '../helpers/testEnv.js';
 
 // Build mock extension context backed by temp globalStorageUri and in-memory globalState
 function createTempStorageContext(rootDir) {
@@ -287,8 +289,141 @@ async function verifySlimDiffsRelativeMediaAndNoTripleWrite() {
   }
 }
 
+// Verify fast two-phase chat hydration, rich sidecar backfill, stub write immunity & deferred large tool card DOM
+async function verifyLazyChatHydrationAndZeroDataLoss() {
+  var tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'coderun-lazy-chat-'));
+  try {
+    var env = createTempStorageContext(tmpRoot);
+    var chatsDir = path.join(tmpRoot, 'chats');
+    var largeToolOut = 'OUT_KEEP_' + 'X'.repeat(40000);
+    var conv1 = {
+      id: 'conv_lazy_1',
+      title: 'Thread One',
+      schemaVersion: 3,
+      updatedAt: 5000,
+      messages: [
+        { role: 'user', kind: 'user', seq: 1, content: 'Inspect database schema' },
+        { role: 'assistant', kind: 'assistant', seq: 2, content: 'Checking...', tool_calls: [{ id: 'tc1', function: { name: 'runPlaywrightCode', arguments: '{}' } }] },
+        { role: 'tool', kind: 'tool', seq: 3, tool_call_id: 'tc1', tool_name: 'runPlaywrightCode', content: largeToolOut, result: { output: largeToolOut, success: true, outcomeStatus: 'succeeded' } }
+      ]
+    };
+    var conv2 = {
+      id: 'conv_lazy_2',
+      title: 'Thread Two',
+      schemaVersion: 3,
+      updatedAt: 9000,
+      messages: [
+        { role: 'user', kind: 'user', seq: 1, content: 'Keep every single message intact' },
+        { role: 'assistant', kind: 'assistant', seq: 2, content: 'All saved safely.' }
+      ]
+    };
+
+    await csa.saveStoredConversationsUnified(env.ctx, [conv1, conv2], { thresholdBytes: 100 });
+
+    // 1. Legacy .meta.json without preview/messageCount is enriched without altering <convId>.json bytes
+    var conv1JsonPath = path.join(chatsDir, 'conv_lazy_1.json');
+    var conv1MetaPath = path.join(chatsDir, 'conv_lazy_1.meta.json');
+    var rawBefore = fs.readFileSync(conv1JsonPath, 'utf8');
+    fs.writeFileSync(conv1MetaPath, JSON.stringify({ id: 'conv_lazy_1', title: 'Thread One', updatedAt: 5000, schemaVersion: 3 }), 'utf8');
+
+    await csa.reconcileChatDirectoryMeta(env.ctx.globalStorageUri);
+    var rawAfter = fs.readFileSync(conv1JsonPath, 'utf8');
+    assert.strictEqual(rawAfter, rawBefore, 'Backfilling .meta.json leaves <convId>.json byte-for-byte untouched');
+    var enrichedMeta1 = JSON.parse(fs.readFileSync(conv1MetaPath, 'utf8'));
+    assert.strictEqual(enrichedMeta1.preview, 'Inspect database schema', 'Backfilled .meta.json includes UI sidebar preview');
+    assert.strictEqual(enrichedMeta1.messageCount, 3, 'Backfilled .meta.json includes messageCount');
+
+    // 2. initializeWebviewState loads ONLY preferred active chat body + isSummaryOnly summaries + subagentCounts together
+    var bootMsgs = [];
+    var bootWv = { postMessage: function postBootLazy(m) { bootMsgs.push(m); return Promise.resolve(true); } };
+    await cbs.initializeWebviewState(bootWv, env.ctx, null, 'conv_lazy_1');
+    var loadMsg = bootMsgs.find(function isLcLazy(m) { return m.type === 'loadConversations'; });
+    assert.ok(loadMsg && typeof loadMsg.subagentCounts === 'object', 'loadConversations bundles subagentCounts in same initial payload');
+    var loadedArr = JSON.parse(loadMsg.conversations || '[]');
+    assert.strictEqual(loadedArr.length, 2);
+    var loadedOne = loadedArr.find(function isL1(c) { return c.id === 'conv_lazy_1'; });
+    var loadedTwo = loadedArr.find(function isL2(c) { return c.id === 'conv_lazy_2'; });
+    assert.ok(loadedOne && !loadedOne.isSummaryOnly && loadedOne.messages.length === 3, 'Active preferred chat hydrates with full messages and tool results');
+    assert.ok(loadedTwo && loadedTwo.isSummaryOnly === true && loadedTwo.preview === 'Keep every single message intact', 'Inactive chat loads as lightweight summary without reading full body');
+
+    // 3. Summary-stub overwrite immunity (host + UI guards)
+    await csv.saveConversations({
+      conversations: JSON.stringify([
+        loadedOne,
+        { id: 'conv_lazy_2', title: 'Accidental Stub', messages: [], isSummaryOnly: true }
+      ])
+    }, env.ctx, { thresholdBytes: 100 });
+    var intactConv2 = await csa.loadSingleOffloadedConversation(env.ctx, 'conv_lazy_2');
+    assert.ok(intactConv2 && intactConv2.messages.length === 2 && intactConv2.title === 'Thread Two', 'Host blocks isSummaryOnly stub from overwriting full chat JSON on disk');
+
+    var uiStubPosts = [];
+    var prevWinL = globalThis.window;
+    uiDs.state.isVsCode = true;
+    uiDs.state.conversations = [{ id: 'conv_lazy_2', title: 'Summary', messages: [], isSummaryOnly: true }];
+    globalThis.window = {
+      VSCODE_API: {
+        setState: function setStL() {},
+        postMessage: function postL(m) { uiStubPosts.push(m); }
+      }
+    };
+    try {
+      uiStore.saveConversations('conv_lazy_2');
+      assert.strictEqual(uiStubPosts.length, 0, 'UI saveConversations refuses to post an isSummaryOnly stub');
+    } finally {
+      globalThis.window = prevWinL;
+      uiDs.state.conversations = [];
+    }
+
+    // 4. On-demand single chat hydration, rename without losing messages, and clean single delete
+    var singleMsgs = [];
+    var singleWv = { postMessage: function postSingle(m) { singleMsgs.push(m); return Promise.resolve(true); } };
+    var loadSingleRes = await csv.loadAndSendSingleConversation(singleWv, env.ctx, 'conv_lazy_2');
+    assert.strictEqual(loadSingleRes.ok, true);
+    var singleEv = singleMsgs.find(function isSgl(m) { return m.type === 'singleConversationLoaded'; });
+    assert.ok(singleEv && singleEv.conversation && singleEv.conversation.messages.length === 2, 'requestSingleConversation hydrates full chat on demand');
+
+    var renRes = await csv.renameConversationOnHost(env.ctx, 'conv_lazy_2', 'Renamed Thread Two');
+    assert.strictEqual(renRes.ok, true);
+    var afterRen = await csa.loadSingleOffloadedConversation(env.ctx, 'conv_lazy_2');
+    assert.strictEqual(afterRen.title, 'Renamed Thread Two', 'renameConversationOnHost updates title in .json');
+    assert.strictEqual(afterRen.messages.length, 2, 'renameConversationOnHost preserves all messages');
+
+    await csv.deleteConversationOnHost(env.ctx, 'conv_lazy_1');
+    var afterDel = await csa.loadSingleOffloadedConversation(env.ctx, 'conv_lazy_1');
+    assert.strictEqual(afterDel, null, 'deleteConversationOnHost removes deleted chat file');
+    assert.ok(await csa.loadSingleOffloadedConversation(env.ctx, 'conv_lazy_2'), 'deleteConversationOnHost leaves surviving chat intact');
+
+    // 5. Large closed historical tool card keeps header/status synchronous and hydrates full >32KB body on toggle
+    var prevDocT = globalThis.document;
+    globalThis.document = {
+      createElement: function createMockDocEl(tag) { return createVmMockElement(tag, ''); },
+      createDocumentFragment: function createMockFrag() { return createVmMockElement('div', 'frag'); }
+    };
+    try {
+      var bodyEl = createVmMockElement('div', 'cr-bot-body');
+      var msgListEl = createVmMockElement('div', 'cr-msg-list');
+      var replayState = { isHistoryReplay: true, toolCards: {} };
+      var card = tcr.appendToolCard(replayState, msgListEl, bodyEl, 'k_lazy_tc', 'runPlaywrightCode', { cmd: 'run' }, 'success', { output: largeToolOut });
+      assert.ok(card && card.dataset.deferredBody === '1', 'Closed >32KB historical tool card defers heavy <pre> body construction');
+      var cardBodyEl = card.querySelector('.cr-tool-card-body');
+      var resBox = cardBodyEl && cardBodyEl.querySelector('.cr-tool-card-result');
+      assert.ok(resBox, 'Closed >32KB historical tool card includes result container element');
+      assert.strictEqual(resBox.innerHTML, '', 'Deferred large result HTML is empty before toggle');
+      card.open = true;
+      card._hydrateDeferredBody();
+      assert.strictEqual(card.dataset.deferredBody, '0', 'Opening card hydrates deferred body cleanly');
+      assert.ok(resBox.innerHTML.indexOf(largeToolOut) !== -1, 'Hydrated tool card renders complete un-truncated output');
+    } finally {
+      globalThis.document = prevDocT;
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
+
 export async function runStorageAdapterAndUiParityTests() {
   await verifyAtomicPerChatOffloadAndDirtyFlush();
   await verifySlimDiffsRelativeMediaAndNoTripleWrite();
+  await verifyLazyChatHydrationAndZeroDataLoss();
   console.log('✓ PR C Passed: Atomic temp+rename offload, .meta.json index, Windows retry/sweep, dirty-only flush, slim <=50KB diffs, relative media URIs, and triple-write removal verified.');
 }

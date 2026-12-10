@@ -33,7 +33,8 @@ import * as wr from './webviewResponder.js';
 // ==========================================
 
 function routeWebviewReady(ctx) {
-  wc.handleWebviewReady(ctx.webview, ctx.context, ctx.statusBarItem);
+  var preferredId = ctx.message && ctx.message.activeConversationId ? String(ctx.message.activeConversationId) : '';
+  wc.handleWebviewReady(ctx.webview, ctx.context, ctx.statusBarItem, preferredId);
 }
 
 function routeGetSettings(ctx) {
@@ -82,6 +83,22 @@ function routeRequestWorkspaceFolder(ctx) {
 
 function routeSaveConversations(ctx) {
   cc.handleSaveConversations(ctx.message, ctx.context);
+}
+
+function routeRequestSingleConversation(ctx) {
+  cc.handleRequestSingleConversation(ctx.message, ctx.webview, ctx.context);
+}
+
+function routeRenameConversation(ctx) {
+  cc.handleRenameConversation(ctx.message, ctx.context);
+}
+
+function routeDeleteConversation(ctx) {
+  cc.handleDeleteConversation(ctx.message, ctx.context);
+}
+
+function routeClearAllConversations(ctx) {
+  cc.handleClearAllConversations(ctx.context);
 }
 
 function routeCompactConversation(ctx) {
@@ -307,6 +324,10 @@ var IPC_ROUTE_TABLE = {
   terminalCommand: routeRunInTerminal,
   requestWorkspaceFolder: routeRequestWorkspaceFolder,
   saveConversations: routeSaveConversations,
+  requestSingleConversation: routeRequestSingleConversation,
+  renameConversation: routeRenameConversation,
+  deleteConversation: routeDeleteConversation,
+  clearAllConversations: routeClearAllConversations,
   compactConversation: routeCompactConversation,
   saveTrace: routeSaveTrace,
   getTraces: routeGetTraces,

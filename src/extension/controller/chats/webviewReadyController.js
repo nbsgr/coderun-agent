@@ -8,6 +8,6 @@ import * as cb from '../../manager/chats/chatBootstrapService.js';
 // WEBVIEW READY CONTROLLER
 // ==========================================
 
-export function handleWebviewReady(webview, extensionContext, statusBarItem) {
-  return cb.initializeWebviewState(webview, extensionContext, statusBarItem);
+export function handleWebviewReady(webview, extensionContext, statusBarItem, preferredActiveId) {
+  return cb.initializeWebviewState(webview, extensionContext, statusBarItem, preferredActiveId);
 }

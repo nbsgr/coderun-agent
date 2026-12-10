@@ -33,6 +33,7 @@ export function convertPathToWebviewUri(webview, filePath) {
 
 export function rewriteMarkdownMediaPaths(webview, text) {
   if (!text || typeof text !== 'string' || !webview || !webview.asWebviewUri) return text;
+  if (text.indexOf('![') === -1) return text;
   var ws = wc.getWorkspaceFolder();
   function onMarkdownMediaMatch(match, alt, src) {
     var cleanSrc = String(src || '').trim();
@@ -100,11 +101,12 @@ export function convertMediaPathsToWebviewUris(webview, obj) {
 
 export function convertStoredConversationsToWebviewUris(webview, storedRaw) {
   if (!storedRaw || !webview || !webview.asWebviewUri) return storedRaw;
-  if (typeof storedRaw === 'string' && storedRaw.indexOf('"filePath"') === -1 && storedRaw.indexOf('![') === -1) {
+  var wasString = typeof storedRaw === 'string';
+  if (wasString && storedRaw.indexOf('"filePath"') === -1 && storedRaw.indexOf('![') === -1) {
     return storedRaw;
   }
   try {
-    var convs = typeof storedRaw === 'string' ? JSON.parse(storedRaw) : storedRaw;
+    var convs = wasString ? JSON.parse(storedRaw) : storedRaw;
     if (!Array.isArray(convs)) return storedRaw;
     for (var ci = 0; ci < convs.length; ci++) {
       var conv = convs[ci];
@@ -114,7 +116,7 @@ export function convertStoredConversationsToWebviewUris(webview, storedRaw) {
         }
       }
     }
-    return JSON.stringify(convs);
+    return wasString ? JSON.stringify(convs) : convs;
   } catch (err) {
     console.debug('[MEDIA] convertStoredConversationsToWebviewUris parse error:', err ? err.message : err);
     return storedRaw;

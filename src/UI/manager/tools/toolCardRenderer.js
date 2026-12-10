@@ -451,6 +451,19 @@ export function resolveToolCardStatusMeta(statusVal) {
   return TOOL_CARD_STATUS_META[key] || { norm: 'pending', label: 'Pending', active: true, iconState: 'pending' };
 }
 
+var LARGE_TOOL_BODY_DEFER_CHARS = 32768;
+
+function isPotentialVisualMediaResult(toolName, result, resText) {
+  if (toolName === 'generate_image' || toolName === 'generate_video' || toolName === 'screenshotPage') {
+    return true;
+  }
+  if (result && result.media) {
+    return true;
+  }
+  var txt = String(resText || '');
+  return txt.indexOf('![') !== -1;
+}
+
 export function appendToolCard(S, msgList, body, cardKey, toolName, args, status, result) {
   if (!body) return null;
   status = status || 'running';
@@ -528,22 +541,63 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
   var resultContainer = cx.mk('div', 'cr-tool-card-result cr-tool-card-output-block');
   resultContainer.style.display = 'none';
   var planFromArgs = (toolName === 'create_plan' || toolName === 'update_plan') && args && args.plan ? args.plan : '';
+  var resText = (result || planFromArgs) ? (formatToolResultText(toolName, result) || planFromArgs) : '';
+  var shouldDeferLargeOutput = Boolean(
+    S && S.isHistoryReplay === true &&
+    !card.open &&
+    !isPotentialVisualMediaResult(toolName, result, resText) &&
+    resText && resText.length > LARGE_TOOL_BODY_DEFER_CHARS
+  );
+
   if (result || planFromArgs) {
-    var resText = formatToolResultText(toolName, result) || planFromArgs;
-    var hasVisualMedia = um.renderToolResultContent(resultContainer, toolName, status, result, resText);
-    if (hasVisualMedia) {
-      card.dataset.hasVisualMedia = '1';
-      if (card.dataset.userClosed !== 'true') {
-        card.open = true;
+    if (shouldDeferLargeOutput) {
+      card.dataset.deferredBody = '1';
+      if (toolName === 'spawn_subagent' || toolName === 'wait_for_subagent' || toolName === 'subagent_response') {
+        var deferredSubId = (result && (result.agentId || result.subagent_id || result.id)) || (args && (args.agentId || args.subagent_id || args.id)) || '';
+        resultContainer.style.display = 'block';
+        resultContainer.innerHTML =
+          '<div class="cr-subagent-execution-line" style="margin-top:8px;">' +
+            '<button type="button" class="cr-subagent-execution-link" data-subagent-id="' + cx.esc(deferredSubId) + '" title="View subagent in Subagents tab">Execution ↗</button>' +
+          '</div>';
       }
-    }
-    if (toolName === 'spawn_subagent' || toolName === 'wait_for_subagent' || toolName === 'subagent_response') {
-      var subagentId = (result && (result.agentId || result.subagent_id || result.id)) || (args && (args.agentId || args.subagent_id || args.id)) || '';
-      resultContainer.style.display = 'block';
-      var execLinkHtml = '<div class="cr-subagent-execution-line" style="margin-top:8px;">' +
-        '<button type="button" class="cr-subagent-execution-link" data-subagent-id="' + cx.esc(subagentId) + '" title="View subagent in Subagents tab">Execution ↗</button>' +
-        '</div>';
-      resultContainer.innerHTML += execLinkHtml;
+      function hydrateDeferredToolResult() {
+        if (card.dataset.deferredBody !== '1') return;
+        card.dataset.deferredBody = '0';
+        um.renderToolResultContent(resultContainer, toolName, status, result, resText);
+        if (toolName === 'spawn_subagent' || toolName === 'wait_for_subagent' || toolName === 'subagent_response') {
+          var subIdLazy = (result && (result.agentId || result.subagent_id || result.id)) || (args && (args.agentId || args.subagent_id || args.id)) || '';
+          resultContainer.style.display = 'block';
+          resultContainer.innerHTML +=
+            '<div class="cr-subagent-execution-line" style="margin-top:8px;">' +
+              '<button type="button" class="cr-subagent-execution-link" data-subagent-id="' + cx.esc(subIdLazy) + '" title="View subagent in Subagents tab">Execution ↗</button>' +
+            '</div>';
+        }
+      }
+      function onLazyToolCardToggle() {
+        if (card.open) {
+          hydrateDeferredToolResult();
+        }
+      }
+      card._hydrateDeferredBody = hydrateDeferredToolResult;
+      if (typeof card.addEventListener === 'function') {
+        card.addEventListener('toggle', onLazyToolCardToggle);
+      }
+    } else {
+      var hasVisualMedia = um.renderToolResultContent(resultContainer, toolName, status, result, resText);
+      if (hasVisualMedia) {
+        card.dataset.hasVisualMedia = '1';
+        if (card.dataset.userClosed !== 'true') {
+          card.open = true;
+        }
+      }
+      if (toolName === 'spawn_subagent' || toolName === 'wait_for_subagent' || toolName === 'subagent_response') {
+        var subagentId = (result && (result.agentId || result.subagent_id || result.id)) || (args && (args.agentId || args.subagent_id || args.id)) || '';
+        resultContainer.style.display = 'block';
+        var execLinkHtml = '<div class="cr-subagent-execution-line" style="margin-top:8px;">' +
+          '<button type="button" class="cr-subagent-execution-link" data-subagent-id="' + cx.esc(subagentId) + '" title="View subagent in Subagents tab">Execution ↗</button>' +
+          '</div>';
+        resultContainer.innerHTML += execLinkHtml;
+      }
     }
   }
   cardBody.appendChild(resultContainer);
@@ -565,7 +619,9 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
 
   S.toolCards[cardKey] = card;
 
-  cx.scrollBottom(msgList);
+  if (!S || S.isHistoryReplay !== true) {
+    cx.scrollBottom(msgList);
+  }
   return card;
 }
 

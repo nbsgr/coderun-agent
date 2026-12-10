@@ -36,9 +36,27 @@ function normalizeLegacyToolMessage(msg) {
   return msg;
 }
 
+// Check whether a conversation already conforms to schemaVersion 3 with stamped seq and kind
+function isConversationAlreadyV3Normalized(conv) {
+  if (!conv || typeof conv !== 'object') return true;
+  if ((Number(conv.schemaVersion) || 0) < CURRENT_CHAT_SCHEMA_VERSION) return false;
+  if (!Array.isArray(conv.messages)) return true;
+  for (var i = 0; i < conv.messages.length; i++) {
+    var msg = conv.messages[i];
+    if (!msg || typeof msg !== 'object') continue;
+    if (msg.role === 'tool' && !msg.result && typeof msg.content === 'string') return false;
+    if (typeof msg.kind !== 'string' || !msg.kind) return false;
+    if (typeof msg.seq !== 'number' || !Number.isFinite(msg.seq) || msg.seq <= 0 || Math.floor(msg.seq) !== msg.seq) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Upgrade a single conversation record to schemaVersion 3 non-destructively (no CompactionRecord created)
 function migrateSingleConversation(conv) {
   if (!conv || typeof conv !== 'object') return conv;
+  if (isConversationAlreadyV3Normalized(conv)) return conv;
   var upgraded = Object.assign({}, conv);
   upgraded.schemaVersion = CURRENT_CHAT_SCHEMA_VERSION;
   var normalizedList = [];

@@ -15,9 +15,24 @@ import * as hsr from '../tools/historyStatusReconciler.js';
 // CHAT CONVERSATION HISTORY HYDRATION
 // ==========================================
 
-function findMatchingToolResponse(messages, toolId, assistantMsgIndex, toolCallIndex) {
+function buildTurnToolResponseMap(messages) {
+  var map = Object.create(null);
+  if (!Array.isArray(messages)) return map;
+  for (var i = 0; i < messages.length; i++) {
+    var msg = messages[i];
+    if (msg && msg.role === 'tool' && msg.tool_call_id && !map[msg.tool_call_id]) {
+      map[msg.tool_call_id] = msg;
+    }
+  }
+  return map;
+}
+
+function findMatchingToolResponse(messages, toolId, assistantMsgIndex, toolCallIndex, responseMap) {
   if (!messages) return null;
   if (toolId) {
+    if (responseMap && responseMap[toolId]) {
+      return responseMap[toolId];
+    }
     for (var i = 0; i < messages.length; i++) {
       if (messages[i].role === 'tool' && messages[i].tool_call_id === toolId) {
         return messages[i];
@@ -82,7 +97,11 @@ export function loadHistory(chatCtx, msgList, messages) {
     : msgList;
 
   var msgIndexTracker = -1;
-  for (var ti = 0; ti < turns.length; ti++) {
+  if (chatCtx && chatCtx.S) {
+    chatCtx.S.isHistoryReplay = true;
+  }
+  try {
+    for (var ti = 0; ti < turns.length; ti++) {
     var turn = turns[ti];
     if (turn.user) {
       msgIndexTracker++;
@@ -107,6 +126,7 @@ export function loadHistory(chatCtx, msgList, messages) {
       var body = cb.appendBotWrapper(targetListContainer);
       var combinedBotResponse = '';
       var matchedToolMsgSet = {};
+      var turnToolRespMap = buildTurnToolResponseMap(turn.botMessages);
       for (var mi = 0; mi < turn.botMessages.length; mi++) {
         msgIndexTracker++;
         var m = turn.botMessages[mi];
@@ -208,7 +228,7 @@ export function loadHistory(chatCtx, msgList, messages) {
               }
               var toolId = tc.id || '';
 
-              var matchingResultMsg = findMatchingToolResponse(turn.botMessages, toolId, mi, tci);
+              var matchingResultMsg = findMatchingToolResponse(turn.botMessages, toolId, mi, tci, turnToolRespMap);
               var status = 'success';
               var resultObj = null;
               if (matchingResultMsg) {
@@ -317,6 +337,11 @@ export function loadHistory(chatCtx, msgList, messages) {
   if (checkpoint && !checkpointRendered) {
     ck.appendCompactCheckpoint(targetListContainer, checkpoint);
     checkpointRendered = true;
+  }
+  } finally {
+    if (chatCtx && chatCtx.S) {
+      chatCtx.S.isHistoryReplay = false;
+    }
   }
 
   if (targetListContainer !== msgList) {

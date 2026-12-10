@@ -11,10 +11,7 @@ import * as csa from '../../repository/chats/conversationStorageAdapter.js';
 import * as csv from './conversationsService.js';
 import * as sm from '../../repository/models/selectedModelStore.js';
 import * as pms from '../../repository/models/pinnedModelsStore.js';
-import * as mu from '../media/mediaUriRewriter.js';
 import * as cm from './conversationSchemaMigrator.js';
-import * as csr from './conversationStatusReconciler.js';
-import * as lsh from './liveStatusHooks.js';
 import * as rs from '../settings/readSettingsService.js';
 import * as pr from '../models/providerRefreshService.js';
 import * as km from '../keybindingsManager.js';
@@ -29,42 +26,99 @@ function onInitialModelRefreshError(err) {
   console.error('[CHAT] Failed initial model refresh on webviewReady:', err ? err.message : err);
 }
 
-async function bootstrapConversationsTask(webview, extensionContext) {
+async function bootstrapConversationsTask(webview, extensionContext, preferredActiveId) {
   try {
     var idxState = extensionContext && extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
       ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
       : null;
-    var stored = '[]';
-    if (idxState && idxState.mode === 'file_offloaded') {
-      stored = await csa.loadStoredConversationsUnified(extensionContext);
+    var subCounts = sb.getSubagentCountsByParent ? sb.getSubagentCountsByParent() : {};
+    var selectedModel = sm.getSelectedModel(extensionContext);
+    var selectedProvider = sm.getSelectedProvider(extensionContext);
+    var pinnedModels = pms.getPinnedModels(extensionContext);
+    var alwaysDecisions = pm.listAlwaysDecisions();
+    var outboundSerialized = '[]';
+
+    if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
+      // Fast metadata index read (~20ms) + single active conversation file load
+      var dirState = await csa.reconcileChatDirectoryMeta(extensionContext.globalStorageUri);
+      var metas = Array.isArray(dirState && dirState.metas) ? dirState.metas : [];
+      var targetActiveId = '';
+      if (preferredActiveId) {
+        for (var mi = 0; mi < metas.length; mi++) {
+          if (metas[mi] && metas[mi].id === preferredActiveId) {
+            targetActiveId = metas[mi].id;
+            break;
+          }
+        }
+      }
+      if (!targetActiveId && metas.length > 0 && metas[0] && metas[0].id) {
+        targetActiveId = metas[0].id;
+      }
+
+      var normalizedActive = null;
+      if (targetActiveId) {
+        var activeRaw = await csa.loadSingleOffloadedConversation(extensionContext, targetActiveId);
+        if (activeRaw && activeRaw.id) {
+          csv.updateScopeSnapshotFromList(extensionContext, [activeRaw]);
+          var normalizedArr = csv.normalizeConversationsListForWebview(webview, extensionContext, [activeRaw]);
+          normalizedActive = normalizedArr[0] || activeRaw;
+        }
+      }
+
+      var outboundList = [];
+      for (var oi = 0; oi < metas.length; oi++) {
+        var meta = metas[oi];
+        if (!meta || !meta.id) continue;
+        if (normalizedActive && meta.id === normalizedActive.id) {
+          outboundList.push(normalizedActive);
+        } else {
+          var metaTs = Number(meta.updatedAt) || 0;
+          outboundList.push({
+            id: meta.id,
+            title: meta.title || 'New Chat',
+            updatedAt: metaTs,
+            createdAt: metaTs,
+            preview: typeof meta.preview === 'string' ? meta.preview : 'No messages yet',
+            messageCount: Number(meta.messageCount) || 0,
+            schemaVersion: meta.schemaVersion || 3,
+            isSummaryOnly: true
+          });
+        }
+      }
+      outboundSerialized = JSON.stringify(outboundList);
     } else {
-      stored = cs.loadStoredConversations(extensionContext);
+      var stored = cs.loadStoredConversations(extensionContext);
       if (cm.needsSchemaMigration(stored) && extensionContext && extensionContext.globalStorageUri) {
         var migState = await cm.migrateStoredConversationsWithBackup(extensionContext);
         if (migState && migState.payload) {
           stored = migState.payload;
         }
       }
+      var parsedList = [];
+      try {
+        var parsedInline = typeof stored === 'string' ? JSON.parse(stored || '[]') : stored;
+        parsedList = Array.isArray(parsedInline) ? parsedInline : [];
+      } catch (inlineParseErr) {
+        console.warn('[CHAT] Failed parsing inline conversations during bootstrap:', inlineParseErr ? inlineParseErr.message : inlineParseErr);
+      }
+      var normalizedInline = csv.normalizeConversationsListForWebview(webview, extensionContext, parsedList);
+      outboundSerialized = JSON.stringify(normalizedInline);
     }
-    var migrated = cm.migrateConversationsPayload(stored);
-    var reconciled = csr.reconcileOrphanedToolStatuses(migrated, lsh.getLiveConversationHooks());
-    var withBanners = csv.attachExternalV2CheckpointBanners(reconciled, extensionContext);
-    var selectedModel = sm.getSelectedModel(extensionContext);
-    var selectedProvider = sm.getSelectedProvider(extensionContext);
-    var pinnedModels = pms.getPinnedModels(extensionContext);
-    var storedWithWebviewUris = mu.convertStoredConversationsToWebviewUris(webview, withBanners);
+
     wr.postWebviewMessage(webview, {
       type: 'loadConversations',
-      conversations: storedWithWebviewUris,
+      conversations: outboundSerialized,
       selectedModel: selectedModel,
-      selectedProvider: selectedProvider
+      selectedProvider: selectedProvider,
+      subagentCounts: subCounts,
+      pinnedModels: pinnedModels,
+      decisions: alwaysDecisions
     }, '[CHAT]');
-    var subCounts = sb.getSubagentCountsByParent ? sb.getSubagentCountsByParent() : {};
     wr.postWebviewMessage(webview, { type: 'subagentCountsLoaded', counts: subCounts }, '[CHAT]');
     wr.postWebviewMessage(webview, { type: 'loadPinnedModels', pinnedModels: pinnedModels }, '[CHAT]');
     wr.postWebviewMessage(webview, {
       type: 'permissionState',
-      decisions: pm.listAlwaysDecisions()
+      decisions: alwaysDecisions
     }, '[CHAT]');
   } catch (e) {
     console.error('[CHAT] Failed to send initial conversation state to webview:', e ? e.message : e);
@@ -116,7 +170,7 @@ async function bootstrapMcpTask(webview) {
   }
 }
 
-export async function initializeWebviewState(webview, extensionContext, statusBarItem) {
+export async function initializeWebviewState(webview, extensionContext, statusBarItem, preferredActiveId) {
   var wsFolder = wc.getWorkspaceFolder();
   wr.postWebviewMessage(webview, { type: 'workspaceFolder', path: wsFolder }, '[CHAT]');
 
@@ -127,6 +181,6 @@ export async function initializeWebviewState(webview, extensionContext, statusBa
   await Promise.allSettled([
     bootstrapSettingsTask(webview, extensionContext),
     bootstrapMcpTask(webview),
-    bootstrapConversationsTask(webview, extensionContext)
+    bootstrapConversationsTask(webview, extensionContext, preferredActiveId)
   ]);
 }

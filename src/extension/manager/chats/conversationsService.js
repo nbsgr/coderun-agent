@@ -42,15 +42,61 @@ function getScopeSnapshotMap(extensionContext) {
   return _knownJsonByScope[key];
 }
 
-function updateScopeSnapshotFromList(extensionContext, list) {
+export function updateScopeSnapshotFromList(extensionContext, list) {
   if (!Array.isArray(list)) return;
   var snap = getScopeSnapshotMap(extensionContext);
   for (var i = 0; i < list.length; i++) {
     var item = list[i];
-    if (item && item.id) {
+    if (item && item.id && !item.isSummaryOnly) {
       snap[item.id] = JSON.stringify(item);
     }
   }
+}
+
+// Check whether an array or JSON string contains unloaded UI summary stubs
+function filterOutSummaryOnlyStubs(list) {
+  if (!Array.isArray(list)) return [];
+  var out = [];
+  for (var i = 0; i < list.length; i++) {
+    var item = list[i];
+    if (item && item.id && item.isSummaryOnly !== true) {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+// Restore full existing records over any accidental isSummaryOnly stubs before full-list persistence
+function restoreExistingRecordsOverSummaryStubs(existingList, incomingRawOrList) {
+  var incomingArr = parseConversationArraySafe(incomingRawOrList);
+  if (incomingArr.length === 0) return incomingRawOrList;
+  var hasSummaryStub = false;
+  for (var i = 0; i < incomingArr.length; i++) {
+    if (incomingArr[i] && incomingArr[i].isSummaryOnly === true) {
+      hasSummaryStub = true;
+      break;
+    }
+  }
+  if (!hasSummaryStub) return incomingRawOrList;
+  var existingById = {};
+  if (Array.isArray(existingList)) {
+    for (var ei = 0; ei < existingList.length; ei++) {
+      var ex = existingList[ei];
+      if (ex && ex.id) existingById[ex.id] = ex;
+    }
+  }
+  var merged = [];
+  for (var mi = 0; mi < incomingArr.length; mi++) {
+    var inc = incomingArr[mi];
+    if (inc && inc.isSummaryOnly === true) {
+      if (inc.id && existingById[inc.id]) {
+        merged.push(existingById[inc.id]);
+      }
+      continue;
+    }
+    merged.push(inc);
+  }
+  return typeof incomingRawOrList === 'string' ? JSON.stringify(merged) : merged;
 }
 
 function parseConversationArraySafe(payload) {
@@ -158,7 +204,7 @@ export async function saveConversations(message, extensionContext, opts) {
 
     // Fast path: when already offloaded and only partial conversations arrived, touch ONLY those chat files on disk
     if (message.partialConversations && !message.conversations && idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
-      var partialList = parseConversationArraySafe(message.partialConversations);
+      var partialList = filterOutSummaryOnlyStubs(parseConversationArraySafe(message.partialConversations));
       var stampedPartials = cm.migrateConversationsPayload(partialList);
       var chatsDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
       var snapPartial = getScopeSnapshotMap(extensionContext);
@@ -197,7 +243,7 @@ export async function saveConversations(message, extensionContext, opts) {
     var incomingPayload = message.conversations;
     var dirtyMap = (opts && opts.dirtyIds) ? opts.dirtyIds : null;
     if (!incomingPayload && message.partialConversations) {
-      var partialItems = parseConversationArraySafe(message.partialConversations);
+      var partialItems = filterOutSummaryOnlyStubs(parseConversationArraySafe(message.partialConversations));
       incomingPayload = mergePartialConversationsIntoList(existingList, partialItems);
       if (!dirtyMap) {
         dirtyMap = {};
@@ -207,6 +253,8 @@ export async function saveConversations(message, extensionContext, opts) {
           }
         }
       }
+    } else if (incomingPayload) {
+      incomingPayload = restoreExistingRecordsOverSummaryStubs(existingList, incomingPayload);
     }
 
     var stampedPayload = cm.migrateConversationsPayload(incomingPayload);
@@ -243,7 +291,7 @@ export function scheduleHostSaveConversations(message, extensionContext, delayMs
   _pendingContext = extensionContext;
 
   if (message.partialConversations) {
-    var partialArr = parseConversationArraySafe(message.partialConversations);
+    var partialArr = filterOutSummaryOnlyStubs(parseConversationArraySafe(message.partialConversations));
     for (var pi = 0; pi < partialArr.length; pi++) {
       var pConv = partialArr[pi];
       if (pConv && pConv.id) {
@@ -267,7 +315,7 @@ export function scheduleHostSaveConversations(message, extensionContext, delayMs
     var list = parseConversationArraySafe(message.conversations);
     for (var i = 0; i < list.length; i++) {
       var conv = list[i];
-      if (!conv || !conv.id) continue;
+      if (!conv || !conv.id || conv.isSummaryOnly === true) continue;
       if (!hasKnownSnap || JSON.stringify(conv) !== snap[conv.id]) {
         _dirtyConversationIds[conv.id] = true;
       }
@@ -363,19 +411,152 @@ export function attachExternalV2CheckpointBanners(reconciledPayload, extensionCo
   return wasString ? JSON.stringify(out) : out;
 }
 
-function sendLoadedConversationsToWebview(webview, extensionContext, storedPayload) {
-  var migrated = cm.migrateConversationsPayload(storedPayload);
+// Normalize a parsed conversation array once for webview display (single-pass pipeline)
+export function normalizeConversationsListForWebview(webview, extensionContext, convList) {
+  if (!Array.isArray(convList)) return [];
+  var migrated = cm.migrateConversationsPayload(convList);
   var reconciled = csr.reconcileOrphanedToolStatuses(migrated, lsh.getLiveConversationHooks());
   var withBanners = attachExternalV2CheckpointBanners(reconciled, extensionContext);
+  return mu.convertStoredConversationsToWebviewUris(webview, withBanners);
+}
+
+function sendLoadedConversationsToWebview(webview, extensionContext, storedPayload) {
+  var parsed = parseConversationArraySafe(storedPayload);
+  var normalized = normalizeConversationsListForWebview(webview, extensionContext, parsed);
   var selectedModel = sm.getSelectedModel(extensionContext);
   var selectedProvider = sm.getSelectedProvider(extensionContext);
-  var storedWithWebviewUris = mu.convertStoredConversationsToWebviewUris(webview, withBanners);
   wr.postWebviewMessage(webview, {
     type: 'loadConversations',
-    conversations: storedWithWebviewUris,
+    conversations: JSON.stringify(normalized),
     selectedModel: selectedModel,
     selectedProvider: selectedProvider
   }, '[CHAT]');
+}
+
+// Hydrate a single full conversation on demand when user clicks an unloaded summary thread
+export async function loadAndSendSingleConversation(webview, extensionContext, conversationId) {
+  if (!webview || !extensionContext || !conversationId) return { ok: false };
+  try {
+    var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
+      ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
+      : null;
+    var targetConv = null;
+    if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
+      targetConv = await csa.loadSingleOffloadedConversation(extensionContext, conversationId);
+    } else {
+      var inlineList = parseConversationArraySafe(cs.loadStoredConversations(extensionContext));
+      for (var i = 0; i < inlineList.length; i++) {
+        if (inlineList[i] && inlineList[i].id === conversationId) {
+          targetConv = inlineList[i];
+          break;
+        }
+      }
+    }
+    if (!targetConv) {
+      wr.postWebviewMessage(webview, {
+        type: 'singleConversationLoaded',
+        conversationId: conversationId,
+        conversation: null,
+        notFound: true
+      }, '[CHAT]');
+      return { ok: false, notFound: true };
+    }
+    updateScopeSnapshotFromList(extensionContext, [targetConv]);
+    var normalizedArr = normalizeConversationsListForWebview(webview, extensionContext, [targetConv]);
+    var normalizedConv = normalizedArr[0] || targetConv;
+    wr.postWebviewMessage(webview, {
+      type: 'singleConversationLoaded',
+      conversationId: conversationId,
+      conversation: normalizedConv
+    }, '[CHAT]');
+    return { ok: true, conversation: normalizedConv };
+  } catch (loadErr) {
+    console.error('[CHAT] Failed loading single conversation ' + conversationId + ':', loadErr ? loadErr.message : loadErr);
+    wr.postWebviewMessage(webview, {
+      type: 'singleConversationLoaded',
+      conversationId: conversationId,
+      conversation: null,
+      error: loadErr ? loadErr.message : 'Load failed'
+    }, '[CHAT]');
+    return { ok: false, error: loadErr ? loadErr.message : 'Load failed' };
+  }
+}
+
+// Rename a single conversation safely on disk without overwriting unloaded messages
+export async function renameConversationOnHost(extensionContext, conversationId, title) {
+  if (!extensionContext || !conversationId || !title) return { ok: false };
+  try {
+    var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
+      ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
+      : null;
+    if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
+      var patchRes = await csa.patchOffloadedConversationTitle(extensionContext, conversationId, title);
+      if (patchRes && patchRes.ok && patchRes.conversation) {
+        updateScopeSnapshotFromList(extensionContext, [patchRes.conversation]);
+      }
+      return patchRes;
+    }
+    var inlineList = parseConversationArraySafe(cs.loadStoredConversations(extensionContext));
+    var changed = false;
+    for (var i = 0; i < inlineList.length; i++) {
+      if (inlineList[i] && inlineList[i].id === conversationId) {
+        inlineList[i] = Object.assign({}, inlineList[i], {
+          title: String(title),
+          updatedAt: Math.max(Number(inlineList[i].updatedAt) || 0, Date.now())
+        });
+        changed = true;
+        break;
+      }
+    }
+    if (changed) {
+      await cs.saveStoredConversations(extensionContext, JSON.stringify(inlineList));
+      updateScopeSnapshotFromList(extensionContext, inlineList);
+    }
+    return { ok: changed };
+  } catch (renameErr) {
+    console.error('[CHAT] Failed renaming conversation ' + conversationId + ':', renameErr ? renameErr.message : renameErr);
+    return { ok: false, error: renameErr ? renameErr.message : 'Rename failed' };
+  }
+}
+
+// Delete a single conversation safely on host without rewriting surviving threads
+export async function deleteConversationOnHost(extensionContext, conversationId) {
+  if (!extensionContext || !conversationId) return { ok: false };
+  try {
+    delete _dirtyConversationIds[conversationId];
+    delete _pendingPartialsById[conversationId];
+    var snap = getScopeSnapshotMap(extensionContext);
+    delete snap[conversationId];
+
+    var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
+      ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
+      : null;
+    if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
+      return await csa.deleteOffloadedConversationFile(extensionContext, conversationId);
+    }
+    var inlineList = parseConversationArraySafe(cs.loadStoredConversations(extensionContext));
+    var remaining = [];
+    for (var i = 0; i < inlineList.length; i++) {
+      if (inlineList[i] && inlineList[i].id !== conversationId) {
+        remaining.push(inlineList[i]);
+      }
+    }
+    await cs.saveStoredConversations(extensionContext, JSON.stringify(remaining));
+    return { ok: true };
+  } catch (delErr) {
+    console.error('[CHAT] Failed deleting conversation ' + conversationId + ':', delErr ? delErr.message : delErr);
+    return { ok: false, error: delErr ? delErr.message : 'Delete failed' };
+  }
+}
+
+// Clear all conversations cleanly on host without touching surviving caches
+export async function clearAllConversationsOnHost(extensionContext) {
+  if (!extensionContext) return { ok: false };
+  _dirtyConversationIds = {};
+  _pendingPartialsById = {};
+  _pendingRawPayload = null;
+  _knownJsonByScope[resolveStorageScopeKey(extensionContext)] = Object.create(null);
+  return await csa.clearAllOffloadedConversationFiles(extensionContext);
 }
 
 export function requestConversations(webview, extensionContext) {

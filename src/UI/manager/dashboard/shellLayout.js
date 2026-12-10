@@ -60,7 +60,10 @@ export function renderDashboard(container) {
     ds.state.isLoadingModels = true;
     ms.renderModelOptions();
     ms.updateModelSelectValue();
-    window.VSCODE_API.postMessage({ type: "webviewReady" });
+    window.VSCODE_API.postMessage({
+      type: "webviewReady",
+      activeConversationId: ds.state.activeConversationId || null
+    });
   } else {
     ps.loadStandaloneSettings();
     ms.loadModels();

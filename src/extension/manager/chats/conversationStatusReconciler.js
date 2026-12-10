@@ -214,17 +214,35 @@ export function reconcileOrphanedToolStatuses(rawOrList, liveStateHooks) {
       nextList.push(conv);
       continue;
     }
-    var copyMsgs = conv.messages.slice();
-    var settlements = collectConversationSettlements(copyMsgs);
-    for (var sKey in settlements.subagentOutcomes) {
-      if (Object.prototype.hasOwnProperty.call(settlements.subagentOutcomes, sKey)) {
-        shu.markSubagentLaunchMessageSettled(copyMsgs, sKey, settlements.subagentOutcomes[sKey]);
+    var settlements = collectConversationSettlements(conv.messages);
+    var hasSubagentSettlements = false;
+    for (var chkKey in settlements.subagentOutcomes) {
+      if (Object.prototype.hasOwnProperty.call(settlements.subagentOutcomes, chkKey)) {
+        hasSubagentSettlements = true;
+        break;
       }
     }
-    for (var mi = 0; mi < copyMsgs.length; mi++) {
-      copyMsgs[mi] = reconcileSingleToolMessage(copyMsgs[mi], mi, conv.id || '', settlements, hooks);
+    var copyMsgs = hasSubagentSettlements ? conv.messages.slice() : null;
+    if (hasSubagentSettlements) {
+      for (var sKey in settlements.subagentOutcomes) {
+        if (Object.prototype.hasOwnProperty.call(settlements.subagentOutcomes, sKey)) {
+          shu.markSubagentLaunchMessageSettled(copyMsgs, sKey, settlements.subagentOutcomes[sKey]);
+        }
+      }
     }
-    nextList.push(Object.assign({}, conv, { messages: copyMsgs }));
+    var sourceMsgs = copyMsgs || conv.messages;
+    for (var mi = 0; mi < sourceMsgs.length; mi++) {
+      var origMsg = sourceMsgs[mi];
+      var nextMsg = reconcileSingleToolMessage(origMsg, mi, conv.id || '', settlements, hooks);
+      if (nextMsg !== origMsg) {
+        if (!copyMsgs) {
+          copyMsgs = conv.messages.slice();
+          sourceMsgs = copyMsgs;
+        }
+        copyMsgs[mi] = nextMsg;
+      }
+    }
+    nextList.push(copyMsgs ? Object.assign({}, conv, { messages: copyMsgs }) : conv);
   }
 
   return wasString ? JSON.stringify(nextList) : nextList;
