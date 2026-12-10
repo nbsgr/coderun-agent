@@ -328,7 +328,9 @@ export function saveConversationMessage(convId, role, content, extra) {
     }
   }
   if (!conversation) return;
-  conversation.schemaVersion = 2;
+  if (!conversation.schemaVersion || conversation.schemaVersion < 4) {
+    conversation.schemaVersion = 4;
+  }
   if (!conversation.messages) conversation.messages = [];
   if (!conversation.model && ds.state.selectedModel) conversation.model = ds.state.selectedModel;
   if (!conversation.provider && ds.state.selectedProvider) conversation.provider = ds.state.selectedProvider;
@@ -392,7 +394,9 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
     }
   }
   if (!conversation) return;
-  conversation.schemaVersion = 2;
+  if (!conversation.schemaVersion || conversation.schemaVersion < 4) {
+    conversation.schemaVersion = 4;
+  }
   if (!conversation.messages) conversation.messages = [];
   if (!conversation.model && ds.state.selectedModel) conversation.model = ds.state.selectedModel;
   if (!conversation.provider && ds.state.selectedProvider) conversation.provider = ds.state.selectedProvider;

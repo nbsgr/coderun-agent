@@ -27,11 +27,13 @@ function buildUniqueTempPath(targetPath) {
 function enqueueSerializedWrite(lockKey, writeTask) {
   var prev = _fileWriteChains[lockKey] || Promise.resolve();
   var next = prev.catch(function ignorePriorErr() { return null; }).then(writeTask);
-  var tracked = next.finally(function cleanupChain() {
+  function cleanupChain() {
     if (_fileWriteChains[lockKey] === tracked) {
       delete _fileWriteChains[lockKey];
     }
-  });
+    return null;
+  }
+  var tracked = next.then(cleanupChain, cleanupChain);
   _fileWriteChains[lockKey] = tracked;
   return next;
 }

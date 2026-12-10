@@ -1491,7 +1491,9 @@ export function handleEvent(chatCtx, ev, S) {
                     if (msg.result) {
                       msg.result.status = ev.type === 'subagent_completed' ? 'completed' : 'failed';
                       msg.result.output = subOutput;
-                      msg.result.summary = subOutput;
+                      if (msg.result.summary === subOutput) {
+                        delete msg.result.summary;
+                      }
                       msg.result.success = ev.type === 'subagent_completed';
                     }
                     break;
@@ -1528,7 +1530,6 @@ export function handleEvent(chatCtx, ev, S) {
                 role: subRole,
                 status: ev.type === 'subagent_completed' ? 'completed' : 'failed',
                 output: subOutput,
-                summary: subOutput,
                 result: subRes,
                 error: ev.error
               }

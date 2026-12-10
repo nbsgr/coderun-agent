@@ -61,6 +61,11 @@ async function bootstrapConversationsTask(webview, extensionContext, preferredAc
         var activeRaw = await csa.loadSingleOffloadedConversation(extensionContext, targetActiveId);
         if (activeRaw && activeRaw.id) {
           csv.updateScopeSnapshotFromList(extensionContext, [activeRaw]);
+          if ((Number(activeRaw.schemaVersion) || 0) < cm.CURRENT_CHAT_SCHEMA_VERSION) {
+            cm.migrateSingleOffloadedConversationOnOpen(extensionContext, activeRaw).catch(function onBootMigErr(migErr) {
+              console.debug('[CHAT SCHEMA] Background startup v4 migration skipped:', migErr ? migErr.message : migErr);
+            });
+          }
           var normalizedArr = csv.normalizeConversationsListForWebview(webview, extensionContext, [activeRaw]);
           normalizedActive = normalizedArr[0] || activeRaw;
         }

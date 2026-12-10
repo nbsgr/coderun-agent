@@ -18,6 +18,7 @@ import * as voh from './visualObservationHelper.js';
 import * as co from '../../tools/shared/classifyToolOutcome.js';
 import * as nc from '../../tools/shared/normalizeConversationToolCallId.js';
 import * as csv from '../chats/conversationsService.js';
+import * as cd from '../chats/conversationDeduplicator.js';
 
 // ==========================================
 // TOOL BATCH EXECUTION & HYGIENE GUARDS
@@ -332,13 +333,13 @@ export async function runToolCallBatch(batchCtx) {
   sendHistoryUpdate();
 
   for (var j = 0; j < toolResults.length; j++) {
-    messages.push({
+    messages.push(cd.deduplicateToolMessage({
       role: 'tool',
       tool_call_id: toolResults[j].tool_call_id,
       content: toolResults[j].formattedResult,
       tool_name: toolResults[j].tool_name,
       result: toolResults[j].result
-    });
+    }));
   }
 
   var visualObsMsg = await voh.buildScreenshotObservationMessage(toolResults);

@@ -4,6 +4,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import * as cr from 'node:crypto';
 import * as cs from '../../repository/chats/conversationStore.js';
 import * as csa from '../../repository/chats/conversationStorageAdapter.js';
 import * as ccs from '../../repository/chats/compactionCheckpointStore.js';
@@ -42,13 +43,19 @@ function getScopeSnapshotMap(extensionContext) {
   return _knownJsonByScope[key];
 }
 
+function computeConversationDigest(conv) {
+  if (!conv) return '';
+  var serialized = typeof conv === 'string' ? conv : JSON.stringify(conv);
+  return cr.createHash('sha256').update(serialized).digest('hex') + ':' + serialized.length;
+}
+
 export function updateScopeSnapshotFromList(extensionContext, list) {
   if (!Array.isArray(list)) return;
   var snap = getScopeSnapshotMap(extensionContext);
   for (var i = 0; i < list.length; i++) {
     var item = list[i];
     if (item && item.id && !item.isSummaryOnly) {
-      snap[item.id] = JSON.stringify(item);
+      snap[item.id] = computeConversationDigest(item);
     }
   }
 }
@@ -173,16 +180,16 @@ function detectChangedConversationIds(existingRaw, nextRaw) {
     for (var pi = 0; pi < prevList.length; pi++) {
       var prevItem = prevList[pi];
       if (prevItem && prevItem.id) {
-        var comparablePrev = (Number(prevItem.schemaVersion) >= cm.CURRENT_CHAT_SCHEMA_VERSION)
+        var comparablePrev = (Number(prevItem.schemaVersion) >= 3)
           ? cm.migrateConversationsPayload([prevItem])[0]
           : prevItem;
-        prevJsonById[prevItem.id] = JSON.stringify(comparablePrev);
+        prevJsonById[prevItem.id] = computeConversationDigest(comparablePrev);
       }
     }
     for (var ni = 0; ni < nextList.length; ni++) {
       var nc = nextList[ni];
       if (!nc || !nc.id) continue;
-      if (JSON.stringify(nc) !== prevJsonById[nc.id]) {
+      if (computeConversationDigest(nc) !== prevJsonById[nc.id]) {
         changed[nc.id] = true;
       }
     }
@@ -218,7 +225,7 @@ export async function saveConversations(message, extensionContext, opts) {
           : [nextConv];
         var finalConv = protectedArr[0] || nextConv;
         await csa.saveConversationFileAtomic(chatsDir, finalConv);
-        snapPartial[finalConv.id] = JSON.stringify(finalConv);
+        snapPartial[finalConv.id] = computeConversationDigest(finalConv);
         delete _dirtyConversationIds[finalConv.id];
         partialWritten++;
       }
@@ -316,7 +323,7 @@ export function scheduleHostSaveConversations(message, extensionContext, delayMs
     for (var i = 0; i < list.length; i++) {
       var conv = list[i];
       if (!conv || !conv.id || conv.isSummaryOnly === true) continue;
-      if (!hasKnownSnap || JSON.stringify(conv) !== snap[conv.id]) {
+      if (!hasKnownSnap || computeConversationDigest(conv) !== snap[conv.id]) {
         _dirtyConversationIds[conv.id] = true;
       }
     }
@@ -462,6 +469,11 @@ export async function loadAndSendSingleConversation(webview, extensionContext, c
       return { ok: false, notFound: true };
     }
     updateScopeSnapshotFromList(extensionContext, [targetConv]);
+    if (idxState && idxState.mode === 'file_offloaded' && (Number(targetConv.schemaVersion) || 0) < cm.CURRENT_CHAT_SCHEMA_VERSION) {
+      cm.migrateSingleOffloadedConversationOnOpen(extensionContext, targetConv).catch(function onSingleMigErr(migErr) {
+        console.debug('[CHAT SCHEMA] Background v4 migration skipped:', migErr ? migErr.message : migErr);
+      });
+    }
     var normalizedArr = normalizeConversationsListForWebview(webview, extensionContext, [targetConv]);
     var normalizedConv = normalizedArr[0] || targetConv;
     wr.postWebviewMessage(webview, {

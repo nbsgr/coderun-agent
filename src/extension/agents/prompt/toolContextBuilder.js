@@ -2,6 +2,7 @@
 // Extracted from agentLoop.js. All functions are pure or operate on their arguments only.
 
 import * as toolRegistry from '../../tools/toolRegistry.js';
+import * as tor from '../../tools/shared/toolOutputReader.js';
 
 /**
  * Build the context object passed to every tool execution.
@@ -120,7 +121,8 @@ export function normalizeToolOutput(result, formattedResult) {
   }
   if (!result) return '';
   if (typeof result === 'string') return result.trim();
-  var out = result.message || result.output || result.content || result.error || '';
+  if (typeof result.message === 'string' && result.message) return result.message.trim();
+  var out = tor.extractToolResultText(result, '');
   if (typeof out === 'string') return out.trim();
   return JSON.stringify(out);
 }

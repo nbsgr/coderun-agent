@@ -3,6 +3,7 @@
 // ==========================================
 
 import * as cx from '../chats/chatContextState.js';
+import * as tor from './toolOutputReader.js';
 
 // Detect whether tool output includes screenshots, generated images, or video media
 function isVisualMediaOutput(toolName, result, resText) {
@@ -16,17 +17,56 @@ function isVisualMediaOutput(toolName, result, resText) {
   return txt.indexOf('![Generated Image') !== -1 || txt.indexOf('![Generated Video') !== -1 || txt.indexOf('![') !== -1;
 }
 
-// Prefer resolved webviewUri inside markdown image tags when present on stored/live media objects
+// Extract normalized basename from a file path or webview URI without query/fragment noise
+function extractMediaBasename(srcPath) {
+  if (!srcPath || typeof srcPath !== 'string') return '';
+  var clean = srcPath.split('?')[0].split('#')[0].replace(/\\/g, '/');
+  var parts = clean.split('/');
+  var tail = parts.length > 0 ? parts[parts.length - 1] : '';
+  try {
+    return decodeURIComponent(tail).toLowerCase();
+  } catch (err) {
+    console.debug('[MEDIA RENDER] Basename decode note:', err ? err.message : err);
+    return tail.toLowerCase();
+  }
+}
+
+// Prefer resolved webviewUri inside markdown image tags without double-nesting substrings
 function preferWebviewMediaMarkdown(result, resText) {
   var txt = String(resText || '');
-  if (!result || !result.media || !result.media.webviewUri) {
+  if (!result || txt.indexOf('![') === -1) {
     return txt;
   }
-  var rawFilePath = result.media.filePath ? String(result.media.filePath) : '';
-  if (rawFilePath && txt.indexOf(rawFilePath) !== -1) {
-    return txt.split(rawFilePath).join(result.media.webviewUri);
+  var mediaItems = [];
+  if (result.media && typeof result.media === 'object' && result.media.webviewUri) {
+    mediaItems.push(result.media);
   }
-  return txt;
+  if (Array.isArray(result.mediaList)) {
+    for (var i = 0; i < result.mediaList.length; i++) {
+      if (result.mediaList[i] && typeof result.mediaList[i] === 'object' && result.mediaList[i].webviewUri) {
+        mediaItems.push(result.mediaList[i]);
+      }
+    }
+  }
+  if (mediaItems.length === 0) {
+    return txt;
+  }
+
+  function replaceMarkdownSrcWithWebviewUri(match, alt, src) {
+    var srcStr = String(src || '').trim();
+    var srcBase = extractMediaBasename(srcStr);
+    for (var mi = 0; mi < mediaItems.length; mi++) {
+      var item = mediaItems[mi];
+      var itemPath = item.filePath ? String(item.filePath) : '';
+      var itemName = item.filename ? String(item.filename).toLowerCase() : extractMediaBasename(itemPath);
+      if ((itemName && srcBase && srcBase === itemName) || (itemPath && srcStr === itemPath)) {
+        return '![' + alt + '](' + item.webviewUri + ')';
+      }
+    }
+    return match;
+  }
+
+  return txt.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, replaceMarkdownSrcWithWebviewUri);
 }
 
 // Render tool output blocks uniformly for both live streaming (updateToolCard) and reload (appendToolCard)
@@ -36,10 +76,7 @@ export function renderToolResultContent(resultContainer, toolName, status, resul
 
   if (status === 'error') {
     resultContainer.style.display = 'block';
-    var rawErr = (result && (result.message || result.error || result.content)) || (resText || 'Error');
-    var errorMsg = (rawErr && typeof rawErr === 'object')
-      ? (rawErr.message || rawErr.error || JSON.stringify(rawErr))
-      : String(rawErr || 'Error');
+    var errorMsg = tor.getToolErrorText(result, resText);
     resultContainer.innerHTML =
       '<div class="cr-tool-card-block-label">Tool Output</div>' +
       '<div class="cr-tool-card-error-msg">' + cx.I.err + ' ' + cx.esc(errorMsg) + '</div>';
@@ -66,7 +103,7 @@ export function renderToolResultContent(resultContainer, toolName, status, resul
     return hasVisualMedia;
   }
 
-  var fallbackVal = (result && (result.message || result.output || result.stdout || result.content)) || '';
+  var fallbackVal = tor.getToolOutputText(result, (result && result.stdout) || '');
   if (fallbackVal) {
     resultContainer.style.display = 'block';
     var fallbackStr = typeof fallbackVal === 'string' ? fallbackVal : JSON.stringify(fallbackVal, null, 2);

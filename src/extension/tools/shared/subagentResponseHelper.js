@@ -2,6 +2,8 @@
 // SUBAGENT COMPLETION RESPONSE FORMATTER
 // ==========================================
 
+import * as tor from './toolOutputReader.js';
+
 // Extract summary text, emit synthetic subagent_response event, and return formatted outcome
 export function formatAndEmitSubagentCompletion(opts) {
   var id = opts.id;
@@ -11,7 +13,7 @@ export function formatAndEmitSubagentCompletion(opts) {
   var result = opts.result;
   var sendEvent = opts.sendEvent;
 
-  var subSummary = (result && (result.summary || (result.result && result.result.summary) || result.output || result.content)) || '';
+  var subSummary = (result && (result.summary || (result.result && result.result.summary))) || tor.extractToolResultText(result, '');
   if (!subSummary && result && result.finalResponse) {
     subSummary = typeof result.finalResponse === 'string' ? result.finalResponse : (result.finalResponse.text || '');
   }
@@ -44,17 +46,16 @@ export function formatAndEmitSubagentCompletion(opts) {
       output: finalOutputText,
       summary: subSummary,
       formattedResult: wsFormatted,
-      result: {
+      result: Object.assign({
         agentId: id,
         subagent_id: id,
         name: name,
         role: role,
         status: wsStatus,
         output: finalOutputText,
-        summary: subSummary,
         result: result,
         args: wsRespArgs
-      }
+      }, (subSummary && subSummary !== finalOutputText) ? { summary: subSummary } : {})
     });
   }
 

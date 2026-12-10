@@ -38,13 +38,20 @@ export function rewriteMarkdownMediaPaths(webview, text) {
   function onMarkdownMediaMatch(match, alt, src) {
     var cleanSrc = String(src || '').trim();
     var low = cleanSrc.toLowerCase();
-    if (low.startsWith('http://') || low.startsWith('https://') || low.startsWith('vscode-webview:') ||
+    var isStaleManagedUri = (low.indexOf('vscode-resource') !== -1 || low.indexOf('vscode-cdn') !== -1 || low.startsWith('vscode-webview:')) && low.indexOf('/media/') !== -1;
+    if (isStaleManagedUri) {
+      var relNorm = cleanSrc.replace(/\\/g, '/');
+      var mediaIdx = relNorm.lastIndexOf('/media/');
+      cleanSrc = 'media/' + decodeURIComponent(relNorm.slice(mediaIdx + 7).split('?')[0].split('#')[0]);
+      low = cleanSrc.toLowerCase();
+    } else if (low.startsWith('http://') || low.startsWith('https://') || low.startsWith('vscode-webview:') ||
         low.startsWith('vscode-resource:') || low.startsWith('data:') || low.startsWith('blob:') ||
         cleanSrc.startsWith('#')) {
       return match;
     }
     var targetPath = cleanSrc;
-    if (!path.isAbsolute(cleanSrc) && ws) {
+    var normForward = cleanSrc.replace(/\\/g, '/');
+    if (!path.isAbsolute(cleanSrc) && !normForward.startsWith('media/') && ws) {
       var safeRel = ps.resolveSafePath(cleanSrc, ws);
       if (safeRel.safe && safeRel.canonicalPath) {
         targetPath = safeRel.canonicalPath;

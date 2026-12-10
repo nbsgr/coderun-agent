@@ -251,7 +251,7 @@ async function verifyKindBackfillAndFileBackupMigration() {
     await ccs.saveCompactionCheckpoint(mockCtx, 'conv_mig_r2', { schemaVersion: 1, frontiers: { reasoningSeq: 5, toolSeq: 3, narrationSeq: 0, foldSeq: 0 } });
     assert.ok(ccs.loadCompactionCheckpoint(mockCtx, 'conv_mig_r2').frontiers.reasoningSeq === 5);
     var savedConvCheck = JSON.parse(gsMap.coderun_conversations);
-    assert.strictEqual(savedConvCheck[0].schemaVersion, 3, 'External checkpoint save never mutates coderun_conversations');
+    assert.strictEqual(savedConvCheck[0].schemaVersion, csm.CURRENT_CHAT_SCHEMA_VERSION, 'External checkpoint save never mutates coderun_conversations');
   } finally {
     fs.rmSync(tmpStorageRoot, { recursive: true, force: true });
   }

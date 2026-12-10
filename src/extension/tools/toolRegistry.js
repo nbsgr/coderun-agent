@@ -487,8 +487,14 @@ function defaultFormatResult(toolName, result) {
   }
   if (res.content !== undefined) parts.push('Content:' + res.content);
   if (res.stdout !== undefined && res.stdout) parts.push('Stdout:\n' + res.stdout);
-  if (res.output !== undefined) parts.push('Output:' + res.output);
-  if (res.message !== undefined) parts.push('Message: ' + res.message);
+  if (res.output !== undefined && (res.content === undefined || String(res.output) !== String(res.content))) {
+    parts.push('Output:' + res.output);
+  }
+  if (res.message !== undefined &&
+      (res.content === undefined || String(res.message) !== String(res.content)) &&
+      (res.output === undefined || String(res.message) !== String(res.output))) {
+    parts.push('Message: ' + res.message);
+  }
   if (res.entries !== undefined) parts.push('Entries: ' + JSON.stringify(res.entries));
   if (res.symbols !== undefined) parts.push('Symbols: ' + JSON.stringify(res.symbols));
   if (res.definitions !== undefined) parts.push('Definitions: ' + JSON.stringify(res.definitions));

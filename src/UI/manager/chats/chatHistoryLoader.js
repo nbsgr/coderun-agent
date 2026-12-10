@@ -10,6 +10,7 @@ import * as up from '../permissions/unifiedPermissionCardRenderer.js';
 import * as tr from '../tools/terminalCardRenderer.js';
 import * as tx from '../tools/toolCardRenderer.js';
 import * as hsr from '../tools/historyStatusReconciler.js';
+import * as tor from '../tools/toolOutputReader.js';
 
 // ==========================================
 // CHAT CONVERSATION HISTORY HYDRATION
@@ -298,7 +299,8 @@ export function loadHistory(chatCtx, msgList, messages) {
                     ud.renderUnifiedDiffCard(chatCtx, toolCardBody, hydratedDiff, null);
                   } else if (resultObj && resultObj.checkpoint_id) {
                     var reloadFilePath = resultObj.file_path || toolArgs.file_path || toolArgs.folder_path || '';
-                    ck.appendCheckpointUndoForCard(toolCard, resultObj.checkpoint_id, reloadFilePath, resultObj.message || reloadFilePath, chatCtx.convId);
+                    var cpFallbackLabel = resultObj.message || reloadFilePath || tor.getToolOutputText(resultObj, matchingResultMsg && matchingResultMsg.content);
+                    ck.appendCheckpointUndoForCard(toolCard, resultObj.checkpoint_id, reloadFilePath, cpFallbackLabel, chatCtx.convId);
                   }
 
                   toolCard.open = keepToolOpen;

@@ -6,6 +6,7 @@ import * as cx from '../chats/chatContextState.js';
 import * as um from './unifiedToolMediaRenderer.js';
 import * as ti from './toolInputBlockUpdater.js';
 import * as al from './toolActionLogRenderer.js';
+import * as tor from './toolOutputReader.js';
 
 // ==========================================
 // CHAT TOOL CARD RENDERER
@@ -330,44 +331,40 @@ function formatToolResultText(toolName, result) {
     }
     return tParts.join('\n');
   }
-  var text = '';
-  if (result.content != null) text = result.content;
-  else if (result.output != null) text = result.output;
-  else if (result.message != null) text = result.message;
-  else if (result.result != null) {
-    text = typeof result.result === 'string' ? result.result : JSON.stringify(result.result, null, 2);
-  }
-  else if (result.entries) {
-    var entryList = [];
-    for (var ei = 0; ei < result.entries.length; ei++) {
-      var entry = result.entries[ei];
-      entryList.push('- [' + entry.type.toUpperCase() + '] ' + entry.name);
+  var text = tor.getToolOutputText(result, '');
+  if (!text) {
+    if (result.entries) {
+      var entryList = [];
+      for (var ei = 0; ei < result.entries.length; ei++) {
+        var entry = result.entries[ei];
+        entryList.push('- [' + entry.type.toUpperCase() + '] ' + entry.name);
+      }
+      text = entryList.join('\n');
     }
-    text = entryList.join('\n');
-  }
-  else if (result.matches) {
-    var matchList = [];
-    for (var mi = 0; mi < result.matches.length; mi++) {
-      matchList.push('- ' + result.matches[mi]);
+    else if (result.matches) {
+      var matchList = [];
+      for (var mi = 0; mi < result.matches.length; mi++) {
+        matchList.push('- ' + result.matches[mi]);
+      }
+      text = matchList.join('\n');
     }
-    text = matchList.join('\n');
-  }
-  else if (result.info) {
-    try {
-      text = JSON.stringify(result.info, null, 2);
-    } catch (_) {
-      // Intentionally fall back to string representation on serialization error
-      text = String(result.info);
+    else if (result.info) {
+      try {
+        text = JSON.stringify(result.info, null, 2);
+      } catch (err) {
+        console.debug('[UI TOOL] Info serialize fallback:', err ? err.message : err);
+        text = String(result.info);
+      }
     }
-  }
-  else if (result.datetime) text = 'Datetime: ' + result.datetime;
-  else if (result.command) text = 'Command: ' + result.command + '\nExit code: ' + (result.exit_code != null ? result.exit_code : '?') + '\n\n' + (result.output || '');
-  else {
-    try {
-      text = JSON.stringify(result, null, 2);
-    } catch (_) {
-      // Intentionally fall back to string representation on serialization error
-      text = String(result);
+    else if (result.datetime) text = 'Datetime: ' + result.datetime;
+    else if (result.command) text = 'Command: ' + result.command + '\nExit code: ' + (result.exit_code != null ? result.exit_code : '?') + '\n\n' + (result.output || '');
+    else {
+      try {
+        text = JSON.stringify(result, null, 2);
+      } catch (serErr) {
+        console.debug('[UI TOOL] Result serialize fallback:', serErr ? serErr.message : serErr);
+        text = String(result);
+      }
     }
   }
   if ((toolName === 'generate_image' || toolName === 'generate_video' || (result && result.media)) && result && result.media && result.media.filePath) {

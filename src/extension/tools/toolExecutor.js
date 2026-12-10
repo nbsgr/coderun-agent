@@ -199,8 +199,17 @@ async function consumeToolGenerator(generator, opts) {
         if (!event.outcomeStatus) {
           event.outcomeStatus = 'succeeded';
         }
-        event.message = event.result || 'Completed';
-        event.content = event.result || 'Completed';
+        if (typeof event.result === 'string') {
+          if (event.content === undefined) {
+            event.content = event.result || 'Completed';
+          }
+          if (event.message === event.result) {
+            delete event.message;
+          }
+          delete event.result;
+        } else if (event.content === undefined && event.message === undefined) {
+          event.content = event.result ? event.result : 'Completed';
+        }
       } else if (event.type === 'error') {
         event.type = 'tool_result';
         event.success = false;

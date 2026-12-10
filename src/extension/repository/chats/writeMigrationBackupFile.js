@@ -49,3 +49,38 @@ export async function writeMigrationBackupFile(globalStorageUri, rawConversation
     return { ok: false, error: errMsg };
   }
 }
+
+// Write a single pre-v4 offloaded conversation backup atomically before lossless deduplication
+export async function writeSingleChatBackupFile(globalStorageUri, conv) {
+  var rootPath = globalStorageUri && (globalStorageUri.fsPath || globalStorageUri.path || (typeof globalStorageUri === 'string' ? globalStorageUri : ''));
+  if (!rootPath || !conv || !conv.id) {
+    return { ok: false, error: 'Missing globalStorageUri or conversation ID for single-chat backup' };
+  }
+  var safeId = String(conv.id).replace(/[^A-Za-z0-9_-]/g, '_') || 'default';
+  var backupsDir = path.join(rootPath, 'backups');
+  var serialized = JSON.stringify(conv);
+  var timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  var targetPath = path.join(backupsDir, 'conv_' + safeId + '_v3_backup_' + timestamp + '.json');
+  var tempPath = targetPath + '.tmp';
+
+  try {
+    await fs.promises.mkdir(backupsDir, { recursive: true });
+    await fs.promises.writeFile(tempPath, serialized, 'utf8');
+    await fs.promises.rename(tempPath, targetPath);
+
+    var readBack = await fs.promises.readFile(targetPath, 'utf8');
+    var parsedVerify = JSON.parse(readBack || '{}');
+    if (!parsedVerify || parsedVerify.id !== conv.id || readBack.length !== serialized.length) {
+      return { ok: false, error: 'Single-chat backup verification mismatch for ' + safeId };
+    }
+    return { ok: true, filePath: targetPath, bytes: Buffer.byteLength(readBack, 'utf8') };
+  } catch (err) {
+    var errMsg = err ? (err.message || String(err)) : 'Unknown single-chat backup error';
+    try {
+      await fs.promises.unlink(tempPath);
+    } catch (cleanErr) {
+      console.debug('[STORAGE] Single-chat backup tmp cleanup note:', cleanErr ? cleanErr.message : cleanErr);
+    }
+    return { ok: false, error: errMsg };
+  }
+}

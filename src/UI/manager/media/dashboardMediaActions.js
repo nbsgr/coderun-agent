@@ -169,8 +169,24 @@ export function initAllVideoPlayers() {
   }
 }
 
+// Trigger CSP-safe IPC data-URI fallback when a webview image or video fails to load
+function handleMediaElementLoadError(ev) {
+  var target = ev && ev.target;
+  if (!target || !target.tagName) return;
+  if (target.tagName !== "IMG" && target.tagName !== "VIDEO") return;
+  if (!target.classList || (!target.classList.contains("md-img") && !target.classList.contains("cr-media-video"))) return;
+  if (target.dataset && target.dataset.triedFallback) return;
+  if (target.dataset) target.dataset.triedFallback = "1";
+  var rawSrc = (target.dataset && (target.dataset.mediaRawSrc || target.dataset.mediaSrc)) || target.getAttribute("src") || "";
+  if (rawSrc && typeof window !== "undefined" && typeof window.requestMediaData === "function") {
+    window.requestMediaData(target, rawSrc);
+  }
+}
+
 export function registerDashboardMediaListeners() {
   if (typeof document === "undefined") return;
+  // Use capture phase because img/video load errors do not bubble
+  document.addEventListener("error", handleMediaElementLoadError, true);
   document.addEventListener("click", function handleMediaClick(e) {
     var card = e.target.closest(".cr-video-card");
     if (card && card.dataset.eventsBound !== "1") bindVideoCardEvents(card);

@@ -192,7 +192,7 @@ export async function startChatSession(message, webview, extensionContext) {
 
     providerConfig.sessionId = convSessionId;
     providerConfig.conversationId = convSessionId;
-    history = hh.hydrateHistoryFromStorage(extensionContext, convSessionId, history);
+    history = await hh.hydrateHistoryFromStorageAsync(extensionContext, convSessionId, history);
 
     // Read external compaction checkpoint, budget ceiling, and per-model Ollama num_ctx
     var vsCfg = vs.workspace && typeof vs.workspace.getConfiguration === 'function' ? vs.workspace.getConfiguration('coderun') : null;

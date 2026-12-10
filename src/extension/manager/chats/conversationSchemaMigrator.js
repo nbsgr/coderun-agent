@@ -1,13 +1,19 @@
 // ==========================================
-// CONVERSATION SCHEMA MIGRATOR (V3)
+// CONVERSATION SCHEMA MIGRATOR (V3 -> V4)
 // ==========================================
 
+import * as fs from 'fs';
+import * as path from 'path';
 import * as cs from '../../repository/chats/conversationStore.js';
+import * as csa from '../../repository/chats/conversationStorageAdapter.js';
 import * as wbf from '../../repository/chats/writeMigrationBackupFile.js';
 import * as pbm from '../../repository/chats/pruneExpiredMigrationBackups.js';
 import * as acs from './assignConversationSeq.js';
+import * as cd from './conversationDeduplicator.js';
 
-export var CURRENT_CHAT_SCHEMA_VERSION = 3;
+export var CURRENT_CHAT_SCHEMA_VERSION = 4;
+
+var _pendingOffloadMigrations = Object.create(null);
 
 // Normalize legacy tool call and tool result entries cleanly without data loss
 function normalizeLegacyToolMessage(msg) {
@@ -18,7 +24,6 @@ function normalizeLegacyToolMessage(msg) {
       var deniedLegacy = normalizedTool.content.indexOf('Permission denied by user') !== -1;
       normalizedTool.result = {
         content: normalizedTool.content,
-        message: normalizedTool.content,
         success: !deniedLegacy
       };
       if (deniedLegacy && !normalizedTool.result.permissionRecord) {
@@ -53,12 +58,11 @@ function isConversationAlreadyV3Normalized(conv) {
   return true;
 }
 
-// Upgrade a single conversation record to schemaVersion 3 non-destructively (no CompactionRecord created)
+// Upgrade a single conversation record to schemaVersion 4 non-destructively (seq/kind + strict tool dedupe)
 function migrateSingleConversation(conv) {
   if (!conv || typeof conv !== 'object') return conv;
   if (isConversationAlreadyV3Normalized(conv)) return conv;
   var upgraded = Object.assign({}, conv);
-  upgraded.schemaVersion = CURRENT_CHAT_SCHEMA_VERSION;
   var normalizedList = [];
   if (Array.isArray(upgraded.messages)) {
     for (var i = 0; i < upgraded.messages.length; i++) {
@@ -68,7 +72,7 @@ function migrateSingleConversation(conv) {
   var seqState = { _nextSeq: Number(upgraded._nextSeq) || 1 };
   upgraded.messages = acs.assignHostMessageSeqAndKind(normalizedList, seqState);
   upgraded._nextSeq = seqState._nextSeq;
-  return upgraded;
+  return cd.deduplicateConversationRecord(upgraded, CURRENT_CHAT_SCHEMA_VERSION);
 }
 
 // Determine whether any stored conversation has a schemaVersion older than CURRENT_CHAT_SCHEMA_VERSION
@@ -134,4 +138,47 @@ export async function migrateStoredConversationsWithBackup(extensionContext) {
   var upgradedPayload = migrateConversationsPayload(rawStored);
   await cs.saveStoredConversations(extensionContext, upgradedPayload);
   return { payload: upgradedPayload, migrated: true, aborted: false };
+}
+
+// Perform a non-blocking single-pass v4 backup + lossless deduplication for one offloaded chat on open
+export async function migrateSingleOffloadedConversationOnOpen(extensionContext, conv) {
+  if (!extensionContext || !extensionContext.globalStorageUri || !conv || !conv.id) {
+    return { migrated: false };
+  }
+  if ((Number(conv.schemaVersion) || 0) >= CURRENT_CHAT_SCHEMA_VERSION && isConversationAlreadyV3Normalized(conv)) {
+    return { migrated: false, alreadyCurrent: true };
+  }
+  var chatsDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
+  if (!chatsDir) return { migrated: false };
+  var safeId = String(conv.id).replace(/[^A-Za-z0-9_-]/g, '_') || 'default';
+  var chatFilePath = path.join(chatsDir, safeId + '.json');
+  var lockKey = chatFilePath;
+  if (_pendingOffloadMigrations[lockKey]) {
+    return { migrated: false, pending: true };
+  }
+  _pendingOffloadMigrations[lockKey] = true;
+  try {
+    if (!fs.existsSync(chatFilePath)) {
+      return { migrated: false, skippedMissing: true };
+    }
+    var backupRes = await wbf.writeSingleChatBackupFile(extensionContext.globalStorageUri, conv);
+    if (!backupRes || !backupRes.ok) {
+      console.warn('[CHAT SCHEMA] Skipping offloaded v4 migration because backup failed for ' + safeId + ':', backupRes ? backupRes.error : 'backup failed');
+      return { migrated: false, aborted: true };
+    }
+    await pbm.pruneExpiredMigrationBackups(extensionContext.globalStorageUri, 14);
+    var upgraded = migrateSingleConversation(conv);
+    if (!fs.existsSync(chatsDir)) {
+      return { migrated: false, skippedMissing: true };
+    }
+    await csa.saveConversationFileAtomic(chatsDir, upgraded);
+    return { migrated: true, schemaVersion: upgraded.schemaVersion };
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') {
+      console.warn('[CHAT SCHEMA] Single-chat v4 migration fallback for ' + safeId + ':', err ? err.message : err);
+    }
+    return { migrated: false, error: err ? err.message : 'migration error' };
+  } finally {
+    delete _pendingOffloadMigrations[lockKey];
+  }
 }

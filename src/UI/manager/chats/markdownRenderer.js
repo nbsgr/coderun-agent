@@ -35,19 +35,16 @@ function sanitizeUrl(url) {
     return '#';
   }
 
-  if (normalized.startsWith('vscode-webview:') ||
-      normalized.indexOf('vscode-resource') !== -1 ||
-      normalized.indexOf('vscode-cdn') !== -1 ||
-      /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp|ico);/i.test(normalized) ||
-      /^data:video\/[a-z0-9.+-]+;/i.test(normalized)) {
-    return clean;
-  }
-
-  // Dynamic media resolution for webview environment
-  if (typeof window !== 'undefined' && window.CODERUN_MEDIA_DIR_PATH && window.CODERUN_MEDIA_ROOT_URI) {
+  // Dynamic media resolution for webview environment (handles managed local paths and stale cross-session webview URIs)
+  var isExternalHttp = (normalized.startsWith('http:') || normalized.startsWith('https:')) &&
+    normalized.indexOf('vscode-resource') === -1 && normalized.indexOf('vscode-cdn') === -1;
+  if (!isExternalHttp && typeof window !== 'undefined' && window.CODERUN_MEDIA_ROOT_URI) {
     var normClean = clean.replace(/\\/g, '/').toLowerCase();
-    var normDir = String(window.CODERUN_MEDIA_DIR_PATH).replace(/\\/g, '/').toLowerCase();
-    if (normClean.indexOf(normDir) !== -1 || normClean.indexOf('/media/') !== -1) {
+    var normDir = window.CODERUN_MEDIA_DIR_PATH ? String(window.CODERUN_MEDIA_DIR_PATH).replace(/\\/g, '/').toLowerCase() : '';
+    var isManagedRef = (normDir && normClean.indexOf(normDir) !== -1) ||
+      normClean.indexOf('/media/') !== -1 ||
+      normClean.startsWith('media/');
+    if (isManagedRef) {
       var segs = clean.split(/[/\\]/);
       var filename = segs[segs.length - 1];
       if (filename && filename.indexOf('?') !== -1) filename = filename.split('?')[0];
@@ -55,6 +52,14 @@ function sanitizeUrl(url) {
         return window.CODERUN_MEDIA_ROOT_URI + '/' + filename;
       }
     }
+  }
+
+  if (normalized.startsWith('vscode-webview:') ||
+      normalized.indexOf('vscode-resource') !== -1 ||
+      normalized.indexOf('vscode-cdn') !== -1 ||
+      /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp|ico);/i.test(normalized) ||
+      /^data:video\/[a-z0-9.+-]+;/i.test(normalized)) {
+    return clean;
   }
 
   if (normalized.startsWith('http:') ||
@@ -339,7 +344,7 @@ function replaceMarkdownImage(match, alt, src) {
         (alt ? '<span class="cr-media-alt">' + esc(alt) + '</span>' : '') +
       '</div>' +
       '<div class="cr-media-preview cr-video-preview">' +
-        '<video controls playsinline preload="metadata" class="cr-media-video" src="' + esc(safeSrc) + '" data-media-src="' + esc(safeSrc) + '" data-media-raw-src="' + esc(safeRawAttr) + '" onerror="if(!this.dataset.triedFallback){this.dataset.triedFallback=\'1\';if(window.requestMediaData){window.requestMediaData(this,this.dataset.mediaRawSrc||this.dataset.mediaSrc);}}"></video>' +
+        '<video controls playsinline preload="metadata" class="cr-media-video" src="' + esc(safeSrc) + '" data-media-src="' + esc(safeSrc) + '" data-media-raw-src="' + esc(safeRawAttr) + '"></video>' +
         '<div class="cr-video-overlay-play">▶</div>' +
       '</div>' +
       '<div class="cr-video-controls">' +
@@ -368,7 +373,7 @@ function replaceMarkdownImage(match, alt, src) {
       (alt ? '<span class="cr-media-alt">' + esc(alt) + '</span>' : '') +
     '</div>' +
     '<div class="cr-media-preview">' +
-      '<img src="' + esc(safeSrc) + '" alt="' + esc(alt.replace(/&amp;/g, '&')) + '" class="md-img" data-media-src="' + esc(safeSrc) + '" data-media-raw-src="' + esc(safeRawAttr) + '" onerror="if(!this.dataset.triedFallback){this.dataset.triedFallback=\'1\';if(window.requestMediaData){window.requestMediaData(this,this.dataset.mediaRawSrc||this.dataset.mediaSrc);}}" loading="lazy" />' +
+      '<img src="' + esc(safeSrc) + '" alt="' + esc(alt.replace(/&amp;/g, '&')) + '" class="md-img" data-media-src="' + esc(safeSrc) + '" data-media-raw-src="' + esc(safeRawAttr) + '" loading="lazy" />' +
     '</div>' +
     '<div class="cr-media-actions">' +
       '<button type="button" class="cr-btn-save-media" data-media-path="' + esc(safeSrc) + '" data-media-raw-path="' + esc(safeRawAttr) + '">📥 Save to Project</button>' +

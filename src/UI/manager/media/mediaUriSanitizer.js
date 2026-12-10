@@ -8,9 +8,31 @@ function toRelativeMediaPathIfManaged(filePath) {
   var norm = filePath.replace(/\\/g, '/');
   var idx = norm.lastIndexOf('/media/');
   if (idx !== -1 && idx + 7 < norm.length) {
-    return 'media/' + norm.slice(idx + 7);
+    var cleanTail = norm.slice(idx + 7).split('?')[0].split('#')[0];
+    try {
+      cleanTail = decodeURIComponent(cleanTail);
+    } catch (err) {
+      console.debug('[MEDIA SANITIZER] Tail decode note:', err ? err.message : err);
+    }
+    return 'media/' + cleanTail;
   }
   return filePath;
+}
+
+// Convert session-scoped webview URIs and OS media paths inside markdown image links into relative media/<filename> refs
+function sanitizeMarkdownMediaPaths(text) {
+  if (!text || typeof text !== 'string' || text.indexOf('![') === -1) return text;
+  function normalizeMarkdownImageSrc(match, alt, src) {
+    var cleanSrc = String(src || '').trim();
+    var low = cleanSrc.toLowerCase();
+    var isManagedWebviewUri = low.indexOf('vscode-resource') !== -1 || low.indexOf('vscode-cdn') !== -1 || low.startsWith('vscode-webview:');
+    var isManagedDiskMedia = !low.startsWith('http://') && !low.startsWith('https://') && cleanSrc.replace(/\\/g, '/').indexOf('/media/') !== -1;
+    if ((isManagedWebviewUri && low.indexOf('/media/') !== -1) || isManagedDiskMedia) {
+      return '![' + alt + '](' + toRelativeMediaPathIfManaged(cleanSrc) + ')';
+    }
+    return match;
+  }
+  return text.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, normalizeMarkdownImageSrc);
 }
 
 // Strip ephemeral session-scoped webviewUri properties from a result or media object
@@ -53,6 +75,13 @@ function stripTransientWebviewUris(obj) {
   }
   if (copy.message && typeof copy.message === 'object') {
     copy.message = stripTransientWebviewUris(copy.message);
+  }
+  var textKeys = ['content', 'message', 'result', 'output'];
+  for (var tki = 0; tki < textKeys.length; tki++) {
+    var key = textKeys[tki];
+    if (typeof copy[key] === 'string') {
+      copy[key] = sanitizeMarkdownMediaPaths(copy[key]);
+    }
   }
   return copy;
 }
