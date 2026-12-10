@@ -777,7 +777,7 @@ export async function runUiAndShortcutsTests(ctx) {
   shortcutsManager.clearLastSaveError();
 
   var pkg104 = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8'));
-  assert.strictEqual(pkg104.version, '1.9.2', 'package.json version is 1.9.2');
+  assert.strictEqual(pkg104.version, '1.9.3', 'package.json version is 1.9.3');
   assert.strictEqual(pkg104.contributes.configuration.properties['coderun.provider'].enum, undefined, 'coderun.provider omits strict enum so compatible:<name> validates');
 
   var inspectDbSrc104 = fs.readFileSync(path.resolve('scripts/inspect-db.js'), 'utf-8');

@@ -26,7 +26,7 @@ export function fetchPageDirectly(targetUrl) {
         path: parsed.pathname + parsed.search,
         method: 'GET',
         headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CodeRun-Agent/1.9.2',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CodeRun-Agent/1.9.3',
           'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
         },
         timeout: 10000
