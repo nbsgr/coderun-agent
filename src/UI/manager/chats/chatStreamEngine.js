@@ -10,6 +10,7 @@ import * as pm from '../permissions/permissionCardRenderer.js';
 import * as up from '../permissions/unifiedPermissionCardRenderer.js';
 import * as qb from '../permissions/questionBannerRenderer.js';
 import * as td from '../planning/todosPanelRenderer.js';
+import * as sw from './slidingWindowController.js';
 import * as tr from '../tools/terminalCardRenderer.js';
 import * as tx from '../tools/toolCardRenderer.js';
 import * as vm from '../voiceMedia/chatDictationManager.js';
@@ -589,6 +590,18 @@ export function doSend(chatCtx) {
       return;
     }
 
+    // If scrolled away from the live tail on a windowed chat, jump back to latest before appending a new prompt
+    if (conversation && conversation.hasMoreNewer === true && typeof window !== 'undefined' && window.VSCODE_API) {
+      chatCtx._onPostJumpToLatest = function resumeDoSendAfterJump() {
+        chatCtx._onPostJumpToLatest = null;
+        doSend(chatCtx);
+      };
+      if (sw.requestNewerWindowSlice(chatCtx, true)) {
+        return;
+      }
+      chatCtx._onPostJumpToLatest = null;
+    }
+
     // Stop active speech recognition before clearing composer input on Enter/Send
     vm.stopDictationOnSend();
 
@@ -628,8 +641,14 @@ export function doSend(chatCtx) {
     setStreaming(chatCtx, true);
     cx.scrollBottom(msgList, true);
 
+    var useHostAuthoritative = Boolean(
+      window.VSCODE &&
+      window.VSCODE_API &&
+      conversation &&
+      (conversation.isWindowed === true || conversation.storageFormat === 'jsonl_v1')
+    );
     var history = [];
-    if (conversation.messages && conversation.messages.length) {
+    if (conversation.messages && conversation.messages.length && !useHostAuthoritative) {
       var sliceLen = conversation.messages.length - 1;
       for (var hi = 0; hi < sliceLen; hi++) {
         var m = conversation.messages[hi];
@@ -673,6 +692,7 @@ export function doSend(chatCtx) {
         contextWindow: cx.getModelContextMetadataLimit(currentModel),
         provider: currentProvider,
         history: history,
+        historyMode: useHostAuthoritative ? 'host_authoritative' : 'inline',
         compactCheckpoint: (conversation.messages && conversation.messages.length > 0) ? (conversation.compactCheckpoint || null) : null,
         plan: conversation.plan || null,
         workspaceFolder: currentWorkspace

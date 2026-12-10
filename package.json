@@ -464,6 +464,42 @@
           "default": 51200,
           "minimum": 4096,
           "description": "Per-side byte cap (default 50 KB) for persisting raw before/after text inside diffSnapshots alongside unified patches."
+        },
+        "coderun.storage.initialWindowTurns": {
+          "type": "integer",
+          "default": 20,
+          "minimum": 3,
+          "description": "Maximum number of recent user turns loaded initially in the Webview when opening large chats."
+        },
+        "coderun.storage.directLoadMaxBytes": {
+          "type": "integer",
+          "default": 4194304,
+          "minimum": 262144,
+          "description": "Raw JSON byte cap (default 4 MB) below which small chats load directly without sliding-window eviction."
+        },
+        "coderun.storage.directLoadMaxMessages": {
+          "type": "integer",
+          "default": 60,
+          "minimum": 10,
+          "description": "Message/step count threshold (default 60) above which automatic Reels-style sliding-window scroll engages."
+        },
+        "coderun.storage.activeWindowMaxBytes": {
+          "type": "integer",
+          "default": 8388608,
+          "minimum": 524288,
+          "description": "Hard raw JSON byte ceiling (default 8 MB) for the active Webview sliding window before off-screen ends are evicted."
+        },
+        "coderun.storage.activeWindowMaxMessages": {
+          "type": "integer",
+          "default": 60,
+          "minimum": 12,
+          "description": "Maximum mounted messages/steps (default 60) in the active chat window before far off-screen chunks are evicted."
+        },
+        "coderun.storage.webviewCacheMaxBytes": {
+          "type": "integer",
+          "default": 10485760,
+          "minimum": 1048576,
+          "description": "LRU RAM cache ceiling (default 10 MB, max 2 inactive chats) before switched conversations revert to summary stubs."
         }
       }
     }

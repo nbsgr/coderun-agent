@@ -7,6 +7,8 @@ import * as path from 'path';
 import * as cr from 'node:crypto';
 import * as cs from '../../repository/chats/conversationStore.js';
 import * as csa from '../../repository/chats/conversationStorageAdapter.js';
+import * as jcs from '../../repository/chats/jsonlChatStore.js';
+import * as tb from '../../repository/chats/toolBlobStore.js';
 import * as ccs from '../../repository/chats/compactionCheckpointStore.js';
 import * as sm from '../../repository/models/selectedModelStore.js';
 import * as mu from '../media/mediaUriRewriter.js';
@@ -16,6 +18,7 @@ import * as lsh from './liveStatusHooks.js';
 import * as ps from './preserveStoredConversations.js';
 import * as wcm from './windowConversationMessages.js';
 import * as cds from './conversationDeltaSync.js';
+import * as jms from './jsonlMigrationService.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
 import * as vs from 'vscode';
 
@@ -449,21 +452,77 @@ export function attachExternalV2CheckpointBanners(reconciledPayload, extensionCo
   return wasString ? JSON.stringify(out) : out;
 }
 
+// Resolve initial sliding window and 150 MB chat-only memory budgets from workspace configuration
+export function resolveInitialWindowOptions() {
+  var configuredTurns = wcm.DEFAULT_WINDOW_USER_TURNS;
+  var directLoadMaxBytes = wcm.DEFAULT_DIRECT_LOAD_MAX_BYTES;
+  var directLoadMaxMessages = wcm.DEFAULT_MIN_MESSAGES_TO_WINDOW;
+  var activeWindowMaxBytes = 8388608;
+  var activeWindowMaxMessages = 60;
+  var webviewCacheMaxBytes = 10485760;
+
+  try {
+    var vsCfg = vs.workspace && typeof vs.workspace.getConfiguration === 'function' ? vs.workspace.getConfiguration('coderun') : null;
+    if (vsCfg && typeof vsCfg.get === 'function') {
+      var rawTurns = Number(vsCfg.get('storage.initialWindowTurns') || 0);
+      if (Number.isFinite(rawTurns) && rawTurns >= 3) configuredTurns = Math.floor(rawTurns);
+
+      var rawDirectBytes = Number(vsCfg.get('storage.directLoadMaxBytes') || 0);
+      if (Number.isFinite(rawDirectBytes) && rawDirectBytes >= 262144) directLoadMaxBytes = Math.floor(rawDirectBytes);
+
+      var rawDirectMsgs = Number(vsCfg.get('storage.directLoadMaxMessages') || 0);
+      if (Number.isFinite(rawDirectMsgs) && rawDirectMsgs >= 10) directLoadMaxMessages = Math.floor(rawDirectMsgs);
+
+      var rawWinBytes = Number(vsCfg.get('storage.activeWindowMaxBytes') || 0);
+      if (Number.isFinite(rawWinBytes) && rawWinBytes >= 524288) activeWindowMaxBytes = Math.floor(rawWinBytes);
+
+      var rawWinMsgs = Number(vsCfg.get('storage.activeWindowMaxMessages') || 0);
+      if (Number.isFinite(rawWinMsgs) && rawWinMsgs >= 12) activeWindowMaxMessages = Math.floor(rawWinMsgs);
+
+      var rawCacheBytes = Number(vsCfg.get('storage.webviewCacheMaxBytes') || 0);
+      if (Number.isFinite(rawCacheBytes) && rawCacheBytes >= 1048576) webviewCacheMaxBytes = Math.floor(rawCacheBytes);
+    }
+  } catch (cfgErr) {
+    console.debug('[STORAGE] Window budget config fallback:', cfgErr ? cfgErr.message : cfgErr);
+  }
+
+  return {
+    tailUserTurns: configuredTurns,
+    tailSteps: wcm.DEFAULT_SLIDING_TAIL_STEPS,
+    allowStepSlice: true,
+    minMessagesToWindow: directLoadMaxMessages,
+    maxDirectBytes: directLoadMaxBytes,
+    steadyWindowMaxBytes: Math.max(524288, Math.floor(activeWindowMaxBytes * 0.72)),
+    storageBudget: {
+      directLoadMaxBytes: directLoadMaxBytes,
+      directLoadMaxMessages: directLoadMaxMessages,
+      activeWindowMaxBytes: activeWindowMaxBytes,
+      activeWindowMaxMessages: activeWindowMaxMessages,
+      steadyWindowMaxBytes: Math.max(524288, Math.floor(activeWindowMaxBytes * 0.72)),
+      steadyWindowMaxSteps: Math.max(12, Math.floor(activeWindowMaxMessages * 0.7)),
+      webviewCacheMaxBytes: webviewCacheMaxBytes,
+      maxInactiveCachedChats: 2
+    }
+  };
+}
+
 // Normalize a parsed conversation array once for webview display (single-pass pipeline)
 export function normalizeConversationsListForWebview(webview, extensionContext, convList, opts) {
   if (!Array.isArray(convList)) return [];
   var migrated = cm.migrateConversationsPayload(convList);
   var reconciled = csr.reconcileOrphanedToolStatuses(migrated, lsh.getLiveConversationHooks());
   var withBanners = attachExternalV2CheckpointBanners(reconciled, extensionContext);
+  var winOpts = opts || resolveInitialWindowOptions();
   var windowedList = withBanners;
   if (!(opts && opts.disableWindowing === true)) {
     windowedList = [];
     for (var wi = 0; wi < withBanners.length; wi++) {
       var item = withBanners[wi];
-      if (item && Array.isArray(item.messages) && (item.messages.length > wcm.DEFAULT_MIN_MESSAGES_TO_WINDOW || (opts && opts.forceWindow))) {
-        windowedList.push(wcm.windowConversationMessages(item, opts));
-      } else {
+      if (!item || item.isWindowed === true || item.isSummaryOnly === true) {
         windowedList.push(item);
+      } else {
+        var winCandidate = wcm.windowConversationMessages(item, winOpts);
+        windowedList.push(winCandidate && winCandidate.isWindowed ? winCandidate : item);
       }
     }
   }
@@ -471,15 +530,17 @@ export function normalizeConversationsListForWebview(webview, extensionContext, 
 }
 
 function sendLoadedConversationsToWebview(webview, extensionContext, storedPayload) {
+  var winOpts = resolveInitialWindowOptions();
   var parsed = parseConversationArraySafe(storedPayload);
-  var normalized = normalizeConversationsListForWebview(webview, extensionContext, parsed);
+  var normalized = normalizeConversationsListForWebview(webview, extensionContext, parsed, winOpts);
   var selectedModel = sm.getSelectedModel(extensionContext);
   var selectedProvider = sm.getSelectedProvider(extensionContext);
   wr.postWebviewMessage(webview, {
     type: 'loadConversations',
     conversations: JSON.stringify(normalized),
     selectedModel: selectedModel,
-    selectedProvider: selectedProvider
+    selectedProvider: selectedProvider,
+    storageBudget: winOpts.storageBudget
   }, '[CHAT]');
 }
 
@@ -490,9 +551,10 @@ export async function loadAndSendSingleConversation(webview, extensionContext, c
     var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
       ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
       : null;
+    var winOpts = resolveInitialWindowOptions();
     var targetConv = null;
     if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
-      targetConv = await csa.loadSingleOffloadedConversation(extensionContext, conversationId);
+      targetConv = await csa.loadSingleOffloadedConversation(extensionContext, conversationId, Object.assign({ windowOnly: true }, winOpts));
     } else {
       var inlineList = parseConversationArraySafe(cs.loadStoredConversations(extensionContext));
       for (var i = 0; i < inlineList.length; i++) {
@@ -511,13 +573,24 @@ export async function loadAndSendSingleConversation(webview, extensionContext, c
       }, '[CHAT]');
       return { ok: false, notFound: true };
     }
-    updateScopeSnapshotFromList(extensionContext, [targetConv]);
-    if (idxState && idxState.mode === 'file_offloaded' && (Number(targetConv.schemaVersion) || 0) < cm.CURRENT_CHAT_SCHEMA_VERSION) {
-      cm.migrateSingleOffloadedConversationOnOpen(extensionContext, targetConv).catch(function onSingleMigErr(migErr) {
-        console.debug('[CHAT SCHEMA] Background v4 migration skipped:', migErr ? migErr.message : migErr);
-      });
+    if (targetConv.storageFormat === jcs.JSONL_FORMAT_VERSION && extensionContext.globalStorageUri) {
+      var fpChatDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
+      var fp = await jcs.computeJsonlHeadFingerprint(fpChatDir, conversationId);
+      if (fp) {
+        getScopeSnapshotMap(extensionContext)[conversationId] = computeConversationDigest(fp);
+      }
+    } else {
+      updateScopeSnapshotFromList(extensionContext, [targetConv]);
     }
-    var normalizedArr = normalizeConversationsListForWebview(webview, extensionContext, [targetConv]);
+    if (idxState && idxState.mode === 'file_offloaded') {
+      if ((Number(targetConv.schemaVersion) || 0) < cm.CURRENT_CHAT_SCHEMA_VERSION) {
+        cm.migrateSingleOffloadedConversationOnOpen(extensionContext, targetConv).catch(function onSingleMigErr(migErr) {
+          console.debug('[CHAT SCHEMA] Background v4 migration skipped:', migErr ? migErr.message : migErr);
+        });
+      }
+      jms.maybeScheduleLazyJsonlMigration(extensionContext, targetConv);
+    }
+    var normalizedArr = normalizeConversationsListForWebview(webview, extensionContext, [targetConv], winOpts);
     var normalizedConv = normalizedArr[0] || targetConv;
     wr.postWebviewMessage(webview, {
       type: 'singleConversationLoaded',
@@ -550,6 +623,37 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
         ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
         : null;
       var isOffloaded = Boolean(idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri);
+      var chatsDir = isOffloaded ? csa.resolveChatsDir(extensionContext.globalStorageUri) : '';
+
+      if (isOffloaded && chatsDir && await jcs.hasJsonlConversationFiles(chatsDir, convId)) {
+        var jsonlDeltaRes = await jcs.applyDeltaToJsonlConversation(
+          chatsDir,
+          convId,
+          deltaObj,
+          cds.applyConversationDeltaToRecord,
+          opts
+        );
+        var fpDelta = await jcs.computeJsonlHeadFingerprint(chatsDir, convId);
+        if (fpDelta) {
+          getScopeSnapshotMap(extensionContext)[convId] = computeConversationDigest(fpDelta);
+        }
+        delete _dirtyConversationIds[convId];
+        delete _pendingPartialsById[convId];
+        if (webview) {
+          wr.postWebviewMessage(webview, {
+            type: 'conversationDeltaAck',
+            conversationId: convId,
+            seqAssigns: jsonlDeltaRes.seqAssigns,
+            totalMessageCount: jsonlDeltaRes.totalMessageCount
+          }, '[CHAT]');
+        }
+        return {
+          ok: true,
+          conversation: jsonlDeltaRes.head,
+          seqAssigns: jsonlDeltaRes.seqAssigns,
+          totalMessageCount: jsonlDeltaRes.totalMessageCount
+        };
+      }
 
       var existingConv = null;
       var inlineList = null;
@@ -571,8 +675,7 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
       var finalConv = wcm.stripWindowingRuntimeFields(deltaResult.conversation);
 
       if (isOffloaded) {
-        var chatsDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
-        await csa.saveConversationFileAtomic(chatsDir, finalConv);
+        await csa.saveConversationFileAtomic(chatsDir, finalConv, opts);
       } else {
         var nextList = Array.isArray(inlineList) ? inlineList.slice() : [];
         if (inlineMatchIdx !== -1) {
@@ -612,7 +715,37 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
   });
 }
 
-// Load the preceding batch of older turns for a windowed conversation on user request
+// Load one legacy or inline conversation cleanly for directional range slicing
+async function loadCanonicalConversationForRange(extensionContext, convId) {
+  var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
+    ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
+    : null;
+  var targetConv = null;
+  if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
+    targetConv = await csa.loadSingleOffloadedConversation(extensionContext, convId);
+  } else {
+    var inlineList = parseConversationArraySafe(cs.loadStoredConversations(extensionContext));
+    for (var i = 0; i < inlineList.length; i++) {
+      if (inlineList[i] && inlineList[i].id === convId) {
+        targetConv = inlineList[i];
+        break;
+      }
+    }
+  }
+  if (!targetConv) return null;
+  var migratedArr = cm.migrateConversationsPayload([targetConv]);
+  return migratedArr[0] || targetConv;
+}
+
+function rewriteSliceMediaUris(webview, convId, msgs) {
+  if (!Array.isArray(msgs) || msgs.length === 0) return msgs || [];
+  var uriFixedArr = mu.convertStoredConversationsToWebviewUris(webview, [{ id: convId, messages: msgs }]);
+  return (uriFixedArr && uriFixedArr[0] && Array.isArray(uriFixedArr[0].messages))
+    ? uriFixedArr[0].messages
+    : msgs;
+}
+
+// Load the preceding batch of older turns/steps for a windowed conversation on scroll or user request
 export async function loadAndSendOlderTurns(message, webview, extensionContext) {
   var convId = (message && (message.conversationId || message.id)) || '';
   if (!webview || !extensionContext || !convId) return { ok: false };
@@ -620,44 +753,40 @@ export async function loadAndSendOlderTurns(message, webview, extensionContext) 
     var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
       ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
       : null;
-    var targetConv = null;
-    if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
-      targetConv = await csa.loadSingleOffloadedConversation(extensionContext, convId);
-    } else {
-      var inlineList = parseConversationArraySafe(cs.loadStoredConversations(extensionContext));
-      for (var i = 0; i < inlineList.length; i++) {
-        if (inlineList[i] && inlineList[i].id === convId) {
-          targetConv = inlineList[i];
-          break;
-        }
-      }
-    }
-    if (!targetConv) {
-      wr.postWebviewMessage(webview, {
-        type: 'olderTurnsLoaded',
-        conversationId: convId,
-        olderMessages: [],
-        windowStartIndex: 0,
-        windowStartSeq: 0,
-        hasMoreOlder: false,
-        totalMessageCount: 0
-      }, '[CHAT]');
-      return { ok: false, notFound: true };
-    }
-
-    var migratedArr = cm.migrateConversationsPayload([targetConv]);
-    var canonicalConv = migratedArr[0] || targetConv;
-    var sliceRes = wcm.extractOlderConversationWindow(canonicalConv, {
+    var sliceOpts = {
       beforeSeq: message.beforeSeq,
       windowStartIndex: message.windowStartIndex,
       maxTurns: message.maxTurns,
+      maxSteps: message.maxSteps,
+      allowStepSlice: message.allowStepSlice !== undefined ? Boolean(message.allowStepSlice) : Boolean(message.maxSteps),
       loadAll: Boolean(message.loadAll)
-    });
-    var uriFixedArr = mu.convertStoredConversationsToWebviewUris(webview, [{ id: convId, messages: sliceRes.olderMessages }]);
-    var olderForWebview = (uriFixedArr && uriFixedArr[0] && Array.isArray(uriFixedArr[0].messages))
-      ? uriFixedArr[0].messages
-      : sliceRes.olderMessages;
+    };
 
+    var sliceRes = null;
+    if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
+      var jsonlChatsDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
+      if (jsonlChatsDir && await jcs.hasJsonlConversationFiles(jsonlChatsDir, convId)) {
+        sliceRes = await jcs.extractOlderJsonlWindow(jsonlChatsDir, convId, sliceOpts);
+      }
+    }
+    if (!sliceRes) {
+      var canonicalConv = await loadCanonicalConversationForRange(extensionContext, convId);
+      if (!canonicalConv) {
+        wr.postWebviewMessage(webview, {
+          type: 'olderTurnsLoaded',
+          conversationId: convId,
+          olderMessages: [],
+          windowStartIndex: 0,
+          windowStartSeq: 0,
+          hasMoreOlder: false,
+          totalMessageCount: 0
+        }, '[CHAT]');
+        return { ok: false, notFound: true };
+      }
+      sliceRes = wcm.extractOlderConversationWindow(canonicalConv, sliceOpts);
+    }
+
+    var olderForWebview = rewriteSliceMediaUris(webview, convId, sliceRes.olderMessages);
     wr.postWebviewMessage(webview, {
       type: 'olderTurnsLoaded',
       conversationId: convId,
@@ -679,6 +808,95 @@ export async function loadAndSendOlderTurns(message, webview, extensionContext) 
     console.error('[CHAT] Failed loading older turns for ' + convId + ':', olderErr ? olderErr.message : olderErr);
     return { ok: false, error: olderErr ? olderErr.message : 'Older turns load failed' };
   }
+}
+
+// Load the following batch of newer turns/steps forward (or jump directly to trailing tail)
+export async function loadAndSendNewerTurns(message, webview, extensionContext) {
+  var convId = (message && (message.conversationId || message.id)) || '';
+  if (!webview || !extensionContext || !convId) return { ok: false };
+  try {
+    var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
+      ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
+      : null;
+    var winOpts = resolveInitialWindowOptions();
+    var sliceOpts = Object.assign({}, winOpts, {
+      afterSeq: message.afterSeq,
+      windowEndIndex: message.windowEndIndex,
+      maxSteps: message.maxSteps || wcm.DEFAULT_SLIDING_CHUNK_STEPS,
+      jumpToLatest: Boolean(message.jumpToLatest)
+    });
+
+    var sliceRes = null;
+    if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
+      var jsonlChatsDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
+      if (jsonlChatsDir && await jcs.hasJsonlConversationFiles(jsonlChatsDir, convId)) {
+        sliceRes = await jcs.extractNewerJsonlWindow(jsonlChatsDir, convId, sliceOpts);
+      }
+    }
+    if (!sliceRes) {
+      var canonicalConv = await loadCanonicalConversationForRange(extensionContext, convId);
+      if (!canonicalConv) {
+        wr.postWebviewMessage(webview, {
+          type: 'newerTurnsLoaded',
+          conversationId: convId,
+          newerMessages: [],
+          windowStartIndex: 0,
+          windowStartSeq: 0,
+          windowEndIndex: 0,
+          windowEndSeq: 0,
+          hasMoreOlder: false,
+          hasMoreNewer: false,
+          totalMessageCount: 0,
+          jumpToLatest: Boolean(message.jumpToLatest)
+        }, '[CHAT]');
+        return { ok: false, notFound: true };
+      }
+      sliceRes = wcm.extractNewerConversationWindow(canonicalConv, sliceOpts);
+    }
+
+    var newerForWebview = rewriteSliceMediaUris(webview, convId, sliceRes.newerMessages);
+    var payload = {
+      type: 'newerTurnsLoaded',
+      conversationId: convId,
+      newerMessages: newerForWebview,
+      windowEndIndex: sliceRes.windowEndIndex,
+      windowEndSeq: sliceRes.windowEndSeq,
+      hasMoreNewer: sliceRes.hasMoreNewer,
+      totalMessageCount: sliceRes.totalMessageCount,
+      jumpToLatest: Boolean(sliceRes.jumpToLatest)
+    };
+    if (sliceRes.jumpToLatest) {
+      payload.windowStartIndex = sliceRes.windowStartIndex;
+      payload.windowStartSeq = sliceRes.windowStartSeq;
+      payload.hasMoreOlder = sliceRes.hasMoreOlder;
+    }
+    wr.postWebviewMessage(webview, payload, '[CHAT]');
+    return Object.assign({ ok: true }, payload);
+  } catch (newerErr) {
+    console.error('[CHAT] Failed loading newer turns for ' + convId + ':', newerErr ? newerErr.message : newerErr);
+    return { ok: false, error: newerErr ? newerErr.message : 'Newer turns load failed' };
+  }
+}
+
+// Fetch a lazy >64 KB external tool text blob on user card expand or copy
+export async function loadAndSendToolOutputBlob(message, webview, extensionContext) {
+  var hash = (message && message.hash) || '';
+  var cardKey = (message && message.cardKey) || '';
+  var convId = (message && message.conversationId) || '';
+  if (!webview || !extensionContext || !extensionContext.globalStorageUri || !hash) {
+    return { ok: false, missing: true };
+  }
+  var chatsDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
+  var blobRes = await tb.readToolTextBlob(chatsDir, hash);
+  wr.postWebviewMessage(webview, {
+    type: 'toolOutputBlobLoaded',
+    conversationId: convId,
+    cardKey: cardKey,
+    hash: hash,
+    content: blobRes.content,
+    missing: Boolean(blobRes.missing)
+  }, '[CHAT]');
+  return blobRes;
 }
 
 // Rename a single conversation safely on disk without overwriting unloaded messages

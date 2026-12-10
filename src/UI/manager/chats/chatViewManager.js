@@ -5,6 +5,7 @@
 import * as cb from './chatBubbles.js';
 import * as cx from './chatContextState.js';
 import * as hl from './chatHistoryLoader.js';
+import * as sw from './slidingWindowController.js';
 import * as se from './chatStreamEngine.js';
 import * as df from '../diffs/diffCardRenderer.js';
 import * as pm from '../permissions/permissionCardRenderer.js';
@@ -275,11 +276,16 @@ export function renderChatSpace(container, conversation, options) {
       msgList._lastScrollTop = msgList.scrollTop || 0;
       function onMsgListScroll() {
         cx.handleMsgListScroll(msgList);
+        sw.handleSlidingWindowScroll(chatCtx);
       }
       msgList.addEventListener('scroll', onMsgListScroll, { passive: true });
     }
     if (scrollBottomBtn && msgList) {
       function onScrollBottomBtnClick() {
+        if (chatCtx.conversation && chatCtx.conversation.hasMoreNewer) {
+          sw.requestNewerWindowSlice(chatCtx, true);
+          return;
+        }
         cx.scrollBottom(msgList, true);
       }
       scrollBottomBtn.addEventListener('click', onScrollBottomBtnClick);
@@ -574,6 +580,7 @@ export function registerChatHooks() {
   cx.hooks.loadHistory = hl.loadHistory;
   if (typeof window !== 'undefined') {
     window.prependOlderHistoryTurns = hl.prependOlderHistoryTurns;
+    window.appendNewerHistoryTurns = hl.appendNewerHistoryTurns;
   }
   cx.hooks.resolvePermissionItem = pm.resolvePermissionItem;
   cx.hooks.setDiffCardStatus = df.setDiffCardStatus;

@@ -97,6 +97,14 @@ function routeRequestOlderConversationTurns(ctx) {
   cc.handleRequestOlderConversationTurns(ctx.message, ctx.webview, ctx.context);
 }
 
+function routeRequestNewerConversationTurns(ctx) {
+  cc.handleRequestNewerConversationTurns(ctx.message, ctx.webview, ctx.context);
+}
+
+function routeRequestToolOutputBlob(ctx) {
+  cc.handleRequestToolOutputBlob(ctx.message, ctx.webview, ctx.context);
+}
+
 function routeRenameConversation(ctx) {
   cc.handleRenameConversation(ctx.message, ctx.context);
 }
@@ -347,6 +355,8 @@ var IPC_ROUTE_TABLE = {
   saveConversationDelta: routeSaveConversationDelta,
   requestSingleConversation: routeRequestSingleConversation,
   requestOlderConversationTurns: routeRequestOlderConversationTurns,
+  requestNewerConversationTurns: routeRequestNewerConversationTurns,
+  requestToolOutputBlob: routeRequestToolOutputBlob,
   renameConversation: routeRenameConversation,
   deleteConversation: routeDeleteConversation,
   clearAllConversations: routeClearAllConversations,

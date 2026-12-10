@@ -12,6 +12,8 @@ import * as csv from './conversationsService.js';
 import * as sm from '../../repository/models/selectedModelStore.js';
 import * as pms from '../../repository/models/pinnedModelsStore.js';
 import * as cm from './conversationSchemaMigrator.js';
+import * as jms from './jsonlMigrationService.js';
+import * as jcs from '../../repository/chats/jsonlChatStore.js';
 import * as rs from '../settings/readSettingsService.js';
 import * as pr from '../models/providerRefreshService.js';
 import * as km from '../keybindingsManager.js';
@@ -56,17 +58,26 @@ async function bootstrapConversationsTask(webview, extensionContext, preferredAc
         targetActiveId = metas[0].id;
       }
 
+      var winOpts = csv.resolveInitialWindowOptions();
       var normalizedActive = null;
       if (targetActiveId) {
-        var activeRaw = await csa.loadSingleOffloadedConversation(extensionContext, targetActiveId);
+        var activeRaw = await csa.loadSingleOffloadedConversation(extensionContext, targetActiveId, Object.assign({ windowOnly: true }, winOpts));
         if (activeRaw && activeRaw.id) {
-          csv.updateScopeSnapshotFromList(extensionContext, [activeRaw]);
+          if (activeRaw.storageFormat === jcs.JSONL_FORMAT_VERSION) {
+            var fpBoot = await jcs.computeJsonlHeadFingerprint(csa.resolveChatsDir(extensionContext.globalStorageUri), targetActiveId);
+            if (fpBoot) {
+              csv.updateScopeSnapshotFromList(extensionContext, [{ id: targetActiveId, _fp: fpBoot }]);
+            }
+          } else {
+            csv.updateScopeSnapshotFromList(extensionContext, [activeRaw]);
+            jms.maybeScheduleLazyJsonlMigration(extensionContext, activeRaw);
+          }
           if ((Number(activeRaw.schemaVersion) || 0) < cm.CURRENT_CHAT_SCHEMA_VERSION) {
             cm.migrateSingleOffloadedConversationOnOpen(extensionContext, activeRaw).catch(function onBootMigErr(migErr) {
               console.debug('[CHAT SCHEMA] Background startup v4 migration skipped:', migErr ? migErr.message : migErr);
             });
           }
-          var normalizedArr = csv.normalizeConversationsListForWebview(webview, extensionContext, [activeRaw]);
+          var normalizedArr = csv.normalizeConversationsListForWebview(webview, extensionContext, [activeRaw], winOpts);
           normalizedActive = normalizedArr[0] || activeRaw;
         }
       }
@@ -118,7 +129,8 @@ async function bootstrapConversationsTask(webview, extensionContext, preferredAc
       selectedProvider: selectedProvider,
       subagentCounts: subCounts,
       pinnedModels: pinnedModels,
-      decisions: alwaysDecisions
+      decisions: alwaysDecisions,
+      storageBudget: csv.resolveInitialWindowOptions().storageBudget
     }, '[CHAT]');
     wr.postWebviewMessage(webview, { type: 'subagentCountsLoaded', counts: subCounts }, '[CHAT]');
     wr.postWebviewMessage(webview, { type: 'loadPinnedModels', pinnedModels: pinnedModels }, '[CHAT]');

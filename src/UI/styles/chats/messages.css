@@ -43,7 +43,21 @@
   background: var(--vscode-sideBar-background, var(--vscode-editor-background, transparent)) !important;
 }
 
-.cr-load-older-bar {
+.cr-window-chunk {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cr-window-top-spacer,
+.cr-window-bottom-spacer {
+  flex-shrink: 0;
+  height: 0px;
+  pointer-events: none;
+}
+
+.cr-load-older-bar,
+.cr-turn-steps-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -55,6 +69,11 @@
   background: var(--vscode-editorWidget-background, rgba(30, 41, 59, 0.55));
   font-size: 12px;
   color: var(--vscode-descriptionForeground, #94a3b8);
+}
+
+.cr-turn-steps-bar {
+  margin-bottom: 8px;
+  padding: 6px 10px;
 }
 
 .cr-load-older-actions {

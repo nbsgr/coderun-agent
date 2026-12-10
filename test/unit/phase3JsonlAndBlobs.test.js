@@ -1,0 +1,346 @@
+// ==========================================
+// PHASE 3 JSONL, EXTERNAL BLOBS & INTRA-TURN CHUNKING TESTS
+// ==========================================
+
+import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
+import * as ur from 'url';
+import * as csa from '../../src/extension/repository/chats/conversationStorageAdapter.js';
+import * as jcs from '../../src/extension/repository/chats/jsonlChatStore.js';
+import * as tb from '../../src/extension/repository/chats/toolBlobStore.js';
+import * as jms from '../../src/extension/manager/chats/jsonlMigrationService.js';
+import * as csv from '../../src/extension/manager/chats/conversationsService.js';
+import * as hh from '../../src/extension/manager/chats/hydrateChatHistoryFromStorage.js';
+
+function createTempPhase3Env(prefix) {
+  var root = fs.mkdtempSync(path.join(os.tmpdir(), prefix || 'cr-p3-'));
+  var store = Object.create(null);
+  var posted = [];
+  var ctx = {
+    globalStorageUri: { fsPath: root, path: root },
+    globalState: {
+      get: function getKey(key, fallbackVal) {
+        return Object.prototype.hasOwnProperty.call(store, key) ? store[key] : fallbackVal;
+      },
+      update: async function updateKey(key, val) {
+        store[key] = val;
+      }
+    }
+  };
+  var webview = {
+    asWebviewUri: function asWebviewUri(uriVal) {
+      var p = (uriVal && (uriVal.fsPath || uriVal.path || uriVal)) || '';
+      return { toString: function toStr() { return 'vscode-webview://local/' + String(p).replace(/\\/g, '/'); } };
+    },
+    postMessage: async function capturePost(msg) {
+      posted.push(msg);
+      return true;
+    }
+  };
+  return { root: root, ctx: ctx, webview: webview, posted: posted, store: store };
+}
+
+function buildConversationFixture(convId, turnCount, hugeToolText) {
+  var msgs = [];
+  var seq = 0;
+  for (var t = 1; t <= turnCount; t++) {
+    seq += 1;
+    msgs.push({
+      role: 'user',
+      kind: 'user',
+      seq: seq,
+      msgId: 'm_' + seq,
+      content: 'Prompt turn #' + t,
+      timestamp: 1700000000000 + seq * 100
+    });
+    var tcId = 'tc_p3_' + t;
+    seq += 1;
+    msgs.push({
+      role: 'assistant',
+      kind: 'assistant',
+      seq: seq,
+      msgId: 'm_' + seq,
+      content: 'Answer #' + t,
+      thinking: 'Thought #' + t,
+      thinkingKey: 'thinking',
+      tool_calls: [{ id: tcId, type: 'function', function: { name: 'run_terminal', arguments: '{"command":"echo"}' } }],
+      timestamp: 1700000000000 + seq * 100
+    });
+    var outBody = (hugeToolText && t === turnCount) ? hugeToolText : ('Output turn #' + t);
+    seq += 1;
+    msgs.push({
+      role: 'tool',
+      kind: 'tool',
+      seq: seq,
+      msgId: 'm_' + seq,
+      tool_call_id: tcId,
+      tool_name: 'run_terminal',
+      content: 'Tool: run_terminal\nSuccess: true\nContent:' + outBody,
+      media: t === 1 ? { type: 'image', filePath: 'media/first.png' } : undefined,
+      result: {
+        success: true,
+        content: outBody,
+        diffSnapshot: { filePath: 'src/a.js', patch: '@@ -1 +1 @@\n+x' },
+        permissionRecord: { id: 'perm_' + t, decision: 'allow', tool: 'run_terminal' },
+        checkpoint_id: 'cp_' + t
+      },
+      timestamp: 1700000000000 + seq * 100
+    });
+  }
+  return {
+    id: convId,
+    title: 'Phase 3 Test Thread',
+    createdAt: 1700000000000,
+    updatedAt: 1700000000000 + seq * 100,
+    schemaVersion: 4,
+    _nextSeq: seq + 1,
+    messages: msgs
+  };
+}
+
+// Vector 123: Byte-exact JSONL write, windowed read, backward paging & crash index self-healing
+async function verifyJsonlWindowAndSelfHealingIndex() {
+  var env = createTempPhase3Env('cr-p3-jsonl-');
+  try {
+    var chatsDir = csa.resolveChatsDir(env.ctx.globalStorageUri);
+    var bigOut = 'L'.repeat(75000);
+    var conv = buildConversationFixture('conv_p3_win', 60, bigOut); // 180 msgs
+
+    var writeRes = await jcs.writeFullJsonlConversation(chatsDir, conv);
+    assert.strictEqual(writeRes.ok, true);
+    assert.strictEqual(writeRes.messageCount, 180);
+
+    var p = jcs.resolveJsonlPaths(chatsDir, 'conv_p3_win');
+    assert.ok(fs.existsSync(p.headPath) && fs.existsSync(p.jsonlPath) && fs.existsSync(p.idxPath) && fs.existsSync(p.metaPath));
+
+    var winRes = await jcs.readJsonlWindow(chatsDir, 'conv_p3_win', { tailUserTurns: 10, minMessagesToWindow: 80 });
+    assert.strictEqual(winRes.conversation.isWindowed, true);
+    assert.strictEqual(winRes.conversation.hasMoreOlder, true);
+    assert.strictEqual(winRes.conversation.windowStartIndex, 150);
+    assert.strictEqual(winRes.conversation.messages.length, 30);
+    assert.strictEqual(winRes.conversation.messages[0].role, 'user');
+    assert.ok(winRes.conversation.messages[29].result.blobRef, '>64 KB tool result externalized into blobRef');
+
+    var p1 = await jcs.extractOlderJsonlWindow(chatsDir, 'conv_p3_win', { beforeSeq: winRes.conversation.windowStartSeq, maxTurns: 25 });
+    var p2 = await jcs.extractOlderJsonlWindow(chatsDir, 'conv_p3_win', { beforeSeq: p1.windowStartSeq, maxTurns: 25 });
+    assert.strictEqual(p1.olderMessages.length, 75);
+    assert.strictEqual(p2.olderMessages.length, 75);
+    assert.strictEqual(p2.hasMoreOlder, false);
+
+    var stitched = p2.olderMessages.concat(p1.olderMessages, winRes.conversation.messages);
+    assert.strictEqual(stitched.length, 180);
+    for (var i = 0; i < 180; i++) {
+      assert.strictEqual(stitched[i].seq, conv.messages[i].seq);
+    }
+
+    // Delete .idx.json & append truncated partial crash line -> verify lossless index rebuild
+    fs.unlinkSync(p.idxPath);
+    fs.appendFileSync(p.jsonlPath, '{"role":"user","seq":999,"unterminated', 'utf8');
+    var healedWin = await jcs.readJsonlWindow(chatsDir, 'conv_p3_win', { tailUserTurns: 10, minMessagesToWindow: 80 });
+    assert.strictEqual(healedWin.index.entries.length, 180, 'Rebuilt index skips truncated crash tail and recovers all 180 msgs');
+    assert.ok(fs.existsSync(p.idxPath), 'Missing .idx.json recreated automatically');
+
+    console.log('  [PASS] Phase 3 JSONL byte-range windowing & crash index recovery verified.');
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+}
+
+// Vector 124: O(delta) JSONL append, revision upsert, truncateFromSeq & storage index reconciliation
+async function verifyJsonlDeltaAndTruncate() {
+  var env = createTempPhase3Env('cr-p3-jdelta-');
+  try {
+    var chatsDir = csa.resolveChatsDir(env.ctx.globalStorageUri);
+    var conv = buildConversationFixture('conv_p3_delta', 30, null); // 90 msgs
+    await jcs.writeFullJsonlConversation(chatsDir, conv);
+    await env.ctx.globalState.update('coderun_conversations_storage_index', { mode: 'file_offloaded', chatsDir: chatsDir });
+
+    var ack1 = await csv.saveConversationDeltaOnHost({
+      conversationId: 'conv_p3_delta',
+      delta: {
+        title: 'Delta Renamed Jsonl',
+        upsertMessages: [
+          { role: 'user', msgId: 'uim_j1', content: 'Turn 31 question' },
+          { role: 'assistant', msgId: 'uim_j2', content: 'Initial reply' }
+        ]
+      }
+    }, env.webview, env.ctx);
+    assert.strictEqual(ack1.ok, true);
+    assert.strictEqual(ack1.totalMessageCount, 92);
+    assert.strictEqual(ack1.seqAssigns[1].seq, 92);
+
+    // Upsert revision onto seq 92 (e.g. final streamed thinking + full content)
+    var ackRev = await csv.saveConversationDeltaOnHost({
+      conversationId: 'conv_p3_delta',
+      delta: {
+        upsertMessages: [
+          { role: 'assistant', seq: 92, msgId: 'uim_j2', content: 'Final reply revised', thinking: 'Added deep trace' }
+        ]
+      }
+    }, env.webview, env.ctx);
+    assert.strictEqual(ackRev.totalMessageCount, 92, 'Revision upsert keeps exact count without duplicating');
+
+    var loadedWindow = await csa.loadSingleOffloadedConversation(env.ctx, 'conv_p3_delta', { windowOnly: true, tailUserTurns: 5, minMessagesToWindow: 80 });
+    var lastMsg = loadedWindow.messages[loadedWindow.messages.length - 1];
+    assert.strictEqual(lastMsg.content, 'Final reply revised');
+    assert.strictEqual(lastMsg.thinking, 'Added deep trace');
+
+    // Explicit truncateFromSeq rewinds 91..92 cleanly
+    var truncRes = await csv.saveConversationDeltaOnHost({
+      conversationId: 'conv_p3_delta',
+      delta: { truncateFromSeq: 91 }
+    }, env.webview, env.ctx);
+    assert.strictEqual(truncRes.totalMessageCount, 90, 'truncateFromSeq removes tail turns from .jsonl');
+
+    // Reconcile directory treats .head.json/.idx.json cleanly without false phantom chats
+    var rec = await csa.reconcileChatDirectoryMeta(env.ctx.globalStorageUri);
+    assert.strictEqual(rec.metas.length, 1, 'One jsonl_v1 conversation meta recognized without .head/.idx noise');
+    assert.strictEqual(rec.metas[0].storageFormat, jcs.JSONL_FORMAT_VERSION);
+
+    console.log('  [PASS] Phase 3 O(delta) JSONL append, revision upsert, truncateFromSeq & reconcile verified.');
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+}
+
+// Vector 125: Content-addressed >64 KB tool blobs, deduplication, ref-counted GC & missing blob fallback
+async function verifyExternalBlobsGcAndFallback() {
+  var env = createTempPhase3Env('cr-p3-blobs-');
+  try {
+    var chatsDir = csa.resolveChatsDir(env.ctx.globalStorageUri);
+    var sharedHugeText = 'TERMINAL_LINE_' + 'X'.repeat(80000);
+    var markdownVisual = '![Screenshot](https://example.com/a.png)\n' + 'V'.repeat(80000);
+    var convA = buildConversationFixture('conv_blob_a', 2, sharedHugeText);
+    var convB = buildConversationFixture('conv_blob_b', 2, sharedHugeText);
+    convA.messages[5].content = sharedHugeText;
+    convB.messages[5].content = sharedHugeText;
+    convB.messages[2].result.content = markdownVisual; // stays inline because it contains '!['
+    var convC = buildConversationFixture('conv_blob_c', 2, sharedHugeText);
+    convC.messages[5].content = sharedHugeText;
+
+    await jcs.writeFullJsonlConversation(chatsDir, convA);
+    await jcs.writeFullJsonlConversation(chatsDir, convB);
+    await env.ctx.globalState.update('coderun_conversations_storage_index', { mode: 'file_offloaded', chatsDir: chatsDir });
+
+    var blobsDir = tb.resolveBlobsDir(chatsDir);
+    var blobFiles = fs.readdirSync(blobsDir);
+    assert.strictEqual(blobFiles.length, 1, 'Identical >64 KB tool outputs deduplicated to 1 content-addressed blob');
+    var sharedHash = blobFiles[0].replace(/\.txt$/, '');
+
+    // IPC blob loader returns exact full text
+    env.posted.length = 0;
+    await csv.loadAndSendToolOutputBlob({ conversationId: 'conv_blob_a', cardKey: 'ck_1', hash: sharedHash }, env.webview, env.ctx);
+    assert.strictEqual(env.posted[0].type, 'toolOutputBlobLoaded');
+    assert.strictEqual(env.posted[0].content, sharedHugeText);
+    assert.strictEqual(env.posted[0].missing, false);
+
+    // Visual markdown result stays inline (never externalized)
+    var bWindow = await csa.loadSingleOffloadedConversation(env.ctx, 'conv_blob_b', { windowOnly: true, minMessagesToWindow: 80 });
+    assert.strictEqual(bWindow.messages[2].result.blobRef, undefined, 'Markdown image tool result stays inline');
+
+    // Deleting Chat A keeps shared blob alive for Chat B
+    await csv.deleteConversationOnHost(env.ctx, 'conv_blob_a');
+    assert.strictEqual(fs.existsSync(path.join(blobsDir, blobFiles[0])), true, 'Ref-counted blob GC keeps blob used by Chat B');
+
+    // Removing the blob manually produces graceful missing fallback instead of crashing
+    fs.unlinkSync(path.join(blobsDir, blobFiles[0]));
+    var hydratedMissing = await jcs.readFullJsonlConversation(chatsDir, 'conv_blob_b', { hydrateBlobs: true });
+    var missingTool = hydratedMissing.messages[hydratedMissing.messages.length - 1];
+    assert.strictEqual(missingTool.result.blobMissing, true);
+    assert.ok(missingTool.result.content.indexOf('[Output unavailable: external blob missing on disk]') !== -1);
+
+    // Re-write blob & delete Chat B -> GC removes unreferenced blob cleanly
+    await jcs.writeFullJsonlConversation(chatsDir, convC);
+    assert.strictEqual(fs.readdirSync(blobsDir).length, 1);
+    await csv.deleteConversationOnHost(env.ctx, 'conv_blob_b');
+    await csv.deleteConversationOnHost(env.ctx, 'conv_blob_c');
+    assert.strictEqual(fs.readdirSync(blobsDir).length, 0, 'Unreferenced blobs cleaned up on delete');
+
+    console.log('  [PASS] Phase 3 >64 KB blobs, ref-counted GC & missing-blob fallback verified.');
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+}
+
+// Vector 126: Lazy v4 .json -> jsonl_v1 migration, host_authoritative hydration & UI chunking contracts
+async function verifyMigrationHydrationAndUiChunking() {
+  var env = createTempPhase3Env('cr-p3-mig-');
+  try {
+    var chatsDir = csa.resolveChatsDir(env.ctx.globalStorageUri);
+    var bigOutput = 'BIG_MIG_TEXT_' + 'M'.repeat(72000);
+    var conv = buildConversationFixture('conv_p3_mig', 5, bigOutput); // 15 msgs
+    await csa.saveStoredConversationsUnified(env.ctx, [conv], { thresholdBytes: 100 });
+    assert.ok(fs.existsSync(path.join(chatsDir, 'conv_p3_mig.json')), 'Starts as legacy v4 .json');
+
+    var migRes = await jms.migrateSingleChatToJsonl(env.ctx, 'conv_p3_mig');
+    assert.strictEqual(migRes.migrated, true);
+    assert.strictEqual(migRes.messageCount, 15);
+    assert.strictEqual(fs.existsSync(path.join(chatsDir, 'conv_p3_mig.json')), false, 'Legacy .json unlinked after backup + verification');
+    assert.ok(fs.readdirSync(path.join(env.root, 'backups')).length >= 1, 'Pre-migration backup preserved');
+
+    // Hydrate in host_authoritative mode with empty UI history and skipBlobsUpToSeq
+    var hydratedAuth = await hh.hydrateHistoryFromStorageAsync(env.ctx, 'conv_p3_mig', [], {
+      historyMode: 'host_authoritative',
+      skipBlobsUpToSeq: 12
+    });
+    assert.strictEqual(hydratedAuth.length, 15, 'host_authoritative loads all 15 msgs even with empty IPC history');
+    assert.strictEqual(hydratedAuth[14].result.content, bigOutput, 'Post-checkpoint >64 KB blob hydrated cleanly for LLM');
+
+    // Check UI modules expose intra-turn step chunking, blob handlers, and lightweight startChat
+    var here = path.dirname(ur.fileURLToPath(import.meta.url));
+    var loaderSrc = fs.readFileSync(path.resolve(here, '../../src/UI/manager/chats/chatHistoryLoader.js'), 'utf8');
+    var cardSrc = fs.readFileSync(path.resolve(here, '../../src/UI/manager/tools/toolCardRenderer.js'), 'utf8');
+    var streamSrc = fs.readFileSync(path.resolve(here, '../../src/UI/manager/chats/chatStreamEngine.js'), 'utf8');
+    assert.ok(loaderSrc.indexOf('cr-window-chunk') !== -1 && loaderSrc.indexOf('partitionMessagesIntoWindowChunks') !== -1, 'UI supports Reels-style step chunking');
+    assert.ok(cardSrc.indexOf('requestToolOutputBlob') !== -1 && cardSrc.indexOf('handleToolOutputBlobLoaded') !== -1, 'UI tool cards hydrate external blobs lazily');
+    assert.ok(streamSrc.indexOf('host_authoritative') !== -1, 'Webview startChat skips redundant history serialization when host-authoritative');
+
+    console.log('  [PASS] Phase 3 v4 -> jsonl_v1 migration, host_authoritative hydration & UI chunking verified.');
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+}
+
+// Vector 127: 5,000-message scale window open & delta latency guard
+async function verifyScaleWindowAndDeltaLatency() {
+  var env = createTempPhase3Env('cr-p3-scale-');
+  try {
+    var chatsDir = csa.resolveChatsDir(env.ctx.globalStorageUri);
+    var bigConv = buildConversationFixture('conv_p3_scale', 1700, null); // 5,100 messages
+    await jcs.writeFullJsonlConversation(chatsDir, bigConv);
+    await env.ctx.globalState.update('coderun_conversations_storage_index', { mode: 'file_offloaded', chatsDir: chatsDir });
+
+    var t0 = Date.now();
+    var win = await csa.loadSingleOffloadedConversation(env.ctx, 'conv_p3_scale', { windowOnly: true, tailUserTurns: 20, minMessagesToWindow: 80 });
+    var openMs = Date.now() - t0;
+
+    assert.strictEqual(win.isWindowed, true);
+    assert.strictEqual(win.totalMessageCount, 5100);
+    assert.strictEqual(win.messages.length, 60);
+
+    var t1 = Date.now();
+    var dAck = await csv.saveConversationDeltaOnHost({
+      conversationId: 'conv_p3_scale',
+      delta: { upsertMessages: [{ role: 'user', msgId: 'uim_scale_last', content: 'Append on 5100-msg chat' }] }
+    }, env.webview, env.ctx);
+    var deltaMs = Date.now() - t1;
+
+    assert.strictEqual(dAck.totalMessageCount, 5101);
+    assert.ok(openMs < 2000 && deltaMs < 2000, '5,100-msg JSONL open (' + openMs + 'ms) and delta (' + deltaMs + 'ms) stay fast');
+
+    console.log('  [PASS] Phase 3 5,100-message scale open (' + openMs + 'ms) & O(delta) save (' + deltaMs + 'ms) verified.');
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+}
+
+export async function runPhase3JsonlAndBlobsTests() {
+  console.log('\n[Running Phase 3 JSONL, External Blobs & Intra-Turn Chunking Tests]');
+  await verifyJsonlWindowAndSelfHealingIndex();
+  await verifyJsonlDeltaAndTruncate();
+  await verifyExternalBlobsGcAndFallback();
+  await verifyMigrationHydrationAndUiChunking();
+  await verifyScaleWindowAndDeltaLatency();
+}

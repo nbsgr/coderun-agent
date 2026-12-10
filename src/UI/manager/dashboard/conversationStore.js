@@ -3,6 +3,7 @@
 // Pure functions, traditional function declarations only.
 
 import * as ds from './dashboardState.js';
+import * as sw from '../chats/slidingWindowController.js';
 import * as ms from '../media/mediaUriSanitizer.js';
 import * as pt from './preserveToolHistoryFields.js';
 
@@ -90,7 +91,7 @@ function isConversationWindowed(conv) {
   return Boolean(
     conv &&
     typeof conv === 'object' &&
-    (conv.isWindowed === true || conv.hasMoreOlder === true || (typeof conv.windowStartIndex === 'number' && conv.windowStartIndex > 0))
+    (conv.isWindowed === true || conv.hasMoreOlder === true || conv.hasMoreNewer === true || (typeof conv.windowStartIndex === 'number' && conv.windowStartIndex > 0))
   );
 }
 
@@ -99,10 +100,100 @@ function stripWindowFieldsForPortableCopy(conv) {
   var clean = Object.assign({}, conv);
   delete clean.isWindowed;
   delete clean.hasMoreOlder;
+  delete clean.hasMoreNewer;
   delete clean.windowStartIndex;
   delete clean.windowStartSeq;
+  delete clean.windowEndIndex;
+  delete clean.windowEndSeq;
   delete clean.totalMessageCount;
   return clean;
+}
+
+function getUiStorageBudget() {
+  var raw = typeof window !== 'undefined' && window._coderunStorageBudget && typeof window._coderunStorageBudget === 'object'
+    ? window._coderunStorageBudget
+    : {};
+  return {
+    webviewCacheMaxBytes: typeof raw.webviewCacheMaxBytes === 'number' && raw.webviewCacheMaxBytes > 0 ? raw.webviewCacheMaxBytes : 10485760,
+    maxInactiveCachedChats: typeof raw.maxInactiveCachedChats === 'number' && raw.maxInactiveCachedChats > 0 ? raw.maxInactiveCachedChats : 2
+  };
+}
+
+function estimateConversationHeapBytes(conv) {
+  if (!conv || conv.isSummaryOnly === true || !Array.isArray(conv.messages)) return 0;
+  return sw.computeMessagesSerializedBytes(conv.messages);
+}
+
+function collapseConversationToSummaryStub(conv) {
+  if (!conv || typeof conv !== 'object' || conv.isSummaryOnly === true) return;
+  var lastText = '';
+  if (typeof conv.preview === 'string' && conv.preview) {
+    lastText = conv.preview;
+  } else if (Array.isArray(conv.messages) && conv.messages.length > 0) {
+    var tailMsg = conv.messages[conv.messages.length - 1];
+    if (tailMsg && typeof tailMsg.content === 'string') {
+      lastText = tailMsg.content.slice(0, 140);
+    }
+  }
+  conv.preview = lastText;
+  conv.messageCount = typeof conv.totalMessageCount === 'number' && conv.totalMessageCount > 0
+    ? conv.totalMessageCount
+    : (Array.isArray(conv.messages) ? conv.messages.length : Number(conv.messageCount || 0));
+  conv.isSummaryOnly = true;
+  delete conv.messages;
+  delete conv.isWindowed;
+  delete conv.hasMoreOlder;
+  delete conv.hasMoreNewer;
+  delete conv.windowStartIndex;
+  delete conv.windowStartSeq;
+  delete conv.windowEndIndex;
+  delete conv.windowEndSeq;
+  delete conv.totalMessageCount;
+}
+
+// Revert excess inactive hydrated conversations back to light summary stubs within 10 MB / 2 chats
+export function enforceInactiveConversationCacheCap(activeConvId) {
+  if (!ds.state.isVsCode || !Array.isArray(ds.state.conversations)) return 0;
+  var budget = getUiStorageBudget();
+  var activeId = activeConvId || ds.state.activeConversationId || '';
+  var inactiveHydrated = [];
+  var totalBytes = 0;
+
+  for (var i = 0; i < ds.state.conversations.length; i++) {
+    var conv = ds.state.conversations[i];
+    if (!conv || !conv.id || conv.id === activeId || conv.isSummaryOnly === true) continue;
+    if (ds.state.streamingConversationIds && ds.state.streamingConversationIds[conv.id]) continue;
+    var estBytes = estimateConversationHeapBytes(conv);
+    totalBytes += estBytes;
+    inactiveHydrated.push({
+      conv: conv,
+      bytes: estBytes,
+      activityMs: getConversationLastActivityMs(conv)
+    });
+  }
+
+  if (inactiveHydrated.length <= budget.maxInactiveCachedChats && totalBytes <= budget.webviewCacheMaxBytes) {
+    return 0;
+  }
+
+  inactiveHydrated.sort(function compareByOldestActivity(a, b) {
+    return a.activityMs - b.activityMs;
+  });
+
+  var evicted = 0;
+  var remainingCount = inactiveHydrated.length;
+  var remainingBytes = totalBytes;
+  for (var k = 0; k < inactiveHydrated.length; k++) {
+    if (remainingCount <= budget.maxInactiveCachedChats && remainingBytes <= budget.webviewCacheMaxBytes) {
+      break;
+    }
+    var target = inactiveHydrated[k];
+    collapseConversationToSummaryStub(target.conv);
+    remainingCount -= 1;
+    remainingBytes -= target.bytes;
+    evicted += 1;
+  }
+  return evicted;
 }
 
 function sendConversationDeltaToHost(conv, upsertMessages, deltaMeta) {
@@ -266,6 +357,9 @@ export function loadConversationsFromExtension(conversationsJson, selectedModel,
     if (metaExtras.decisions && typeof metaExtras.decisions === 'object') {
       ds.state.alwaysDecisions = metaExtras.decisions;
     }
+    if (metaExtras.storageBudget && typeof metaExtras.storageBudget === 'object' && typeof window !== 'undefined') {
+      window._coderunStorageBudget = metaExtras.storageBudget;
+    }
   }
 
   try {
@@ -381,6 +475,10 @@ export function handleSingleConversationLoaded(msg) {
     ds.state.conversations.unshift(conv);
   }
   sortConversationsByRecentActivity(ds.state.conversations);
+  if (msg.storageBudget && typeof msg.storageBudget === 'object' && typeof window !== 'undefined') {
+    window._coderunStorageBudget = msg.storageBudget;
+  }
+  enforceInactiveConversationCacheCap(ds.state.activeConversationId || conv.id);
 
   if (ds.state.activeConversationId === conv.id && typeof ds.hooks.selectConversation === 'function') {
     ds.hooks.selectConversation(conv.id);
@@ -449,13 +547,76 @@ export function handleOlderTurnsLoaded(msg) {
   conv.windowStartSeq = typeof msg.windowStartSeq === 'number' ? msg.windowStartSeq : 0;
   conv.hasMoreOlder = Boolean(msg.hasMoreOlder);
   conv.totalMessageCount = typeof msg.totalMessageCount === 'number' ? msg.totalMessageCount : conv.messages.length;
-  conv.isWindowed = Boolean(conv.hasMoreOlder || conv.windowStartIndex > 0);
+  conv.isWindowed = Boolean(conv.hasMoreOlder || conv.hasMoreNewer || conv.windowStartIndex > 0);
 
   if (ds.state.activeConversationId === conv.id) {
     if (typeof window !== 'undefined' && typeof window.prependOlderHistoryTurns === 'function') {
       window.prependOlderHistoryTurns(conv, uniqueOlder, msg);
     } else if (typeof ds.hooks.prependOlderHistoryTurns === 'function') {
       ds.hooks.prependOlderHistoryTurns(conv, uniqueOlder, msg);
+    } else if (typeof ds.hooks.selectConversation === 'function') {
+      ds.hooks.selectConversation(conv.id, { skipSidebarRender: true });
+    }
+  }
+}
+
+// Merge newer window slice or jump-to-latest tail received from the host idempotently
+export function handleNewerTurnsLoaded(msg) {
+  var convId = msg && msg.conversationId;
+  if (!convId) return;
+  var conv = findConversationById(ds.state.conversations, convId);
+  if (!conv) return;
+
+  var incomingNewer = Array.isArray(msg.newerMessages) ? msg.newerMessages : [];
+  var uniqueNewer = [];
+
+  if (msg.jumpToLatest) {
+    conv.messages = incomingNewer.slice();
+    conv.windowStartIndex = typeof msg.windowStartIndex === 'number' ? msg.windowStartIndex : 0;
+    conv.windowStartSeq = typeof msg.windowStartSeq === 'number' ? msg.windowStartSeq : 0;
+    conv.windowEndIndex = typeof msg.windowEndIndex === 'number' ? msg.windowEndIndex : (conv.messages.length - 1);
+    conv.windowEndSeq = typeof msg.windowEndSeq === 'number' ? msg.windowEndSeq : 0;
+    conv.hasMoreOlder = Boolean(msg.hasMoreOlder);
+    conv.hasMoreNewer = Boolean(msg.hasMoreNewer);
+    conv.totalMessageCount = typeof msg.totalMessageCount === 'number' ? msg.totalMessageCount : conv.messages.length;
+    conv.isWindowed = Boolean(conv.hasMoreOlder || conv.hasMoreNewer || conv.windowStartIndex > 0);
+    uniqueNewer = conv.messages;
+  } else {
+    var existing = Array.isArray(conv.messages) ? conv.messages : [];
+    var existingSeqs = Object.create(null);
+    var existingMsgIds = Object.create(null);
+    for (var ei = 0; ei < existing.length; ei++) {
+      var em = existing[ei];
+      if (!em) continue;
+      if (typeof em.seq === 'number' && em.seq > 0) existingSeqs[em.seq] = true;
+      if (typeof em.msgId === 'string' && em.msgId) existingMsgIds[em.msgId] = true;
+    }
+
+    for (var ni = 0; ni < incomingNewer.length; ni++) {
+      var nm = incomingNewer[ni];
+      if (!nm) continue;
+      if (typeof nm.seq === 'number' && nm.seq > 0 && existingSeqs[nm.seq]) continue;
+      if (typeof nm.msgId === 'string' && nm.msgId && existingMsgIds[nm.msgId]) continue;
+      uniqueNewer.push(nm);
+    }
+
+    conv.messages = existing.concat(uniqueNewer);
+    if (typeof msg.windowEndIndex === 'number') {
+      conv.windowEndIndex = msg.windowEndIndex;
+    }
+    if (typeof msg.windowEndSeq === 'number') {
+      conv.windowEndSeq = msg.windowEndSeq;
+    }
+    conv.hasMoreNewer = Boolean(msg.hasMoreNewer);
+    conv.totalMessageCount = typeof msg.totalMessageCount === 'number' ? msg.totalMessageCount : conv.messages.length;
+    conv.isWindowed = Boolean(conv.hasMoreOlder || conv.hasMoreNewer || conv.windowStartIndex > 0);
+  }
+
+  if (ds.state.activeConversationId === conv.id) {
+    if (typeof window !== 'undefined' && typeof window.appendNewerHistoryTurns === 'function') {
+      window.appendNewerHistoryTurns(conv, uniqueNewer, msg);
+    } else if (typeof ds.hooks.appendNewerHistoryTurns === 'function') {
+      ds.hooks.appendNewerHistoryTurns(conv, uniqueNewer, msg);
     } else if (typeof ds.hooks.selectConversation === 'function') {
       ds.hooks.selectConversation(conv.id, { skipSidebarRender: true });
     }

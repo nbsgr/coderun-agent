@@ -52,6 +52,9 @@ function applyStoredConversationToHistory(targetConv, conversationId, rawHistory
   if (!targetConv || !Array.isArray(targetConv.messages) || targetConv.messages.length === 0) {
     return rawHistory;
   }
+  if (!Array.isArray(rawHistory) || rawHistory.length === 0) {
+    return targetConv.messages.slice();
+  }
   var matchOffset = findWindowTailAlignmentOffset(targetConv.messages, rawHistory);
   var storedSlice = matchOffset > 0 ? targetConv.messages.slice(matchOffset) : targetConv.messages;
   var sliceConv = matchOffset > 0 ? Object.assign({}, targetConv, { messages: storedSlice }) : targetConv;
@@ -70,8 +73,9 @@ function applyStoredConversationToHistory(targetConv, conversationId, rawHistory
 }
 
 // Hydrate outgoing agent history from authoritative VS Code globalState records
-export function hydrateHistoryFromStorage(extensionContext, conversationId, rawHistory) {
-  if (!extensionContext || !conversationId || !Array.isArray(rawHistory) || rawHistory.length === 0) {
+export function hydrateHistoryFromStorage(extensionContext, conversationId, rawHistory, opts) {
+  var isHostAuthoritative = Boolean(opts && opts.historyMode === 'host_authoritative');
+  if (!extensionContext || !conversationId || (!isHostAuthoritative && (!Array.isArray(rawHistory) || rawHistory.length === 0))) {
     return rawHistory;
   }
 
@@ -97,8 +101,9 @@ export function hydrateHistoryFromStorage(extensionContext, conversationId, rawH
 }
 
 // Hydrate outgoing agent history asynchronously from per-chat offloaded storage or inline globalState
-export async function hydrateHistoryFromStorageAsync(extensionContext, conversationId, rawHistory) {
-  if (!extensionContext || !conversationId || !Array.isArray(rawHistory) || rawHistory.length === 0) {
+export async function hydrateHistoryFromStorageAsync(extensionContext, conversationId, rawHistory, opts) {
+  var isHostAuthoritative = Boolean(opts && opts.historyMode === 'host_authoritative');
+  if (!extensionContext || !conversationId || (!isHostAuthoritative && (!Array.isArray(rawHistory) || rawHistory.length === 0))) {
     return rawHistory;
   }
   try {
@@ -106,7 +111,11 @@ export async function hydrateHistoryFromStorageAsync(extensionContext, conversat
       ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
       : null;
     if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
-      var offloadedConv = await csa.loadSingleOffloadedConversation(extensionContext, conversationId);
+      var loadOpts = {
+        hydrateBlobs: true,
+        skipBlobsUpToSeq: (opts && typeof opts.skipBlobsUpToSeq === 'number') ? opts.skipBlobsUpToSeq : 0
+      };
+      var offloadedConv = await csa.loadSingleOffloadedConversation(extensionContext, conversationId, loadOpts);
       if (offloadedConv) {
         return applyStoredConversationToHistory(offloadedConv, conversationId, rawHistory);
       }
@@ -114,5 +123,5 @@ export async function hydrateHistoryFromStorageAsync(extensionContext, conversat
   } catch (asyncErr) {
     console.debug('[CHAT] Offloaded host history hydration fallback:', asyncErr ? asyncErr.message : asyncErr);
   }
-  return hydrateHistoryFromStorage(extensionContext, conversationId, rawHistory);
+  return hydrateHistoryFromStorage(extensionContext, conversationId, rawHistory, opts);
 }

@@ -75,7 +75,7 @@ function isNearBottom(el) {
 
 function updateScrollBottomButton(el) {
   if (!el || !el._scrollBottomBtn) return;
-  var shouldShow = Boolean(el._autoScrollPaused && !isNearBottom(el));
+  var shouldShow = Boolean(el._hasMoreNewerWindow || (el._autoScrollPaused && !isNearBottom(el)));
   el._scrollBottomBtn.style.display = shouldShow ? 'flex' : 'none';
 }
 

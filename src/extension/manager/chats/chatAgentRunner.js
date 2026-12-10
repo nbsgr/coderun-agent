@@ -199,7 +199,16 @@ export async function startChatSession(message, webview, extensionContext) {
         console.debug('[DICTATION] Non-fatal dictation stop during startChat:', dictErr ? dictErr.message : dictErr);
       });
     }
-    history = await hh.hydrateHistoryFromStorageAsync(extensionContext, convSessionId, history);
+    // Ensure any queued UI delta or dirty conversation write commits before reading authoritative disk history
+    await csv.flushDirtyConversations(extensionContext);
+    var v2CompactionRecord = ccs.loadCompactionCheckpoint(extensionContext, convSessionId);
+    var skipBlobsUpToSeq = (v2CompactionRecord && v2CompactionRecord.stepFoldUpToSeq) ||
+      (message.compactCheckpoint && message.compactCheckpoint.compactedUpToSeq) ||
+      0;
+    history = await hh.hydrateHistoryFromStorageAsync(extensionContext, convSessionId, history, {
+      historyMode: message.historyMode || '',
+      skipBlobsUpToSeq: skipBlobsUpToSeq
+    });
 
     // Read external compaction checkpoint, budget ceiling, and per-model Ollama num_ctx
     var vsCfg = vs.workspace && typeof vs.workspace.getConfiguration === 'function' ? vs.workspace.getConfiguration('coderun') : null;
@@ -225,7 +234,6 @@ export async function startChatSession(message, webview, extensionContext) {
         console.warn(ollamaRes.warning);
       }
     }
-    var v2CompactionRecord = ccs.loadCompactionCheckpoint(extensionContext, convSessionId);
 
     await runAgent(userPrompt, providerConfig.model, workspaceFolder, history, providerConfig, onAgentEvent, onAskPermission, {
       signal: abortCtrl,

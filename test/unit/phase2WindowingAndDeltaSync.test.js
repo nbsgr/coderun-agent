@@ -276,7 +276,7 @@ async function verifyWindowHydrationAndSeqCheckpoints() {
     var storeSrc = fs.readFileSync(path.resolve(here, '../../src/UI/manager/dashboard/conversationStore.js'), 'utf8');
     var loaderSrc = fs.readFileSync(path.resolve(here, '../../src/UI/manager/chats/chatHistoryLoader.js'), 'utf8');
     assert.ok(storeSrc.indexOf('saveConversationDelta') !== -1 && storeSrc.indexOf('isConversationWindowed') !== -1, 'UI conversationStore routes windowed saves via delta');
-    assert.ok(loaderSrc.indexOf('cr-load-older-bar') !== -1 && loaderSrc.indexOf('compactedUpToSeq') !== -1, 'UI loader renders load-older bar and seq checkpoints');
+    assert.ok(loaderSrc.indexOf('cr-window-top-spacer') !== -1 && loaderSrc.indexOf('compactedUpToSeq') !== -1, 'UI loader renders sliding window spacers and seq checkpoints');
 
     console.log('  [PASS] Phase 2 windowed host hydration & compactedUpToSeq immunity verified.');
   } finally {

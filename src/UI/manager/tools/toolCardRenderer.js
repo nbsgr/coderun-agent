@@ -539,12 +539,43 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
   resultContainer.style.display = 'none';
   var planFromArgs = (toolName === 'create_plan' || toolName === 'update_plan') && args && args.plan ? args.plan : '';
   var resText = (result || planFromArgs) ? (formatToolResultText(toolName, result) || planFromArgs) : '';
+  var blobRef = (result && typeof result === 'object' && result.blobRef && result.blobRef.hash) ? result.blobRef : null;
   var shouldDeferLargeOutput = Boolean(
     S && S.isHistoryReplay === true &&
     !card.open &&
     !isPotentialVisualMediaResult(toolName, result, resText) &&
-    resText && resText.length > LARGE_TOOL_BODY_DEFER_CHARS
+    ((resText && resText.length > LARGE_TOOL_BODY_DEFER_CHARS) || blobRef)
   );
+
+  if (blobRef) {
+    card.dataset.blobHash = blobRef.hash;
+    card.dataset.blobLoaded = '0';
+    card._blobMeta = {
+      toolName: toolName,
+      status: status,
+      result: result,
+      preview: blobRef.preview || resText,
+      byteLength: blobRef.byteLength || 0,
+      resultContainer: resultContainer
+    };
+  }
+
+  function requestExternalBlobForCard() {
+    if (!blobRef || card.dataset.blobLoaded === '1' || card.dataset.blobPending === '1') return;
+    card.dataset.blobPending = '1';
+    var loadingKB = Math.max(1, Math.round((blobRef.byteLength || 0) / 1024));
+    var loadingText = (blobRef.preview || resText || '') + '\n\n⏳ Loading full output (' + loadingKB + ' KB)...';
+    um.renderToolResultContent(resultContainer, toolName, status, result, loadingText);
+    if (typeof window !== 'undefined' && window.VSCODE_API) {
+      var activeConvId = typeof window.getDashboardActiveConversationId === 'function' ? window.getDashboardActiveConversationId() : '';
+      window.VSCODE_API.postMessage({
+        type: 'requestToolOutputBlob',
+        conversationId: activeConvId || '',
+        cardKey: cardKey,
+        hash: blobRef.hash
+      });
+    }
+  }
 
   if (result || planFromArgs) {
     if (shouldDeferLargeOutput) {
@@ -560,7 +591,11 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
       function hydrateDeferredToolResult() {
         if (card.dataset.deferredBody !== '1') return;
         card.dataset.deferredBody = '0';
-        um.renderToolResultContent(resultContainer, toolName, status, result, resText);
+        if (blobRef && card.dataset.blobLoaded !== '1') {
+          requestExternalBlobForCard();
+        } else {
+          um.renderToolResultContent(resultContainer, toolName, status, result, resText);
+        }
         if (toolName === 'spawn_subagent' || toolName === 'wait_for_subagent' || toolName === 'subagent_response') {
           var subIdLazy = (result && (result.agentId || result.subagent_id || result.id)) || (args && (args.agentId || args.subagent_id || args.id)) || '';
           resultContainer.style.display = 'block';
@@ -579,6 +614,8 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
       if (typeof card.addEventListener === 'function') {
         card.addEventListener('toggle', onLazyToolCardToggle);
       }
+    } else if (blobRef) {
+      requestExternalBlobForCard();
     } else {
       var hasVisualMedia = um.renderToolResultContent(resultContainer, toolName, status, result, resText);
       if (hasVisualMedia) {
@@ -815,4 +852,29 @@ export function appendToolAction(chatCtx, card, action, message, actionStatus) {
   line.innerHTML = '<span style="color:' + color + ';margin-right:6px;">' + icon + '</span>' + cx.esc(message || action);
   actionsContainer.appendChild(line);
   cx.scrollBottom(chatCtx.msgList);
+}
+
+// Hydrate expanded tool card bodies once an external >64 KB blob arrives (with graceful missing fallback)
+export function handleToolOutputBlobLoaded(msg) {
+  if (!msg || !msg.hash || typeof document === 'undefined') return;
+  var cards = document.querySelectorAll('.cr-tool-card[data-blob-hash="' + String(msg.hash).replace(/"/g, '') + '"]');
+  for (var i = 0; i < cards.length; i++) {
+    var card = cards[i];
+    if (!card || !card._blobMeta) continue;
+    card.dataset.blobLoaded = '1';
+    card.dataset.blobPending = '0';
+    var meta = card._blobMeta;
+    var nextRes = Object.assign({}, meta.result || {});
+    delete nextRes.blobRef;
+    delete nextRes.hasExternalBlob;
+    if (!msg.missing && typeof msg.content === 'string') {
+      nextRes.content = msg.content;
+    } else {
+      var prev = typeof meta.preview === 'string' ? meta.preview : '';
+      nextRes.content = prev + '\n\n[Output unavailable: external blob missing on disk]';
+      nextRes.blobMissing = true;
+    }
+    var renderedText = formatToolResultText(meta.toolName, nextRes) || nextRes.content;
+    um.renderToolResultContent(meta.resultContainer, meta.toolName, meta.status, nextRes, renderedText);
+  }
 }

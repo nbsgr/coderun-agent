@@ -146,9 +146,18 @@ function scheduleAdjacentSummaryPrefetch() {
     _adjacentPrefetchTimer = null;
     if (!ds.state.isVsCode || !window.VSCODE_API || !Array.isArray(ds.state.conversations)) return;
     ds.state.loadingConversationIds = ds.state.loadingConversationIds || {};
+    var hydratedCount = 0;
+    for (var hi = 0; hi < ds.state.conversations.length; hi++) {
+      var hConv = ds.state.conversations[hi];
+      if (hConv && hConv.id && hConv.id !== ds.state.activeConversationId && hConv.isSummaryOnly !== true) {
+        hydratedCount += 1;
+      }
+    }
+    if (hydratedCount >= 2) return;
     for (var i = 0; i < ds.state.conversations.length; i++) {
       var candidate = ds.state.conversations[i];
       if (!candidate || !candidate.id || candidate.id === ds.state.activeConversationId) continue;
+      if (Number(candidate.messageCount || 0) > 40) continue;
       if (candidate.isSummaryOnly === true && !ds.state.loadingConversationIds[candidate.id]) {
         ds.state.loadingConversationIds[candidate.id] = true;
         window.VSCODE_API.postMessage({ type: "requestSingleConversation", conversationId: candidate.id });
@@ -437,6 +446,7 @@ export function selectConversation(id, opts) {
   ds.state.activeConversationId = id || null;
   ds.state.activeTraceRunIndex = null;
   ds.state.renamingId = null;
+  cs.enforceInactiveConversationCacheCap(id || null);
   cs.saveStateToVscode();
   if (!opts || !opts.skipSidebarRender) {
     renderSidebar();

@@ -8,6 +8,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as cs from './conversationStore.js';
+import * as jcs from './jsonlChatStore.js';
+import * as tb from './toolBlobStore.js';
 
 export var DEFAULT_PER_CHAT_OFFLOAD_BYTES = 2621440; // 2.5 MB
 var STORAGE_INDEX_KEY = 'coderun_conversations_storage_index';
@@ -156,14 +158,20 @@ export async function sweepStaleChatTempFiles(globalStorageUri) {
 }
 
 // Persist one conversation atomically under per-file serialized lock (unique temp -> rename -> verify -> .meta.json last)
-export async function saveConversationFileAtomic(chatsDir, conv) {
+export async function saveConversationFileAtomic(chatsDir, conv, opts) {
   if (!chatsDir || !conv || !conv.id) return { ok: false, error: 'Missing chatsDir or conv.id' };
+  if (conv.storageFormat === jcs.JSONL_FORMAT_VERSION) {
+    return await jcs.writeFullJsonlConversation(chatsDir, conv, opts);
+  }
 
   var safeId = sanitizeConvFileId(conv.id);
   var chatPath = path.join(chatsDir, safeId + '.json');
   var metaPath = path.join(chatsDir, safeId + '.meta.json');
 
   return await enqueueSerializedWrite(chatPath, async function executeLockedChatWrite() {
+    if (await jcs.hasJsonlConversationFiles(chatsDir, conv.id)) {
+      return await jcs.writeFullJsonlConversation(chatsDir, conv, opts);
+    }
     await fs.promises.mkdir(chatsDir, { recursive: true });
     var tmpChatPath = buildUniqueTempPath(chatPath);
     var tmpMetaPath = buildUniqueTempPath(metaPath);
@@ -222,12 +230,28 @@ export async function reconcileChatDirectoryMeta(globalStorageUri) {
 
   var chatFiles = {};
   var metaFiles = {};
+  var headFiles = {};
+  var jsonlFiles = {};
   for (var i = 0; i < entries.length; i++) {
     var e = entries[i];
+    if (isStaleTempFilename(e)) continue;
     if (e.endsWith('.meta.json')) {
       metaFiles[e.slice(0, -10)] = e;
-    } else if (e.endsWith('.json') && !isStaleTempFilename(e)) {
+    } else if (e.endsWith('.head.json')) {
+      headFiles[e.slice(0, -10)] = e;
+    } else if (e.endsWith('.idx.json')) {
+      continue;
+    } else if (e.endsWith('.jsonl')) {
+      jsonlFiles[e.slice(0, -6)] = e;
+    } else if (e.endsWith('.json')) {
       chatFiles[e.slice(0, -5)] = e;
+    }
+  }
+
+  var jsonlReady = {};
+  for (var jKey in headFiles) {
+    if (Object.prototype.hasOwnProperty.call(jsonlFiles, jKey)) {
+      jsonlReady[jKey] = true;
     }
   }
 
@@ -235,9 +259,11 @@ export async function reconcileChatDirectoryMeta(globalStorageUri) {
   var rebuilt = 0;
   var orphanedMetas = 0;
 
-  // Ignore and log orphan .meta.json missing its paired .json data file (T10)
+  // Ignore and log orphan .meta.json missing both paired .json and jsonl_v1 data files (T10)
   for (var mKey in metaFiles) {
-    if (!Object.prototype.hasOwnProperty.call(chatFiles, mKey)) {
+    var hasLegacyFile = Object.prototype.hasOwnProperty.call(chatFiles, mKey);
+    var hasJsonlFile = Object.prototype.hasOwnProperty.call(jsonlReady, mKey);
+    if (!hasLegacyFile && !hasJsonlFile) {
       orphanedMetas++;
       console.warn('[STORAGE] Ignoring orphan metadata sidecar without chat file: ' + metaFiles[mKey]);
       continue;
@@ -246,7 +272,22 @@ export async function reconcileChatDirectoryMeta(globalStorageUri) {
       var metaRaw = await fs.promises.readFile(path.join(chatsDir, metaFiles[mKey]), 'utf8');
       var parsedMeta = JSON.parse(metaRaw);
       if (parsedMeta && typeof parsedMeta.preview === 'string' && typeof parsedMeta.messageCount === 'number') {
+        if (hasJsonlFile && parsedMeta.storageFormat !== jcs.JSONL_FORMAT_VERSION) {
+          parsedMeta.storageFormat = jcs.JSONL_FORMAT_VERSION;
+        }
         metas.push(parsedMeta);
+      } else if (hasJsonlFile) {
+        var winMetaRes = await jcs.readJsonlWindow(chatsDir, mKey, { tailUserTurns: 1, minMessagesToWindow: 0 });
+        var enrichedJsonlMeta = buildMetaDescriptorFromConversation(winMetaRes.conversation, mKey, winMetaRes.index.fileBytes);
+        enrichedJsonlMeta.messageCount = winMetaRes.index.entries.length;
+        enrichedJsonlMeta.storageFormat = jcs.JSONL_FORMAT_VERSION;
+        var enrichMetaPathJ = path.join(chatsDir, mKey + '.meta.json');
+        var enrichTmpMetaJ = buildUniqueTempPath(enrichMetaPathJ);
+        await enqueueSerializedWrite(enrichMetaPathJ, async function executeJsonlMetaBackfill() {
+          await fs.promises.writeFile(enrichTmpMetaJ, JSON.stringify(enrichedJsonlMeta), 'utf8');
+          await renameWithWindowsRetry(enrichTmpMetaJ, enrichMetaPathJ);
+        });
+        metas.push(enrichedJsonlMeta);
       } else {
         // Backfill missing preview/messageCount into .meta.json once without touching <convId>.json
         var srcChatRaw = await fs.promises.readFile(path.join(chatsDir, chatFiles[mKey]), 'utf8');
@@ -266,7 +307,29 @@ export async function reconcileChatDirectoryMeta(globalStorageUri) {
     }
   }
 
-  // Rebuild missing .meta.json sidecars for any chat .json lacking metadata (T10)
+  // Rebuild missing .meta.json sidecars for jsonl_v1 chats cleanly using bounded tail window read
+  for (var jlKey in jsonlReady) {
+    if (Object.prototype.hasOwnProperty.call(metaFiles, jlKey)) continue;
+    try {
+      var winRebuild = await jcs.readJsonlWindow(chatsDir, jlKey, { tailUserTurns: 1, minMessagesToWindow: 0 });
+      var rebuiltJsonlMeta = buildMetaDescriptorFromConversation(winRebuild.conversation, jlKey, winRebuild.index.fileBytes);
+      rebuiltJsonlMeta.messageCount = winRebuild.index.entries.length;
+      rebuiltJsonlMeta.storageFormat = jcs.JSONL_FORMAT_VERSION;
+      var metaPathJ = path.join(chatsDir, jlKey + '.meta.json');
+      var tmpMetaJ = buildUniqueTempPath(metaPathJ);
+      await enqueueSerializedWrite(metaPathJ, async function executeJsonlMetaRebuild() {
+        await fs.promises.writeFile(tmpMetaJ, JSON.stringify(rebuiltJsonlMeta), 'utf8');
+        await renameWithWindowsRetry(tmpMetaJ, metaPathJ);
+      });
+      metas.push(rebuiltJsonlMeta);
+      metaFiles[jlKey] = jlKey + '.meta.json';
+      rebuilt++;
+    } catch (rebuildJErr) {
+      console.warn('[STORAGE] Failed rebuilding missing jsonl meta for ' + jlKey + ':', rebuildJErr ? rebuildJErr.message : rebuildJErr);
+    }
+  }
+
+  // Rebuild missing .meta.json sidecars for any legacy chat .json lacking metadata (T10)
   for (var cKey in chatFiles) {
     if (Object.prototype.hasOwnProperty.call(metaFiles, cKey)) continue;
     try {
@@ -305,10 +368,15 @@ export async function loadStoredConversationsUnified(context) {
   var dirState = await reconcileChatDirectoryMeta(context.globalStorageUri);
   var loaded = [];
   for (var i = 0; i < dirState.metas.length; i++) {
-    var safeId = sanitizeConvFileId(dirState.metas[i].id);
+    var metaItem = dirState.metas[i];
+    var safeId = sanitizeConvFileId(metaItem.id);
     try {
-      var raw = await fs.promises.readFile(path.join(chatsDir, safeId + '.json'), 'utf8');
-      loaded.push(JSON.parse(raw));
+      if (await jcs.hasJsonlConversationFiles(chatsDir, safeId)) {
+        loaded.push(await jcs.readFullJsonlConversation(chatsDir, safeId));
+      } else {
+        var raw = await fs.promises.readFile(path.join(chatsDir, safeId + '.json'), 'utf8');
+        loaded.push(JSON.parse(raw));
+      }
     } catch (readErr) {
       console.warn('[STORAGE] Skipped unreadable per-chat file ' + safeId + ':', readErr ? readErr.message : readErr);
     }
@@ -319,14 +387,21 @@ export async function loadStoredConversationsUnified(context) {
   return JSON.stringify(loaded);
 }
 
-// Read a single offloaded per-chat file cleanly without touching other threads on disk
-export async function loadSingleOffloadedConversation(context, convId) {
+// Read a single offloaded per-chat file (jsonl_v1 window/full or legacy .json) without touching other threads
+export async function loadSingleOffloadedConversation(context, convId, opts) {
   if (!context || !context.globalStorageUri || !convId) return null;
   var chatsDir = resolveChatsDir(context.globalStorageUri);
   if (!chatsDir) return null;
   var safeId = sanitizeConvFileId(convId);
-  var chatPath = path.join(chatsDir, safeId + '.json');
   try {
+    if (await jcs.hasJsonlConversationFiles(chatsDir, safeId)) {
+      if (opts && opts.windowOnly === true) {
+        var winRes = await jcs.readJsonlWindow(chatsDir, safeId, opts);
+        return winRes ? winRes.conversation : null;
+      }
+      return await jcs.readFullJsonlConversation(chatsDir, safeId, opts);
+    }
+    var chatPath = path.join(chatsDir, safeId + '.json');
     var raw = await fs.promises.readFile(chatPath, 'utf8');
     return JSON.parse(raw);
   } catch (readErr) {
@@ -342,6 +417,11 @@ export async function patchOffloadedConversationTitle(context, convId, newTitle)
   if (!context || !context.globalStorageUri || !convId || !newTitle) {
     return { ok: false, conversation: null };
   }
+  var chatsDir = resolveChatsDir(context.globalStorageUri);
+  if (chatsDir && await jcs.hasJsonlConversationFiles(chatsDir, convId)) {
+    var patchJsonl = await jcs.patchJsonlTitle(chatsDir, convId, newTitle);
+    return { ok: Boolean(patchJsonl && patchJsonl.ok), conversation: (patchJsonl && patchJsonl.head) || null };
+  }
   var existing = await loadSingleOffloadedConversation(context, convId);
   if (!existing || !existing.id) {
     return { ok: false, conversation: null };
@@ -350,7 +430,6 @@ export async function patchOffloadedConversationTitle(context, convId, newTitle)
     title: String(newTitle),
     updatedAt: Math.max(Number(existing.updatedAt) || 0, Date.now())
   });
-  var chatsDir = resolveChatsDir(context.globalStorageUri);
   await saveConversationFileAtomic(chatsDir, updated);
   return { ok: true, conversation: updated };
 }
@@ -410,7 +489,7 @@ export async function saveStoredConversationsUnified(context, conversationsPaylo
   return { ok: true, mode: 'file_offloaded', bytes: totalBytes, writtenCount: writtenCount };
 }
 
-// Delete an explicitly removed conversation's offloaded chat, meta, and external checkpoint files
+// Delete an explicitly removed conversation's offloaded chat, meta, jsonl_v1 files, external checkpoints, and unreferenced blobs
 export async function deleteOffloadedConversationFile(context, convId) {
   if (!context || !convId) return { ok: false };
   var chatsDir = context.globalStorageUri ? resolveChatsDir(context.globalStorageUri) : '';
@@ -418,7 +497,10 @@ export async function deleteOffloadedConversationFile(context, convId) {
     var safeId = sanitizeConvFileId(convId);
     var targets = [
       path.join(chatsDir, safeId + '.json'),
-      path.join(chatsDir, safeId + '.meta.json')
+      path.join(chatsDir, safeId + '.meta.json'),
+      path.join(chatsDir, safeId + '.head.json'),
+      path.join(chatsDir, safeId + '.jsonl'),
+      path.join(chatsDir, safeId + '.idx.json')
     ];
     for (var i = 0; i < targets.length; i++) {
       try {
@@ -428,6 +510,11 @@ export async function deleteOffloadedConversationFile(context, convId) {
           console.warn('[STORAGE] Failed deleting offloaded file ' + targets[i] + ':', err ? err.message : err);
         }
       }
+    }
+    try {
+      await tb.garbageCollectUnreferencedBlobs(chatsDir);
+    } catch (gcErr) {
+      console.warn('[STORAGE] Blob GC notice after delete:', gcErr ? gcErr.message : gcErr);
     }
   }
   if (context.globalState && typeof context.globalState.get === 'function') {
@@ -453,12 +540,23 @@ export async function clearAllOffloadedConversationFiles(context) {
     try {
       var entries = await fs.promises.readdir(chatsDir);
       for (var i = 0; i < entries.length; i++) {
-        if (entries[i].endsWith('.json') || isStaleTempFilename(entries[i])) {
+        if (entries[i].endsWith('.json') || entries[i].endsWith('.jsonl') || isStaleTempFilename(entries[i])) {
           try {
             await fs.promises.unlink(path.join(chatsDir, entries[i]));
           } catch (unlinkErr) {
             console.warn('[STORAGE] Clear-all unlink warning for ' + entries[i] + ':', unlinkErr ? unlinkErr.message : unlinkErr);
           }
+        }
+      }
+      var blobsDir = tb.resolveBlobsDir(chatsDir);
+      try {
+        var blobEntries = await fs.promises.readdir(blobsDir);
+        for (var bi = 0; bi < blobEntries.length; bi++) {
+          await fs.promises.unlink(path.join(blobsDir, blobEntries[bi]));
+        }
+      } catch (blobClrErr) {
+        if (!blobClrErr || blobClrErr.code !== 'ENOENT') {
+          console.warn('[STORAGE] Clear-all blobsDir warning:', blobClrErr ? blobClrErr.message : blobClrErr);
         }
       }
     } catch (dirErr) {

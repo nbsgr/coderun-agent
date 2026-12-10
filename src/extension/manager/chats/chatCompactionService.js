@@ -33,7 +33,7 @@ export async function compactConversation(message, webview, extensionContext) {
   try {
     var sourceMsgs = compactMessages;
     if (extensionContext && conversationId) {
-      var singleOffloaded = await csa.loadSingleOffloadedConversation(extensionContext, conversationId);
+      var singleOffloaded = await csa.loadSingleOffloadedConversation(extensionContext, conversationId, { hydrateBlobs: true });
       if (singleOffloaded && Array.isArray(singleOffloaded.messages) && singleOffloaded.messages.length > 0) {
         sourceMsgs = singleOffloaded.messages;
       } else {

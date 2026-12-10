@@ -33,6 +33,14 @@ export function handleRequestOlderConversationTurns(message, webview, extensionC
   return cs.loadAndSendOlderTurns(message, webview, extensionContext);
 }
 
+export function handleRequestNewerConversationTurns(message, webview, extensionContext) {
+  return cs.loadAndSendNewerTurns(message, webview, extensionContext);
+}
+
+export function handleRequestToolOutputBlob(message, webview, extensionContext) {
+  return cs.loadAndSendToolOutputBlob(message, webview, extensionContext);
+}
+
 export function handleRenameConversation(message, extensionContext) {
   var convId = message && (message.conversationId || message.id);
   var nextTitle = message && message.title;

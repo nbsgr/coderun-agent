@@ -12,6 +12,7 @@ import * as rp from '../../manager/rules/rulesPanelManager.js';
 import * as ps from '../../manager/settings/providerSettings.js';
 import * as sv from '../../manager/subagents/dashboardSubagentsView.js';
 import * as sh from '../../manager/subagents/subagentSessionHelpers.js';
+import * as tr from '../../manager/tools/toolCardRenderer.js';
 import * as tz from '../../manager/traces/subagentTracesView.js';
 import * as tv from '../../manager/traces/tracesView.js';
 
@@ -45,7 +46,8 @@ export function handleWindowMessage(event) {
     var metaExtras = {
       subagentCounts: message.subagentCounts,
       pinnedModels: message.pinnedModels,
-      decisions: message.decisions
+      decisions: message.decisions,
+      storageBudget: message.storageBudget
     };
     if (typeof window.loadConversationsFromExtension === "function") {
       window.loadConversationsFromExtension(message.conversations, message.selectedModel, message.selectedProvider, metaExtras);
@@ -59,8 +61,14 @@ export function handleWindowMessage(event) {
   if (message.type === "olderTurnsLoaded") {
     cv.handleOlderTurnsLoaded(message);
   }
+  if (message.type === "newerTurnsLoaded") {
+    cv.handleNewerTurnsLoaded(message);
+  }
   if (message.type === "conversationDeltaAck") {
     cv.handleConversationDeltaAck(message);
+  }
+  if (message.type === "toolOutputBlobLoaded") {
+    tr.handleToolOutputBlobLoaded(message);
   }
   if (message.type === "subagentCountsLoaded") {
     if (message.counts && typeof message.counts === "object") {
