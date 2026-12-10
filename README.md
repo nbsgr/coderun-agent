@@ -127,7 +127,7 @@ The repository enforces strict physical and logical separation between the Backe
 * **Quality Gates:** Every commit must pass:
   1. `node --check <file>`: Strict JavaScript syntax verification.
   2. `npm run lint`: ESLint with custom AST rules (`local/no-jsdoc-tags`, no arrows, no anonymous functions, no `class`, no `.bind()`, no empty catches) enforcing **0 errors**.
-  3. `npm test`: Full adversarial regression suite with **all 114 test groups passing cleanly across 17 suites**.
+  3. `npm test`: Full adversarial regression suite with **all 124 test groups passing cleanly across 17 suites** (+ 4 integration specs in `test/integration/`).
 
 ---
 
@@ -155,13 +155,11 @@ The repository enforces strict physical and logical separation between the Backe
 *   **Cloudflare Workers AI Support:** Dynamically parses Cloudflare base URLs to extract your Account ID and retrieve model lists using Cloudflare's search API.
 *   **Google Gemini Protobuf & Schema Sanitization:** Automatic schema normalization recursively strips unsupported JSON Schema keywords (`additionalProperties`, `$schema`, `title`, `$defs`, `definitions`) before submitting to Gemini endpoints, preventing HTTP 400 rejection on complex schemas (such as Puppeteer browser tools). Automatically normalizes model names to prevent HTTP 404 lookup failures.
 
-### 🎙️ On-Device Voice Dictation
-*   **Live English Transcription:** Use the microphone button beside the chat composer to dictate in English (`en-US`). Interim transcript updates are inserted into the input as the local recognizer produces them; click the button again to stop and finalize.
-*   **Local Streaming Runtime:** Audio is captured by the extension host and streamed to Foundry Local using the Nemotron 3.5 ASR Streaming 0.6B generic CPU model. Dictation does not use a cloud transcription API or the webview's browser microphone APIs. The Foundry Local SDK requires a Node.js 20+ extension-host runtime.
-*   **First-Install Setup & Startup RAM Preload:** On first extension installation (`coderun.dictationModelInitialized`), CodeRun checks `coderun.dictationModelPath`, the local cache, and Foundry storage, automatically installing the model if missing. On normal startups (`coderun.preloadDictationModel: true`), the cached model is preloaded into RAM at activation without activating the microphone; between clicks it stays warm with the mic off, and `deactivate()` cleanly unloads it from RAM when closing VS Code.
-*   **Storage Isolation:** Foundry's model cache and application data are stored under VS Code's extension `globalStorageUri` in the `dictation-models/` directory, not in the open workspace.
-*   **Optional Existing Model Assets:** Set `coderun.dictationModelPath` to a directory containing the predownloaded Nemotron model assets to register those assets with Foundry Local instead of using its catalog download path.
-*   **CPU Runtime:** The configured Nemotron variant is the generic CPU model; this implementation does not use Intel Xe integrated GPU acceleration.
+### 🎙️ Opt-In On-Device Voice Dictation (STT) & OS TTS
+*   **Disabled by Default on Fresh Installs:** Both `coderun.enableStt` and `coderun.preloadDictationModel` default to `false` so new installs never initialize Foundry Local into RAM, never prompt unexpectedly, and keep the chat microphone button (`.cr-mic-btn`) hidden until enabled.
+*   **Explicit Download Consent & Resource Awareness:** Enabling **Enable Voice Input (On-Device STT)** in Settings reveals the microphone button and displays hardware impact (`Nemotron 3.5 ASR 0.6B`, ~600 MB disk download, local RAM and CPU/GPU usage). Downloading the model requires explicit confirmation (**Download (Default)**, **Choose Folder & Download**, or **Not Now**) and never runs silently.
+*   **Local Streaming Runtime & Immediate RAM Unload:** When enabled, audio is captured by the extension host and streamed to Foundry Local without cloud transcription APIs. Disabling `enableStt` immediately stops any active session and calls `disposeDictationRuntime()` to free RAM; enabling `coderun.preloadDictationModel` optionally preloads an already-cached model at startup.
+*   **Storage Isolation & Pre-Downloaded Assets:** Foundry's model cache is isolated under VS Code `globalStorageUri/dictation-models/`, or you can point `coderun.dictationModelPath` at existing pre-downloaded Nemotron assets. (Requires Node.js 20+ extension host runtime.)
 
 ### 💻 Interactive Terminal Execution & Dual Terminal Architecture
 *   **Dual Dedicated Terminal Sessions per Chat:** Every chat maintains two isolated, visible VS Code terminal sessions:
@@ -321,7 +319,7 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 *   **Environment Isolation & Unbuffered Stdio:** Python MCP servers run in an isolated environment with automatic `PYTHONUNBUFFERED=1` and `PYTHONIOENCODING=utf-8` injection, preventing stdio buffer stalls on Windows, macOS, and Linux.
 *   **Actionable Missing Module Guidance:** If a Python module is not installed, CodeRun intercepts stderr and surfaces an immediate, actionable tip (e.g. `pip install <package>`, `uvx <package>`, or path to local script) right in the UI.
 *   **Zero-Config Browser Automation:** Embedded system browser discovery automatically locates installed Google Chrome, Microsoft Edge, Brave, or Chromium binaries across Windows, macOS, and Linux — no manual browser installation needed.
-*   **Custom MCP Server Management:** Register arbitrary custom MCP servers directly from the Settings view with per-tool permissions and toggle controls.
+*   **Custom & Agent-Managed MCP Servers:** Register custom stdio, SSE, or HTTP MCP servers from the MCP UI panel, or let the agent inspect, verify packages (`check_mcp_package`), ask scope & permission (`install_mcp_package` global vs isolated), connect (`add_mcp_server`), list (`list_mcp_servers`), and remove (`remove_mcp_server`) servers dynamically.
 
 ### 🤖 Autonomous Subagent Workers & Multi-Agent Delegation
 *   **Hierarchical Task Delegation:** Spawn child AI agents with `spawn_subagent` to tackle independent subtasks (architecture planning, code generation, test verification, security review) concurrently or synchronously.
@@ -392,16 +390,18 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **Interactive User Questions** | Session-isolated question lifecycle manager (`src/extension/tools/questionManager.js`) | ✅ **`ask_question` with interactive option chips & custom write-in** |
 | **Model-Initiated OS Voice Output (TTS)** | OS built-in sequential speech queue (`src/extension/manager/ttsManager.js`) + `speak` tool | ✅ **Proactive conversational voice updates (`speak`)** mid-iteration & at completion, with **`AGENT SPEAKING`** Mute/Stop banner above chat input |
 | **Native VS Code LSP & Diagnostics** | Language Server Protocol integration in `src/extension/tools/tools.js` & `src/extension/execution/reviewEngine.js` | ✅ **Native LSP** (`get_definition`, `find_references`, `document_symbols`) + live compiler diagnostic self-healing |
-| **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/manager/chats/chatStreamEngine.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation + automatic startup model preload |
+| **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/manager/chats/chatStreamEngine.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation + non-blocking startup hydration |
+| **Non-Blocking Startup & Two-Phase Chat Loading** | Immediate webview mount (`extension.js`), concurrent bootstrap + `SecretStorage` 2.5s timeout & legacy key migration, enriched `.meta.json` sidecars + on-demand single-chat hydration (`conversationStorageAdapter.js`, `chatBootstrapService.js`) | ✅ **~98% smaller initial IPC** loading summaries + active chat + `subagentCounts` together with overwrite-safe `isSummaryOnly` guards & deferred >32 KB collapsed tool bodies |
+| **Opt-In On-Device STT & Responsive Overlay Sidebar** | Consent-gated STT (`sttControlService.js`, `enableStt: false` default, immediate RAM unload) & capture-phase narrow-drawer dismiss (`sidebarThreads.js`) | ✅ **Zero idle RAM & hidden mic** until opted in; `<= 520px` overlay sidebar closes on chat-area click while wide mode stays pinned |
 | **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
-| **Adversarial Regression Tests** | Modular unit & integration test harness (`test/runAllTests.js`, `test/unit/`, `test/integration/`) with 0 external dependencies | ✅ **114 Test Groups across 17 unit suites** (+4 integration specs) covering concurrency, permissions, SSRF, locks, recovery, subagents, checkpoints, binary-safe undo, dual terminals, browser tools (`selectOption`), reload state parity, MCP HTTP/SSE hardening, explicit outcome badges, monotonic `seq`/ID migration, 4-stage compaction projection & atomic per-chat offload + MRU sorting |
+| **Adversarial Regression Tests** | Modular unit & integration test harness (`test/runAllTests.js`, `test/unit/`, `test/integration/`) with 0 external dependencies | ✅ **124 Test Groups across 17 unit suites** (+4 integration specs) covering security, concurrency, checkpoints, binary-safe undo, dual terminals, browser tools, reload parity, MCP management, 4-stage compaction, per-chat offload & two-phase hydration, opt-in STT consent/RAM unload & responsive overlay dismiss |
 
 
 ---
 
-## 🧰 Complete Tool Matrix (50 Core & Integrated Browser Tools)
+## 🧰 Complete Tool Matrix (55 Core, Browser & MCP Tools)
 
-CodeRun exposes **50 registered tools** organized across **10 operational categories** (`query_project_db` is internal/hidden, and `generate_image`/`generate_video` are filtered out for chat-only models). Heavy index operations (such as SQLite indexing) run deterministically in the background.
+CodeRun exposes **55 registered tools** organized across **10 operational categories** (`query_project_db` is internal/hidden, and `generate_image`/`generate_video` are filtered out for chat-only models). Heavy index operations (such as SQLite indexing) run deterministically in the background.
 
 | Category | Tool | Description | Dangerous / Permissions |
 | :--- | :--- | :--- | :--- |
@@ -453,6 +453,11 @@ CodeRun exposes **50 registered tools** organized across **10 operational catego
 | **🌐 Utilities & Web** | `web_request` | Perform HTTP requests (GET, POST, PUT, DELETE) | No |
 | | `get_current_datetime` | Retrieve current date and time in ISO format | No |
 | **📦 Utilities & Sandbox** | `sandbox` | Inspect, list, or clean the transparent user sandbox directory (`~/.coderun/sandbox/`) | No |
+| **🔌 MCP Management** | `add_mcp_server` | Add, persist, and connect a stdio, SSE, or HTTP MCP server | ⚠️ Yes |
+| | `list_mcp_servers` | List all configured MCP servers, status, and tools (secrets masked) | No |
+| | `check_mcp_package` | Read-only preflight check for local/global/PyPI/npm MCP packages | No |
+| | `install_mcp_package` | Install a missing Python or npm MCP package (`global` or `isolated` with user confirmation) | ⚠️ Yes |
+| | `remove_mcp_server` | Stop and remove a custom MCP server configuration | ⚠️ Yes |
 | **📜 History Recall** | `recall_tool_result` | Retrieve full uncompacted historical tool output by message `seq` or `tool_call_id` (`startChar`/`endChar` range) | No |
 | **🗄️ Database** | `query_project_db` | Execute safe read-only SQL queries on the project knowledge database | No |
 
@@ -505,7 +510,7 @@ cd coderun-agent
 # Install dependencies
 npm install
 
-# Run lint and the complete test suite (114 groups across 17 suites)
+# Run lint and the complete test suite (124 groups across 17 suites)
 npm run lint
 npm test
 node scripts/compareCompactionEngines.js
@@ -525,7 +530,7 @@ node scripts/compareCompactionEngines.js
 
 ## 🧪 Adversarial Test Suite
 
-CodeRun features a comprehensive modular test harness (`test/runAllTests.js` orchestrating 17 unit suites in `test/unit/`, plus dedicated suites in `test/integration/`) covering **114 adversarial test groups** with 0 external dependencies:
+CodeRun features a comprehensive modular test harness (`test/runAllTests.js` orchestrating 17 unit suites in `test/unit/`, plus 4 standalone specs in `test/integration/`) covering **124 adversarial test groups** (plus **8 integration groups**) with 0 external dependencies:
 * Session isolation across terminal instances and permission choices.
 * Concurrency protection via SHA-256 optimistic locking and hierarchical file locks.
 * SSRF protection blocking all private and loopback subnets.
@@ -575,6 +580,7 @@ CodeRun features a comprehensive modular test harness (`test/runAllTests.js` orc
 * End-to-end security boundaries (SSRF, canonical paths, media/web security), provider streaming unification, tool/diff/MCP hardening, agent/compaction/verification lifecycle, extension IPC, webview XSS/state isolation & clash-free shortcuts validation (Vectors 100–104).
 * GlobalStorage schema v3 migration with atomic file backups, full UI reload parity (tool outputs, diffs, permission cards, portable relative media URIs), cold-reload orphan status reconciliation, MCP HTTP/SSE handshake & crash reconnect, sequential stateful-tool serialization, verified `selectOption` + `liveExecutionLedger` server counts, and extendable MRU sidebar layout (Vectors 106–114).
 * Structured outcome classification (`outcomeStatus` + MCP `isError` + UTF-16 head/tail formatter), host-stamped monotonic `seq` + unique `<= 40`-char `tool_call_id` normalization, unified `providerCapsTable` + scaled reserves/clamped `max_tokens` + Ollama `/api/ps`, pure 4-stage frontier projection (`buildWireMessages` + `recall_tool_result`), and atomic per-chat `globalStorageUri/chats/*.json` offload storage (PR A – PR C suites).
+* Non-blocking activation & webview hydration, legacy `apiKey` migration to `SecretStorage` with timeout resilience, two-phase lazy chat loading with `isSummaryOnly` overwrite guards and bundled `subagentCounts`, opt-in STT (`enableStt: false` default, explicit consent, immediate RAM unload & hidden mic), and narrow-overlay sidebar click-outside dismiss vs wide-mode persistence (Vectors 115–117).
 
 Run all tests anytime:
 ```bash
@@ -595,7 +601,7 @@ coderun-ollama/
 │   ├── media-generation.png
 │   └── user-avatar.svg
 │
-├── test/                             ← Modular regression & integration suite (114 test groups)
+├── test/                             ← Modular regression & integration suite (124 unit groups + integration specs)
 │   ├── runAllTests.js                ← Unified test orchestrator across 17 unit suites
 │   ├── unit/                         ← Domain suites (securityAndPaths, diffsAndCheckpoints, compactionV2Engine, storageAdapterAndUiParity, etc.)
 │   ├── integration/                  ← Standalone integration specs (binaryCheckpoint, mcpIntegration, qwenCleanup, traceConcurrentSave)
@@ -616,7 +622,7 @@ coderun-ollama/
 │   │   │   ├── browser/              ← Dual-backend VS Code LM & CDP browser services (cdpProtocol, cdpLifecycle, cdpPageManager, cdpDomOperations, browserInstaller, etc.)
 │   │   │   ├── chats/                ← Chat lifecycle, compaction, bootstrap, dialog & conversation services
 │   │   │   ├── checkpoints/          ← Undo & checkpoint restoration service
-│   │   │   ├── dictation/            ← ASR streaming session, Foundry model download & RAM preload coordinator
+│   │   │   ├── dictation/            ← ASR streaming session, consent preload coordinator & opt-in sttControlService (RAM unload)
 │   │   │   ├── diffs/ & host/        ← Diff acceptance/rejection & VS Code host navigation
 │   │   │   ├── knowledge/            ← Workspace indexer, knowledge query service, DB state & checkpoint facade
 │   │   │   ├── mcp/                  ← MCP config, connection & tool registry services
