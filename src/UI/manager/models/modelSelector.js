@@ -240,6 +240,55 @@ function createModelItemElement(modelName, providerName, isPinned) {
   return item;
 }
 
+// Populate model items inside a provider group container (called eagerly when expanded, lazily on click)
+function populateGroupItemsContainer(itemsContainer, providerName, filtered, provError) {
+  if (!itemsContainer || itemsContainer.dataset.populated === 'true') return;
+  itemsContainer.dataset.populated = 'true';
+
+  if (provError && (!filtered || !filtered.length)) {
+    var errItem = document.createElement("div");
+    errItem.className = "cr-combobox-item error";
+    errItem.title = provError;
+    errItem.innerHTML = '⚠️ <span class="cr-error-text">' + ds.esc(provError) + '</span>';
+    itemsContainer.appendChild(errItem);
+  }
+
+  var pinnedModels = [];
+  var otherModels = [];
+  var list = Array.isArray(filtered) ? filtered : [];
+  for (var f = 0; f < list.length; f++) {
+    var modName = list[f];
+    if (isModelPinned(providerName, modName)) {
+      pinnedModels.push(modName);
+    } else {
+      otherModels.push(modName);
+    }
+  }
+
+  if (pinnedModels.length > 0) {
+    var pinTitle = document.createElement("div");
+    pinTitle.className = "cr-combobox-subgroup-title";
+    pinTitle.innerHTML = '<span>⭐ Pinned (' + pinnedModels.length + ')</span>';
+    itemsContainer.appendChild(pinTitle);
+
+    for (var pi = 0; pi < pinnedModels.length; pi++) {
+      itemsContainer.appendChild(createModelItemElement(pinnedModels[pi], providerName, true));
+    }
+  }
+
+  if (otherModels.length > 0) {
+    if (pinnedModels.length > 0) {
+      var allTitle = document.createElement("div");
+      allTitle.className = "cr-combobox-subgroup-title";
+      allTitle.innerHTML = '<span>📁 All Models (' + otherModels.length + ')</span>';
+      itemsContainer.appendChild(allTitle);
+    }
+    for (var oi = 0; oi < otherModels.length; oi++) {
+      itemsContainer.appendChild(createModelItemElement(otherModels[oi], providerName, false));
+    }
+  }
+}
+
 export function renderModelOptions() {
   var list = document.getElementById("modelDropdownList");
   if (!list) return;
@@ -315,50 +364,8 @@ export function renderModelOptions() {
     var itemsContainer = document.createElement("div");
     itemsContainer.className = "cr-combobox-group-items";
     itemsContainer.style.display = isExpanded ? "block" : "none";
-
-    if (provError && !models.length) {
-      var errItem = document.createElement("div");
-      errItem.className = "cr-combobox-item error";
-      errItem.title = provError;
-      errItem.innerHTML = '⚠️ <span class="cr-error-text">' + ds.esc(provError) + '</span>';
-      itemsContainer.appendChild(errItem);
-    }
-
-    var pinnedModels = [];
-    var otherModels = [];
-
-    for (var f = 0; f < filtered.length; f++) {
-      var modName = filtered[f];
-      if (isModelPinned(providerName, modName)) {
-        pinnedModels.push(modName);
-      } else {
-        otherModels.push(modName);
-      }
-    }
-
-    // 1. Render Pinned Models (if any)
-    if (pinnedModels.length > 0) {
-      var pinTitle = document.createElement("div");
-      pinTitle.className = "cr-combobox-subgroup-title";
-      pinTitle.innerHTML = '<span>⭐ Pinned (' + pinnedModels.length + ')</span>';
-      itemsContainer.appendChild(pinTitle);
-
-      for (var pi = 0; pi < pinnedModels.length; pi++) {
-        itemsContainer.appendChild(createModelItemElement(pinnedModels[pi], providerName, true));
-      }
-    }
-
-    // 2. Render Other Models
-    if (otherModels.length > 0) {
-      if (pinnedModels.length > 0) {
-        var allTitle = document.createElement("div");
-        allTitle.className = "cr-combobox-subgroup-title";
-        allTitle.innerHTML = '<span>📁 All Models (' + otherModels.length + ')</span>';
-        itemsContainer.appendChild(allTitle);
-      }
-      for (var oi = 0; oi < otherModels.length; oi++) {
-        itemsContainer.appendChild(createModelItemElement(otherModels[oi], providerName, false));
-      }
+    if (isExpanded) {
+      populateGroupItemsContainer(itemsContainer, providerName, filtered, provError);
     }
 
     groupContainer.appendChild(itemsContainer);
@@ -401,6 +408,18 @@ function handleGroupHeaderClick(e) {
   var arrow = this.querySelector(".cr-group-arrow");
   if (items && arrow) {
     var isHidden = items.style.display === "none";
+    if (isHidden && items.dataset.populated !== 'true' && providerName) {
+      var rawModels = (ds.state.modelsByProvider && ds.state.modelsByProvider[providerName]) || [];
+      var errTxt = (ds.state.providerErrors && ds.state.providerErrors[providerName]) || '';
+      var q = (ds.state.modelSearchFilter || '').toLowerCase();
+      var matched = [];
+      for (var mi = 0; mi < rawModels.length; mi++) {
+        if (!q || rawModels[mi].toLowerCase().indexOf(q) !== -1) {
+          matched.push(rawModels[mi]);
+        }
+      }
+      populateGroupItemsContainer(items, providerName, matched, errTxt);
+    }
     items.style.display = isHidden ? "block" : "none";
     arrow.textContent = isHidden ? "▼" : "▶";
     if (providerName) {

@@ -57,6 +57,34 @@ function replayRefreshPayloads(webview, payloads) {
   wr.postWebviewMessage(webview, { type: 'modelsRefreshComplete' }, '[REFRESH]');
 }
 
+var MAX_CONCURRENT_HEALTH_CHECKS = 4;
+
+async function runWithConcurrencyLimit(taskFns, concurrencyLimit) {
+  var results = new Array(taskFns.length);
+  var nextIndex = 0;
+
+  async function workerLoop() {
+    while (nextIndex < taskFns.length) {
+      var currentIdx = nextIndex;
+      nextIndex++;
+      try {
+        results[currentIdx] = await taskFns[currentIdx]();
+      } catch (taskErr) {
+        console.debug('[REFRESH] Concurrent provider check skipped:', taskErr ? taskErr.message : taskErr);
+        results[currentIdx] = null;
+      }
+    }
+  }
+
+  var workerCount = Math.min(concurrencyLimit, taskFns.length);
+  var workers = [];
+  for (var w = 0; w < workerCount; w++) {
+    workers.push(workerLoop());
+  }
+  await Promise.all(workers);
+  return results;
+}
+
 async function executeRefreshAllProviderModels(webview, extensionContext, statusBarItem, forceRefresh) {
   var checkOptions = forceRefresh ? { force: true } : undefined;
   var collectedPayloads = [];
@@ -73,18 +101,37 @@ async function executeRefreshAllProviderModels(webview, extensionContext, status
       return collectedPayloads;
     }
 
-    var promises = [];
-    for (var i = 0; i < providerKeys.length; i++) {
-      var targetStatusBar = providerKeys[i] === activeProvider ? statusBarItem : null;
-      promises.push(checkOneSavedProvider(webview, providerKeys[i], extensionContext, targetStatusBar, checkOptions));
+    // Prioritize activeProvider first so the status bar and active model resolve immediately
+    var orderedKeys = [];
+    if (activeProvider && providerKeys.indexOf(activeProvider) !== -1) {
+      orderedKeys.push(activeProvider);
     }
-    if (activeProvider && providerKeys.indexOf(activeProvider) === -1) {
-      promises.push(hs.checkProviderHealth(webview, null, extensionContext, statusBarItem, checkOptions));
+    for (var okIdx = 0; okIdx < providerKeys.length; okIdx++) {
+      if (providerKeys[okIdx] !== activeProvider) {
+        orderedKeys.push(providerKeys[okIdx]);
+      }
     }
-    var settled = await Promise.allSettled(promises);
+
+    var taskFns = [];
+    function createCheckTask(provName, targetBar) {
+      return function runOneProviderCheck() {
+        return checkOneSavedProvider(webview, provName, extensionContext, targetBar, checkOptions);
+      };
+    }
+    for (var i = 0; i < orderedKeys.length; i++) {
+      var targetStatusBar = orderedKeys[i] === activeProvider ? statusBarItem : null;
+      taskFns.push(createCheckTask(orderedKeys[i], targetStatusBar));
+    }
+    if (activeProvider && orderedKeys.indexOf(activeProvider) === -1) {
+      taskFns.unshift(function runActiveFallbackCheck() {
+        return hs.checkProviderHealth(webview, null, extensionContext, statusBarItem, checkOptions);
+      });
+    }
+
+    var settled = await runWithConcurrencyLimit(taskFns, MAX_CONCURRENT_HEALTH_CHECKS);
     for (var j = 0; j < settled.length; j++) {
-      if (settled[j].status === 'fulfilled' && settled[j].value) {
-        collectedPayloads.push(settled[j].value);
+      if (settled[j]) {
+        collectedPayloads.push(settled[j]);
       }
     }
     return collectedPayloads;

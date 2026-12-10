@@ -32,6 +32,11 @@ export function formatToolName(name) {
     'update_plan': 'Update Plan',
     'get_current_datetime': 'Get Datetime',
     'sandbox': 'User Sandbox',
+    'add_mcp_server': 'Add MCP Server',
+    'list_mcp_servers': 'List MCP Servers',
+    'check_mcp_package': 'Check MCP Package',
+    'install_mcp_package': 'Install MCP Package',
+    'remove_mcp_server': 'Remove MCP Server',
     'ask_question': 'Ask Question',
     'speak': 'Spoken Update',
     'spawn_subagent': 'Spawn Subagent',
@@ -89,6 +94,27 @@ export function getToolSubtitle(toolName, args) {
     var isBg = (args && (args.background === true || args.terminal === 'background' || args.terminal === 'bg'));
     return isBg ? 'Background Terminal (CodeRun(BG))' : 'Main Terminal (CodeRun(main))';
   }
+  if (toolName === 'add_mcp_server') {
+    var mcpLabel = args.name || 'MCP Server';
+    var mcpTransport = args.transport || 'stdio';
+    var mcpEndpoint = mcpTransport === 'stdio' ? (args.command || '') : (args.url || '');
+    return mcpLabel + ' (' + mcpTransport + (mcpEndpoint ? ': ' + mcpEndpoint : '') + ')';
+  }
+  if (toolName === 'list_mcp_servers') {
+    return 'Configured MCP Servers';
+  }
+  if (toolName === 'check_mcp_package') {
+    return args.package_name || args.command || 'MCP Package';
+  }
+  if (toolName === 'install_mcp_package') {
+    var pkgLabel = args.package_name || 'package';
+    var ecoLabel = args.ecosystem ? (args.ecosystem + ', ') : '';
+    var scopeLabel = args.scope || 'isolated';
+    return pkgLabel + ' (' + ecoLabel + scopeLabel + ')';
+  }
+  if (toolName === 'remove_mcp_server') {
+    return args.server_id || '';
+  }
   if (toolName === 'ask_question') {
     return args.question || '';
   }
@@ -114,7 +140,16 @@ export function sanitizeToolArgs(args) {
   for (var i = 0; i < keys.length; i++) {
     var k = keys[i];
     if (!k.startsWith('_')) {
-      clean[k] = args[k];
+      if ((k === 'env' || k === 'headers') && args[k] && typeof args[k] === 'object' && !Array.isArray(args[k])) {
+        var maskedMap = {};
+        var mapKeys = Object.keys(args[k]);
+        for (var mi = 0; mi < mapKeys.length; mi++) {
+          maskedMap[mapKeys[mi]] = '***';
+        }
+        clean[k] = maskedMap;
+      } else {
+        clean[k] = args[k];
+      }
     }
   }
   return clean;
@@ -141,6 +176,11 @@ export function getToolIcon(name) {
     'update_plan': '📋',
     'get_current_datetime': '🕒',
     'sandbox': '📦',
+    'add_mcp_server': '🔌',
+    'list_mcp_servers': '🔌',
+    'check_mcp_package': '🔍',
+    'install_mcp_package': '📦',
+    'remove_mcp_server': '🗑️',
     'ask_question': '❓',
     'speak': '🔊',
     'screenshotPage': '📸',

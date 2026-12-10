@@ -5,13 +5,37 @@
 import * as cf from '../../agents/config/config.js';
 import { PROVIDER_DEFAULTS } from '../../agents/config/constants.js';
 import * as sm from '../../repository/models/selectedModelStore.js';
+import * as pp from '../../repository/settings/providerProfileStore.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
+
+var SECRET_READ_TIMEOUT_MS = 2500;
+
+function readApiKeyWithTimeout(extensionContext, providerName) {
+  var timerId = null;
+  function timeoutRace(resolve) {
+    timerId = setTimeout(function onSecretReadTimeout() {
+      resolve('');
+    }, SECRET_READ_TIMEOUT_MS);
+  }
+  return Promise.race([
+    cf.getApiKey(extensionContext, providerName).catch(function onSecretErr(err) {
+      console.debug('[SETTINGS] Error checking API key:', err ? err.message : err);
+      return '';
+    }),
+    new Promise(timeoutRace)
+  ]).finally(function clearSecretTimer() {
+    if (timerId) {
+      clearTimeout(timerId);
+    }
+  });
+}
 
 // ==========================================
 // SETTINGS SNAPSHOT ASSEMBLY
 // ==========================================
 
 export async function sendCurrentSettings(webview, extensionContext) {
+  await pp.migrateLegacyProviderApiKeys(extensionContext);
   var activeProvider = sm.getSelectedProvider(extensionContext);
   if (activeProvider === 'qwen') {
     activeProvider = 'ollama';
@@ -43,11 +67,11 @@ export async function sendCurrentSettings(webview, extensionContext) {
   var hasKey = false;
   try {
     if (activeProvider) {
-      var key = await cf.getApiKey(extensionContext, activeProvider);
+      var key = await readApiKeyWithTimeout(extensionContext, activeProvider);
       var savedEntry = cf.getSavedProviderConfig(extensionContext, activeProvider);
       hasKey = (Boolean(key) && key.length > 0) || (Boolean(savedEntry) && Boolean(savedEntry.apiKey));
     } else {
-      var defaultKey = await cf.getApiKey(extensionContext);
+      var defaultKey = await readApiKeyWithTimeout(extensionContext);
       hasKey = Boolean(defaultKey) && defaultKey.length > 0;
     }
   } catch (err) {
@@ -63,13 +87,7 @@ export async function sendCurrentSettings(webview, extensionContext) {
     function resolveOneKey(pkKey) {
       hasKeyMap[pk] = Boolean(pkKey) && pkKey.length > 0;
     }
-    function catchOneKey(err) {
-      console.debug('[SETTINGS] Failed to check key for provider', pk, ':', err ? err.message : err);
-      hasKeyMap[pk] = false;
-    }
-    return cf.getApiKey(extensionContext, pk)
-      .then(resolveOneKey)
-      .catch(catchOneKey);
+    return readApiKeyWithTimeout(extensionContext, pk).then(resolveOneKey);
   }
 
   var keyPromises = [];

@@ -29,6 +29,11 @@ import { getCurrentDatetimeTool } from '../utility/getCurrentDatetime.js';
 import { webRequestTool } from '../utility/webRequest.js';
 import { sandboxTool } from '../utility/sandbox.js';
 import { queryProjectDbTool } from '../utility/queryProjectDb.js';
+import { addMcpServerTool } from '../mcp/addMcpServer.js';
+import { listMcpServersTool } from '../mcp/listMcpServers.js';
+import { checkMcpPackageTool } from '../mcp/checkMcpPackage.js';
+import { installMcpPackageTool } from '../mcp/installMcpPackage.js';
+import { removeMcpServerTool } from '../mcp/removeMcpServer.js';
 
 import { createPlanTool } from '../planning/createPlan.js';
 import { updatePlanTool } from '../planning/updatePlan.js';
@@ -332,6 +337,83 @@ export function getBuiltinToolDescriptors() {
         subpath: { type: 'string', description: 'Optional subpath inside the sandbox' }
       },
       required: []
+    },
+    {
+      name: 'add_mcp_server',
+      handler: addMcpServerTool,
+      category: 'utility',
+      mutation: true,
+      dangerous: true,
+      needsPermission: true,
+      rootOnly: true,
+      description: 'Add, persist, and connect a new MCP (Model Context Protocol) server so its tools become available on the next step. Supports "stdio" (command + args + env), "sse", and "http" transports. Always inspects duplicates and forces alwaysAllow=false for safety.',
+      parameters: {
+        name: { type: 'string', description: 'Human-readable server name (e.g. "GitHub", "Filesystem", "Postgres")' },
+        transport: { type: 'string', enum: ['stdio', 'sse', 'http'], description: 'MCP transport type: "stdio" (local process), "sse", or "http"' },
+        command: { type: 'string', description: 'Executable command for stdio servers (e.g. "npx", "node", "python", "uvx")' },
+        args: { type: 'array', items: { type: 'string' }, description: 'Command-line arguments for stdio servers (e.g. ["-y", "@modelcontextprotocol/server-github"])' },
+        env: { type: 'object', description: 'Optional environment variables map for stdio servers' },
+        url: { type: 'string', description: 'HTTP/HTTPS endpoint URL for "sse" or "http" MCP servers' },
+        headers: { type: 'object', description: 'Optional HTTP headers map for "sse" or "http" MCP servers' },
+        cwd: { type: 'string', description: 'Optional working directory for stdio servers' },
+        timeout: { type: 'integer', description: 'Optional connection timeout in seconds (1-300)' },
+        description: { type: 'string', description: 'Optional short description of the MCP server' }
+      },
+      required: ['name', 'transport']
+    },
+    {
+      name: 'list_mcp_servers',
+      handler: listMcpServersTool,
+      category: 'utility',
+      readOnly: true,
+      description: 'List all configured MCP servers (built-in and custom), their connection status, and their enabled tools with secret env values masked.',
+      parameters: {},
+      required: []
+    },
+    {
+      name: 'check_mcp_package',
+      handler: checkMcpPackageTool,
+      category: 'utility',
+      readOnly: true,
+      description: 'Read-only preflight check before calling add_mcp_server for a stdio MCP command or package. Checks whether the package is already installed (workspace, isolated, or global) and whether it exists on PyPI/npm without prompting for permission.',
+      parameters: {
+        command: { type: 'string', description: 'Stdio command to inspect (e.g. "python", "npx", "uvx")' },
+        args: { type: 'array', items: { type: 'string' }, description: 'Arguments array for the command (e.g. ["-m", "mcp_server_sqlite"])' },
+        package_name: { type: 'string', description: 'Optional explicit package name if checking directly instead of command/args' },
+        ecosystem: { type: 'string', enum: ['python', 'npm'], description: 'Ecosystem when package_name is provided ("python" or "npm")' }
+      },
+      required: []
+    },
+    {
+      name: 'install_mcp_package',
+      handler: installMcpPackageTool,
+      category: 'utility',
+      mutation: true,
+      dangerous: true,
+      needsPermission: true,
+      rootOnly: true,
+      timeout: 120000,
+      description: 'Install a missing Python or npm MCP server package ONLY if it is not already installed. Before calling this tool, ALWAYS ask the user via ask_question whether they want a "global" or "isolated" install. Calling this tool prompts the user for permission.',
+      parameters: {
+        package_name: { type: 'string', description: 'Package name to install (e.g. "mcp-server-sqlite" or "@modelcontextprotocol/server-github")' },
+        ecosystem: { type: 'string', enum: ['python', 'npm'], description: 'Package ecosystem: "python" (pip) or "npm"' },
+        scope: { type: 'string', enum: ['global', 'isolated'], description: 'Installation scope chosen by the user: "global" (system Python / npm -g) or "isolated" (CodeRun ~/.coderun/python-env or ~/.coderun/npm-env)' }
+      },
+      required: ['package_name', 'ecosystem', 'scope']
+    },
+    {
+      name: 'remove_mcp_server',
+      handler: removeMcpServerTool,
+      category: 'utility',
+      mutation: true,
+      dangerous: true,
+      needsPermission: true,
+      rootOnly: true,
+      description: 'Stop and remove a custom MCP server from configuration (built-in servers cannot be removed).',
+      parameters: {
+        server_id: { type: 'string', description: 'The MCP server ID to remove (use list_mcp_servers to check IDs)' }
+      },
+      required: ['server_id']
     },
 
     // Planning

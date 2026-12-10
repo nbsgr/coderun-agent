@@ -29,9 +29,7 @@ function onInitialModelRefreshError(err) {
   console.error('[CHAT] Failed initial model refresh on webviewReady:', err ? err.message : err);
 }
 
-export async function initializeWebviewState(webview, extensionContext, statusBarItem) {
-  var wsFolder = wc.getWorkspaceFolder();
-  wr.postWebviewMessage(webview, { type: 'workspaceFolder', path: wsFolder }, '[CHAT]');
+async function bootstrapConversationsTask(webview, extensionContext) {
   try {
     var idxState = extensionContext && extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
       ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
@@ -70,9 +68,25 @@ export async function initializeWebviewState(webview, extensionContext, statusBa
     }, '[CHAT]');
   } catch (e) {
     console.error('[CHAT] Failed to send initial conversation state to webview:', e ? e.message : e);
+    wr.postWebviewMessage(webview, {
+      type: 'loadConversations',
+      conversations: '[]',
+      selectedModel: sm.getSelectedModel(extensionContext),
+      selectedProvider: sm.getSelectedProvider(extensionContext)
+    }, '[CHAT]');
   }
+}
+
+async function bootstrapSettingsTask(webview, extensionContext) {
   try {
     await rs.sendCurrentSettings(webview, extensionContext);
+  } catch (e) {
+    console.error('[CHAT] Failed to send initial settings to webview:', e ? e.message : e);
+  }
+}
+
+function bootstrapKeybindingsAndTtsTask(webview, extensionContext) {
+  try {
     var kbPayload = km.getKeybindingsPayload(extensionContext);
     wr.postWebviewMessage(webview, {
       type: 'keybindingsLoaded',
@@ -83,6 +97,13 @@ export async function initializeWebviewState(webview, extensionContext, statusBa
       catalog: kbPayload.catalog
     }, '[CHAT]');
     ts.sendTtsState(webview);
+  } catch (e) {
+    console.error('[CHAT] Failed to send keybindings/TTS state to webview:', e ? e.message : e);
+  }
+}
+
+async function bootstrapMcpTask(webview) {
+  try {
     var initialMcpServers = await mm.getServersSummary();
     var initialBuiltinTools = mm.getBuiltinAgentTools();
     wr.postWebviewMessage(webview, {
@@ -90,8 +111,22 @@ export async function initializeWebviewState(webview, extensionContext, statusBa
       servers: initialMcpServers,
       builtinAgentTools: initialBuiltinTools
     }, '[CHAT]');
-    pr.refreshAllProviderModels(webview, extensionContext, statusBarItem).catch(onInitialModelRefreshError);
   } catch (e) {
-    console.error('[CHAT] Failed to send initial settings/MCP data to webview:', e ? e.message : e);
+    console.error('[CHAT] Failed to send initial MCP data to webview:', e ? e.message : e);
   }
+}
+
+export async function initializeWebviewState(webview, extensionContext, statusBarItem) {
+  var wsFolder = wc.getWorkspaceFolder();
+  wr.postWebviewMessage(webview, { type: 'workspaceFolder', path: wsFolder }, '[CHAT]');
+
+  // Launch keybindings/TTS, settings/API keys, MCP servers, and conversations in parallel so none block the UI
+  bootstrapKeybindingsAndTtsTask(webview, extensionContext);
+  pr.refreshAllProviderModels(webview, extensionContext, statusBarItem).catch(onInitialModelRefreshError);
+
+  await Promise.allSettled([
+    bootstrapSettingsTask(webview, extensionContext),
+    bootstrapMcpTask(webview),
+    bootstrapConversationsTask(webview, extensionContext)
+  ]);
 }

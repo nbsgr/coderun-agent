@@ -17,6 +17,7 @@ import * as pc from '../permissions/permissionCoordinator.js';
 import * as mu from '../media/mediaUriRewriter.js';
 import * as ts from '../tts/ttsControlService.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
+import * as mm from '../../mcp/mcpManager.js';
 import * as hh from './hydrateChatHistoryFromStorage.js';
 import * as ccs from '../../repository/chats/compactionCheckpointStore.js';
 import * as csv from './conversationsService.js';
@@ -51,7 +52,26 @@ function resolveTrustedWorkspace(requestedWorkspace) {
   return check && check.safe && check.canonicalPath ? check.canonicalPath : trustedWs;
 }
 
+async function syncMcpSnapshotToWebview(webview) {
+  try {
+    var mcpList = await mm.getServersSummary();
+    var bTools = mm.getBuiltinAgentTools();
+    wr.postWebviewMessage(webview, {
+      type: 'mcpServersLoaded',
+      servers: mcpList,
+      builtinAgentTools: bTools
+    }, '[CHAT]');
+  } catch (mcpSyncErr) {
+    console.warn('[CHAT] Failed to sync MCP snapshot to webview:', mcpSyncErr ? mcpSyncErr.message : mcpSyncErr);
+  }
+}
+
 export function handleAgentEvent(webview, event, extensionContext) {
+  if (event && event.type === 'mcp_servers_updated') {
+    syncMcpSnapshotToWebview(webview);
+    return;
+  }
+
   var eventForWebview = event;
   if (event && event.type === 'request_diff' && event.deferred) {
     eventForWebview = {};

@@ -7,7 +7,10 @@ import * as http from 'http';
 import * as https from 'https';
 import { StringDecoder } from 'string_decoder';
 import { URL } from 'url';
-import { isPythonCommand, preparePythonSpawn, formatPythonMissingModuleTip } from './pythonMcpManager.js';
+import * as path from 'path';
+import * as os from 'os';
+import { existsSync } from 'fs';
+import { isPythonCommand, preparePythonSpawn, formatPythonMissingModuleTip, resolvePythonVenvExecutable } from './pythonMcpManager.js';
 import * as ps from './transport/parseStreamableHttpResponse.js';
 
 function noopRequestCallback() {}
@@ -413,6 +416,23 @@ export function createMcpClient(serverConfig) {
           mergedEnv = pySpawn.env;
           spawnCwd = pySpawn.cwd;
           useShell = Boolean(pySpawn.useShell);
+        } else {
+          var venvScript = resolvePythonVenvExecutable(cmd, spawnCwd);
+          if (venvScript) {
+            cmd = venvScript;
+            mergedEnv.PYTHONUNBUFFERED = '1';
+            mergedEnv.PYTHONIOENCODING = 'utf-8';
+            if (isWin && venvScript.toLowerCase().endsWith('.cmd')) {
+              useShell = true;
+            }
+          } else if (cmd && cmd.indexOf('/') === -1 && cmd.indexOf('\\') === -1) {
+            var isoNpmBin = path.join(os.homedir(), '.coderun', 'npm-env', 'node_modules', '.bin');
+            var npmCandidate = path.join(isoNpmBin, isWin ? (cmd + '.cmd') : cmd);
+            if (existsSync(npmCandidate)) {
+              cmd = npmCandidate;
+              if (isWin) useShell = true;
+            }
+          }
         }
 
         var spawnSpec = resolveStdioSpawnSpec(cmd, args, mergedEnv, spawnCwd, useShell);
@@ -435,7 +455,7 @@ export function createMcpClient(serverConfig) {
           capabilities: {},
           clientInfo: {
             name: 'CodeRun-Agent',
-            version: '1.9.1'
+            version: '1.9.2'
           }
         }, 30000).then(function onInitSuccess(initResult) {
           isConnected = true;
@@ -447,12 +467,16 @@ export function createMcpClient(serverConfig) {
         }).catch(function onInitFail(err) {
           isConnected = false;
           var stderrOutput = getRecentStderr();
-          var fullErr = 'Failed to initialize MCP server "' + serverName + '": ' + (err.message || String(err));
-          if (stderrOutput) {
+          var errText = (err && err.message) ? err.message : String(err);
+          var fullErr = 'Failed to initialize MCP server "' + serverName + '": ' + errText;
+          // Avoid duplicating stderr and CodeRun Tip when handleProcessExit already appended them
+          if (stderrOutput && errText.indexOf('Process stderr:') === -1) {
             fullErr += '\nStderr output:\n' + stderrOutput;
-            var pyTipInit = formatPythonMissingModuleTip(stderrOutput);
-            if (pyTipInit) {
-              fullErr += pyTipInit;
+            if (errText.indexOf('CodeRun Tip:') === -1) {
+              var pyTipInit = formatPythonMissingModuleTip(stderrOutput);
+              if (pyTipInit) {
+                fullErr += pyTipInit;
+              }
             }
           }
           stop();
@@ -533,7 +557,7 @@ export function createMcpClient(serverConfig) {
             capabilities: {},
             clientInfo: {
               name: 'CodeRun-Agent',
-              version: '1.9.1'
+              version: '1.9.2'
             }
           }, 30000).then(function onSseInitSuccess(initResult) {
             serverCapabilities = initResult ? initResult.capabilities : null;
@@ -639,7 +663,7 @@ export function createMcpClient(serverConfig) {
         capabilities: {},
         clientInfo: {
           name: 'CodeRun-Agent',
-          version: '1.9.1'
+          version: '1.9.2'
         }
       }, 30000).then(function onHttpInitSuccess(initResult) {
         isConnected = true;

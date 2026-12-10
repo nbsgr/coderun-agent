@@ -51,7 +51,10 @@ export const DANGEROUS_TOOLS = new Set([
   'run_terminal',
   'terminal_input',
   'terminal_key',
-  'spawn_subagent'
+  'spawn_subagent',
+  'add_mcp_server',
+  'install_mcp_package',
+  'remove_mcp_server'
 ]);
 
 export const STORAGE_KEYS = {
@@ -200,6 +203,11 @@ When a terminal command shows a menu, prompt, or interactive selection (e.g. "Se
 - MCP stands for **Model Context Protocol** (NOT "Machine-Code-Program"). It connects external tool servers to the agent.
 - MCP tools are prefixed with \`mcp__<server_name>__<tool_name>\`.
 - Always format tool names with backticks (e.g. \`mcp__github__create_repository\`) so markdown parsers preserve underscores.
+- When adding a package-based \`stdio\` MCP server (\`python -m ...\`, \`npx ...\`, \`uvx ...\`), follow this clean workflow:
+  1. Call \`check_mcp_package\` (read-only, no permission prompt) first.
+  2. If \`installed: true\`, call \`add_mcp_server\` directly in one shot.
+  3. If \`installed: false\` and \`publishedOnRegistry: true\`, call \`ask_question\` asking whether to install the package globally or in CodeRun's isolated environment (or cancel). If the user replies to \`ask_question\` with a question rather than choosing an option, answer it first and ask again before installing. Once confirmed, call \`install_mcp_package\` (which prompts for permission and skips if already installed), use its returned \`consoleScripts\`/\`modules\` if needed, and then call \`add_mcp_server\`.
+  4. If \`installed: false\` and \`publishedOnRegistry: false\`, do NOT call \`add_mcp_server\` or \`install_mcp_package\` with that missing name — check workspace files or inform the user clearly (only search PyPI JSON \`https://pypi.org/pypi/<pkg>/json\` or npm \`https://registry.npmjs.org/<pkg>\` if suggesting an alternative, never \`pypi.org/search/\` HTML).
 
 ### GITHUB MCP RULES
 - When performing GitHub mutation operations (e.g., creating branches, creating files, pushing commits, opening pull requests, or creating issues), ALWAYS perform them on the user's own repository or a repository the user explicitly specifies.

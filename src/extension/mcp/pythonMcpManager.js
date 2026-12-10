@@ -235,6 +235,102 @@ export function extractPackageName(args) {
   return null;
 }
 
+export async function checkPythonPackageInstallation(packageName, workspaceDir) {
+  var pipPkg = String(packageName || '').replace(/_/g, '-');
+  var wsVenv = detectWorkspacePython(workspaceDir);
+  var isolatedVenvExe = getVenvPythonPath(getCodeRunPythonEnvDir());
+  var hasIsolatedVenv = existsSync(isolatedVenvExe);
+  var sysPy = await findSystemPython();
+
+  if (wsVenv && await isPackageInstalled(wsVenv, packageName)) {
+    return {
+      installed: true,
+      scope: 'workspace',
+      pythonExe: wsVenv,
+      packageName: packageName,
+      pipPackageName: pipPkg,
+      workspacePythonExe: wsVenv,
+      isolatedPythonExe: hasIsolatedVenv ? isolatedVenvExe : null,
+      systemPythonExe: sysPy
+    };
+  }
+
+  if (hasIsolatedVenv && await isPackageInstalled(isolatedVenvExe, packageName)) {
+    return {
+      installed: true,
+      scope: 'isolated',
+      pythonExe: isolatedVenvExe,
+      packageName: packageName,
+      pipPackageName: pipPkg,
+      workspacePythonExe: wsVenv,
+      isolatedPythonExe: isolatedVenvExe,
+      systemPythonExe: sysPy
+    };
+  }
+
+  if (sysPy && await isPackageInstalled(sysPy, packageName)) {
+    return {
+      installed: true,
+      scope: 'global',
+      pythonExe: sysPy,
+      packageName: packageName,
+      pipPackageName: pipPkg,
+      workspacePythonExe: wsVenv,
+      isolatedPythonExe: hasIsolatedVenv ? isolatedVenvExe : null,
+      systemPythonExe: sysPy
+    };
+  }
+
+  return {
+    installed: false,
+    scope: null,
+    pythonExe: null,
+    packageName: packageName,
+    pipPackageName: pipPkg,
+    workspacePythonExe: wsVenv,
+    isolatedPythonExe: hasIsolatedVenv ? isolatedVenvExe : null,
+    systemPythonExe: sysPy
+  };
+}
+
+export async function installPythonPackageInScope(packageName, scope, workspaceDir) {
+  var normalizedScope = scope === 'global' ? 'global' : (scope === 'workspace' ? 'workspace' : 'isolated');
+  var targetPython = null;
+
+  if (normalizedScope === 'workspace') {
+    targetPython = detectWorkspacePython(workspaceDir);
+    if (!targetPython) {
+      throw new Error('No workspace Python virtual environment (.venv/venv/env) found.');
+    }
+  } else if (normalizedScope === 'global') {
+    targetPython = await findSystemPython();
+    if (!targetPython) {
+      throw new Error('No global system Python installation found on PATH.');
+    }
+  } else {
+    var isolatedExe = getVenvPythonPath(getCodeRunPythonEnvDir());
+    if (existsSync(isolatedExe)) {
+      targetPython = isolatedExe;
+    } else {
+      var sysPy = await findSystemPython();
+      if (!sysPy) {
+        throw new Error('No Python installation found to initialize CodeRun isolated environment.');
+      }
+      targetPython = await ensureCodeRunVenv(sysPy);
+    }
+  }
+
+  var installRes = await installPackage(targetPython, packageName);
+  return {
+    success: true,
+    scope: normalizedScope,
+    pythonExe: targetPython,
+    packageName: packageName,
+    stdout: installRes.stdout || '',
+    stderr: installRes.stderr || ''
+  };
+}
+
 export async function preparePythonSpawn(config, workspaceDir) {
   var originalCmd = config.command || 'python';
   var rawArgs = config.args || [];
@@ -317,17 +413,19 @@ export async function preparePythonSpawn(config, workspaceDir) {
     }
   }
 
-  // Check if a package was specified and needs installation
+  // Check if a package is already installed across workspace, isolated, or global Python
   var pkgName = extractPackageName(args);
   if (pkgName && !pkgName.endsWith('.py')) {
     try {
-      var installed = await isPackageInstalled(finalCmd, pkgName);
-      if (!installed) {
-        console.log('[PYTHON MCP] Package "' + pkgName + '" not found in environment. Attempting install...');
+      var pkgStatus = await checkPythonPackageInstallation(pkgName, workspaceDir);
+      if (pkgStatus.installed && pkgStatus.pythonExe) {
+        finalCmd = pkgStatus.pythonExe;
+      } else if (config && config.allowAutoInstall === true) {
+        console.log('[PYTHON MCP] Package "' + pkgName + '" not found. Auto-install explicitly enabled.');
         await installPackage(finalCmd, pkgName);
       }
     } catch (installErr) {
-      console.warn('[PYTHON MCP] Pre-install check/install error:', installErr.message);
+      console.warn('[PYTHON MCP] Package check/install fallback:', installErr ? installErr.message : installErr);
     }
   }
 
@@ -352,6 +450,89 @@ export function formatPythonMissingModuleTip(stderrText) {
       '• If you have uv installed, you can also run it via: uvx ' + pipPkg;
   }
   return '';
+}
+
+// Resolve a bare console-script command inside workspace .venv or ~/.coderun/python-env
+export function resolvePythonVenvExecutable(command, workspaceDir) {
+  if (!command || typeof command !== 'string') return null;
+  var trimmed = command.trim();
+  if (!trimmed || trimmed.indexOf('/') !== -1 || trimmed.indexOf('\\') !== -1) {
+    return null;
+  }
+
+  var binFolder = process.platform === 'win32' ? 'Scripts' : 'bin';
+  var candidateNames = process.platform === 'win32'
+    ? (trimmed.toLowerCase().endsWith('.exe') ? [trimmed] : [trimmed + '.exe', trimmed + '.cmd', trimmed])
+    : [trimmed];
+
+  var envDirs = [];
+  if (workspaceDir && typeof workspaceDir === 'string') {
+    envDirs.push(path.join(workspaceDir, '.venv'));
+    envDirs.push(path.join(workspaceDir, 'venv'));
+    envDirs.push(path.join(workspaceDir, 'env'));
+  }
+  envDirs.push(getCodeRunPythonEnvDir());
+
+  for (var di = 0; di < envDirs.length; di++) {
+    for (var ci = 0; ci < candidateNames.length; ci++) {
+      var fullPath = path.join(envDirs[di], binFolder, candidateNames[ci]);
+      if (existsSync(fullPath)) {
+        return fullPath;
+      }
+    }
+  }
+  return null;
+}
+
+// Inspect console_scripts and top-level modules of an installed Python package
+export function inspectPythonPackageEntrypoints(pythonExe, packageName) {
+  function executor(resolve) {
+    if (!pythonExe || !packageName) {
+      resolve({ consoleScripts: [], modules: [] });
+      return;
+    }
+
+    var pyScript = [
+      'import importlib.metadata as m, json, sys',
+      'name = sys.argv[1]',
+      'dist = None',
+      'for cand in (name, name.replace("_", "-"), name.replace("-", "_")):',
+      '    try:',
+      '        dist = m.distribution(cand)',
+      '        break',
+      '    except Exception:',
+      '        pass',
+      'scripts = []',
+      'mods = []',
+      'if dist:',
+      '    for ep in dist.entry_points:',
+      '        if ep.group == "console_scripts":',
+      '            scripts.append(ep.name)',
+      '    tl = dist.read_text("top_level.txt")',
+      '    if tl:',
+      '        mods = [line.strip() for line in tl.splitlines() if line.strip()]',
+      'print(json.dumps({"consoleScripts": scripts, "modules": mods}))'
+    ].join('\n');
+
+    execFile(pythonExe, ['-c', pyScript, packageName], { timeout: 6000 }, function onMetaDone(err, stdout) {
+      if (err || !stdout) {
+        resolve({ consoleScripts: [], modules: [] });
+        return;
+      }
+      try {
+        var parsed = JSON.parse(String(stdout).trim());
+        resolve({
+          consoleScripts: Array.isArray(parsed.consoleScripts) ? parsed.consoleScripts : [],
+          modules: Array.isArray(parsed.modules) ? parsed.modules : []
+        });
+      } catch (parseErr) {
+        console.debug('[PYTHON MCP] Metadata parse fallback:', parseErr ? parseErr.message : parseErr);
+        resolve({ consoleScripts: [], modules: [] });
+      }
+    });
+  }
+
+  return new Promise(executor);
 }
 
 export function getPythonTemplateConfig() {

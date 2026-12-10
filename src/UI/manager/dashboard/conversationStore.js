@@ -66,19 +66,45 @@ export function loadConversations() {
   }
 }
 
-export function saveConversations() {
-  var portableConversations = ms.sanitizeConversationsForStorage(ds.state.conversations);
-  var raw = JSON.stringify(portableConversations);
-  saveStateToVscode();
-  if (!ds.state.isVsCode) {
-    try {
-      localStorage.setItem(ds.STORAGE_KEY, raw);
-    } catch (_) {
-      // Intentionally ignore if localStorage write access is restricted or quota exceeded
+function findConversationById(list, convId) {
+  if (!Array.isArray(list) || !convId) return null;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].id === convId) {
+      return list[i];
     }
   }
+  return null;
+}
+
+export function saveConversations(changedConvId) {
+  saveStateToVscode();
   if (ds.state.isVsCode && window.VSCODE_API) {
-    window.VSCODE_API.postMessage({ type: "saveConversations", conversations: raw });
+    if (typeof changedConvId === 'string' && changedConvId) {
+      var targetConv = findConversationById(ds.state.conversations, changedConvId);
+      if (targetConv) {
+        var portableSingle = ms.sanitizeConversationsForStorage([targetConv]);
+        window.VSCODE_API.postMessage({
+          type: "saveConversations",
+          changedIds: [changedConvId],
+          partialConversations: JSON.stringify(portableSingle)
+        });
+        return;
+      }
+    }
+    var portableAll = ms.sanitizeConversationsForStorage(ds.state.conversations);
+    window.VSCODE_API.postMessage({
+      type: "saveConversations",
+      conversations: JSON.stringify(portableAll)
+    });
+    return;
+  }
+
+  var portableConversations = ms.sanitizeConversationsForStorage(ds.state.conversations);
+  var raw = JSON.stringify(portableConversations);
+  try {
+    localStorage.setItem(ds.STORAGE_KEY, raw);
+  } catch (_) {
+    // Intentionally ignore if localStorage write access is restricted or quota exceeded
   }
 }
 
@@ -156,10 +182,12 @@ export function loadConversationsFromExtension(conversationsJson, selectedModel,
       sortConversationsByRecentActivity(cleanConvs);
       ds.state.conversations = cleanConvs;
       saveStateToVscode();
-      try {
-        localStorage.setItem(ds.STORAGE_KEY, JSON.stringify(ds.state.conversations));
-      } catch (lsErr) {
-        console.debug('[DASHBOARD] Ignored localStorage quota/write error on loadConversations:', lsErr ? lsErr.message : lsErr);
+      if (!ds.state.isVsCode) {
+        try {
+          localStorage.setItem(ds.STORAGE_KEY, JSON.stringify(ds.state.conversations));
+        } catch (lsErr) {
+          console.debug('[DASHBOARD] Ignored localStorage quota/write error on loadConversations:', lsErr ? lsErr.message : lsErr);
+        }
       }
     }
   } catch (loadErr) {
@@ -273,7 +301,7 @@ export function saveConversationMessage(convId, role, content, extra) {
 
   conversation.updatedAt = message.timestamp || Date.now();
   sortConversationsByRecentActivity(ds.state.conversations);
-  saveConversations();
+  saveConversations(convId);
   ds.hooks.renderSidebar();
 }
 
@@ -451,7 +479,7 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
 
   conversation.updatedAt = Date.now();
   sortConversationsByRecentActivity(ds.state.conversations);
-  saveConversations();
+  saveConversations(convId);
   ds.hooks.renderSidebar();
 }
 
@@ -460,7 +488,7 @@ export function updateConversationUsage(convId, usage) {
   for (var i = 0; i < ds.state.conversations.length; i++) {
     if (ds.state.conversations[i].id === convId) {
       ds.state.conversations[i].usage = usage;
-      saveConversations();
+      saveConversations(convId);
       break;
     }
   }
@@ -476,7 +504,7 @@ export function updateConversationTitle(convId, title) {
   }
   if (conversation && title) {
     conversation.title = title;
-    saveConversations();
+    saveConversations(convId);
     ds.hooks.renderSidebar();
   }
 }

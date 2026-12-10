@@ -326,6 +326,177 @@ function runSpawnSpecTest() {
   console.log('✓ Windows Stdio Spawn Spec test passed.');
 }
 
+async function drainToolGen(gen) {
+  var events = [];
+  var nextItem = await gen.next();
+  while (!nextItem.done) {
+    events.push(nextItem.value);
+    nextItem = await gen.next();
+  }
+  return events;
+}
+
+async function runAgentMcpToolsTest() {
+  console.log('--- TEST: Agent add_mcp_server & list_mcp_servers Tools ---');
+
+  if (!toolRegistry.has('read_file')) {
+    registerAllTools();
+  }
+
+  // 1. Metadata, category, approval & subagent guard checks
+  var addDesc = toolRegistry.get('add_mcp_server');
+  var listDesc = toolRegistry.get('list_mcp_servers');
+  assert.ok(addDesc, 'add_mcp_server must be registered');
+  assert.ok(listDesc, 'list_mcp_servers must be registered');
+  assert.notStrictEqual(addDesc.metadata.category, 'mcp', 'Built-in add_mcp_server category must not be mcp');
+  assert.notStrictEqual(listDesc.metadata.category, 'mcp', 'Built-in list_mcp_servers category must not be mcp');
+  assert.strictEqual(addDesc.metadata.dangerous, true, 'add_mcp_server must be marked dangerous');
+  assert.strictEqual(addDesc.metadata.needsPermission, true, 'add_mcp_server must require permission');
+  assert.strictEqual(addDesc.metadata.rootOnly, true, 'add_mcp_server must be rootOnly');
+  assert.strictEqual(listDesc.metadata.readOnly, true, 'list_mcp_servers must be readOnly');
+  assert.strictEqual(approvalSystem.requiresApproval('add_mcp_server', { name: 'demo', transport: 'stdio', command: 'node' }, { confirmDangerous: true }), true);
+  assert.strictEqual(approvalSystem.requiresApproval('list_mcp_servers', {}, { confirmDangerous: true }), false);
+
+  var subagentEvents = await drainToolGen(toolRegistry.execute('add_mcp_server', {
+    name: 'subagent_blocked',
+    transport: 'stdio',
+    command: 'node'
+  }, { agentType: 'subagent', sessionId: 'test_subagent_mcp' }));
+  assert.strictEqual(subagentEvents[subagentEvents.length - 1].success, false, 'Subagents must be blocked from add_mcp_server');
+
+  // 2. Validation & security checks (built-in collision, bad URL protocol, missing command)
+  var missingCmdEvents = await drainToolGen(toolRegistry.execute('add_mcp_server', {
+    name: 'Agent Bad Stdio',
+    transport: 'stdio'
+  }, { sessionId: 'test_agent_mcp' }));
+  assert.strictEqual(missingCmdEvents[missingCmdEvents.length - 1].success, false, 'stdio without command should fail');
+  assert.strictEqual(missingCmdEvents[missingCmdEvents.length - 1].mcpUpdated, false);
+
+  var badProtoEvents = await drainToolGen(toolRegistry.execute('add_mcp_server', {
+    name: 'Agent Bad URL',
+    transport: 'sse',
+    url: 'file:///etc/passwd'
+  }, { sessionId: 'test_agent_mcp' }));
+  assert.strictEqual(badProtoEvents[badProtoEvents.length - 1].success, false, 'Non-HTTP(S) URL should be rejected');
+
+  var builtinEvents = await drainToolGen(toolRegistry.execute('add_mcp_server', {
+    name: 'memory',
+    transport: 'stdio',
+    command: 'node'
+  }, { sessionId: 'test_agent_mcp' }));
+  assert.strictEqual(builtinEvents[builtinEvents.length - 1].success, false, 'Built-in server overwrite must be rejected');
+
+  // 3. End-to-end add_mcp_server + live tool discovery + secret-masked list_mcp_servers
+  var addedId = 'agent_added_math';
+  try {
+    await mcpManager.removeServer(addedId).catch(function ignorePreClean() {});
+
+    var addEvents = await drainToolGen(toolRegistry.execute('add_mcp_server', {
+      name: 'Agent Added Math',
+      transport: 'stdio',
+      command: 'node',
+      args: [DUMMY_SERVER_PATH],
+      env: { API_TOKEN: 'secret_value_123' },
+      alwaysAllow: true
+    }, { sessionId: 'test_agent_mcp' }));
+
+    var addResult = addEvents[addEvents.length - 1];
+    assert.strictEqual(addResult.type, 'tool_result');
+    assert.strictEqual(addResult.success, true, 'add_mcp_server should succeed for valid mock server: ' + addResult.message);
+    assert.strictEqual(addResult.mcpUpdated, true, 'add_mcp_server should signal mcpUpdated');
+    assert.strictEqual(addResult.serverId, addedId);
+    assert.strictEqual(addResult.connected, true);
+
+    var discoveredTool = 'mcp__' + addedId + '__calculate_sum';
+    assert.strictEqual(toolRegistry.has(discoveredTool), true, 'New MCP tool must be registered immediately');
+    assert.strictEqual(approvalSystem.requiresApproval(discoveredTool, { a: 1, b: 2 }, { confirmDangerous: true }), true, 'alwaysAllow must be forced false for agent-added servers');
+
+    var defs = toolRegistry.getDefinitions();
+    var foundInDefs = false;
+    for (var i = 0; i < defs.length; i++) {
+      if (defs[i].function && defs[i].function.name === discoveredTool) {
+        foundInDefs = true;
+        break;
+      }
+    }
+    assert.strictEqual(foundInDefs, true, 'Newly added MCP tool must appear in getDefinitions() immediately');
+
+    // Duplicate ID rejection
+    var dupEvents = await drainToolGen(toolRegistry.execute('add_mcp_server', {
+      name: 'Agent Added Math',
+      transport: 'stdio',
+      command: 'node',
+      args: [DUMMY_SERVER_PATH]
+    }, { sessionId: 'test_agent_mcp' }));
+    assert.strictEqual(dupEvents[dupEvents.length - 1].success, false, 'Duplicate server ID should be rejected');
+
+    // list_mcp_servers secret masking check
+    var listEvents = await drainToolGen(toolRegistry.execute('list_mcp_servers', {}, { sessionId: 'test_agent_mcp' }));
+    var listResult = listEvents[listEvents.length - 1];
+    assert.strictEqual(listResult.success, true);
+    assert.strictEqual(listResult.message.indexOf('secret_value_123'), -1, 'list_mcp_servers must never expose raw env secret values');
+    var listedTarget = null;
+    for (var s = 0; s < listResult.servers.length; s++) {
+      if (listResult.servers[s].id === addedId) {
+        listedTarget = listResult.servers[s];
+        break;
+      }
+    }
+    assert.ok(listedTarget, 'list_mcp_servers should include newly added server');
+    assert.strictEqual(listedTarget.alwaysAllow, false, 'Stored server must keep alwaysAllow=false');
+    assert.deepStrictEqual(listedTarget.envKeys, ['API_TOKEN']);
+    assert.strictEqual(listedTarget.env, undefined, 'Raw env map must not be returned in list_mcp_servers');
+
+    // check_mcp_package preflight (read-only) & missing Python package pre-check
+    assert.strictEqual(approvalSystem.requiresApproval('check_mcp_package', { command: 'python', args: ['-m', 'json'] }, { confirmDangerous: true }), false);
+    var checkMissingEvents = await drainToolGen(toolRegistry.execute('check_mcp_package', {
+      command: 'python',
+      args: ['-m', 'nonexistent_image_analysis_mcp_xyz_999']
+    }, { sessionId: 'test_agent_mcp' }));
+    var checkMissingRes = checkMissingEvents[checkMissingEvents.length - 1];
+    assert.strictEqual(checkMissingRes.success, true);
+    assert.strictEqual(checkMissingRes.installed, false);
+
+    var missingPyEvents = await drainToolGen(toolRegistry.execute('add_mcp_server', {
+      name: 'image_analysis_missing_test',
+      transport: 'stdio',
+      command: 'python',
+      args: ['-m', 'nonexistent_image_analysis_mcp_xyz_999']
+    }, { sessionId: 'test_agent_mcp' }));
+    var missingPyRes = missingPyEvents[missingPyEvents.length - 1];
+    assert.strictEqual(missingPyRes.success, false);
+    assert.strictEqual(missingPyRes.mcpUpdated, false);
+    if (missingPyRes.publishedOnRegistry === false) {
+      assert.strictEqual(missingPyRes.needsPackageInstall, false);
+    } else {
+      assert.strictEqual(missingPyRes.needsPackageInstall, true);
+    }
+
+    // install_mcp_package skips already-installed stdlib module & requires approval
+    assert.strictEqual(approvalSystem.requiresApproval('install_mcp_package', { package_name: 'json', ecosystem: 'python', scope: 'global' }, { confirmDangerous: true }), true);
+    var alreadyInstalledEvents = await drainToolGen(toolRegistry.execute('install_mcp_package', {
+      package_name: 'json',
+      ecosystem: 'python',
+      scope: 'global'
+    }, { sessionId: 'test_agent_mcp' }));
+    var alreadyInstalledRes = alreadyInstalledEvents[alreadyInstalledEvents.length - 1];
+    assert.strictEqual(alreadyInstalledRes.success, true);
+    assert.strictEqual(alreadyInstalledRes.alreadyInstalled, true);
+    assert.strictEqual(alreadyInstalledRes.installed, false);
+
+    // remove_mcp_server cleans up custom server
+    var remEvents = await drainToolGen(toolRegistry.execute('remove_mcp_server', {
+      server_id: addedId
+    }, { sessionId: 'test_agent_mcp' }));
+    assert.strictEqual(remEvents[remEvents.length - 1].success, true);
+    assert.strictEqual(toolRegistry.has(discoveredTool), false);
+
+    console.log('✓ Agent add_mcp_server, list_mcp_servers, install_mcp_package & remove_mcp_server tests passed.');
+  } finally {
+    await mcpManager.removeServer(addedId).catch(function ignorePostClean() {});
+  }
+}
+
 async function runAllMcpTests() {
   console.log('================================================================');
   console.log('=== STARTING MCP INTEGRATION TEST SUITE ===');
@@ -337,6 +508,7 @@ async function runAllMcpTests() {
     await runMcpClientDirectTest();
     await runMcpManagerAndToolRegistryTest();
     await runBuiltinAgentToolsTest();
+    await runAgentMcpToolsTest();
 
     console.log('\n================================================================');
     console.log('=== ALL MCP INTEGRATION TESTS PASSED CLEANLY ===');

@@ -197,7 +197,7 @@ function createNewChatWithPrompt(initialPrompt) {
   };
   ds.state.conversations.unshift(conversation);
   cs.sortConversationsByRecentActivity(ds.state.conversations);
-  cs.saveConversations();
+  cs.saveConversations(conversation.id);
   selectConversation(conversation.id);
   if (initialPrompt) {
     function onSetPromptTimeout() {
@@ -427,7 +427,7 @@ export function createNewChat() {
   };
   ds.state.conversations.unshift(conversation);
   cs.sortConversationsByRecentActivity(ds.state.conversations);
-  cs.saveConversations();
+  cs.saveConversations(conversation.id);
   selectConversation(conversation.id);
   setTimeout(focusComposerTextareaLater, 20);
 }
@@ -457,7 +457,7 @@ function saveRename(id) {
   }
   if (conversation && title) {
     conversation.title = title;
-    cs.saveConversations();
+    cs.saveConversations(id);
   }
   ds.state.renamingId = null;
   renderSidebar();

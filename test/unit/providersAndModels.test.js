@@ -25,6 +25,9 @@ import * as providerUtils from '../../src/extension/providers/providerUtils.js';
 import * as modelClassifierMod from '../../src/extension/providers/modelClassifier.js';
 import * as providerManager from '../../src/extension/providers/providerManager.js';
 import { readContractSource } from '../helpers/sourceContract.js';
+import { migrateLegacyProviderApiKeys } from '../../src/extension/repository/settings/providerProfileStore.js';
+import { sendCurrentSettings } from '../../src/extension/manager/settings/readSettingsService.js';
+import { initializeWebviewState } from '../../src/extension/manager/chats/chatBootstrapService.js';
 
 export async function runProvidersAndModelsTests(ctx) {
   // 45. Historical Tool Result Optimization & Wire Protocol Integrity
@@ -858,6 +861,130 @@ export async function runProvidersAndModelsTests(ctx) {
   }
 
   console.log('✓ Vector 101 Passed: Batch 2 providers & streaming pipeline hardened.');
+
+  // ================================================================
+  // VECTOR 115: NON-BLOCKING ACTIVATION, LEGACY KEY MIGRATION & LAZY UI HYDRATION
+  console.log('\n--- Running Vector 115: Non-Blocking Startup, Legacy Key Migration & Lazy UI ---');
+
+  // 1. migrateLegacyProviderApiKeys migrates plaintext keys to SecretStorage without overwriting existing secrets
+  var gs115 = {
+    coderun_selected_provider: 'openai',
+    coderun_provider_configs: JSON.stringify({
+      openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o', apiType: 'openai', apiKey: 'sk-legacy-openai-115' },
+      anthropic: { baseUrl: 'https://api.anthropic.com/v1', model: 'claude-3-5-sonnet', apiType: 'anthropic', apiKey: 'stale-plaintext-ignored' },
+      'compatible:fast': { baseUrl: 'https://fast.example.com/v1', model: 'fast-1', apiType: 'openai', apiKey: 'sk-legacy-compat-115' }
+    })
+  };
+  var sec115 = {
+    'coderun.apiKey.anthropic': 'sk-existing-anthropic-secret'
+  };
+  var mockCtx115 = {
+    globalStorageUri: { fsPath: path.join(ctx.rootDir, 'bootstrap_115') },
+    workspaceState: {
+      get: function getWs115(k, d) { return d; },
+      update: async function updWs115() {}
+    },
+    globalState: {
+      get: function getGs115(k, d) {
+        return Object.prototype.hasOwnProperty.call(gs115, k) ? gs115[k] : d;
+      },
+      update: async function updGs115(k, v) { gs115[k] = v; }
+    },
+    secrets: {
+      get: async function getSec115(k) { return sec115[k] || ''; },
+      store: async function setSec115(k, v) { sec115[k] = v; },
+      delete: async function delSec115(k) { delete sec115[k]; }
+    }
+  };
+
+  var migRes115 = await migrateLegacyProviderApiKeys(mockCtx115);
+  assert.strictEqual(migRes115.migrated, 2, 'Migrates two legacy plaintext keys to SecretStorage');
+  assert.strictEqual(sec115['coderun.apiKey.openai'], 'sk-legacy-openai-115', 'Migrated openai legacy key to SecretStorage');
+  assert.strictEqual(sec115['coderun.apiKey.compatible:fast'], 'sk-legacy-compat-115', 'Migrated custom compatible legacy key to SecretStorage');
+  assert.strictEqual(sec115['coderun.apiKey.anthropic'], 'sk-existing-anthropic-secret', 'Existing SecretStorage key is never overwritten by legacy field');
+  var scrubbedConfigs115 = JSON.parse(gs115.coderun_provider_configs);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(scrubbedConfigs115.openai, 'apiKey'), false, 'Legacy openai plaintext key scrubbed from globalState');
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(scrubbedConfigs115.anthropic, 'apiKey'), false, 'Legacy anthropic plaintext key scrubbed from globalState');
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(scrubbedConfigs115['compatible:fast'], 'apiKey'), false, 'Legacy compatible plaintext key scrubbed from globalState');
+
+  // 2. sendCurrentSettings resolves past a stalled SecretStorage entry via readApiKeyWithTimeout
+  var anthropicSecretQueried115 = false;
+  var stallCtx115 = {
+    globalState: mockCtx115.globalState,
+    secrets: {
+      get: function getStallSec115(k) {
+        if (k === 'coderun.apiKey.anthropic') {
+          anthropicSecretQueried115 = true;
+          return new Promise(function neverResolveAnthropic() {});
+        }
+        return Promise.resolve(sec115[k] || '');
+      },
+      store: mockCtx115.secrets.store,
+      delete: mockCtx115.secrets.delete
+    }
+  };
+  var settingsMsgs115 = [];
+  var settingsWv115 = { postMessage: function postSet115(m) { settingsMsgs115.push(m); } };
+  var settingsStart115 = Date.now();
+  await sendCurrentSettings(settingsWv115, stallCtx115);
+  var settingsElapsed115 = Date.now() - settingsStart115;
+  assert.strictEqual(anthropicSecretQueried115, true, 'Queries saved anthropic provider secret');
+  assert.ok(settingsElapsed115 >= 2000 && settingsElapsed115 < 5000, 'sendCurrentSettings recovers at ~2.5s timeout instead of hanging when SecretStorage stalls (' + settingsElapsed115 + 'ms)');
+  var curSetMsg115 = settingsMsgs115.find(function findCurSet115(m) { return m.type === 'currentSettings'; });
+  assert.ok(curSetMsg115, 'sendCurrentSettings emits currentSettings despite stalled anthropic secret read');
+  assert.strictEqual(curSetMsg115.providerHasKeyMap.openai, true, 'Reports openai key presence accurately alongside stalled provider');
+  assert.strictEqual(Boolean(curSetMsg115.providerHasKeyMap.anthropic), false, 'Timed-out anthropic secret read falls back to falsy');
+
+  // 3. initializeWebviewState runs settings/MCP/conversations hydration in parallel and isolates conversation load errors
+  var brokenConvCtx115 = {
+    globalStorageUri: { fsPath: path.join(ctx.rootDir, 'broken_bootstrap_115') },
+    workspaceState: mockCtx115.workspaceState,
+    secrets: mockCtx115.secrets,
+    globalState: {
+      get: function getBrokenGs115(k, d) {
+        if (k === 'coderun_conversations') {
+          throw new Error('Corrupt conversations store');
+        }
+        return mockCtx115.globalState.get(k, d);
+      },
+      update: mockCtx115.globalState.update
+    }
+  };
+  var bootMsgs115 = [];
+  var bootWv115 = { postMessage: function postBoot115(m) { bootMsgs115.push(m); } };
+  var savedFetch115 = globalThis.fetch;
+  try {
+    globalThis.fetch = async function mockOfflineFetch115() {
+      return { ok: false, status: 503, headers: new Headers(), text: async function getEmpty115() { return ''; }, json: async function getJson115() { return {}; } };
+    };
+    await initializeWebviewState(bootWv115, brokenConvCtx115, null);
+    await new Promise(function settleBgRefresh115(resolve) { setTimeout(resolve, 25); });
+  } finally {
+    globalThis.fetch = savedFetch115;
+  }
+  assert.ok(bootMsgs115.some(function hasWs115(m) { return m.type === 'workspaceFolder'; }), 'Bootstrap emits workspaceFolder');
+  assert.ok(bootMsgs115.some(function hasKb115(m) { return m.type === 'keybindingsLoaded'; }), 'Bootstrap emits keybindingsLoaded');
+  assert.ok(bootMsgs115.some(function hasTts115(m) { return m.type === 'ttsState'; }), 'Bootstrap emits ttsState');
+  assert.ok(bootMsgs115.some(function hasCur115(m) { return m.type === 'currentSettings'; }), 'Bootstrap emits currentSettings even when conversations store fails');
+  assert.ok(bootMsgs115.some(function hasMcp115(m) { return m.type === 'mcpServersLoaded'; }), 'Bootstrap emits mcpServersLoaded concurrently');
+  var fallbackConv115 = bootMsgs115.find(function findLoadConv115(m) { return m.type === 'loadConversations'; });
+  assert.ok(fallbackConv115 && fallbackConv115.conversations === '[]', 'Bootstrap emits safe fallback loadConversations when conversations throw');
+
+  // 4. extension.js registers webview immediately and defers dictation RAM preload via timer cleared on deactivate
+  var extSrc115 = readContractSource('src/extension/main/extension.js');
+  var regWvPos115 = extSrc115.indexOf('registerWebviewViewProvider');
+  var initDictCallPos115 = extSrc115.indexOf('initializeDictationOnStartup(', regWvPos115);
+  assert.ok(regWvPos115 !== -1 && initDictCallPos115 !== -1 && regWvPos115 < initDictCallPos115, 'extension.js registers webview provider before scheduling dictation preload');
+  assert.strictEqual(extSrc115.includes('await initializeDictationOnStartup'), false, 'extension.js never synchronously awaits dictation RAM preload during activation');
+  assert.ok(extSrc115.includes('dictationPreloadTimer') && extSrc115.includes('clearTimeout(dictationPreloadTimer)'), 'extension.js tracks and clears deferred dictation preload timer');
+
+  // 5. dashboardHostController coalesces healthStatus renders & modelSelector lazily populates collapsed groups
+  var hostCtrlSrc115 = readContractSource('src/UI/controller/dashboard/dashboardHostController.js');
+  assert.ok(hostCtrlSrc115.includes('scheduleHealthUiFlush') && hostCtrlSrc115.includes('flushHealthUiUpdates'), 'dashboardHostController coalesces rapid healthStatus UI updates');
+  var modelSelSrc115 = readContractSource('src/UI/manager/models/modelSelector.js');
+  assert.ok(modelSelSrc115.includes('populateGroupItemsContainer') && modelSelSrc115.includes('populated'), 'modelSelector lazily populates collapsed provider group DOM items on expand');
+
+  console.log('✓ Vector 115 Passed: Non-blocking activation, legacy key migration & lazy UI verified.');
 
   // ================================================================
   // VECTOR 102: BATCH 3 TOOLS, TERMINAL, DIFFS, PERMISSIONS & MCP

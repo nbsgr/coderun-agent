@@ -87,14 +87,25 @@ async function verifyAtomicPerChatOffloadAndDirtyFlush() {
     var reloadedA = reloadedList.find(function isA(c) { return c.id === 'conv_a_prc'; });
     assert.ok(reloadedA && reloadedA.messages[1].content.startsWith('FULL_OUTPUT_'), 'Full stored tool output survives per-chat offload & reload');
 
-    // Verify dirty-only flush via host scheduler & deactivate path (T12)
+    // Verify dirty-only flush via host scheduler & deactivate path WITHOUT forced dirtyIds (T12)
     var updatedA = Object.assign({}, convA, { updatedAt: 3000, title: 'Updated First Thread' });
     csv.scheduleHostSaveConversations({ conversations: JSON.stringify([updatedA, convB]) }, env.ctx, 5000);
-    // Clear conv_b_prc dirty bit manually to simulate only conv_a_prc being modified before flush
     var dirtyBefore = csv.getDirtyConversationIds();
     assert.ok(dirtyBefore.indexOf('conv_a_prc') !== -1);
-    var flushRes = await csv.flushDirtyConversations(env.ctx, { thresholdBytes: 600, dirtyIds: { conv_a_prc: true } });
-    assert.strictEqual(flushRes.result.writtenCount, 1, 'Dirty-only flush writes ONLY the modified conversation (T12)');
+    var flushRes = await csv.flushDirtyConversations(env.ctx, { thresholdBytes: 600 });
+    assert.strictEqual(flushRes.result.writtenCount, 1, 'Dirty-only flush writes ONLY the modified conversation without manual dirtyIds override (T12)');
+
+    // Verify partial single-chat flush updates ONLY the targeted offloaded chat file
+    var partialUpdatedB = Object.assign({}, convB, { updatedAt: 3500, title: 'Partial B Update' });
+    csv.scheduleHostSaveConversations({
+      changedIds: ['conv_b_prc'],
+      partialConversations: JSON.stringify([partialUpdatedB])
+    }, env.ctx, 5000);
+    var partialFlushRes = await csv.flushDirtyConversations(env.ctx, { thresholdBytes: 600 });
+    assert.strictEqual(partialFlushRes.result.writtenCount, 1, 'Partial single-chat flush writes ONLY conv_b_prc');
+    var afterPartialRaw = JSON.parse(await csa.loadStoredConversationsUnified(env.ctx));
+    var afterPartialB = afterPartialRaw.find(function findPartialB(c) { return c.id === 'conv_b_prc'; });
+    assert.strictEqual(afterPartialB.title, 'Partial B Update', 'Partial flush persists updated conversation cleanly');
 
     // Verify concurrent atomic writes on the same conversation ID serialize cleanly with unique .tmp paths (zero ENOENT rename races)
     var concurrentWrites = [];
@@ -257,9 +268,14 @@ async function verifySlimDiffsRelativeMediaAndNoTripleWrite() {
       assert.strictEqual(uiDs.state.conversations[2].id, 'c_old', 'Oldest activity thread sits last');
 
       // New user message in c_old updates activity timestamp and promotes c_old to top (index 0)
+      capturedPostMsgs.length = 0;
       uiStore.saveConversationMessage('c_old', 'user', 'Follow up on old thread');
       assert.strictEqual(uiDs.state.conversations[0].id, 'c_old', 'Using an older chat promotes it to index 0 immediately');
       assert.strictEqual(uiDs.state.conversations[1].id, 'c_newest', 'Previously newest chat moves cleanly to second position');
+      assert.strictEqual(localStorageCalls, 0, 'loadConversationsFromExtension and saveConversationMessage never dump conversations to localStorage in VS Code mode');
+      var lastPostMsg = capturedPostMsgs[capturedPostMsgs.length - 1];
+      assert.ok(lastPostMsg && lastPostMsg.partialConversations && !lastPostMsg.conversations, 'saveConversationMessage posts only partialConversations for the changed chat');
+      assert.deepStrictEqual(lastPostMsg.changedIds, ['c_old'], 'saveConversationMessage targets only the changed chat ID');
     } finally {
       Object.assign(uiDs.hooks, origHooks);
       globalThis.document = prevDoc;

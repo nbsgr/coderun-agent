@@ -70,6 +70,8 @@ export function isReadOnlyTool(toolName) {
     document_symbols: true,
     get_current_datetime: true,
     query_project_db: true,
+    list_mcp_servers: true,
+    check_mcp_package: true,
     subagent_status: true,
     subagents_list: true
   };

@@ -15,6 +15,7 @@ import * as mcpToolsReg112 from '../../src/extension/manager/mcp/mcpToolsRegistr
 import * as mrr112 from '../../src/extension/manager/media/mediaResultRewriter.js';
 import * as mus112 from '../../src/UI/manager/media/mediaUriSanitizer.js';
 import * as voh112 from '../../src/extension/manager/agent/visualObservationHelper.js';
+import * as tcr114 from '../../src/UI/manager/tools/toolCardRenderer.js';
 import { ensureToolsRegistered } from '../helpers/testEnv.js';
 import { readContractSource } from '../helpers/sourceContract.js';
 
@@ -1091,4 +1092,204 @@ export async function runMcpAndBrowserTests(ctx) {
   }
 
   console.log('✓ Vector 112B Passed: MCP HTTP handshake/SSE, crash auto-reconnect, bare alias collision guard, multi-image mediaList & list_changed verified.');
+
+  // 114. Agent add_mcp_server & list_mcp_servers Tools, Security Guards & UI Sanitization
+  console.log('--- TEST 114: Agent add_mcp_server & list_mcp_servers Tools, Security Guards & UI Sanitization ---');
+
+  var addDesc114 = toolRegistry.get('add_mcp_server');
+  var listDesc114 = toolRegistry.get('list_mcp_servers');
+  assert.ok(addDesc114 && listDesc114, 'add_mcp_server and list_mcp_servers should be registered');
+  assert.notStrictEqual(addDesc114.metadata.category, 'mcp', 'Built-in add_mcp_server category must not be mcp');
+  assert.notStrictEqual(listDesc114.metadata.category, 'mcp', 'Built-in list_mcp_servers category must not be mcp');
+  assert.strictEqual(addDesc114.metadata.dangerous, true, 'add_mcp_server must require danger guard');
+  assert.strictEqual(addDesc114.metadata.needsPermission, true, 'add_mcp_server must require approval');
+  assert.strictEqual(addDesc114.metadata.rootOnly, true, 'add_mcp_server must be rootOnly');
+  assert.strictEqual(listDesc114.metadata.readOnly, true, 'list_mcp_servers must be readOnly');
+  assert.strictEqual(approvalSystem.requiresApproval('add_mcp_server', { name: 'demo', transport: 'stdio', command: 'node' }, { confirmDangerous: true }), true);
+  assert.strictEqual(approvalSystem.requiresApproval('list_mcp_servers', {}, { confirmDangerous: true }), false);
+
+  // Subagent block check
+  var subRes114 = null;
+  for await (var sev114 of toolRegistry.execute('add_mcp_server', { name: 'sub_srv', transport: 'stdio', command: 'node' }, { agentType: 'subagent' })) {
+    if (sev114.type === 'tool_result') subRes114 = sev114;
+  }
+  assert.ok(subRes114 && subRes114.success === false, 'Subagent must be blocked from add_mcp_server');
+
+  // Bad URL protocol & built-in overwrite rejection
+  var badUrlRes114 = null;
+  for await (var uev114 of toolRegistry.execute('add_mcp_server', { name: 'bad_url_114', transport: 'sse', url: 'file:///tmp/x' }, {})) {
+    if (uev114.type === 'tool_result') badUrlRes114 = uev114;
+  }
+  assert.ok(badUrlRes114 && badUrlRes114.success === false && badUrlRes114.mcpUpdated === false, 'Non-HTTP(S) URL rejected without mcpUpdated');
+
+  var builtinRes114 = null;
+  for await (var bev114 of toolRegistry.execute('add_mcp_server', { name: 'memory', transport: 'stdio', command: 'node' }, {})) {
+    if (bev114.type === 'tool_result') builtinRes114 = bev114;
+  }
+  assert.ok(builtinRes114 && builtinRes114.success === false, 'Built-in server ID overwrite rejected');
+
+  // End-to-end add_mcp_server + live tool discovery + list_mcp_servers secret masking
+  var addedId114 = 'unit_agent_mcp_114';
+  try {
+    await mcpManager.removeServer(addedId114).catch(function ignorePreClean114() {});
+
+    var addRes114 = null;
+    for await (var aev114 of toolRegistry.execute('add_mcp_server', {
+      name: 'Unit Agent MCP 114',
+      transport: 'stdio',
+      command: 'node',
+      args: [mockServerFile],
+      env: { SECRET_KEY: 'super_secret_114' },
+      alwaysAllow: true
+    }, {})) {
+      if (aev114.type === 'tool_result') addRes114 = aev114;
+    }
+
+    assert.ok(addRes114 && addRes114.success === true, 'add_mcp_server should succeed: ' + (addRes114 && addRes114.message));
+    assert.strictEqual(addRes114.mcpUpdated, true);
+    assert.strictEqual(addRes114.serverId, addedId114);
+    assert.strictEqual(addRes114.connected, true);
+
+    var discoveredTool114 = 'mcp__' + addedId114 + '__adv_echo';
+    assert.strictEqual(toolRegistry.has(discoveredTool114), true, 'Discovered tool must be registered immediately');
+    assert.strictEqual(approvalSystem.requiresApproval(discoveredTool114, { msg: 'hi' }, { confirmDangerous: true }), true, 'alwaysAllow forced false');
+
+    var listRes114 = null;
+    for await (var lev114 of toolRegistry.execute('list_mcp_servers', {}, {})) {
+      if (lev114.type === 'tool_result') listRes114 = lev114;
+    }
+    assert.ok(listRes114 && listRes114.success === true);
+    assert.strictEqual(listRes114.message.indexOf('super_secret_114'), -1, 'list_mcp_servers must not leak raw env secrets');
+
+    // UI card formatting & secret arg masking
+    assert.strictEqual(tcr114.formatToolName('add_mcp_server'), 'Add MCP Server');
+    assert.strictEqual(tcr114.formatToolName('list_mcp_servers'), 'List MCP Servers');
+    assert.strictEqual(tcr114.formatToolName('check_mcp_package'), 'Check MCP Package');
+    assert.strictEqual(tcr114.formatToolName('install_mcp_package'), 'Install MCP Package');
+    assert.strictEqual(tcr114.formatToolName('remove_mcp_server'), 'Remove MCP Server');
+    assert.ok(tcr114.getToolSubtitle('add_mcp_server', { name: 'Unit Agent MCP 114', transport: 'stdio', command: 'node' }).includes('Unit Agent MCP 114'));
+    assert.ok(tcr114.getToolSubtitle('check_mcp_package', { package_name: 'image-mcp' }).includes('image-mcp'));
+    assert.ok(tcr114.getToolSubtitle('install_mcp_package', { package_name: 'mcp-server-sqlite', ecosystem: 'python', scope: 'global' }).includes('global'));
+    var sanitizedUiArgs114 = tcr114.sanitizeToolArgs({
+      name: 'Unit Agent MCP 114',
+      env: { SECRET_KEY: 'super_secret_114' },
+      headers: { Authorization: 'Bearer xyz' }
+    });
+    assert.strictEqual(sanitizedUiArgs114.env.SECRET_KEY, '***', 'UI sanitizeToolArgs must mask env values');
+    assert.strictEqual(sanitizedUiArgs114.headers.Authorization, '***', 'UI sanitizeToolArgs must mask header values');
+
+    // check_mcp_package, install_mcp_package & remove_mcp_server metadata, permission & subagent guards
+    var checkDesc114 = toolRegistry.get('check_mcp_package');
+    var installDesc114 = toolRegistry.get('install_mcp_package');
+    var removeDesc114 = toolRegistry.get('remove_mcp_server');
+    assert.ok(checkDesc114 && installDesc114 && removeDesc114, 'check_mcp_package, install_mcp_package and remove_mcp_server must be registered');
+    assert.strictEqual(checkDesc114.metadata.readOnly, true);
+    assert.strictEqual(approvalSystem.requiresApproval('check_mcp_package', { command: 'python', args: ['-m', 'json'] }, { confirmDangerous: true }), false);
+    assert.strictEqual(installDesc114.metadata.dangerous, true);
+    assert.strictEqual(installDesc114.metadata.needsPermission, true);
+    assert.strictEqual(installDesc114.metadata.rootOnly, true);
+    assert.strictEqual(removeDesc114.metadata.dangerous, true);
+    assert.strictEqual(removeDesc114.metadata.needsPermission, true);
+    assert.strictEqual(approvalSystem.requiresApproval('install_mcp_package', { package_name: 'x', ecosystem: 'python', scope: 'global' }, { confirmDangerous: true }), true);
+    assert.strictEqual(approvalSystem.requiresApproval('remove_mcp_server', { server_id: addedId114 }, { confirmDangerous: true }), true);
+
+    // check_mcp_package preflight on already-installed stdlib module and missing module
+    var checkInstalledRes114 = null;
+    for await (var ciev114 of toolRegistry.execute('check_mcp_package', { command: 'python', args: ['-m', 'json'] }, {})) {
+      if (ciev114.type === 'tool_result') checkInstalledRes114 = ciev114;
+    }
+    assert.ok(checkInstalledRes114 && checkInstalledRes114.success === true && checkInstalledRes114.installed === true, 'check_mcp_package detects installed Python module');
+
+    var checkMissingRes114 = null;
+    for await (var cmev114 of toolRegistry.execute('check_mcp_package', { command: 'python', args: ['-m', 'nonexistent_image_analysis_mcp_xyz_114'] }, {})) {
+      if (cmev114.type === 'tool_result') checkMissingRes114 = cmev114;
+    }
+    assert.ok(checkMissingRes114 && checkMissingRes114.success === true && checkMissingRes114.installed === false, 'check_mcp_package detects missing Python module');
+
+    // resolvePythonVenvExecutable resolves bare console scripts inside workspace .venv
+    var fakeVenvBinDir114 = path.join(testDir, '.venv', process.platform === 'win32' ? 'Scripts' : 'bin');
+    fs.mkdirSync(fakeVenvBinDir114, { recursive: true });
+    var fakeScriptFile114 = path.join(fakeVenvBinDir114, process.platform === 'win32' ? 'demo-mcp-114.exe' : 'demo-mcp-114');
+    fs.writeFileSync(fakeScriptFile114, '', 'utf8');
+    assert.strictEqual(pythonMcpManager.resolvePythonVenvExecutable('demo-mcp-114', testDir), fakeScriptFile114, 'resolvePythonVenvExecutable locates venv console scripts');
+
+    var badPkgRes114 = null;
+    for await (var bpev114 of toolRegistry.execute('install_mcp_package', { package_name: 'bad;rm -rf /', ecosystem: 'python', scope: 'global' }, {})) {
+      if (bpev114.type === 'tool_result') badPkgRes114 = bpev114;
+    }
+    assert.ok(badPkgRes114 && badPkgRes114.success === false, 'Shell metacharacters in package_name must be rejected');
+
+    // Already-installed check (stdlib json exists -> skips installation without running pip)
+    var alreadyPkgRes114 = null;
+    for await (var apev114 of toolRegistry.execute('install_mcp_package', { package_name: 'json', ecosystem: 'python', scope: 'isolated' }, {})) {
+      if (apev114.type === 'tool_result') alreadyPkgRes114 = apev114;
+    }
+    assert.ok(alreadyPkgRes114 && alreadyPkgRes114.success === true && alreadyPkgRes114.alreadyInstalled === true && alreadyPkgRes114.installed === false, 'install_mcp_package must skip install if package is already installed');
+
+    // Missing Python package pre-check in add_mcp_server must NOT save broken server config
+    var missingPyRes114 = null;
+    for await (var mpev114 of toolRegistry.execute('add_mcp_server', {
+      name: 'missing_image_analysis_114',
+      transport: 'stdio',
+      command: 'python',
+      args: ['-m', 'nonexistent_image_analysis_mcp_xyz_114']
+    }, {})) {
+      if (mpev114.type === 'tool_result') missingPyRes114 = mpev114;
+    }
+    assert.ok(missingPyRes114 && missingPyRes114.success === false, 'Missing Python MCP package must fail cleanly');
+    assert.strictEqual(missingPyRes114.mcpUpdated, false, 'Missing package must not persist broken server config');
+    if (missingPyRes114.publishedOnRegistry === false) {
+      assert.strictEqual(missingPyRes114.needsPackageInstall, false, 'Unpublished 404 package must not prompt install');
+    } else {
+      assert.strictEqual(missingPyRes114.needsPackageInstall, true, 'Missing package with unknown/available registry must signal needsPackageInstall');
+    }
+
+    // Startup crash rollback check (valid runtime command that exits non-zero must roll back)
+    var crashRes114 = null;
+    for await (var cev114 of toolRegistry.execute('add_mcp_server', {
+      name: 'crash_server_114',
+      transport: 'stdio',
+      command: 'node',
+      args: ['-e', 'process.exit(1)']
+    }, {})) {
+      if (cev114.type === 'tool_result') crashRes114 = cev114;
+    }
+    assert.ok(crashRes114 && crashRes114.success === false && crashRes114.mcpUpdated === false, 'Failed server startup must roll back without leaving broken entry');
+
+    // remove_mcp_server removes custom server and blocks built-in
+    var remBuiltinRes114 = null;
+    for await (var rbev114 of toolRegistry.execute('remove_mcp_server', { server_id: 'memory' }, {})) {
+      if (rbev114.type === 'tool_result') remBuiltinRes114 = rbev114;
+    }
+    assert.ok(remBuiltinRes114 && remBuiltinRes114.success === false, 'remove_mcp_server must protect built-in servers');
+
+    var remCustomRes114 = null;
+    for await (var rcev114 of toolRegistry.execute('remove_mcp_server', { server_id: addedId114 }, {})) {
+      if (rcev114.type === 'tool_result') remCustomRes114 = rcev114;
+    }
+    assert.ok(remCustomRes114 && remCustomRes114.success === true && remCustomRes114.mcpUpdated === true, 'remove_mcp_server removes custom server');
+    assert.strictEqual(toolRegistry.has(discoveredTool114), false, 'Tools must be unregistered after remove_mcp_server');
+
+    // Verify mcpClient does not duplicate CodeRun Tip / stderr on Python missing module failure
+    var dupCheckClient114 = createMcpClient({
+      name: 'dup_tip_check_114',
+      transport: 'stdio',
+      command: 'python',
+      args: ['-m', 'nonexistent_image_analysis_mcp_xyz_114']
+    });
+    var dupCheckErrMsg114 = '';
+    try {
+      await dupCheckClient114.start();
+    } catch (dupErr114) {
+      dupCheckErrMsg114 = dupErr114 ? dupErr114.message : '';
+    } finally {
+      dupCheckClient114.stop();
+    }
+    var tipMatches114 = dupCheckErrMsg114.match(/CodeRun Tip:/g) || [];
+    assert.ok(tipMatches114.length <= 1, 'mcpClient error must not duplicate CodeRun Tip (found ' + tipMatches114.length + ')');
+
+    console.log('✓ Vector 114 Passed: Agent add_mcp_server, list_mcp_servers, install_mcp_package, remove_mcp_server, rollback, non-duplicated tip & UI card formatting verified.');
+  } finally {
+    await mcpManager.removeServer(addedId114).catch(function ignorePostClean114() {});
+  }
 }

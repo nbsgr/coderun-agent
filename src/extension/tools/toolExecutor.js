@@ -477,7 +477,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
 
   // Record tool usage for learning engine
   try {
-    learningManager.recordToolUsage(toolName, args.command || args.file_path || args.folder_path || args.pattern || '');
+    learningManager.recordToolUsage(toolName, args.command || args.file_path || args.folder_path || args.pattern || args.name || args.package_name || args.server_id || '');
   } catch (_) {
     // Intentionally ignored to allow safe execution fallback
   }
@@ -507,10 +507,16 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       } catch (planUpdErr) {
         console.debug('[TOOLS] Plan updated event fallback:', planUpdErr ? planUpdErr.message : planUpdErr);
       }
+    } else if ((toolName === 'add_mcp_server' || toolName === 'remove_mcp_server') && lastResult.mcpUpdated) {
+      try {
+        sendEvent({ type: 'mcp_servers_updated', serverId: lastResult.serverId || '' });
+      } catch (mcpUpdErr) {
+        console.debug('[TOOLS] MCP updated event fallback:', mcpUpdErr ? mcpUpdErr.message : mcpUpdErr);
+      }
     }
 
     try {
-      var stepArgs = { action: toolName, target: args.file_path || args.folder_path || args.command || args.pattern || args.query || args.url || '', description: '' };
+      var stepArgs = { action: toolName, target: args.file_path || args.folder_path || args.command || args.pattern || args.query || args.url || args.name || args.package_name || args.server_id || '', description: '' };
       var initialOutcome = co.classifyToolOutcome(toolName, lastResult, lastResult);
       var stepResult = {
         order: iteration,

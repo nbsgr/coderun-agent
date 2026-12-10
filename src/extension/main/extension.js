@@ -61,6 +61,7 @@ var statusBarItem = null;
 var registeredSubEventTypes = [];
 var registeredSubEventHandler = null;
 var activeExtensionContext = null;
+var dictationPreloadTimer = null;
 
 export function shouldRecheckProviderHealth(e) {
   if (!e || typeof e.affectsConfiguration !== 'function') {
@@ -83,33 +84,7 @@ export async function activate(context) {
     });
   }
 
-  try {
-    var qwenPurge = await purgeRetiredQwenData(context);
-    if (!qwenPurge.skipped) {
-      console.log('[CODERUN] Retired Qwen data cleanup:', JSON.stringify({
-        secretsRemoved: qwenPurge.secretsRemoved,
-        stateKeysCleared: qwenPurge.stateKeysCleared,
-        filesRemoved: qwenPurge.filesRemoved,
-        tempProfilesRemoved: qwenPurge.tempProfilesRemoved,
-        pending: qwenPurge.pending,
-        errors: qwenPurge.errors.length
-      }));
-      if (qwenPurge.errors.length) {
-        console.warn('[CODERUN] Some retired Qwen data could not be removed:', qwenPurge.errors.join('; '));
-      }
-    }
-  } catch (purgeErr) {
-    console.warn('[CODERUN] Retired Qwen data cleanup failed:', purgeErr ? purgeErr.message : purgeErr);
-  }
-
-  try {
-    var browserSetup = await ensureBrowserSettingsOnInstall(context);
-    if (browserSetup.errors.length > 0) {
-      console.warn('[CODERUN] Browser tools setup was incomplete:', browserSetup.errors.join('; '));
-    }
-  } catch (setupErr) {
-    console.warn('[CODERUN] Browser tools setup failed:', setupErr ? setupErr.message : setupErr);
-  }
+  var wsFolder = getWorkspaceFolder();
 
   if (context.globalStorageUri) {
     try {
@@ -149,45 +124,12 @@ export async function activate(context) {
   terminalManager.registerTerminalListeners(context);
 
   try {
-    projectKnowledge.initialize(context);
-  } catch (pkErr) {
-    console.warn('[CODERUN] Failed to initialize project knowledge:', pkErr ? pkErr.message : pkErr);
-  }
-
-  mcpManager.initMcpManager(context).then(function onMcpInit() {
-    console.log('[CODERUN] MCP Manager initialized');
-  }).catch(function onMcpErr(mcpErr) {
-    console.warn('[CODERUN] Failed to initialize MCP Manager:', mcpErr ? mcpErr.message : mcpErr);
-  });
-
-  try {
     pathSecurity.getCanonicalSandboxRoot();
   } catch (sbErr) {
     console.warn('[CODERUN] Failed to initialize sandbox path security:', sbErr ? sbErr.message : sbErr);
   }
 
-  mcpManager.ensureLocalBrowserInstalled().catch(function onBrowserErr(bErr) {
-    console.warn('[CODERUN] Background browser check error:', bErr ? bErr.message : bErr);
-  });
-
-  initializeDictationOnStartup(context).then(function onDictationPreload(res) {
-    if (res && res.loaded) {
-      console.log('[CODERUN] Speech recognition model preloaded into RAM (firstInstall=' + Boolean(res.firstInstall) + ').');
-    } else if (res && res.skipped) {
-      console.debug('[CODERUN] Speech recognition preload skipped:', res.reason);
-    }
-  }).catch(function onDictationPreloadErr(dErr) {
-    console.warn('[CODERUN] Background speech model setup skipped:', dErr ? dErr.message : dErr);
-  });
-
   setTtsStatusListener(broadcastTtsStatus);
-
-  var wsFolder = getWorkspaceFolder();
-  if (wsFolder) {
-    workspaceIntelligence.scan(wsFolder).catch(function onScanErr(scanErr) {
-      console.warn('[CODERUN] Background workspace scan error:', scanErr ? scanErr.message : scanErr);
-    });
-  }
 
   function forwardSubagentEvent(ev) {
     if (ev && (ev.sessionId || ev.agentId)) {
@@ -249,12 +191,81 @@ export async function activate(context) {
     handleUndoLastEditCommand(getActiveWebview());
   }));
 
+  // Register webview provider first so UI mounts immediately without waiting on background startup tasks
   var provider = createAgentViewProvider(context, statusBarItem);
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('coderun.chatView', provider, {
       webviewOptions: { retainContextWhenHidden: true }
     })
   );
+
+  // Run housekeeping, knowledge indexing, MCP, browser, and speech preload asynchronously in background
+  purgeRetiredQwenData(context).then(function onPurgeDone(qwenPurge) {
+    if (qwenPurge && !qwenPurge.skipped) {
+      console.log('[CODERUN] Retired Qwen data cleanup:', JSON.stringify({
+        secretsRemoved: qwenPurge.secretsRemoved,
+        stateKeysCleared: qwenPurge.stateKeysCleared,
+        filesRemoved: qwenPurge.filesRemoved,
+        tempProfilesRemoved: qwenPurge.tempProfilesRemoved,
+        pending: qwenPurge.pending,
+        errors: qwenPurge.errors.length
+      }));
+      if (qwenPurge.errors.length) {
+        console.warn('[CODERUN] Some retired Qwen data could not be removed:', qwenPurge.errors.join('; '));
+      }
+    }
+  }).catch(function onPurgeErr(purgeErr) {
+    console.warn('[CODERUN] Retired Qwen data cleanup failed:', purgeErr ? purgeErr.message : purgeErr);
+  });
+
+  ensureBrowserSettingsOnInstall(context).then(function onSetupDone(browserSetup) {
+    if (browserSetup && browserSetup.errors && browserSetup.errors.length > 0) {
+      console.warn('[CODERUN] Browser tools setup was incomplete:', browserSetup.errors.join('; '));
+    }
+  }).catch(function onSetupErr(setupErr) {
+    console.warn('[CODERUN] Browser tools setup failed:', setupErr ? setupErr.message : setupErr);
+  });
+
+  try {
+    Promise.resolve(projectKnowledge.initialize(context)).catch(function onPkErr(pkErr) {
+      console.warn('[CODERUN] Failed to initialize project knowledge:', pkErr ? pkErr.message : pkErr);
+    });
+  } catch (pkErr) {
+    console.warn('[CODERUN] Failed to initialize project knowledge:', pkErr ? pkErr.message : pkErr);
+  }
+
+  mcpManager.initMcpManager(context).then(function onMcpInit() {
+    console.log('[CODERUN] MCP Manager initialized');
+  }).catch(function onMcpErr(mcpErr) {
+    console.warn('[CODERUN] Failed to initialize MCP Manager:', mcpErr ? mcpErr.message : mcpErr);
+  });
+
+  mcpManager.ensureLocalBrowserInstalled().catch(function onBrowserErr(bErr) {
+    console.warn('[CODERUN] Background browser check error:', bErr ? bErr.message : bErr);
+  });
+
+  // Yield briefly before RAM-heavy speech model preload so UI and agent stay immediately responsive
+  if (dictationPreloadTimer) {
+    clearTimeout(dictationPreloadTimer);
+  }
+  dictationPreloadTimer = setTimeout(function startDeferredDictationPreload() {
+    dictationPreloadTimer = null;
+    initializeDictationOnStartup(context).then(function onDictationPreload(res) {
+      if (res && res.loaded) {
+        console.log('[CODERUN] Speech recognition model preloaded into RAM (firstInstall=' + Boolean(res.firstInstall) + ').');
+      } else if (res && res.skipped) {
+        console.debug('[CODERUN] Speech recognition preload skipped:', res.reason);
+      }
+    }).catch(function onDictationPreloadErr(dErr) {
+      console.warn('[CODERUN] Background speech model setup skipped:', dErr ? dErr.message : dErr);
+    });
+  }, 1200);
+
+  if (wsFolder) {
+    workspaceIntelligence.scan(wsFolder).catch(function onScanErr(scanErr) {
+      console.warn('[CODERUN] Background workspace scan error:', scanErr ? scanErr.message : scanErr);
+    });
+  }
 
   checkProviderHealth(null, null, context, statusBarItem);
 
@@ -303,6 +314,10 @@ export async function activate(context) {
 }
 
 export async function deactivate() {
+  if (dictationPreloadTimer) {
+    clearTimeout(dictationPreloadTimer);
+    dictationPreloadTimer = null;
+  }
   try {
     await csv.flushDirtyConversations(activeExtensionContext);
   } catch (flushErr) {

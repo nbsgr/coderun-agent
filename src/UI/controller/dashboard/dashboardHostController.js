@@ -18,6 +18,26 @@ import * as tv from '../../manager/traces/tracesView.js';
 // DASHBOARD HOST IPC CONTROLLER
 // ==========================================
 
+var _healthUiFlushTimer = null;
+
+function flushHealthUiUpdates() {
+  if (_healthUiFlushTimer) {
+    clearTimeout(_healthUiFlushTimer);
+    _healthUiFlushTimer = null;
+  }
+  try {
+    localStorage.setItem('coderun_model_context_windows', JSON.stringify(ds.state.modelContextWindows || {}));
+    localStorage.setItem('coderun_model_modalities', JSON.stringify(ds.state.modelModalities || {}));
+  } catch (_) { console.debug('[DASHBOARD] Non-fatal error:', _); }
+  ms.renderModelOptions();
+  ps.renderSavedProviders();
+}
+
+function scheduleHealthUiFlush() {
+  if (_healthUiFlushTimer) return;
+  _healthUiFlushTimer = setTimeout(flushHealthUiUpdates, 75);
+}
+
 export function handleWindowMessage(event) {
   var message = event.data || {};
   if (message.type === "loadConversations") {
@@ -134,10 +154,6 @@ export function handleWindowMessage(event) {
         }
       }
       ds.state.modelsByProvider[currentProv] = parsedModels;
-      try {
-        localStorage.setItem('coderun_model_context_windows', JSON.stringify(ds.state.modelContextWindows));
-        localStorage.setItem('coderun_model_modalities', JSON.stringify(ds.state.modelModalities));
-      } catch (_) { console.debug('[DASHBOARD] Non-fatal error:', _); }
 
       if (isActiveProvider) {
         ds.state.isOnline = true;
@@ -180,12 +196,11 @@ export function handleWindowMessage(event) {
     if (ds.state.models.length > 0) {
       ds.state.isLoadingModels = false;
     }
-    ms.renderModelOptions();
-    ps.renderSavedProviders();
+    scheduleHealthUiFlush();
   }
   if (message.type === "modelsRefreshComplete") {
     ds.state.isLoadingModels = false;
-    ms.renderModelOptions();
+    flushHealthUiUpdates();
     ms.updateModelSelectValue();
     ms.updateModelBadge();
   }
