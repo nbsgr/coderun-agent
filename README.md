@@ -127,7 +127,7 @@ The repository enforces strict physical and logical separation between the Backe
 * **Quality Gates:** Every commit must pass:
   1. `node --check <file>`: Strict JavaScript syntax verification.
   2. `npm run lint`: ESLint with custom AST rules (`local/no-jsdoc-tags`, no arrows, no anonymous functions, no `class`, no `.bind()`, no empty catches) enforcing **0 errors**.
-  3. `npm test`: Full adversarial regression suite with **all 124 test groups passing cleanly across 17 suites** (+ 4 integration specs in `test/integration/`).
+  3. `npm test`: Full adversarial regression suite with **all 136 test groups passing cleanly across 22 unit suites** (+ **4 standalone integration specs** in `test/integration/`, including the **5-group MCP integration suite**, and zero-loss dedupe dry-run verification via `node scripts/verifyChatDedupeDryRun.js`).
 
 ---
 
@@ -255,7 +255,14 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 *   **Full History & UI Preservation (Zero Overwrite):** Raw `tool_calls`, `tool_call_id`, arguments, `thinking` / `reasoning_content`, full tool outputs, unified diffs (`<= 50 KB` snapshots + patch), permission cards (`Allowed` / `Denied`), and relative screenshot media URIs remain intact in VS Code storage and UI — sample stubs never replace saved outputs.
 *   **External Frontier Storage (`coderun_compaction_checkpoints`):** Compaction checkpoints and monotonic stage frontiers persist separately from conversation messages and render via non-destructive checkpoint banners (`isV2` / legacy compatibility).
 *   **Turn-Boundary Auto-Compaction (`>= 80%`) & Emergency In-Loop Guard (`>= 92%`):** Below `80%` with no active compaction checkpoint, `promptBuilder.js` sends the full uncompacted history verbatim to preserve prompt KV caches. Automatic compaction down to `50%` runs on manual **Compact** or idle turn boundaries (`>= 80%`), while active running loops leave prefixes untouched up to a `92%` emergency guard (plus single HTTP `400` overflow recovery).
-*   **Adaptive Per-Chat Atomic Storage & MRU Sidebar:** Once serialized chats exceed `2.5 MB` (`coderun.storage.perChatThresholdBytes`), `conversationStorageAdapter.js` offloads each conversation atomically to `globalStorageUri/chats/<id>.json` + `.meta.json` (serialized per-file write queue, unique `.tmp.<pid>` files, Windows rename retries). The sidebar sorts conversations by **most recent activity** at the top both live and across reloads, and supports drag-resizing down to a `230px` minimum width.
+*   **Adaptive Per-Chat Atomic Storage, `jsonl_v1` & External Blobs (`> 64 KB`):** Beyond the compact inline threshold (`2.5 MB`), `conversationStorageAdapter.js`, `jsonlChatStore.js`, and `toolBlobStore.js` store each conversation atomically in append-only **`jsonl_v1`** (`.jsonl` + sparse `.idx.json` byte-offset index + `.head.json` + `.meta.json`), externalizing tool outputs `> 64 KB` into content-addressed `blobs/<sha256>.txt` with ref-counted garbage collection, v4 5x duplicate-field removal, and `SHA-256` snapshot digests.
+*   **Reels-Style Bidirectional Sliding Window (`~150 MB` Chat-Only RAM Budget):** Designed so `512 MB+` and multi-thousand-step conversations open fast and scroll smoothly on standard `16 GB` laptops without manual "Load more" buttons or full-file V8 string parses:
+    *   **Direct Load Gate (`<= 4 MB` & `<= 60` messages):** Small chats (`coderun.storage.directLoadMaxBytes`: `4194304`, `coderun.storage.directLoadMaxMessages`: `60`) open directly in one pass.
+    *   **Auto-Windowed Trailing Slice:** Chats above `4 MB` or `60` messages open immediately to the trailing **`36` steps** (`<= 4 MB` initial payload) on safe user/assistant step boundaries (handling both multi-turn threads and long single-turn runs cleanly).
+    *   **Bidirectional Scroll & Opposite-End Eviction (`<= 8 MB` / `60` Steps Cap):** Scrolling near the top or bottom `340px` edge automatically fetches `18`-step slices from `.idx.json` byte offsets (using exact-position + exact-`seq` anchor matching via `resolveWindowAnchorIndex.js` so interleaved sequences never stall). Whenever mounted DOM chunks exceed **`8 MB` (`8388608` bytes) or `60` steps**, the opposite end is offloaded back to `~5.75 MB` / `42` steps with height-preserving spacers (never evicting while streaming or on uncommitted `seq === 0` entries); clicking scroll-to-bottom or sending a message jumps back to the live tail (`jumpToLatest`).
+    *   **Inactive Webview Cache Cap (`<= 2` Chats / `<= 10 MB`):** `enforceInactiveConversationCacheCap` (`coderun.storage.webviewCacheMaxBytes`: `10485760`) reverts older idle threads to lightweight `isSummaryOnly: true` stubs and skips background prefetch for heavy (`> 40`-message) threads, holding total chat-subsystem RAM headroom comfortably inside `~150 MB`.
+    *   **`O(Active)` LLM Context Hydration & `recall_tool_result`:** `v2CompactionRecord` persists compact `ledgerSnapshot` and `stepFoldSnapshot` summaries (`buildWireMessages.js`), allowing `hydrateHistoryFromStorageAsync` to `.idx.json`-seek past compacted frontiers while keeping host marathon loops pruned (`pruneCompactedImmutableMirrorEntries`) and allowing `recall_tool_result` to read any historical `seq` or `tool_call_id` (including `> 64 KB` `blobs/`) in `O(1)` disk seek.
+*   **MRU Sidebar & Resizable Drawer:** Conversations sort by most-recent activity at the top across reloads and support drag-resizing down to a `230px` minimum width (auto-dismissing when clicking chat content in `<= 520px` overlay mode).
 
 ### ⚡ 4-Stage Projection Engine & Selective Retention
 *   **Stage 1 – Completed-Turn Reasoning Trim:** Strips `thinking` / `reasoning_content` / `thought` from completed older turns while respecting active-chain reasoning requirements per provider (`providerCapsTable.js`).
@@ -394,7 +401,8 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **Non-Blocking Startup & Two-Phase Chat Loading** | Immediate webview mount (`extension.js`), concurrent bootstrap + `SecretStorage` 2.5s timeout & legacy key migration, enriched `.meta.json` sidecars + on-demand single-chat hydration (`conversationStorageAdapter.js`, `chatBootstrapService.js`) | ✅ **~98% smaller initial IPC** loading summaries + active chat + `subagentCounts` together with overwrite-safe `isSummaryOnly` guards & deferred >32 KB collapsed tool bodies |
 | **Opt-In On-Device STT & Responsive Overlay Sidebar** | Consent-gated STT (`sttControlService.js`, `enableStt: false` default, immediate RAM unload) & capture-phase narrow-drawer dismiss (`sidebarThreads.js`) | ✅ **Zero idle RAM & hidden mic** until opted in; `<= 520px` overlay sidebar closes on chat-area click while wide mode stays pinned |
 | **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
-| **Adversarial Regression Tests** | Modular unit & integration test harness (`test/runAllTests.js`, `test/unit/`, `test/integration/`) with 0 external dependencies | ✅ **124 Test Groups across 17 unit suites** (+4 integration specs) covering security, concurrency, checkpoints, binary-safe undo, dual terminals, browser tools, reload parity, MCP management, 4-stage compaction, per-chat offload & two-phase hydration, opt-in STT consent/RAM unload & responsive overlay dismiss |
+| **Reels-Style Sliding Window & `jsonl_v1` Storage** | Indexed `jsonl_v1` + `blobs/` (`> 64 KB`), `4 MB` / `60` direct gate, auto `18`-step scroll paging, `8 MB` / `60`-step eviction (steady `~5.75 MB` / `42` steps), `<= 2` / `<= 10 MB` LRU cache, and snapshot-backed `O(Active)` LLM tail hydration | ✅ **`~150 MB` Chat RAM Cap** Handles `512 MB+` chats & long marathon runs seamlessly with exact-anchor scroll recovery & `O(1)` disk `recall_tool_result` |
+| **Adversarial & Integration Tests** | Modular unit & integration test harness (`test/runAllTests.js`, `test/unit/`, `test/integration/`) + `scripts/verifyChatDedupeDryRun.js` with 0 external dependencies | ✅ **136 Test Groups across 22 unit suites** (+4 standalone integration specs including the **5-group MCP suite** & live dry-run audit) |
 
 
 ---
@@ -510,9 +518,11 @@ cd coderun-agent
 # Install dependencies
 npm install
 
-# Run lint and the complete test suite (124 groups across 17 suites)
+# Run lint, complete adversarial suite (136 groups across 22 suites), MCP integration suite, and dry-run audit
 npm run lint
 npm test
+node test/integration/mcpIntegration.test.js
+node scripts/verifyChatDedupeDryRun.js
 node scripts/compareCompactionEngines.js
 
 # Launch Extension Host in VS Code: Press F5
@@ -528,9 +538,9 @@ node scripts/compareCompactionEngines.js
 
 ---
 
-## 🧪 Adversarial Test Suite
+## 🧪 Adversarial & Integration Test Suites
 
-CodeRun features a comprehensive modular test harness (`test/runAllTests.js` orchestrating 17 unit suites in `test/unit/`, plus 4 standalone specs in `test/integration/`) covering **124 adversarial test groups** (plus **8 integration groups**) with 0 external dependencies:
+CodeRun features a comprehensive modular test harness (`test/runAllTests.js` orchestrating **22 unit suites** in `test/unit/` covering **136 adversarial test groups**, plus **4 standalone integration specs** in `test/integration/`, including the **5-group MCP integration test suite**, and `scripts/verifyChatDedupeDryRun.js`) with **0 external dependencies**:
 * Session isolation across terminal instances and permission choices.
 * Concurrency protection via SHA-256 optimistic locking and hierarchical file locks.
 * SSRF protection blocking all private and loopback subnets.
@@ -581,10 +591,19 @@ CodeRun features a comprehensive modular test harness (`test/runAllTests.js` orc
 * GlobalStorage schema v3 migration with atomic file backups, full UI reload parity (tool outputs, diffs, permission cards, portable relative media URIs), cold-reload orphan status reconciliation, MCP HTTP/SSE handshake & crash reconnect, sequential stateful-tool serialization, verified `selectOption` + `liveExecutionLedger` server counts, and extendable MRU sidebar layout (Vectors 106–114).
 * Structured outcome classification (`outcomeStatus` + MCP `isError` + UTF-16 head/tail formatter), host-stamped monotonic `seq` + unique `<= 40`-char `tool_call_id` normalization, unified `providerCapsTable` + scaled reserves/clamped `max_tokens` + Ollama `/api/ps`, pure 4-stage frontier projection (`buildWireMessages` + `recall_tool_result`), and atomic per-chat `globalStorageUri/chats/*.json` offload storage (PR A – PR C suites).
 * Non-blocking activation & webview hydration, legacy `apiKey` migration to `SecretStorage` with timeout resilience, two-phase lazy chat loading with `isSummaryOnly` overwrite guards and bundled `subagentCounts`, opt-in STT (`enableStt: false` default, explicit consent, immediate RAM unload & hidden mic), and narrow-overlay sidebar click-outside dismiss vs wide-mode persistence (Vectors 115–117).
+* **Lossless Chat Deduplication, Turn Windowing, `jsonl_v1` & External Blobs (Vector 118, Phase 2 & Phase 3):** Shared tool readers (`toolOutputReader.js`), Step-A strict-equality dedupe (`~43–75%` size reduction with preserved diffs), SHA-256 digest snapshot cache, host-authoritative delta sync & `truncateFromSeq` rewind protection, turn-boundary windowing (`compactedUpToSeq` immunity), `O(delta)` `.jsonl` + `.idx.json` append with crash index rebuild, `> 64 KB` content-addressed `blobs/` with ref-counted GC, and `5,100`-message benchmark (`< 30ms` open/delta).
+* **Reels-Style Bidirectional Sliding Window & `150 MB` Chat RAM Cap (Phase 4):** `<= 4 MB` / `<= 60` direct-load gate vs single-turn (`94+` steps) & byte-cap auto-windowing, bidirectional `extractOlderJsonlWindow` / `extractNewerJsonlWindow` + `jumpToLatest`, non-monotonic/interleaved `seq` anchor resolution (`resolveWindowAnchorIndex.js`), DOM chunk partitioning & `> 8 MB` / `> 60`-step eviction down to `~5.75 MB` / `42` steps (streaming/uncommitted guards), and `<= 2` / `<= 10 MB` inactive Webview LRU cache eviction.
+* **Long-Running Agentic Context & `O(Active)` Host Hydration (Phase 5):** Full-vs-tail `ledgerSnapshot` wire byte parity, giant single-turn `stepFoldSnapshot` incremental merging without marker duplication, `.idx.json` `readJsonlTailFromSeq` with opening-turn `includeSeqs` & pre-frontier blob skipping, `O(1)` disk `recall_tool_result` via `.idx.json` + `blobs/`, and safe marathon `immutableUiMessages` mirror pruning.
+* **Standalone Integration Specs (`test/integration/`):**
+  * `mcpIntegration.test.js` (**5 test groups**): Windows `DEP0190`-free stdio spawn specs, direct JSON-RPC MCP handshake & tool execution, dynamic MCP server lifecycle & permission gating, built-in tool toggles/schema suppression, and agent `add_mcp_server` / `list_mcp_servers` / `install_mcp_package` / `remove_mcp_server` workflows.
+  * `binaryCheckpoint.test.js`, `qwenCleanup.test.js`, and `traceConcurrentSave.test.js`: Oversized binary checkpoint limits, targeted Qwen profile cleanup, and atomic concurrent trace persistence with `.corrupt-<ts>` backups.
 
-Run all tests anytime:
+Run all verification gates anytime:
 ```bash
+npm run lint
 node test/runAllTests.js
+node test/integration/mcpIntegration.test.js
+node scripts/verifyChatDedupeDryRun.js
 ```
 
 ---
@@ -601,10 +620,10 @@ coderun-ollama/
 │   ├── media-generation.png
 │   └── user-avatar.svg
 │
-├── test/                             ← Modular regression & integration suite (124 unit groups + integration specs)
-│   ├── runAllTests.js                ← Unified test orchestrator across 17 unit suites
-│   ├── unit/                         ← Domain suites (securityAndPaths, diffsAndCheckpoints, compactionV2Engine, storageAdapterAndUiParity, etc.)
-│   ├── integration/                  ← Standalone integration specs (binaryCheckpoint, mcpIntegration, qwenCleanup, traceConcurrentSave)
+├── test/                             ← Modular regression & integration suite (136 adversarial groups across 22 unit suites + 4 integration specs)
+│   ├── runAllTests.js                ← Unified test orchestrator across 22 unit suites
+│   ├── unit/                         ← Domain suites (securityAndPaths, phase2WindowingAndDeltaSync, phase3JsonlAndBlobs, phase4SlidingWindow, phase5LongRunningContext, etc.)
+│   ├── integration/                  ← 4 standalone specs (mcpIntegration [5 groups], binaryCheckpoint, qwenCleanup, traceConcurrentSave)
 │   ├── helpers/ & mocks/             ← Isolated test harness helpers & VS Code API mocks
 │   └── manual/                       ← Manual provider probing utilities
 │
