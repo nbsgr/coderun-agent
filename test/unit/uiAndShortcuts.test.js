@@ -27,6 +27,7 @@ import { checkProviderHealth } from '../../src/extension/controller/models/healt
 import { invalidateHealthCache } from '../../src/extension/manager/models/healthCache.js';
 import { handleSaveSettings } from '../../src/extension/controller/settings/settingsController.js';
 import * as sbResizer114 from '../../src/UI/manager/dashboard/sidebarResizer.js';
+import * as sbThreads117 from '../../src/UI/manager/dashboard/sidebarThreads.js';
 import * as ds114 from '../../src/UI/manager/dashboard/dashboardState.js';
 import { ensureToolsRegistered, createVmMockElement } from '../helpers/testEnv.js';
 import { readContractSource } from '../helpers/sourceContract.js';
@@ -1250,4 +1251,106 @@ export async function runUiAndShortcutsTests(ctx) {
     if (origLs114 === undefined) delete globalThis.localStorage; else globalThis.localStorage = origLs114;
   }
   console.log('✓ Vector 114 Passed: Extendable chat sidebar resizer, 230px floor & persistence verified.');
+
+  // --- TEST 117: Narrow Overlay Sidebar Click-Outside Close vs Wide Mode Persistence ---
+  console.log('--- TEST 117: Narrow Overlay Sidebar Auto-Dismiss & Wide Mode Toggle Preservation ---');
+  var prevWin117 = globalThis.window;
+  var prevDoc117 = globalThis.document;
+  var prevOpen117 = ds114.state.sidebarOpen;
+  try {
+    var sidebarPos117 = 'absolute';
+    var sidebarClasses117 = { open: true, closed: false };
+    var mockSidebar117 = {
+      classList: {
+        contains: function c117(n) { return Boolean(sidebarClasses117[n]); },
+        toggle: function t117(n, force) {
+          sidebarClasses117[n] = force === undefined ? !sidebarClasses117[n] : Boolean(force);
+          return sidebarClasses117[n];
+        }
+      },
+      getBoundingClientRect: function sr117() { return { left: 0, right: 230, width: 230 }; }
+    };
+    var mockChatMain117 = {
+      getBoundingClientRect: function mr117() { return { left: 0, right: 380, width: 380 }; }
+    };
+    var mockChatTarget117 = {
+      closest: function clChat117(sel) {
+        if (sel.indexOf('.cr-chat-main') !== -1) return mockChatMain117;
+        return null;
+      }
+    };
+    var mockSidebarTarget117 = {
+      closest: function clSide117(sel) {
+        if (sel.indexOf('#cr-chat-sidebar') !== -1) return mockSidebar117;
+        return null;
+      }
+    };
+    globalThis.window = {
+      getComputedStyle: function gcs117() { return { position: sidebarPos117 }; },
+      innerWidth: 380
+    };
+    globalThis.document = {
+      getElementById: function gid117(id) {
+        if (id === 'cr-chat-sidebar') return mockSidebar117;
+        if (id === 'panel-chat') return { classList: { contains: function hasAct() { return true; } } };
+        return null;
+      },
+      querySelector: function qs117(sel) {
+        if (sel === '.cr-chat-main') return mockChatMain117;
+        return null;
+      }
+    };
+
+    // Wait past any recent drag guard from Test 114 cleanly
+    await new Promise(function waitResizeCool117(resolve) { setTimeout(resolve, 270); });
+
+    // 1. Wide side-by-side mode (position: relative): clicking chat area must NOT close sidebar
+    sidebarPos117 = 'relative';
+    ds114.state.sidebarOpen = true;
+    sidebarClasses117.open = true;
+    sidebarClasses117.closed = false;
+    var widePrevented117 = false;
+    sbThreads117.handleChatMainOverlayDismiss({
+      target: mockChatTarget117,
+      preventDefault: function pdW() { widePrevented117 = true; },
+      stopPropagation: function spW() {}
+    });
+    assert.strictEqual(ds114.state.sidebarOpen, true, 'Wide side-by-side mode keeps sidebar open when clicking chat area');
+    assert.strictEqual(widePrevented117, false, 'Wide side-by-side mode does not intercept chat clicks');
+
+    // Only explicit toggle button works in wide mode
+    sbThreads117.toggleSidebar();
+    assert.strictEqual(ds114.state.sidebarOpen, false, 'Toggle button closes sidebar in wide mode');
+    sbThreads117.toggleSidebar();
+    assert.strictEqual(ds114.state.sidebarOpen, true, 'Toggle button re-opens sidebar cleanly');
+
+    // 2. Narrow overlay mode (position: absolute): clicking inside sidebar itself keeps it open
+    sidebarPos117 = 'absolute';
+    sbThreads117.handleChatMainOverlayDismiss({
+      target: mockSidebarTarget117,
+      preventDefault: function pdS() { assert.fail('Sidebar click must not preventDefault'); },
+      stopPropagation: function spS() {}
+    });
+    assert.strictEqual(ds114.state.sidebarOpen, true, 'Clicking inside overlay sidebar keeps sidebar open');
+
+    // 3. Narrow overlay mode: clicking uncovered chat area closes sidebar & blocks accidental inner click
+    var narrowPrevented117 = false;
+    var narrowStopped117 = false;
+    sbThreads117.handleChatMainOverlayDismiss({
+      target: mockChatTarget117,
+      preventDefault: function pdN() { narrowPrevented117 = true; },
+      stopPropagation: function spN() { narrowStopped117 = true; }
+    });
+    assert.strictEqual(ds114.state.sidebarOpen, false, 'Clicking chat area while sidebar overlays closes sidebar');
+    assert.strictEqual(sidebarClasses117.closed, true, 'Sidebar receives closed class in overlay dismiss');
+    assert.strictEqual(narrowPrevented117 && narrowStopped117, true, 'Overlay dismiss prevents accidental clicks on partially covered chat elements');
+
+    var shellUiSrc117 = readContractSource('src/UI/manager/dashboard/shellLayout.js');
+    assert.ok(shellUiSrc117.includes('sb.handleChatMainOverlayDismiss, true'), 'shellLayout attaches capture-phase overlay dismiss listener on .cr-chat-main');
+  } finally {
+    ds114.state.sidebarOpen = prevOpen117;
+    if (prevWin117 === undefined) delete globalThis.window; else globalThis.window = prevWin117;
+    if (prevDoc117 === undefined) delete globalThis.document; else globalThis.document = prevDoc117;
+  }
+  console.log('✓ Vector 117 Passed: Narrow overlay sidebar auto-dismiss & wide mode preservation verified.');
 }

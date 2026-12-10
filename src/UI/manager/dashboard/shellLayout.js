@@ -601,6 +601,10 @@ function buildShell() {
 
 function initUI() {
   document.getElementById("rail-toggle").onclick = sb.toggleSidebar;
+  var chatMainEl = document.querySelector(".cr-chat-main");
+  if (chatMainEl) {
+    chatMainEl.addEventListener("click", sb.handleChatMainOverlayDismiss, true);
+  }
   document.getElementById("rail-chat").onclick = handleRailChatClick;
   document.getElementById("rail-settings").onclick = handleRailSettingsClick;
   var railRulesBtn = document.getElementById("rail-rules");

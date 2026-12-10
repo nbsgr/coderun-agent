@@ -4,6 +4,7 @@
 
 import * as cs from './conversationStore.js';
 import * as ds from './dashboardState.js';
+import * as sr from './sidebarResizer.js';
 import * as sv from '../subagents/dashboardSubagentsView.js';
 import * as sh from '../subagents/subagentSessionHelpers.js';
 import * as tz from '../traces/subagentTracesView.js';
@@ -13,20 +14,67 @@ import * as tv from '../traces/tracesView.js';
 // SIDEBAR THREAD LIST, WELCOME & CONVERSATION ACTIONS
 // ==========================================
 
-export function toggleSidebar() {
-  var chatPanel = document.getElementById("panel-chat");
-  var wasOnChat = chatPanel ? chatPanel.classList.contains("active") : true;
-  if (!wasOnChat) {
-    ds.hooks.switchPanel("panel-chat", document.getElementById("rail-chat"));
-    ds.state.sidebarOpen = true;
-  } else {
-    ds.state.sidebarOpen = !ds.state.sidebarOpen;
-  }
+function applySidebarOpenState(isOpen) {
+  ds.state.sidebarOpen = Boolean(isOpen);
   cs.saveStateToVscode();
   var sidebar = document.getElementById("cr-chat-sidebar");
   if (sidebar) {
     sidebar.classList.toggle("open", ds.state.sidebarOpen);
     sidebar.classList.toggle("closed", !ds.state.sidebarOpen);
+  }
+}
+
+export function isSidebarOverlayingChat(sidebarEl, chatMainEl) {
+  if (!sidebarEl) return false;
+  if (sidebarEl.classList && sidebarEl.classList.contains("closed")) return false;
+  if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+    try {
+      var computed = window.getComputedStyle(sidebarEl);
+      if (computed && computed.position) {
+        return computed.position === "absolute" || computed.position === "fixed";
+      }
+    } catch (styleErr) {
+      console.debug("[SIDEBAR] Computed style check skipped:", styleErr ? styleErr.message : styleErr);
+    }
+  }
+  if (chatMainEl && typeof sidebarEl.getBoundingClientRect === "function" && typeof chatMainEl.getBoundingClientRect === "function") {
+    var sRect = sidebarEl.getBoundingClientRect();
+    var mRect = chatMainEl.getBoundingClientRect();
+    if (sRect.width > 0 && mRect.width > 0) {
+      return sRect.right > mRect.left + 16;
+    }
+  }
+  if (typeof window !== "undefined" && typeof window.innerWidth === "number") {
+    return window.innerWidth <= sr.NARROW_OVERLAY_MAX_WIDTH;
+  }
+  return false;
+}
+
+export function handleChatMainOverlayDismiss(event) {
+  if (!event || !ds.state.sidebarOpen) return;
+  if (sr.isSidebarResizeActiveOrRecent()) return;
+  var sidebarEl = document.getElementById("cr-chat-sidebar");
+  var chatMainEl = document.querySelector(".cr-chat-main");
+  if (!sidebarEl || !chatMainEl || !isSidebarOverlayingChat(sidebarEl, chatMainEl)) return;
+
+  var target = event.target;
+  if (target && typeof target.closest === "function") {
+    if (target.closest("#cr-chat-sidebar, #cr-sidebar-resizer, #rail-toggle")) return;
+    if (!target.closest(".cr-chat-main")) return;
+  }
+  applySidebarOpenState(false);
+  if (typeof event.preventDefault === "function") event.preventDefault();
+  if (typeof event.stopPropagation === "function") event.stopPropagation();
+}
+
+export function toggleSidebar() {
+  var chatPanel = document.getElementById("panel-chat");
+  var wasOnChat = chatPanel ? chatPanel.classList.contains("active") : true;
+  if (!wasOnChat) {
+    ds.hooks.switchPanel("panel-chat", document.getElementById("rail-chat"));
+    applySidebarOpenState(true);
+  } else {
+    applySidebarOpenState(!ds.state.sidebarOpen);
   }
 }
 

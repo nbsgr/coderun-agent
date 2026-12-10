@@ -8,8 +8,14 @@ import * as ds from './dashboardState.js';
 export var MIN_SIDEBAR_WIDTH = 230;
 var DEFAULT_MAX_SIDEBAR_WIDTH = 580;
 var MIN_MAIN_PANEL_WIDTH = 200;
-var NARROW_OVERLAY_MAX_WIDTH = 520;
+export var NARROW_OVERLAY_MAX_WIDTH = 520;
 var SIDEBAR_WIDTH_STORAGE_KEY = 'coderun_sidebar_width';
+var _isResizingSidebar = false;
+var _lastResizeEndedAt = 0;
+
+export function isSidebarResizeActiveOrRecent() {
+  return _isResizingSidebar || (_lastResizeEndedAt > 0 && (Date.now() - _lastResizeEndedAt) < 250);
+}
 
 // Clamp desired width between current 230px floor and available layout space
 export function clampSidebarWidth(requestedWidth, layoutEl) {
@@ -77,6 +83,8 @@ export function initSidebarResizer(sidebarEl, resizerEl) {
   function handleWindowMouseUp() {
     window.removeEventListener('mousemove', handleWindowMouseMove);
     window.removeEventListener('mouseup', handleWindowMouseUp);
+    _isResizingSidebar = false;
+    _lastResizeEndedAt = Date.now();
     if (sidebarEl.classList) sidebarEl.classList.remove('resizing');
     if (resizerEl.classList) resizerEl.classList.remove('active');
     if (typeof document !== 'undefined' && document.body && document.body.style) {
@@ -89,6 +97,7 @@ export function initSidebarResizer(sidebarEl, resizerEl) {
     if (!downEvent || downEvent.button !== 0) return;
     if (sidebarEl.classList && sidebarEl.classList.contains('closed')) return;
     downEvent.preventDefault();
+    _isResizingSidebar = true;
 
     var measuredWidth = 0;
     if (typeof sidebarEl.getBoundingClientRect === 'function') {
