@@ -216,6 +216,48 @@ export async function runPhase4SlidingWindowTests() {
     at.strictEqual(jumpTail.hasMoreNewer, false);
     at.strictEqual(jumpTail.windowEndSeq, large94Msgs[large94Msgs.length - 1].seq);
     assertNoOrphanToolStart(jumpTail.newerMessages, 'JSONL jumpToLatest tail');
+
+    // Non-monotonic interleaved seq regression check (e.g. legacy idx[0].seq=200 > windowStartSeq=65)
+    var mixedSeqMsgs = buildSingleTurnToolStepMessages(46, 40);
+    mixedSeqMsgs[0] = Object.assign({}, mixedSeqMsgs[0], { seq: 500, msgId: 'u_reseq_500' });
+    mixedSeqMsgs[2] = Object.assign({}, mixedSeqMsgs[2], { seq: 501, msgId: 't_reseq_501' });
+    var mixedConv = {
+      id: 'p4_mixed_seq',
+      title: 'Interleaved Seq Chat',
+      createdAt: 1000,
+      updatedAt: 2000,
+      schemaVersion: 5,
+      storageFormat: 'jsonl_v1',
+      messages: mixedSeqMsgs
+    };
+    await jcs.writeFullJsonlConversation(chatsDir, mixedConv);
+    var mInit = (await jcs.readJsonlWindow(chatsDir, mixedConv.id, {
+      allowStepSlice: true,
+      minMessagesToWindow: 60,
+      maxDirectBytes: 4194304,
+      tailSteps: 36
+    })).conversation;
+    var mOlder = await jcs.extractOlderJsonlWindow(chatsDir, mixedConv.id, {
+      beforeSeq: mInit.windowStartSeq,
+      windowStartIndex: mInit.windowStartIndex,
+      maxSteps: 18,
+      allowStepSlice: true
+    });
+    at.ok(mOlder.olderMessages.length >= 16, 'Interleaved high prefix seq must NEVER match idx=0 and return 0 older messages');
+    at.strictEqual(mOlder.hasMoreOlder, true);
+    var mOlderMem = wm.extractOlderConversationWindow(mixedConv, {
+      beforeSeq: mInit.windowStartSeq,
+      windowStartIndex: mInit.windowStartIndex,
+      maxSteps: 18,
+      allowStepSlice: true
+    });
+    at.strictEqual(mOlderMem.olderMessages.length, mOlder.olderMessages.length, 'In-memory older extractor matches JSONL older extractor on interleaved seqs');
+    var mNewer = await jcs.extractNewerJsonlWindow(chatsDir, mixedConv.id, {
+      afterSeq: mOlder.olderMessages[mOlder.olderMessages.length - 1].seq,
+      windowEndIndex: mInit.windowStartIndex - 1,
+      maxSteps: 18
+    });
+    at.ok(mNewer.newerMessages.length >= 16, 'Interleaved high prefix seq must NEVER break newer window anchor');
     console.log('Phase 4 Bidirectional JSONL Paging Passed.');
 
     // Test 3: Pure UI Sliding Window Controller (Chunking, 8MB/60-Step Eviction, Scroll Direction)

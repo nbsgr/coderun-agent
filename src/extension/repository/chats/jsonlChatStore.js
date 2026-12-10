@@ -5,6 +5,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as tb from './toolBlobStore.js';
+import * as wa from './resolveWindowAnchorIndex.js';
 
 // ==========================================
 // INDEXED APPEND-ONLY JSONL CONVERSATION STORE
@@ -579,24 +580,7 @@ export async function extractOlderJsonlWindow(chatsDir, convId, opts) {
     return { olderMessages: [], windowStartIndex: 0, windowStartSeq: 0, hasMoreOlder: false, totalMessageCount: 0 };
   }
 
-  var anchorIdx = totalCount;
-  var beforeSeq = Number(o.beforeSeq) || 0;
-  if (beforeSeq > 0) {
-    var seqAnchor = -1;
-    for (var i = 0; i < totalCount; i++) {
-      if (entries[i] && entries[i].s >= beforeSeq) {
-        seqAnchor = i;
-        break;
-      }
-    }
-    if (seqAnchor !== -1) {
-      anchorIdx = seqAnchor;
-    } else if (typeof o.windowStartIndex === 'number' && o.windowStartIndex >= 0 && o.windowStartIndex <= totalCount) {
-      anchorIdx = o.windowStartIndex;
-    }
-  } else if (typeof o.windowStartIndex === 'number' && o.windowStartIndex >= 0 && o.windowStartIndex <= totalCount) {
-    anchorIdx = o.windowStartIndex;
-  }
+  var anchorIdx = wa.resolveWindowOlderAnchorIndex(entries, o.beforeSeq, o.windowStartIndex);
 
   if (anchorIdx <= 0) {
     var topSeq = (entries[0] && typeof entries[0].s === 'number') ? entries[0].s : 0;
@@ -680,19 +664,7 @@ export async function extractNewerJsonlWindow(chatsDir, convId, opts) {
     };
   }
 
-  var anchorEndExclusive = 0;
-  var afterSeq = Number(o.afterSeq) || 0;
-  if (afterSeq > 0) {
-    anchorEndExclusive = totalCount;
-    for (var i = 0; i < totalCount; i++) {
-      if (entries[i] && entries[i].s > afterSeq) {
-        anchorEndExclusive = i;
-        break;
-      }
-    }
-  } else if (typeof o.windowEndIndex === 'number' && o.windowEndIndex >= 0) {
-    anchorEndExclusive = Math.min(totalCount, Math.floor(o.windowEndIndex) + 1);
-  }
+  var anchorEndExclusive = wa.resolveWindowNewerAnchorEndExclusive(entries, o.afterSeq, o.windowEndIndex);
 
   if (anchorEndExclusive >= totalCount) {
     var endSeqDone = (entries[totalCount - 1] && typeof entries[totalCount - 1].s === 'number') ? entries[totalCount - 1].s : 0;
@@ -729,36 +701,135 @@ export async function extractNewerJsonlWindow(chatsDir, convId, opts) {
   };
 }
 
-// Stream full jsonl_v1 conversation cleanly into memory (optionally restoring >64 KB tool blobs)
-export async function readFullJsonlConversation(chatsDir, convId, opts) {
+function selectEntriesForTailRead(entries, afterSeq, includeSeqs) {
+  var cutSeq = Number(afterSeq) || 0;
+  var includeSet = Object.create(null);
+  var hasInclude = false;
+  if (Array.isArray(includeSeqs)) {
+    for (var isi = 0; isi < includeSeqs.length; isi++) {
+      var sVal = Number(includeSeqs[isi]) || 0;
+      if (sVal > 0) {
+        includeSet[sVal] = true;
+        hasInclude = true;
+      }
+    }
+  }
+  if (cutSeq <= 0 && !hasInclude) return entries;
+
+  // Scan backward from tail past entries <= cutSeq so out-of-order prefix seqs never force start=0
+  var tailStartIdx = entries.length;
+  while (tailStartIdx > 0 && entries[tailStartIdx - 1] && ((entries[tailStartIdx - 1].s > cutSeq) || entries[tailStartIdx - 1].s <= 0)) {
+    tailStartIdx -= 1;
+  }
+  while (tailStartIdx > 0 && tailStartIdx < entries.length && entries[tailStartIdx] && entries[tailStartIdx].r === 'tool') {
+    tailStartIdx -= 1;
+  }
+
+  var selected = [];
+  var seenIdx = Object.create(null);
+  if (hasInclude) {
+    for (var hi = 0; hi < tailStartIdx; hi++) {
+      if (entries[hi] && includeSet[entries[hi].s]) {
+        selected.push(entries[hi]);
+        seenIdx[hi] = true;
+      }
+    }
+  }
+  for (var ti = tailStartIdx; ti < entries.length; ti++) {
+    if (!seenIdx[ti]) {
+      selected.push(entries[ti]);
+    }
+  }
+  return selected;
+}
+
+async function hydrateMessagesSliceFromEntries(chatsDir, jsonlPath, entriesSlice, opts) {
+  var o = opts || {};
+  var rawMessages = await readEntriesFromJsonlFile(jsonlPath, entriesSlice);
+  if (o.hydrateBlobs === false) {
+    return rawMessages;
+  }
+  var skipBlobsUpToSeq = Number(o.skipBlobsUpToSeq) || 0;
+  var hydrated = [];
+  for (var mi = 0; mi < rawMessages.length; mi++) {
+    var m = rawMessages[mi];
+    if (skipBlobsUpToSeq > 0 && m && typeof m.seq === 'number' && m.seq <= skipBlobsUpToSeq) {
+      hydrated.push(m);
+    } else {
+      hydrated.push(await tb.hydrateToolMessageBlobs(chatsDir, m));
+    }
+  }
+  return hydrated;
+}
+
+// Read only post-checkpoint tail lines (plus explicit anchor seqs like active turn user prompt) via .idx.json
+export async function readJsonlTailFromSeq(chatsDir, convId, opts) {
   var o = opts || {};
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
+  var selectedEntries = selectEntriesForTailRead(state.index.entries, o.afterSeq, o.includeSeqs);
+  var finalMessages = await hydrateMessagesSliceFromEntries(chatsDir, state.paths.jsonlPath, selectedEntries, o);
+  return Object.assign({}, state.head, {
+    messages: finalMessages,
+    storageFormat: JSONL_FORMAT_VERSION,
+    totalMessageCount: state.index.entries.length,
+    tailHydratedFromSeq: Number(o.afterSeq) || 0
+  });
+}
+
+// Locate and hydrate a single stored tool message on disk in O(1) .jsonl seek via .idx.json
+export async function readSingleJsonlMessageBySeqOrCallId(chatsDir, convId, opts) {
+  var o = opts || {};
+  var seqNum = (typeof o.seq === 'number' && Number.isFinite(o.seq)) ? Math.floor(o.seq) : 0;
+  var targetCallId = o.toolCallId ? String(o.toolCallId) : '';
+  var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
   var entries = state.index.entries;
-  var afterSeq = Number(o.afterSeq) || 0;
-  var skipBlobsUpToSeq = Number(o.skipBlobsUpToSeq) || 0;
-  var selectedEntries = entries;
-  if (afterSeq > 0) {
-    selectedEntries = [];
+  var picked = null;
+  var ambiguous = false;
+  var matchCount = 0;
+
+  if (seqNum > 0) {
     for (var i = 0; i < entries.length; i++) {
-      if (entries[i] && entries[i].s > afterSeq) {
-        selectedEntries.push(entries[i]);
+      var e = entries[i];
+      if (e && e.s === seqNum && (!e.r || e.r === 'tool')) {
+        picked = e;
+        matchCount = 1;
+        break;
       }
     }
   }
 
-  var rawMessages = await readEntriesFromJsonlFile(state.paths.jsonlPath, selectedEntries);
-  var finalMessages = rawMessages;
-  if (o.hydrateBlobs !== false) {
-    finalMessages = [];
-    for (var mi = 0; mi < rawMessages.length; mi++) {
-      var m = rawMessages[mi];
-      if (skipBlobsUpToSeq > 0 && m && typeof m.seq === 'number' && m.seq <= skipBlobsUpToSeq) {
-        finalMessages.push(m);
-      } else {
-        finalMessages.push(await tb.hydrateToolMessageBlobs(chatsDir, m));
+  if (!picked && targetCallId) {
+    var matches = [];
+    for (var j = 0; j < entries.length; j++) {
+      var ej = entries[j];
+      if (ej && ej.tc === targetCallId) {
+        matches.push(ej);
       }
     }
+    if (matches.length > 0) {
+      picked = matches[matches.length - 1];
+      matchCount = matches.length;
+      ambiguous = matches.length > 1;
+    }
   }
+
+  if (!picked) {
+    return { message: null, ambiguous: false, matchCount: 0 };
+  }
+  var parsedList = await readEntriesFromJsonlFile(state.paths.jsonlPath, [picked]);
+  if (!parsedList || !parsedList[0]) {
+    return { message: null, ambiguous: false, matchCount: 0 };
+  }
+  var hydrated = await tb.hydrateToolMessageBlobs(chatsDir, parsedList[0]);
+  return { message: hydrated, ambiguous: ambiguous, matchCount: matchCount };
+}
+
+// Stream full jsonl_v1 conversation cleanly into memory (optionally restoring >64 KB tool blobs)
+export async function readFullJsonlConversation(chatsDir, convId, opts) {
+  var o = opts || {};
+  var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
+  var selectedEntries = selectEntriesForTailRead(state.index.entries, o.afterSeq, o.includeSeqs);
+  var finalMessages = await hydrateMessagesSliceFromEntries(chatsDir, state.paths.jsonlPath, selectedEntries, o);
 
   return Object.assign({}, state.head, {
     messages: finalMessages,

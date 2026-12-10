@@ -742,10 +742,14 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
     );
     var convWindowed = isConversationWindowed(conversation);
     var firstOld = (conversation.messages && conversation.messages[0]) ? conversation.messages[0] : null;
+    var firstOldSeq = (firstOld && typeof firstOld.seq === 'number') ? firstOld.seq : 0;
+    var firstNewSeq = (firstNew && typeof firstNew.seq === 'number') ? firstNew.seq : 0;
+    var tailStartsAfterUiWindow = Boolean(firstOldSeq > 0 && firstNewSeq > firstOldSeq);
     var canSafelyReplaceHistory = Boolean(
       firstNew &&
       firstNew.role === 'user' &&
       !isFirstNewSynthetic &&
+      !tailStartsAfterUiWindow &&
       (
         convWindowed ||
         !firstOld ||

@@ -3,6 +3,7 @@
 // ==========================================
 
 import * as lcs from '../../repository/chats/conversationStore.js';
+import * as csa from '../../repository/chats/conversationStorageAdapter.js';
 
 var RECALL_CALL_CHAR_CAP = 4000;
 
@@ -41,6 +42,16 @@ function findStoredToolMessage(messages, targetSeq, targetCallId) {
   return { message: null, ambiguous: false, matchCount: 0 };
 }
 
+function findLegacyStoredMessages(context) {
+  var allConvs = JSON.parse(lcs.loadStoredConversations(context.extensionContext) || '[]');
+  for (var ci = 0; ci < allConvs.length; ci++) {
+    if (allConvs[ci] && allConvs[ci].id === context.conversationId && Array.isArray(allConvs[ci].messages)) {
+      return allConvs[ci].messages;
+    }
+  }
+  return [];
+}
+
 // Retrieve a slice of the original stored tool output from immutable conversation history (A6, R8, S6)
 export async function* recallToolResultTool(args, context) {
   var a = args || {};
@@ -54,22 +65,34 @@ export async function* recallToolResultTool(args, context) {
     ? context.getHistoryMessages()
     : [];
 
-  // Fallback to globalState conversation record if live mirror is unavailable
-  if ((!historyList || historyList.length === 0) && context && context.extensionContext && context.conversationId) {
+  var found = findStoredToolMessage(historyList, targetSeq, targetCallId);
+
+  // Fallback to offloaded jsonl_v1/.idx.json disk seek first, then legacy globalState
+  if (!found.message && context && context.extensionContext && context.conversationId) {
     try {
-      var allConvs = JSON.parse(lcs.loadStoredConversations(context.extensionContext) || '[]');
-      for (var ci = 0; ci < allConvs.length; ci++) {
-        if (allConvs[ci] && allConvs[ci].id === context.conversationId && Array.isArray(allConvs[ci].messages)) {
-          historyList = allConvs[ci].messages;
-          break;
-        }
+      var offloadedLookup = await csa.loadSingleOffloadedMessageBySeqOrCallId(
+        context.extensionContext,
+        context.conversationId,
+        targetSeq,
+        targetCallId
+      );
+      if (offloadedLookup && offloadedLookup.message) {
+        found = offloadedLookup;
       }
-    } catch (readErr) {
-      console.debug('[TOOLS] recall_tool_result storage lookup skipped:', readErr ? readErr.message : readErr);
+    } catch (offloadReadErr) {
+      console.debug('[TOOLS] recall_tool_result offloaded lookup skipped:', offloadReadErr ? offloadReadErr.message : offloadReadErr);
+    }
+    if (!found.message) {
+      try {
+        var diskFound = findStoredToolMessage(findLegacyStoredMessages(context), targetSeq, targetCallId);
+        if (diskFound && diskFound.message) {
+          found = diskFound;
+        }
+      } catch (readErr) {
+        console.debug('[TOOLS] recall_tool_result storage lookup skipped:', readErr ? readErr.message : readErr);
+      }
     }
   }
-
-  var found = findStoredToolMessage(historyList, targetSeq, targetCallId);
   if (!found.message) {
     yield {
       type: 'tool_result',

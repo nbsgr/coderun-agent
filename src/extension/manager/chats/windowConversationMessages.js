@@ -2,6 +2,8 @@
 // Slices large conversations at safe user-turn boundaries for lightweight Webview rendering and backward paging.
 // Pure functions, traditional function declarations only.
 
+import * as wa from '../../repository/chats/resolveWindowAnchorIndex.js';
+
 // ==========================================
 // CONVERSATION TURN-BOUNDARY WINDOWING
 // ==========================================
@@ -189,25 +191,7 @@ export function extractOlderConversationWindow(conv, opts) {
     };
   }
 
-  var anchorIdx = totalCount;
-  var beforeSeq = Number(o.beforeSeq) || 0;
-  if (beforeSeq > 0) {
-    var foundBySeq = -1;
-    for (var i = 0; i < totalCount; i++) {
-      var m = msgs[i];
-      if (m && typeof m.seq === 'number' && m.seq >= beforeSeq) {
-        foundBySeq = i;
-        break;
-      }
-    }
-    if (foundBySeq !== -1) {
-      anchorIdx = foundBySeq;
-    } else if (typeof o.windowStartIndex === 'number' && o.windowStartIndex >= 0 && o.windowStartIndex <= totalCount) {
-      anchorIdx = o.windowStartIndex;
-    }
-  } else if (typeof o.windowStartIndex === 'number' && o.windowStartIndex >= 0 && o.windowStartIndex <= totalCount) {
-    anchorIdx = o.windowStartIndex;
-  }
+  var anchorIdx = wa.resolveWindowOlderAnchorIndex(msgs, o.beforeSeq, o.windowStartIndex);
 
   if (anchorIdx <= 0) {
     var topSeq = (msgs[0] && typeof msgs[0].seq === 'number') ? msgs[0].seq : 0;
@@ -293,20 +277,7 @@ export function extractNewerConversationWindow(conv, opts) {
     };
   }
 
-  var anchorEndExclusive = 0;
-  var afterSeq = Number(o.afterSeq) || 0;
-  if (afterSeq > 0) {
-    anchorEndExclusive = totalCount;
-    for (var i = 0; i < totalCount; i++) {
-      var m = msgs[i];
-      if (m && typeof m.seq === 'number' && m.seq > afterSeq) {
-        anchorEndExclusive = i;
-        break;
-      }
-    }
-  } else if (typeof o.windowEndIndex === 'number' && o.windowEndIndex >= 0) {
-    anchorEndExclusive = Math.min(totalCount, Math.floor(o.windowEndIndex) + 1);
-  }
+  var anchorEndExclusive = wa.resolveWindowNewerAnchorEndExclusive(msgs, o.afterSeq, o.windowEndIndex);
 
   if (anchorEndExclusive >= totalCount) {
     var tailSeq = (msgs[totalCount - 1] && typeof msgs[totalCount - 1].seq === 'number') ? msgs[totalCount - 1].seq : 0;

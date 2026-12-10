@@ -99,6 +99,11 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
           console.warn('[COMPACTION] Failed saving unified external checkpoint:', err ? err.message : err);
         });
       }
+      if (proj.nextRecord && Array.isArray(sessionCtx.immutableUiMessages) && sessionCtx.immutableUiMessages.length > 160 && typeof sessionCtx.flushLiveArchiveAndPrune === 'function') {
+        sessionCtx.flushLiveArchiveAndPrune(sessionCtx, proj.nextRecord).catch(function onArchivePruneErr(pruneErr) {
+          console.debug('[COMPACTION] Async marathon mirror prune skipped:', pruneErr ? pruneErr.message : pruneErr);
+        });
+      }
       if (frontiersAdvanced && typeof sendEvent === 'function') {
         sendEvent({
           type: 'compactCheckpoint',

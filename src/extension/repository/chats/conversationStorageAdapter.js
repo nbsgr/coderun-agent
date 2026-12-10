@@ -387,7 +387,7 @@ export async function loadStoredConversationsUnified(context) {
   return JSON.stringify(loaded);
 }
 
-// Read a single offloaded per-chat file (jsonl_v1 window/full or legacy .json) without touching other threads
+// Read a single offloaded per-chat file (jsonl_v1 window/tail/full or legacy .json) without touching other threads
 export async function loadSingleOffloadedConversation(context, convId, opts) {
   if (!context || !context.globalStorageUri || !convId) return null;
   var chatsDir = resolveChatsDir(context.globalStorageUri);
@@ -398,6 +398,9 @@ export async function loadSingleOffloadedConversation(context, convId, opts) {
       if (opts && opts.windowOnly === true) {
         var winRes = await jcs.readJsonlWindow(chatsDir, safeId, opts);
         return winRes ? winRes.conversation : null;
+      }
+      if (opts && (Number(opts.afterSeq) > 0 || (Array.isArray(opts.includeSeqs) && opts.includeSeqs.length > 0))) {
+        return await jcs.readJsonlTailFromSeq(chatsDir, safeId, opts);
       }
       return await jcs.readFullJsonlConversation(chatsDir, safeId, opts);
     }
@@ -410,6 +413,55 @@ export async function loadSingleOffloadedConversation(context, convId, opts) {
     }
     return null;
   }
+}
+
+// Retrieve one compacted or archived tool message by seq/toolCallId directly from disk storage
+export async function loadSingleOffloadedMessageBySeqOrCallId(context, convId, targetSeq, targetCallId) {
+  if (!context || !context.globalStorageUri || !convId) {
+    return { message: null, ambiguous: false, matchCount: 0 };
+  }
+  var chatsDir = resolveChatsDir(context.globalStorageUri);
+  if (!chatsDir) {
+    return { message: null, ambiguous: false, matchCount: 0 };
+  }
+  var safeId = sanitizeConvFileId(convId);
+  try {
+    if (await jcs.hasJsonlConversationFiles(chatsDir, safeId)) {
+      return await jcs.readSingleJsonlMessageBySeqOrCallId(chatsDir, safeId, {
+        seq: targetSeq,
+        toolCallId: targetCallId
+      });
+    }
+    var chatPath = path.join(chatsDir, safeId + '.json');
+    var raw = await fs.promises.readFile(chatPath, 'utf8');
+    var parsed = JSON.parse(raw);
+    var msgs = (parsed && Array.isArray(parsed.messages)) ? parsed.messages : [];
+    var seqNum = (typeof targetSeq === 'number' && Number.isFinite(targetSeq)) ? Math.floor(targetSeq) : 0;
+    if (seqNum > 0) {
+      for (var i = 0; i < msgs.length; i++) {
+        if (msgs[i] && msgs[i].role === 'tool' && msgs[i].seq === seqNum) {
+          return { message: msgs[i], ambiguous: false, matchCount: 1 };
+        }
+      }
+    }
+    if (targetCallId) {
+      var cid = String(targetCallId);
+      var matches = [];
+      for (var j = 0; j < msgs.length; j++) {
+        if (msgs[j] && msgs[j].role === 'tool' && msgs[j].tool_call_id === cid) {
+          matches.push(msgs[j]);
+        }
+      }
+      if (matches.length > 0) {
+        return { message: matches[matches.length - 1], ambiguous: matches.length > 1, matchCount: matches.length };
+      }
+    }
+  } catch (lookupErr) {
+    if (!lookupErr || lookupErr.code !== 'ENOENT') {
+      console.debug('[STORAGE] Single message disk lookup skipped for ' + safeId + ':', lookupErr ? lookupErr.message : lookupErr);
+    }
+  }
+  return { message: null, ambiguous: false, matchCount: 0 };
 }
 
 // Update only title and updatedAt on an offloaded chat and its sidecar without dropping messages

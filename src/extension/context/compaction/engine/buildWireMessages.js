@@ -103,11 +103,41 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
   // Determine active frontiers with rewind clamping (T9) and 2x budget growth reset (S9)
   var frontiers = { reasoningSeq: 0, toolSeq: 0, narrationSeq: 0, foldSeq: 0 };
   var stepFoldUpToSeq = 0;
+  var prevLedgerSnap = (prevRecord && prevRecord.ledgerSnapshot && typeof prevRecord.ledgerSnapshot.upToSeq === 'number' && prevRecord.ledgerSnapshot.upToSeq > 0)
+    ? prevRecord.ledgerSnapshot
+    : null;
+  var prevStepSnap = (prevRecord && prevRecord.stepFoldSnapshot && typeof prevRecord.stepFoldSnapshot.upToSeq === 'number' && prevRecord.stepFoldSnapshot.upToSeq > 0)
+    ? prevRecord.stepFoldSnapshot
+    : null;
+  var lowestHistorySeq = groups.length > 0 ? groups[0].startSeq : 0;
+  var tailHydratedLedger = Boolean(prevLedgerSnap && (groups.length === 0 || lowestHistorySeq > prevLedgerSnap.upToSeq));
+  var activeGroupPreview = groups.length > 0 ? groups[groups.length - 1] : null;
+  var stepSnapTargetGroup = null;
+  var stepSnapHasRawPreFold = false;
+  if (prevStepSnap) {
+    for (var sgi = 0; sgi < groups.length; sgi++) {
+      if (groups[sgi] && groups[sgi].startSeq === prevStepSnap.turnStartSeq) {
+        stepSnapTargetGroup = groups[sgi];
+        for (var sChk = 0; sChk < stepSnapTargetGroup.messages.length; sChk++) {
+          var sMsg = stepSnapTargetGroup.messages[sChk];
+          if (sMsg && sMsg !== stepSnapTargetGroup.userMsg && typeof sMsg.seq === 'number' && sMsg.seq > 0 && sMsg.seq <= prevStepSnap.upToSeq) {
+            stepSnapHasRawPreFold = true;
+            break;
+          }
+        }
+        break;
+      }
+    }
+  }
+  var tailHydratedStepFold = Boolean(prevStepSnap && stepSnapTargetGroup && !stepSnapHasRawPreFold);
+  var isTailHydratedHistory = tailHydratedLedger || tailHydratedStepFold;
+
   var lastCompactionLimit = prevRecord && prevRecord.lastEffectiveInputLimit ? prevRecord.lastEffectiveInputLimit : 0;
-  var grewByTwoX = Boolean(lastCompactionLimit > 0 && budget.effectiveInputLimit >= (2 * lastCompactionLimit));
+  var grewByTwoX = Boolean(!isTailHydratedHistory && lastCompactionLimit > 0 && budget.effectiveInputLimit >= (2 * lastCompactionLimit));
   var hasPriorCompaction = Boolean(prevRecord && !grewByTwoX && (
     (prevRecord.frontiers && (prevRecord.frontiers.reasoningSeq > 0 || prevRecord.frontiers.toolSeq > 0 || prevRecord.frontiers.narrationSeq > 0 || prevRecord.frontiers.foldSeq > 0)) ||
-    prevRecord.stepFoldUpToSeq > 0
+    prevRecord.stepFoldUpToSeq > 0 ||
+    isTailHydratedHistory
   ));
 
   if (hasPriorCompaction) {
@@ -120,16 +150,17 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
   }
 
   var signature = fixedTaxTokens + ':' + budget.effectiveInputLimit + ':' + budget.targetTokens;
-  var activeGroup = groups.length > 0 ? groups[groups.length - 1] : null;
+  var activeGroup = activeGroupPreview;
   var counter = { deltaTokens: 0 };
 
-  // Compute current ledger tokens ONLY if Stage 4 already folded earlier groups (T6)
+  // Compute current ledger tokens ONLY if Stage 4 already folded earlier groups or cached snapshot exists (T6)
   var ledgerMsg = null;
   var actualLedgerTokens = 0;
   var maxLedgerChars = Math.max(400, Math.floor(C.LEDGER_MAX_PCT * budget.effectiveInputLimit * charsPerToken));
-  if (frontiers.foldSeq > 0) {
+  var baseLedgerSnap = (hasPriorCompaction && tailHydratedLedger) ? prevLedgerSnap : null;
+  if (hasPriorCompaction && (frontiers.foldSeq > 0 || baseLedgerSnap)) {
     var preFolded = groups.filter(function isFolded(g) { return !g.isActiveGroup && g.endSeq <= frontiers.foldSeq; });
-    ledgerMsg = s4.buildStage4LedgerMessage(preFolded, maxLedgerChars, C.FIRST_PROMPT_CAP);
+    ledgerMsg = s4.buildStage4LedgerMessage(preFolded, maxLedgerChars, C.FIRST_PROMPT_CAP, baseLedgerSnap);
     actualLedgerTokens = ledgerMsg ? gh.estimateMessageRawTokens(ledgerMsg) : 0;
     for (var pfi = 0; pfi < preFolded.length; pfi++) {
       for (var pfm = 0; pfm < preFolded[pfi].messages.length; pfm++) {
@@ -150,13 +181,19 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
   if (frontiers.narrationSeq > 0) {
     s3.applyStage3Narration(groups, frontiers.narrationSeq, protectedTailStartSeq, counter);
   }
-  if (stepFoldUpToSeq > 0) {
+  var latestStepFoldSnap = null;
+  if (hasPriorCompaction && (stepFoldUpToSeq > 0 || tailHydratedStepFold)) {
     for (var sfi = 0; sfi < groups.length; sfi++) {
       var sfGrp = groups[sfi];
       if (!sfGrp || (!sfGrp.isActiveGroup && sfGrp.endSeq <= frontiers.foldSeq)) continue;
-      if (sfGrp.startSeq > stepFoldUpToSeq) continue;
+      var matchesStepSnapGroup = Boolean(prevStepSnap && sfGrp.startSeq === prevStepSnap.turnStartSeq);
+      if (sfGrp.startSeq > stepFoldUpToSeq && !matchesStepSnapGroup) continue;
       var sfTailBound = sfGrp.isActiveGroup ? protectedTailStartSeq : (sfGrp.endSeq + 1);
-      s4.applyActiveGroupStepFold(sfGrp, Math.min(stepFoldUpToSeq, sfGrp.endSeq), sfTailBound, counter);
+      var groupSnapArg = (matchesStepSnapGroup && !stepSnapHasRawPreFold) ? prevStepSnap : null;
+      var replaySfRes = s4.applyActiveGroupStepFold(sfGrp, Math.min(stepFoldUpToSeq, sfGrp.endSeq), sfTailBound, counter, groupSnapArg);
+      if (sfGrp.isActiveGroup && replaySfRes && replaySfRes.snapshot) {
+        latestStepFoldSnap = replaySfRes.snapshot;
+      }
     }
   }
 
@@ -226,7 +263,7 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
         for (var hm = 0; hm < histGrp.messages.length; hm++) {
           counter.deltaTokens -= gh.estimateMessageRawTokens(histGrp.messages[hm]);
         }
-        var nextLedgerMsg = s4.buildStage4LedgerMessage(foldedCandidates, maxLedgerChars, C.FIRST_PROMPT_CAP);
+        var nextLedgerMsg = s4.buildStage4LedgerMessage(foldedCandidates, maxLedgerChars, C.FIRST_PROMPT_CAP, baseLedgerSnap);
         var nextLedgerTok = nextLedgerMsg ? gh.estimateMessageRawTokens(nextLedgerMsg) : 0;
         counter.deltaTokens += (nextLedgerTok - actualLedgerTokens);
         ledgerMsg = nextLedgerMsg;
@@ -239,9 +276,13 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
     // Stage 5 / Active-Group Step Fold (A1): compress oldest non-tail active exchanges when still over budget
     if (runningCalibrated > budget.targetTokens && activeGroup) {
       var preFold = counter.deltaTokens;
-      var stepRes = s4.applyActiveGroupStepFold(activeGroup, protectedTailStartSeq - 1, protectedTailStartSeq, counter);
+      var stage5SnapArg = tailHydratedStepFold ? prevStepSnap : null;
+      var stepRes = s4.applyActiveGroupStepFold(activeGroup, protectedTailStartSeq - 1, protectedTailStartSeq, counter, stage5SnapArg);
       if (stepRes.stepFoldUpToSeq > stepFoldUpToSeq) {
         stepFoldUpToSeq = stepRes.stepFoldUpToSeq;
+      }
+      if (stepRes && stepRes.snapshot) {
+        latestStepFoldSnap = stepRes.snapshot;
       }
       stageMetrics.activeFoldSaved = Math.max(0, preFold - counter.deltaTokens);
       runningCalibrated = Math.round((fixedTaxTokens + baselineRawHistory + counter.deltaTokens) * calRatio);
@@ -260,6 +301,12 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
     schemaVersion: 1,
     frontiers: frontiers,
     stepFoldUpToSeq: stepFoldUpToSeq,
+    ledgerSnapshot: (ledgerMsg && frontiers.foldSeq > 0)
+      ? { upToSeq: frontiers.foldSeq, content: ledgerMsg.content }
+      : (baseLedgerSnap && frontiers.foldSeq > 0 ? baseLedgerSnap : null),
+    stepFoldSnapshot: (stepFoldUpToSeq > 0 && latestStepFoldSnap)
+      ? latestStepFoldSnap
+      : ((stepFoldUpToSeq > 0 && prevStepSnap && prevStepSnap.upToSeq <= stepFoldUpToSeq) ? prevStepSnap : null),
     lastEffectiveInputLimit: lastCompactionLimit || budget.effectiveInputLimit,
     targetUnreachableSignature: stillOverTarget ? signature : '',
     lastMetrics: Object.assign({

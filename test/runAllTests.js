@@ -31,6 +31,7 @@ import { runChatDedupeAndHydrationTests } from './unit/chatDedupeAndHydration.te
 import { runPhase2WindowingAndDeltaSyncTests } from './unit/phase2WindowingAndDeltaSync.test.js';
 import { runPhase3JsonlAndBlobsTests } from './unit/phase3JsonlAndBlobs.test.js';
 import { runPhase4SlidingWindowTests } from './unit/phase4SlidingWindow.test.js';
+import { runPhase5LongRunningContextTests } from './unit/phase5LongRunningContext.test.js';
 
 var SUITES = [
   { name: 'securityAndPaths', run: runSecurityAndPathsTests },
@@ -53,7 +54,8 @@ var SUITES = [
   { name: 'chatDedupeAndHydration', run: runChatDedupeAndHydrationTests },
   { name: 'phase2WindowingAndDeltaSync', run: runPhase2WindowingAndDeltaSyncTests },
   { name: 'phase3JsonlAndBlobs', run: runPhase3JsonlAndBlobsTests },
-  { name: 'phase4SlidingWindow', run: runPhase4SlidingWindowTests }
+  { name: 'phase4SlidingWindow', run: runPhase4SlidingWindowTests },
+  { name: 'phase5LongRunningContext', run: runPhase5LongRunningContextTests }
 ];
 
 function countSuiteTestGroups(suiteName) {

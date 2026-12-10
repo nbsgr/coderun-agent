@@ -20,7 +20,10 @@ import * as wr from '../../controller/ipc/webviewResponder.js';
 import * as mm from '../../mcp/mcpManager.js';
 import * as hh from './hydrateChatHistoryFromStorage.js';
 import * as ccs from '../../repository/chats/compactionCheckpointStore.js';
+import * as csa from '../../repository/chats/conversationStorageAdapter.js';
+import * as jcs from '../../repository/chats/jsonlChatStore.js';
 import * as csv from './conversationsService.js';
+import * as uh from '../agent/uiHistoryMirrorService.js';
 import * as rocl from '../../context/compaction/budget/resolveOllamaContextLimit.js';
 import * as po from '../../providers/providerOllama.js';
 import * as dtm from '../dictationManager.js';
@@ -205,10 +208,57 @@ export async function startChatSession(message, webview, extensionContext) {
     var skipBlobsUpToSeq = (v2CompactionRecord && v2CompactionRecord.stepFoldUpToSeq) ||
       (message.compactCheckpoint && message.compactCheckpoint.compactedUpToSeq) ||
       0;
+    var hydrationWindow = hh.resolveHostHydrationWindow(v2CompactionRecord, message.compactCheckpoint || null, null);
     history = await hh.hydrateHistoryFromStorageAsync(extensionContext, convSessionId, history, {
       historyMode: message.historyMode || '',
-      skipBlobsUpToSeq: skipBlobsUpToSeq
+      skipBlobsUpToSeq: skipBlobsUpToSeq,
+      v2CompactionRecord: v2CompactionRecord,
+      compactCheckpoint: message.compactCheckpoint || null
     });
+
+    var archivePruneInFlight = false;
+    async function flushLiveArchiveAndPrune(liveSessionCtx, nextRec) {
+      if (archivePruneInFlight || !liveSessionCtx || !extensionContext || !extensionContext.globalStorageUri || !convSessionId) {
+        return 0;
+      }
+      if (!Array.isArray(liveSessionCtx.immutableUiMessages) || liveSessionCtx.immutableUiMessages.length <= 160) {
+        return 0;
+      }
+      var lSnapSeq = (nextRec && nextRec.ledgerSnapshot && typeof nextRec.ledgerSnapshot.upToSeq === 'number') ? nextRec.ledgerSnapshot.upToSeq : 0;
+      var sSnapSeq = (nextRec && nextRec.stepFoldSnapshot && typeof nextRec.stepFoldSnapshot.upToSeq === 'number') ? nextRec.stepFoldSnapshot.upToSeq : 0;
+      var safeCutSeq = Math.max(lSnapSeq, sSnapSeq);
+      if (safeCutSeq <= 0) return 0;
+
+      var chatsDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
+      if (!chatsDir || !(await jcs.hasJsonlConversationFiles(chatsDir, convSessionId))) return 0;
+
+      archivePruneInFlight = true;
+      try {
+        var mirror = liveSessionCtx.immutableUiMessages;
+        var toFlush = [];
+        for (var fi = 0; fi < mirror.length; fi++) {
+          var fm = mirror[fi];
+          if (fm && typeof fm.seq === 'number' && fm.seq > 0 && fm.seq <= safeCutSeq) {
+            toFlush.push(fm);
+          }
+        }
+        if (toFlush.length > 0) {
+          await jcs.applyDeltaToJsonlConversation(chatsDir, {
+            id: convSessionId,
+            upsertMessages: toFlush
+          });
+        }
+        var keepAnchorSeq = (nextRec && nextRec.stepFoldSnapshot && typeof nextRec.stepFoldSnapshot.turnStartSeq === 'number')
+          ? nextRec.stepFoldSnapshot.turnStartSeq
+          : 0;
+        return uh.pruneCompactedImmutableMirrorEntries(liveSessionCtx, safeCutSeq, keepAnchorSeq);
+      } catch (pruneErr) {
+        console.debug('[AGENT LOOP] Live marathon archive prune skipped:', pruneErr ? pruneErr.message : pruneErr);
+        return 0;
+      } finally {
+        archivePruneInFlight = false;
+      }
+    }
 
     // Read external compaction checkpoint, budget ceiling, and per-model Ollama num_ctx
     var vsCfg = vs.workspace && typeof vs.workspace.getConfiguration === 'function' ? vs.workspace.getConfiguration('coderun') : null;
@@ -244,7 +294,9 @@ export async function startChatSession(message, webview, extensionContext) {
       extensionContext: extensionContext || null,
       v2CompactionRecord: v2CompactionRecord,
       compactionEngine: compactionEngineSetting,
-      compactionSettings: { workingCeiling: workingCeilingSetting, tokenSaver: tokenSaverSetting }
+      compactionSettings: { workingCeiling: workingCeilingSetting, tokenSaver: tokenSaverSetting },
+      historyTailHydrated: hydrationWindow.isTailHydrated,
+      flushLiveArchiveAndPrune: flushLiveArchiveAndPrune
     });
 
     if (extensionContext && extensionContext.globalStorageUri) {

@@ -75,7 +75,63 @@ export function seedImmutableUiHistory(sessionCtx, rawHistory) {
   }
   seeded = acs.assignHostMessageSeqAndKind(seeded, sessionCtx._hostSeqState);
   sessionCtx.immutableUiMessages = seeded;
+  if (rawHistory && rawHistory.length > 0) {
+    var firstSeedSeq = (seeded[0] && typeof seeded[0].seq === 'number') ? seeded[0].seq : 0;
+    if (firstSeedSeq > 1 || (sessionCtx.v2CompactionRecord && ((sessionCtx.v2CompactionRecord.ledgerSnapshot && sessionCtx.v2CompactionRecord.ledgerSnapshot.upToSeq > 0) || (sessionCtx.v2CompactionRecord.stepFoldSnapshot && sessionCtx.v2CompactionRecord.stepFoldSnapshot.upToSeq > 0)))) {
+      sessionCtx._isTailHydratedHistory = true;
+    }
+  }
   return seeded;
+}
+
+// Safely remove already-archived compacted prefix messages from immutableUiMessages while preserving turn anchors
+export function pruneCompactedImmutableMirrorEntries(sessionCtx, maxSafeCutSeq, keepTurnAnchorSeq) {
+  if (!sessionCtx || !Array.isArray(sessionCtx.immutableUiMessages) || maxSafeCutSeq <= 0) {
+    return 0;
+  }
+  var mirror = sessionCtx.immutableUiMessages;
+  if (mirror.length <= 120) return 0;
+
+  var keepSet = Object.create(null);
+  if (typeof keepTurnAnchorSeq === 'number' && keepTurnAnchorSeq > 0) {
+    keepSet[keepTurnAnchorSeq] = true;
+  }
+  var cutIdx = -1;
+  for (var i = 0; i < mirror.length; i++) {
+    var m = mirror[i];
+    var mSeq = (m && typeof m.seq === 'number') ? m.seq : 0;
+    if (mSeq <= 0 || mSeq > maxSafeCutSeq) {
+      cutIdx = i;
+      break;
+    }
+  }
+  if (cutIdx <= 0) return 0;
+
+  // Never cut mid-turn onto a dangling tool message; keep whole prefix up to first non-tool message past cutSeq
+  while (cutIdx < mirror.length && mirror[cutIdx] && mirror[cutIdx].role === 'tool') {
+    cutIdx++;
+  }
+  if (cutIdx <= 0) return 0;
+
+  var nextMirror = [];
+  var removedCount = 0;
+  for (var j = 0; j < cutIdx; j++) {
+    var item = mirror[j];
+    var itemSeq = (item && typeof item.seq === 'number') ? item.seq : 0;
+    if (item && itemSeq > 0 && keepSet[itemSeq]) {
+      nextMirror.push(item);
+    } else {
+      removedCount++;
+    }
+  }
+  for (var k = cutIdx; k < mirror.length; k++) {
+    nextMirror.push(mirror[k]);
+  }
+  if (removedCount > 0) {
+    sessionCtx.immutableUiMessages = nextMirror;
+    sessionCtx._isTailHydratedHistory = true;
+  }
+  return removedCount;
 }
 
 // Merge updated tool message without overwriting full un-trimmed output or pending->done transitions
@@ -149,7 +205,7 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
   }
 
   // Upsert clean messages into mirror in order so evicted turns stay intact
-  var isCompactedView = Boolean(sessionCtx.contextCompacted || sessionCtx.contextEvicted);
+  var isCompactedView = Boolean(sessionCtx.contextCompacted || sessionCtx.contextEvicted || sessionCtx._isTailHydratedHistory);
   var wireToOrig = (sessionCtx._wireIdToOrigId && typeof sessionCtx._wireIdToOrigId === 'object') ? sessionCtx._wireIdToOrigId : {};
   for (var ri = 0; ri < cleanMessages.length; ri++) {
     var msg = cleanMessages[ri];

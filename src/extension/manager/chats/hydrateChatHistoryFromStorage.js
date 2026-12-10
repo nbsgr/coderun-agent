@@ -47,6 +47,52 @@ function findWindowTailAlignmentOffset(storedMsgs, rawHistory) {
   return 0;
 }
 
+// Derive safe .idx.json afterSeq and opening-prompt anchor seqs from snapshots without losing LLM context
+export function resolveHostHydrationWindow(v2Record, legacyCheckpoint, opts) {
+  var o = opts || {};
+  if (typeof o.afterSeq === 'number' && o.afterSeq > 0) {
+    return {
+      afterSeq: Math.floor(o.afterSeq),
+      includeSeqs: Array.isArray(o.includeSeqs) ? o.includeSeqs.slice() : [],
+      reason: 'explicit',
+      isTailHydrated: true
+    };
+  }
+  var afterSeq = 0;
+  var includeSeqs = [];
+  var reason = 'full';
+
+  var ledgerSnap = (v2Record && v2Record.ledgerSnapshot && typeof v2Record.ledgerSnapshot.upToSeq === 'number')
+    ? v2Record.ledgerSnapshot
+    : null;
+  var stepSnap = (v2Record && v2Record.stepFoldSnapshot && typeof v2Record.stepFoldSnapshot.upToSeq === 'number')
+    ? v2Record.stepFoldSnapshot
+    : null;
+
+  if (ledgerSnap && ledgerSnap.upToSeq > 0 && ledgerSnap.content) {
+    afterSeq = Math.floor(ledgerSnap.upToSeq);
+    reason = 'v2_ledger_snapshot';
+  }
+  if (stepSnap && stepSnap.upToSeq > afterSeq && stepSnap.foldLine) {
+    afterSeq = Math.floor(stepSnap.upToSeq);
+    if (typeof stepSnap.turnStartSeq === 'number' && stepSnap.turnStartSeq > 0) {
+      includeSeqs.push(Math.floor(stepSnap.turnStartSeq));
+    }
+    reason = 'v2_step_fold_snapshot';
+  }
+  if (afterSeq === 0 && !v2Record && legacyCheckpoint && typeof legacyCheckpoint.compactedUpToSeq === 'number' && legacyCheckpoint.compactedUpToSeq > 0) {
+    afterSeq = Math.floor(legacyCheckpoint.compactedUpToSeq);
+    reason = 'v1_checkpoint';
+  }
+
+  return {
+    afterSeq: afterSeq,
+    includeSeqs: includeSeqs,
+    reason: reason,
+    isTailHydrated: afterSeq > 0
+  };
+}
+
 // Merge a single authoritative stored conversation onto outgoing history safely
 function applyStoredConversationToHistory(targetConv, conversationId, rawHistory) {
   if (!targetConv || !Array.isArray(targetConv.messages) || targetConv.messages.length === 0) {
@@ -55,17 +101,35 @@ function applyStoredConversationToHistory(targetConv, conversationId, rawHistory
   if (!Array.isArray(rawHistory) || rawHistory.length === 0) {
     return targetConv.messages.slice();
   }
-  var matchOffset = findWindowTailAlignmentOffset(targetConv.messages, rawHistory);
+  var tailCut = Number(targetConv.tailHydratedFromSeq) || 0;
+  var alignedRaw = rawHistory;
+  if (tailCut > 0) {
+    var storedSeqSet = Object.create(null);
+    for (var si = 0; si < targetConv.messages.length; si++) {
+      if (targetConv.messages[si] && typeof targetConv.messages[si].seq === 'number') {
+        storedSeqSet[targetConv.messages[si].seq] = true;
+      }
+    }
+    alignedRaw = rawHistory.filter(function keepTailOrUnseq(rm) {
+      if (!rm || typeof rm.seq !== 'number' || rm.seq <= 0) return true;
+      return rm.seq > tailCut || Boolean(storedSeqSet[rm.seq]);
+    });
+    if (alignedRaw.length === 0) {
+      return targetConv.messages.slice();
+    }
+  }
+
+  var matchOffset = findWindowTailAlignmentOffset(targetConv.messages, alignedRaw);
   var storedSlice = matchOffset > 0 ? targetConv.messages.slice(matchOffset) : targetConv.messages;
   var sliceConv = matchOffset > 0 ? Object.assign({}, targetConv, { messages: storedSlice }) : targetConv;
 
   var protectedList = ps.preserveStoredConversationToolData([sliceConv], [{
     id: conversationId,
-    messages: rawHistory
+    messages: alignedRaw
   }]);
   var protectedTail = (Array.isArray(protectedList) && protectedList[0] && Array.isArray(protectedList[0].messages))
     ? protectedList[0].messages
-    : rawHistory;
+    : alignedRaw;
   if (matchOffset > 0) {
     return targetConv.messages.slice(0, matchOffset).concat(protectedTail);
   }
@@ -111,9 +175,12 @@ export async function hydrateHistoryFromStorageAsync(extensionContext, conversat
       ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
       : null;
     if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
+      var hydWin = resolveHostHydrationWindow(opts && opts.v2CompactionRecord, opts && opts.compactCheckpoint, opts);
       var loadOpts = {
         hydrateBlobs: true,
-        skipBlobsUpToSeq: (opts && typeof opts.skipBlobsUpToSeq === 'number') ? opts.skipBlobsUpToSeq : 0
+        skipBlobsUpToSeq: (opts && typeof opts.skipBlobsUpToSeq === 'number') ? opts.skipBlobsUpToSeq : 0,
+        afterSeq: hydWin.afterSeq,
+        includeSeqs: hydWin.includeSeqs
       };
       var offloadedConv = await csa.loadSingleOffloadedConversation(extensionContext, conversationId, loadOpts);
       if (offloadedConv) {

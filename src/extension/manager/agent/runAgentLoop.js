@@ -221,6 +221,8 @@ export async function runAgentLoop(userPrompt, config, options) {
     _wireIdToOrigId: (latestV2Projection && latestV2Projection.origByWireId) ? latestV2Projection.origByWireId : null,
     contextCompacted: Boolean(latestV2Projection && latestV2Projection.status !== 'below_trigger'),
     extensionContext: options.extensionContext || null,
+    _isTailHydratedHistory: Boolean(options.historyTailHydrated),
+    flushLiveArchiveAndPrune: typeof options.flushLiveArchiveAndPrune === 'function' ? options.flushLiveArchiveAndPrune : null,
     systemPromptMessage: (messages && messages[0] && messages[0].role === 'system') ? messages[0] : null,
     config: config,
     agentIdentity: agentIdentity,
