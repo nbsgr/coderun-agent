@@ -272,6 +272,18 @@ function routeStopDictation(ctx) {
   dt.handleStopDictation(ctx.webview);
 }
 
+function routeGetSttState(ctx) {
+  dt.handleGetSttState(ctx.webview, ctx.context);
+}
+
+function routeToggleStt(ctx) {
+  dt.handleToggleStt(ctx.message, ctx.webview, ctx.context);
+}
+
+function routePrepareSttModel(ctx) {
+  dt.handlePrepareSttModel(ctx.webview, ctx.context);
+}
+
 function routeGetTtsState(ctx) {
   tt.sendTtsState(ctx.webview);
 }
@@ -368,6 +380,9 @@ var IPC_ROUTE_TABLE = {
   getVscodeBrowserState: routeGetVscodeBrowserState,
   startDictation: routeStartDictation,
   stopDictation: routeStopDictation,
+  getSttState: routeGetSttState,
+  toggleStt: routeToggleStt,
+  prepareSttModel: routePrepareSttModel,
   getTtsState: routeGetTtsState,
   toggleTts: routeToggleTts,
   muteCurrentSpeech: routeMuteCurrentSpeech,

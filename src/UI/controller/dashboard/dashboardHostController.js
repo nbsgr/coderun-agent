@@ -83,6 +83,23 @@ export function handleWindowMessage(event) {
       ms.renderModelOptions();
     }
   }
+  if (message.type === "sttState") {
+    ds.state.sttState = {
+      enabled: message.enabled === true,
+      preload: message.preload === true,
+      modelPath: message.modelPath || "",
+      modelCached: Boolean(message.modelCached),
+      modelLoaded: Boolean(message.modelLoaded),
+      active: Boolean(message.active)
+    };
+    ds.state.settings.enableStt = message.enabled === true;
+    ds.state.settings.preloadDictationModel = message.preload === true;
+    ds.state.settings.dictationModelPath = message.modelPath || "";
+    if (typeof window.setDictationEnabled === "function") {
+      window.setDictationEnabled(message.enabled === true);
+    }
+    ps.updateSettingsUI();
+  }
   if (message.type === "workspaceFolder") {
     window.setDashboardWorkspace(message.path);
   }

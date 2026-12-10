@@ -7,6 +7,7 @@ var activeDictationUi = {
   input: null,
   statusEl: null,
   onTextChanged: null,
+  enabled: false,
   status: 'stopped',
   prefixText: ''
 };
@@ -26,6 +27,7 @@ function updateMicButtonState(status) {
   var btn = activeDictationUi.micBtn;
   var statusEl = activeDictationUi.statusEl;
   var statusText = '';
+  var isEnabled = Boolean(activeDictationUi.enabled);
 
   if (btn) {
     btn.classList.remove(
@@ -34,33 +36,45 @@ function updateMicButtonState(status) {
       'cr-mic-btn--recognizing',
       'cr-mic-btn--stopping'
     );
-    if (status === 'loading') {
-      btn.classList.add('cr-mic-btn--loading');
-      btn.title = 'Loading speech model... (click to cancel)';
-      btn.setAttribute('aria-label', 'Cancel voice dictation startup');
-    } else if (status === 'listening') {
-      btn.classList.add('cr-mic-btn--listening');
-      btn.title = 'Listening in English... (click to stop)';
-      btn.setAttribute('aria-label', 'Stop English voice dictation');
-    } else if (status === 'recognizing') {
-      btn.classList.add('cr-mic-btn--recognizing');
-      btn.title = 'Recognizing speech... (click to stop)';
-      btn.setAttribute('aria-label', 'Stop English voice dictation');
-    } else if (status === 'stopping') {
-      btn.classList.add('cr-mic-btn--stopping');
-      btn.title = 'Stopping dictation...';
-      btn.setAttribute('aria-label', 'Dictation is stopping');
+    if (!isEnabled) {
+      btn.style.display = 'none';
+      btn.disabled = true;
+      btn.setAttribute('aria-hidden', 'true');
+      btn.title = 'Voice dictation disabled in Settings';
     } else {
-      btn.title = 'Voice dictation in English (on-device)';
-      btn.setAttribute('aria-label', 'Start English voice dictation');
+      btn.style.display = '';
+      btn.disabled = false;
+      btn.setAttribute('aria-hidden', 'false');
+      if (status === 'loading') {
+        btn.classList.add('cr-mic-btn--loading');
+        btn.title = 'Loading on-device speech model... (click to cancel)';
+        btn.setAttribute('aria-label', 'Cancel voice dictation startup');
+      } else if (status === 'listening') {
+        btn.classList.add('cr-mic-btn--listening');
+        btn.title = 'Listening in English (on-device)... (click to stop)';
+        btn.setAttribute('aria-label', 'Stop English voice dictation');
+      } else if (status === 'recognizing') {
+        btn.classList.add('cr-mic-btn--recognizing');
+        btn.title = 'Recognizing speech (on-device)... (click to stop)';
+        btn.setAttribute('aria-label', 'Stop English voice dictation');
+      } else if (status === 'stopping') {
+        btn.classList.add('cr-mic-btn--stopping');
+        btn.title = 'Stopping dictation...';
+        btn.setAttribute('aria-label', 'Dictation is stopping');
+      } else {
+        btn.title = 'Voice dictation in English (on-device Nemotron 3.5 ASR — uses RAM & CPU/GPU)';
+        btn.setAttribute('aria-label', 'Start English voice dictation');
+      }
     }
   }
 
-  if (status === 'loading') statusText = 'Loading Nemotron...';
-  else if (status === 'listening') statusText = 'Listening in English';
-  else if (status === 'recognizing') statusText = 'Recognizing speech...';
-  else if (status === 'stopping') statusText = 'Stopping dictation...';
-  else if (status === 'error') statusText = 'Dictation error';
+  if (isEnabled) {
+    if (status === 'loading') statusText = 'Loading Nemotron...';
+    else if (status === 'listening') statusText = 'Listening in English';
+    else if (status === 'recognizing') statusText = 'Recognizing speech...';
+    else if (status === 'stopping') statusText = 'Stopping dictation...';
+    else if (status === 'error') statusText = 'Dictation error';
+  }
 
   if (statusEl) {
     statusEl.textContent = statusText;
@@ -92,7 +106,22 @@ export function registerDictationUI(micBtn, input, onTextChanged, statusEl) {
   updateMicButtonState(activeDictationUi.status);
 }
 
+export function setDictationEnabled(enabled) {
+  activeDictationUi.enabled = Boolean(enabled);
+  if (!activeDictationUi.enabled) {
+    activeDictationUi.status = 'stopped';
+  }
+  updateMicButtonState(activeDictationUi.status);
+}
+
+export function isDictationEnabled() {
+  return Boolean(activeDictationUi.enabled);
+}
+
 export function toggleDictation() {
+  if (!activeDictationUi.enabled) {
+    return;
+  }
   var api = getVscodeApi();
   if (!api || typeof api.postMessage !== 'function') {
     console.warn('[CODERUN UI] VS Code API unavailable for dictation');
@@ -125,6 +154,10 @@ export function handleDictationMessage(message) {
   if (!message) return;
   var msgType = message.type || message.id;
 
+  if (msgType === 'sttState') {
+    setDictationEnabled(message.enabled === true);
+    return;
+  }
   if (msgType === 'dictationStatus') {
     if (activeDictationUi.status === 'stopping' && message.status !== 'stopped' && message.status !== 'error') {
       return;
@@ -161,6 +194,7 @@ export function registerDictationGlobals() {
     window.registerDictationUI = registerDictationUI;
     window.toggleDictation = toggleDictation;
     window.handleDictationMessage = handleDictationMessage;
+    window.setDictationEnabled = setDictationEnabled;
   }
 }
 

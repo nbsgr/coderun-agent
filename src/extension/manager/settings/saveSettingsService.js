@@ -8,6 +8,8 @@ import * as hc from '../models/healthCache.js';
 import * as hs from '../models/healthService.js';
 import * as rs from './readSettingsService.js';
 import * as sm from '../../repository/models/selectedModelStore.js';
+import * as dm from '../dictationManager.js';
+import * as sc from '../dictation/sttControlService.js';
 import * as tc from '../tts/ttsControlService.js';
 
 // ==========================================
@@ -17,7 +19,8 @@ import * as tc from '../tts/ttsControlService.js';
 function extractSettingsPatch(incoming) {
   var fields = [
     'provider', 'baseUrl', 'model', 'maxIterations', 'streaming', 'showThinking',
-    'confirmDangerous', 'enableTools', 'enableTts', 'ttsRate', 'ttsVoice',
+    'confirmDangerous', 'enableTools', 'enableStt', 'preloadDictationModel', 'dictationModelPath',
+    'enableTts', 'ttsRate', 'ttsVoice',
     'subagentProvider', 'subagentModel', 'subagentMaxConcurrent',
     'subagentMaxIterations', 'subagentMaxDepth', 'apiType'
   ];
@@ -107,8 +110,22 @@ export async function saveSettings(message, webview, extensionContext, statusBar
       await hs.checkProviderHealth(webview, overrideCfg, extensionContext, statusBarItem, { force: true });
     }
 
+    if (settingsToUpdate.enableStt === false) {
+      await sc.unloadSttRuntime();
+    } else if (settingsToUpdate.enableStt === true && cf.getConfig().preloadDictationModel === true && !dm.isDictationModelLoaded()) {
+      // Only preload automatically when user already cached the model locally; never silently download
+      if (sc.isSttModelCachedOnDisk(extensionContext)) {
+        dm.initializeDictationOnStartup(extensionContext, { allowDownload: false }).then(function onSavePreloadDone() {
+          sc.sendSttState(null, extensionContext);
+        }).catch(function onSavePreloadErr(err) {
+          console.warn('[STT] Cached preload after settings save skipped:', err ? err.message : err);
+        });
+      }
+    }
+
     await rs.sendCurrentSettings(webview, extensionContext);
     tc.sendTtsState(null);
+    sc.sendSttState(null, extensionContext);
   } catch (e) {
     console.error('[SETTINGS] Failed to save settings:', e);
     vscode.window.showErrorMessage('Failed to save settings: ' + (e ? e.message : String(e)));

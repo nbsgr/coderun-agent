@@ -258,3 +258,48 @@
   color: #60a5fa;
   border: 1px solid rgba(59, 130, 246, 0.3);
 }
+
+.cr-stt-config-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.25));
+  background: var(--vscode-editorWidget-background, rgba(255, 255, 255, 0.03));
+}
+
+.cr-stt-resource-note {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--vscode-descriptionForeground, #94a3b8);
+}
+
+.cr-stt-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cr-stt-status-text {
+  font-size: 11.5px;
+  color: var(--vscode-descriptionForeground, #94a3b8);
+}
+
+.cr-stt-action-btn {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border-radius: 4px;
+  border: 1px solid var(--vscode-button-border, rgba(128, 128, 128, 0.35));
+  background: var(--vscode-button-secondaryBackground, rgba(255, 255, 255, 0.08));
+  color: var(--vscode-button-secondaryForeground, #e2e8f0);
+  cursor: pointer;
+}
+
+.cr-stt-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

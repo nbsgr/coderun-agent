@@ -145,6 +145,15 @@ function buildShell() {
               '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgEnableTts" checked> Enable Voice Output (OS TTS speak tool)</label></div>' +
               '<div class="cr-input-group"><label>TTS Speech Rate (0.5 - 2.0)</label><input type="number" id="cfgTtsRate" value="1.0" min="0.5" max="2.0" step="0.1"></div>' +
               '<div class="cr-input-group"><label>TTS Voice Name (Optional)</label><input type="text" id="cfgTtsVoice" value="" placeholder="System default voice"></div>' +
+              '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgEnableStt"> Enable Voice Input (On-Device STT)</label></div>' +
+              '<div id="cfgSttDetails" class="cr-stt-config-card">' +
+                '<div class="cr-stt-resource-note">Runs offline on-device using <strong>Nemotron 3.5 ASR</strong> (~600 MB disk download with your consent). Keeping STT active uses local RAM and CPU/GPU resources.</div>' +
+                '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgPreloadStt"> Preload STT model into RAM at startup</label></div>' +
+                '<div class="cr-stt-status-row">' +
+                  '<span id="cfgSttStatusText" class="cr-stt-status-text">Disabled (Not in RAM)</span>' +
+                  '<button type="button" id="cfgPrepareSttBtn" class="cr-stt-action-btn">Download Speech Model...</button>' +
+                '</div>' +
+              '</div>' +
               '<button id="saveSettingsBtn" class="cr-save-btn">Save Settings</button>' +
               '<button id="clearAllConvBtn" class="cr-danger-btn">Clear All Conversations</button>' +
               '<div id="savedProvidersSection" class="cr-saved-providers"></div>' +
@@ -648,6 +657,15 @@ function initUI() {
   }
 
   document.getElementById("saveSettingsBtn").onclick = ps.handleSaveSettingsClick;
+
+  var cfgEnableSttEl = document.getElementById("cfgEnableStt");
+  if (cfgEnableSttEl) {
+    cfgEnableSttEl.onchange = ps.handleCfgEnableSttChange;
+  }
+  var cfgPrepareSttBtn = document.getElementById("cfgPrepareSttBtn");
+  if (cfgPrepareSttBtn) {
+    cfgPrepareSttBtn.onclick = ps.handlePrepareSttClick;
+  }
 
   document.getElementById("clearAllConvBtn").onclick = ps.handleClearAllConvClick;
 

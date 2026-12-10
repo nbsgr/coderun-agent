@@ -390,6 +390,11 @@
           "default": true,
           "description": "Enable agent tools and function calling. When disabled, tools parameter is omitted from API requests."
         },
+        "coderun.enableStt": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable on-device Voice Dictation (Speech-to-Text) using local Nemotron 3.5 ASR (~600 MB disk download with user consent; consumes RAM and CPU/GPU while loaded)."
+        },
         "coderun.dictationModelPath": {
           "type": "string",
           "default": "",
@@ -397,8 +402,8 @@
         },
         "coderun.preloadDictationModel": {
           "type": "boolean",
-          "default": true,
-          "description": "Preload the cached Nemotron 3.5 ASR model into RAM at extension startup until VS Code closes (prompts for download permission and folder location if not cached yet)."
+          "default": false,
+          "description": "Preload the cached on-device Nemotron 3.5 ASR model into RAM at extension startup until VS Code closes (only applies when coderun.enableStt is enabled; never downloads automatically)."
         },
         "coderun.enableTts": {
           "type": "boolean",

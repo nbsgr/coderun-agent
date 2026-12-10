@@ -19,10 +19,15 @@ import {
   isDictationModelLoaded,
   disposeDictationRuntime
 } from '../../src/extension/manager/dictationManager.js';
-import { handleStartDictation } from '../../src/extension/controller/dictation/dictationController.js';
+import {
+  handleStartDictation,
+  handleToggleStt,
+  handleGetSttState
+} from '../../src/extension/controller/dictation/dictationController.js';
+import * as chatDictUi from '../../src/UI/manager/voiceMedia/chatDictationManager.js';
 import * as ttsManager from '../../src/extension/manager/ttsManager.js';
 import { compactToolResult } from '../../src/extension/context/session/compactionManager.js';
-import { resolveAfter10, ensureToolsRegistered } from '../helpers/testEnv.js';
+import { resolveAfter10, ensureToolsRegistered, createVmMockElement } from '../helpers/testEnv.js';
 import { readContractSource } from '../helpers/sourceContract.js';
 
 export async function runVoiceAndMediaTests(ctx) {
@@ -359,17 +364,22 @@ export async function runVoiceAndMediaTests(ctx) {
     }
   };
   var declinePrompts94 = 0;
+  var declineMessages94 = [];
   var harnessDecline94 = createMockDictationSdk94({ isCached: false });
   var declinedRes94 = await initializeDictationOnStartup(dictCtx94, {
     modelPath: '',
+    forceEnableStt: true,
     forcePreload: true,
+    allowDownload: true,
     sdkLoader: harnessDecline94.sdkLoader,
-    promptFn: async function declinePrompt94() {
+    promptFn: async function declinePrompt94(msg) {
       declinePrompts94++;
+      declineMessages94.push(msg);
       return 'Not Now';
     }
   });
   assert.strictEqual(declinePrompts94, 1, 'Asks user permission before downloading missing speech model');
+  assert.ok(declineMessages94[0].indexOf('on-device') !== -1 && declineMessages94[0].indexOf('CPU/GPU') !== -1 && declineMessages94[0].indexOf('RAM') !== -1, 'Consent prompt discloses on-device execution and RAM/CPU/GPU usage');
   assert.strictEqual(declinedRes94.loaded, false, 'Not Now skips download cleanly');
   assert.strictEqual(harnessDecline94.counters.downloads, 0, 'No silent background download on Not Now');
   assert.strictEqual(dictState94[DICTATION_INSTALL_INIT_KEY], true, 'Records prompt dismissal so startup does not re-nag');
@@ -378,6 +388,7 @@ export async function runVoiceAndMediaTests(ctx) {
   var subsequentPrompts94 = 0;
   var subsequentRes94 = await initializeDictationOnStartup(dictCtx94, {
     modelPath: '',
+    forceEnableStt: true,
     forcePreload: true,
     sdkLoader: harnessDecline94.sdkLoader,
     promptFn: async function countPrompt94() {
@@ -421,6 +432,7 @@ export async function runVoiceAndMediaTests(ctx) {
       getConfiguration: function getSwCfg94() {
         return {
           get: function getKey94(k, defVal) {
+            if (k === 'enableStt') return true;
             return k === 'dictationModelPath' ? switchedDir94 : defVal;
           }
         };
@@ -520,9 +532,99 @@ export async function runVoiceAndMediaTests(ctx) {
   assert.ok(extSrc94.includes('await disposeDictationRuntime()'), 'extension.js offloads dictation model on deactivate');
   assert.strictEqual(dictMgrSrc94.includes('idleUnload'), false, 'No idle unload timer; model stays loaded until VS Code closes');
   var pkgJson93 = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8'));
-  assert.strictEqual(pkgJson93.contributes.configuration.properties['coderun.preloadDictationModel'].default, true, 'package.json enables preloadDictationModel by default');
+  assert.strictEqual(pkgJson93.contributes.configuration.properties['coderun.enableStt'].default, false, 'package.json disables enableStt by default for new users');
+  assert.strictEqual(pkgJson93.contributes.configuration.properties['coderun.preloadDictationModel'].default, false, 'package.json disables preloadDictationModel by default');
 
   console.log('✓ Vector 94 Passed: Speech download permission prompt, custom folder persistence, startup RAM preload & shutdown offload verified.');
+
+  // --- TEST 116: Opt-In STT Defaults, Hidden Mic, No Auto-Download & Immediate RAM Unload ---
+  console.log('\n--- TEST 116: Opt-In STT Defaults, Hidden Mic, Consent & RAM Unload ---');
+
+  // 1. Fresh default startup skips Foundry SDK init, prompts, downloads & RAM loading completely
+  await disposeDictationRuntime();
+  var defaultCfgVscode116 = {
+    workspace: {
+      getConfiguration: function getDefCfg116() {
+        return {
+          get: function getDefKey116(k, defVal) { return defVal; }
+        };
+      }
+    }
+  };
+  var sdkCalls116 = 0;
+  var startupDefRes116 = await initializeDictationOnStartup(dictCtx94, {
+    vscodeApi: defaultCfgVscode116,
+    sdkLoader: async function countSdkInit116() {
+      sdkCalls116++;
+      return harnessB94.sdkLoader();
+    },
+    promptFn: async function shouldNeverPrompt116() {
+      assert.fail('Default disabled startup must never prompt for model download');
+    }
+  });
+  assert.strictEqual(startupDefRes116.skipped, true);
+  assert.strictEqual(startupDefRes116.reason, 'stt_disabled', 'Default fresh startup skips STT completely');
+  assert.strictEqual(sdkCalls116, 0, 'Foundry SDK is never initialized when STT is disabled');
+  assert.strictEqual(isDictationModelLoaded(), false, 'Model never loaded into RAM on default startup');
+
+  // 2. Enabling STT without preloadDictationModel skips startup RAM preload and blocks unconsented auto-download
+  var sttNoPreloadVscode116 = {
+    workspace: {
+      getConfiguration: function getNoPreCfg116() {
+        return {
+          get: function getNoPreKey116(k, defVal) {
+            if (k === 'enableStt') return true;
+            return defVal;
+          }
+        };
+      }
+    }
+  };
+  var noPreRes116 = await initializeDictationOnStartup(dictCtx94, {
+    vscodeApi: sttNoPreloadVscode116,
+    sdkLoader: harnessB94.sdkLoader
+  });
+  assert.strictEqual(noPreRes116.reason, 'preload_disabled', 'Respects preloadDictationModel: false even when enableStt is true');
+
+  // 3. startDictation blocks when STT disabled, and Settings/UI state hides mic by default & reveals on enable
+  var disabledMsgs116 = [];
+  var disabledWv116 = { postMessage: function postDis116(m) { disabledMsgs116.push(m); } };
+  await handleStartDictation({ langTag: 'en-US' }, disabledWv116, dictCtx94, { vscodeApi: defaultCfgVscode116 });
+  assert.ok(disabledMsgs116.some(function isDisErr116(m) { return m.type === 'dictationError' && m.error.indexOf('disabled') !== -1; }), 'Host blocks startDictation when enableStt is false');
+
+  var mockMicBtn116 = createVmMockElement('button', 'cr-mic-btn');
+  var mockInput116 = createVmMockElement('textarea', 'cr-textarea');
+  var mockStatus116 = createVmMockElement('span', 'cr-dictation-status');
+  var attrs116 = {};
+  mockMicBtn116.setAttribute = function setAttr116(k, v) { attrs116[k] = v; };
+  chatDictUi.setDictationEnabled(false);
+  chatDictUi.registerDictationUI(mockMicBtn116, mockInput116, null, mockStatus116);
+  assert.strictEqual(mockMicBtn116.style.display, 'none', 'Mic button hidden by default for new users');
+  assert.strictEqual(mockMicBtn116.disabled, true, 'Mic button disabled when STT is disabled');
+  assert.strictEqual(attrs116['aria-hidden'], 'true');
+
+  chatDictUi.handleDictationMessage({ type: 'sttState', enabled: true });
+  assert.strictEqual(mockMicBtn116.style.display, '', 'sttState enabled:true reveals mic button immediately');
+  assert.strictEqual(mockMicBtn116.disabled, false, 'Mic button enabled once STT enabled');
+  assert.ok(mockMicBtn116.title.indexOf('CPU/GPU') !== -1 && mockMicBtn116.title.indexOf('RAM') !== -1, 'Mic tooltip discloses on-device CPU/GPU and RAM usage');
+
+  // 4. Disabling STT via controller unloads loaded model from RAM immediately and broadcasts sttState
+  await prepareDictationModelInteractive({
+    cacheDir: path.join(dictStorageDir94, 'dictation-models'),
+    modelPath: '',
+    sdkLoader: harnessB94.sdkLoader,
+    promptFn: async function approve116() { return 'Download (Default)'; }
+  });
+  assert.strictEqual(isDictationModelLoaded(), true, 'Verify model loaded in RAM before disable toggle');
+  var toggleMsgs116 = [];
+  var toggleWv116 = { postMessage: function postTog116(m) { toggleMsgs116.push(m); } };
+  await handleToggleStt({ enabled: false }, toggleWv116, dictCtx94);
+  assert.strictEqual(isDictationModelLoaded(), false, 'Disabling STT immediately unloads model from RAM');
+  await handleGetSttState(toggleWv116, dictCtx94);
+  var sttStateMsg116 = toggleMsgs116.find(function isSttMsg116(m) { return m.type === 'sttState'; });
+  assert.ok(sttStateMsg116 && sttStateMsg116.enabled === false && sttStateMsg116.modelLoaded === false, 'sttState reflects disabled & unloaded RAM status');
+
+  console.log('✓ Vector 116 Passed: Opt-in STT defaults, consent disclosure, hidden mic & immediate RAM unload verified.');
 
 
   // --- TEST 96: Selective Model-Initiated OS TTS (speak tool), Queue, Filtering & Top-of-Input Controls ---

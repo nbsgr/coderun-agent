@@ -10,6 +10,10 @@ import {
   disposeDictationRuntime
 } from '../manager/dictationManager.js';
 import {
+  sendSttState,
+  unloadSttRuntime
+} from '../manager/dictation/sttControlService.js';
+import {
   setTtsStatusListener,
   disposeTtsRuntime
 } from '../manager/ttsManager.js';
@@ -244,22 +248,27 @@ export async function activate(context) {
     console.warn('[CODERUN] Background browser check error:', bErr ? bErr.message : bErr);
   });
 
-  // Yield briefly before RAM-heavy speech model preload so UI and agent stay immediately responsive
+  // Only preload speech model into RAM when both enableStt and preloadDictationModel are opted in
   if (dictationPreloadTimer) {
     clearTimeout(dictationPreloadTimer);
-  }
-  dictationPreloadTimer = setTimeout(function startDeferredDictationPreload() {
     dictationPreloadTimer = null;
-    initializeDictationOnStartup(context).then(function onDictationPreload(res) {
-      if (res && res.loaded) {
-        console.log('[CODERUN] Speech recognition model preloaded into RAM (firstInstall=' + Boolean(res.firstInstall) + ').');
-      } else if (res && res.skipped) {
-        console.debug('[CODERUN] Speech recognition preload skipped:', res.reason);
-      }
-    }).catch(function onDictationPreloadErr(dErr) {
-      console.warn('[CODERUN] Background speech model setup skipped:', dErr ? dErr.message : dErr);
-    });
-  }, 1200);
+  }
+  var startupCfg = config.getConfig();
+  if (startupCfg.enableStt === true && startupCfg.preloadDictationModel === true) {
+    dictationPreloadTimer = setTimeout(function startDeferredDictationPreload() {
+      dictationPreloadTimer = null;
+      initializeDictationOnStartup(context).then(function onDictationPreload(res) {
+        if (res && res.loaded) {
+          console.log('[CODERUN] Speech recognition model preloaded into RAM (firstInstall=' + Boolean(res.firstInstall) + ').');
+          sendSttState(null, context);
+        } else if (res && res.skipped) {
+          console.debug('[CODERUN] Speech recognition preload skipped:', res.reason);
+        }
+      }).catch(function onDictationPreloadErr(dErr) {
+        console.warn('[CODERUN] Background speech model setup skipped:', dErr ? dErr.message : dErr);
+      });
+    }, 1200);
+  }
 
   if (wsFolder) {
     workspaceIntelligence.scan(wsFolder).catch(function onScanErr(scanErr) {
@@ -282,10 +291,26 @@ export async function activate(context) {
           invalidateHealthCache();
           checkProviderHealth(actWv, null, context, statusBarItem, { force: true });
         }
-        if (e.affectsConfiguration('coderun.dictationModelPath') || e.affectsConfiguration('coderun.preloadDictationModel')) {
-          initializeDictationOnStartup(context).catch(function onDictationReloadErr(dErr) {
-            console.warn('[CODERUN] Speech model reload skipped:', dErr ? dErr.message : dErr);
-          });
+        if (e.affectsConfiguration('coderun.enableStt') || e.affectsConfiguration('coderun.dictationModelPath') || e.affectsConfiguration('coderun.preloadDictationModel')) {
+          var latestSttCfg = config.getConfig();
+          if (latestSttCfg.enableStt !== true) {
+            if (dictationPreloadTimer) {
+              clearTimeout(dictationPreloadTimer);
+              dictationPreloadTimer = null;
+            }
+            unloadSttRuntime().finally(function onSttUnloaded() {
+              sendSttState(null, context);
+            });
+          } else {
+            sendSttState(null, context);
+            if (latestSttCfg.preloadDictationModel === true) {
+              initializeDictationOnStartup(context).then(function onDictationReloaded() {
+                sendSttState(null, context);
+              }).catch(function onDictationReloadErr(dErr) {
+                console.warn('[CODERUN] Speech model reload skipped:', dErr ? dErr.message : dErr);
+              });
+            }
+          }
         }
         if (e.affectsConfiguration('coderun.enableTts') || e.affectsConfiguration('coderun.ttsRate') || e.affectsConfiguration('coderun.ttsVoice')) {
           sendTtsState(null);

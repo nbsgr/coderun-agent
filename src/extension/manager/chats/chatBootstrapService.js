@@ -15,6 +15,7 @@ import * as cm from './conversationSchemaMigrator.js';
 import * as rs from '../settings/readSettingsService.js';
 import * as pr from '../models/providerRefreshService.js';
 import * as km from '../keybindingsManager.js';
+import * as sc from '../dictation/sttControlService.js';
 import * as ts from '../tts/ttsControlService.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
 
@@ -151,6 +152,7 @@ function bootstrapKeybindingsAndTtsTask(webview, extensionContext) {
       catalog: kbPayload.catalog
     }, '[CHAT]');
     ts.sendTtsState(webview);
+    sc.sendSttState(webview, extensionContext);
   } catch (e) {
     console.error('[CHAT] Failed to send keybindings/TTS state to webview:', e ? e.message : e);
   }

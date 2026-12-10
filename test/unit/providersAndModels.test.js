@@ -575,6 +575,7 @@ export async function runProvidersAndModelsTests(ctx) {
   assert.ok(dashboardSrc95.includes('handleRefreshModelsBtnClick') && dashboardSrc95.includes('loadModels(false)') && dashboardSrc95.includes('force: isForce'), 'dashboard.js restricts dropdown opens when loaded and forces refresh only on refresh button click');
 
   assert.strictEqual(shouldRecheckProviderHealth({ affectsConfiguration: function affTts(k) { return k === 'coderun.enableTts'; } }), false, 'onDidChangeConfiguration ignores non-provider settings like enableTts');
+  assert.strictEqual(shouldRecheckProviderHealth({ affectsConfiguration: function affStt(k) { return k === 'coderun.enableStt'; } }), false, 'onDidChangeConfiguration ignores enableStt');
   assert.strictEqual(shouldRecheckProviderHealth({ affectsConfiguration: function affDict(k) { return k === 'coderun.dictationModelPath'; } }), false, 'onDidChangeConfiguration ignores dictationModelPath');
   assert.strictEqual(shouldRecheckProviderHealth({ affectsConfiguration: function affUrl(k) { return k === 'coderun.baseUrl'; } }), true, 'onDidChangeConfiguration re-checks when baseUrl changes');
 

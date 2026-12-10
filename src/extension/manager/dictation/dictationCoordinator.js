@@ -4,17 +4,36 @@
 
 import * as path from 'node:path';
 import * as dm from '../dictationManager.js';
+import * as cf from '../../agents/config/config.js';
+import * as sc from './sttControlService.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
 
 // ==========================================
 // DICTATION SESSION COORDINATOR
 // ==========================================
 
+function isSttEnabledForRequest(options) {
+  if (options && options.forceEnableStt === true) return true;
+  if (options && options.vscodeApi && options.vscodeApi.workspace && typeof options.vscodeApi.workspace.getConfiguration === 'function') {
+    var apiCfg = options.vscodeApi.workspace.getConfiguration('coderun');
+    if (apiCfg && typeof apiCfg.get === 'function') {
+      return apiCfg.get('enableStt', false) === true;
+    }
+  }
+  return cf.getConfig().enableStt === true;
+}
+
 export async function startDictationCoordinator(message, webview, context, options) {
   options = options || {};
   var langTag = (message && message.langTag) ? String(message.langTag) : 'en-US';
   var startupStartedAt = Date.now();
   var readyLogged = false;
+
+  if (!isSttEnabledForRequest(options)) {
+    wr.postWebviewMessage(webview, { type: 'dictationStatus', status: 'stopped' }, '[DICTATION]');
+    wr.postWebviewMessage(webview, { type: 'dictationError', error: 'Speech-to-Text (STT) is disabled. Enable it in Settings first.' }, '[DICTATION]');
+    return;
+  }
 
   function onDictationStatus(status) {
     if (status === 'listening' && !readyLogged) {
@@ -29,6 +48,7 @@ export async function startDictationCoordinator(message, webview, context, optio
           console.debug('[DICTATION] Could not persist install flag:', syncFlagErr ? syncFlagErr.message : syncFlagErr);
         }
       }
+      sc.sendSttState(webview, context);
     }
     wr.postWebviewMessage(webview, { type: 'dictationStatus', status: status }, '[DICTATION]');
   }

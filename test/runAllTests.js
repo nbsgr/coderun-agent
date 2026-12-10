@@ -2,6 +2,9 @@
 // AUTOMATED TEST SUITE RUNNER
 // ==========================================
 
+import * as fs from 'fs';
+import * as pa from 'path';
+import * as ur from 'url';
 import * as te from './helpers/testEnv.js';
 import * as tm from '../src/extension/tools/terminalManager.js';
 import * as mm from '../src/extension/mcp/mcpManager.js';
@@ -45,6 +48,19 @@ var SUITES = [
   { name: 'storageAdapterAndUiParity', run: runStorageAdapterAndUiParityTests }
 ];
 
+function countSuiteTestGroups(suiteName) {
+  try {
+    var runnerDir = pa.dirname(ur.fileURLToPath(import.meta.url));
+    var suitePath = pa.join(runnerDir, 'unit', suiteName + '.test.js');
+    var src = fs.readFileSync(suitePath, 'utf8');
+    var matches = src.match(/console\.log\([^)]*(?:Passed|test passed|tests passed)[^)]*\)/gi);
+    return matches ? matches.length : 1;
+  } catch (countErr) {
+    console.debug('[TEST RUNNER] Group count fallback for ' + suiteName + ':', countErr ? countErr.message : countErr);
+    return 1;
+  }
+}
+
 function teardownRuntime() {
   try {
     tm.dispose();
@@ -71,6 +87,7 @@ async function runAllSuites() {
   var filter = process.argv[2] ? String(process.argv[2]).trim().toLowerCase() : '';
   var ctx = te.createTestContext();
   var executed = 0;
+  var totalGroups = 0;
 
   try {
     for (var i = 0; i < SUITES.length; i++) {
@@ -80,9 +97,10 @@ async function runAllSuites() {
       }
       await suite.run(ctx);
       executed++;
+      totalGroups += countSuiteTestGroups(suite.name);
     }
     console.log('\n================================================================');
-    console.log('=== ALL 114 ADVERSARIAL TEST GROUPS PASSED CLEANLY (' + executed + ' suites) ===');
+    console.log('=== ALL ' + totalGroups + ' ADVERSARIAL TEST GROUPS PASSED CLEANLY (' + executed + ' suites) ===');
     console.log('================================================================\n');
   } finally {
     teardownRuntime();

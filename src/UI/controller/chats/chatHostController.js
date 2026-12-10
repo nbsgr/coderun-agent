@@ -17,6 +17,7 @@ export function handleWindowMessage(event) {
 
   if (
     !window.CODERUN_HOST_CONTROLLER_ACTIVE && (
+      message.type === 'sttState' ||
       message.type === 'dictationStatus' ||
       message.type === 'dictationPartial' ||
       message.type === 'dictationFinal' ||

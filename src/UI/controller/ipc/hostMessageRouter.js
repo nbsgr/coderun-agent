@@ -40,6 +40,7 @@ var HOST_MESSAGE_ROUTES = {
   dictationPartial: dm.handleDictationMessage,
   dictationFinal: dm.handleDictationMessage,
   dictationError: dm.handleDictationMessage,
+  sttState: dm.handleDictationMessage,
   ttsState: tm.handleTtsMessage,
   ttsStatus: tm.handleTtsMessage,
   showAlert: routeShowAlert

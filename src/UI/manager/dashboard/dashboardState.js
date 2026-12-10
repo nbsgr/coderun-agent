@@ -62,6 +62,14 @@ export var state = {
   loadingSubagents: {},
   loadingSubagentTraces: {},
   loadingConversationIds: {},
+  sttState: {
+    enabled: false,
+    preload: false,
+    modelPath: "",
+    modelCached: false,
+    modelLoaded: false,
+    active: false
+  },
   settings: {
     provider: "ollama",
     baseUrl: DEFAULT_BASE_URL,
@@ -72,6 +80,9 @@ export var state = {
     showThinking: true,
     autoScroll: true,
     confirmDangerous: true,
+    enableStt: false,
+    preloadDictationModel: false,
+    dictationModelPath: "",
     enableTts: true,
     ttsRate: 1.0,
     ttsVoice: ""

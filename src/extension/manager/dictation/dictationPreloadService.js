@@ -14,7 +14,7 @@ import * as fm from './foundryModelManager.js';
 function quietStatusNoop() {}
 
 async function promptDownloadChoice(vscodeApi, options) {
-  var message = 'CodeRun can download the offline Nemotron 3.5 speech recognition model (~600 MB) for on-device dictation.';
+  var message = 'CodeRun Voice Input (STT) uses the offline on-device Nemotron 3.5 ASR model (~600 MB disk download). Running this model locally uses RAM and CPU/GPU resources while active. Download now?';
   var buttons = ['Download (Default)', 'Choose Folder & Download', 'Not Now'];
   if (options && typeof options.promptFn === 'function') {
     return await options.promptFn(message, buttons);
@@ -211,9 +211,17 @@ export async function initializeDictationOnStartup(context, options) {
   var cfg = (vscodeApi && vscodeApi.workspace && typeof vscodeApi.workspace.getConfiguration === 'function')
     ? vscodeApi.workspace.getConfiguration('coderun')
     : null;
-  var preloadEnabled = options.forcePreload === true || !cfg || typeof cfg.get !== 'function'
+  var sttEnabled = options.forceEnableStt === true
     ? true
-    : cfg.get('preloadDictationModel', true) !== false;
+    : (cfg && typeof cfg.get === 'function' ? cfg.get('enableStt', false) === true : false);
+
+  if (!sttEnabled) {
+    return { loaded: false, skipped: true, reason: 'stt_disabled' };
+  }
+
+  var preloadEnabled = options.forcePreload === true
+    ? true
+    : (cfg && typeof cfg.get === 'function' ? cfg.get('preloadDictationModel', false) === true : false);
 
   if (!preloadEnabled) {
     return { loaded: false, skipped: true, reason: 'preload_disabled' };
@@ -254,7 +262,16 @@ export async function initializeDictationOnStartup(context, options) {
     };
   }
 
-  if (options.allowDownload === false || (!isFirstInstall && options.promptOnSubsequentStartup !== true)) {
+  // Never download or prompt automatically on VS Code startup unless explicitly approved
+  if (options.allowDownload !== true) {
+    return {
+      loaded: false,
+      skipped: true,
+      firstInstall: isFirstInstall,
+      reason: 'model_not_cached'
+    };
+  }
+  if (!isFirstInstall && options.promptOnSubsequentStartup !== true) {
     return {
       loaded: false,
       skipped: true,

@@ -50,7 +50,7 @@ function buildShell(title) {
           '<button type="button" class="cr-attach-btn" title="Attach image">' + cx.I.attach + '</button>' +
           '<div class="cr-input-wrap">' +
             '<textarea class="cr-textarea" rows="1" placeholder="Ask anything..."></textarea>' +
-            '<button type="button" class="cr-mic-btn" title="Voice dictation (on-device)">' + cx.I.mic + '</button>' +
+            '<button type="button" class="cr-mic-btn" title="Voice dictation (on-device Nemotron 3.5 ASR — uses RAM &amp; CPU/GPU)" style="display:none" aria-hidden="true">' + cx.I.mic + '</button>' +
           '</div>' +
           '<button type="button" class="cr-send-btn" title="Send">' + cx.I.send + '</button>' +
           '<button type="button" class="cr-stop-btn" title="Stop generation" style="display:none">' + cx.I.stop + '</button>' +

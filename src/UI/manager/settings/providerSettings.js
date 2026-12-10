@@ -41,6 +41,14 @@ export function applyVscodeSettings(vscodeSettings) {
   if (vscodeSettings.showThinking !== undefined) ds.state.settings.showThinking = vscodeSettings.showThinking;
   if (vscodeSettings.confirmDangerous !== undefined) ds.state.settings.confirmDangerous = vscodeSettings.confirmDangerous;
   if (vscodeSettings.enableTools !== undefined) ds.state.settings.enableTools = vscodeSettings.enableTools;
+  if (vscodeSettings.enableStt !== undefined) {
+    ds.state.settings.enableStt = vscodeSettings.enableStt === true;
+    if (typeof window.setDictationEnabled === "function") {
+      window.setDictationEnabled(ds.state.settings.enableStt);
+    }
+  }
+  if (vscodeSettings.preloadDictationModel !== undefined) ds.state.settings.preloadDictationModel = vscodeSettings.preloadDictationModel === true;
+  if (vscodeSettings.dictationModelPath !== undefined) ds.state.settings.dictationModelPath = vscodeSettings.dictationModelPath || "";
   if (vscodeSettings.enableTts !== undefined) ds.state.settings.enableTts = vscodeSettings.enableTts;
   if (vscodeSettings.ttsRate !== undefined) ds.state.settings.ttsRate = vscodeSettings.ttsRate;
   if (vscodeSettings.ttsVoice !== undefined) ds.state.settings.ttsVoice = vscodeSettings.ttsVoice;
@@ -180,6 +188,12 @@ export function updateSettingsUI() {
   if (enableTtsEl) enableTtsEl.checked = ds.state.settings.enableTts !== false;
   if (ttsRateEl) ttsRateEl.value = ds.state.settings.ttsRate || 1.0;
   if (ttsVoiceEl) ttsVoiceEl.value = ds.state.settings.ttsVoice || '';
+  var enableSttEl = document.getElementById("cfgEnableStt");
+  var preloadSttEl = document.getElementById("cfgPreloadStt");
+  var sttEnabledFlag = ds.state.settings.enableStt === true;
+  if (enableSttEl) enableSttEl.checked = sttEnabledFlag;
+  if (preloadSttEl) preloadSttEl.checked = ds.state.settings.preloadDictationModel === true;
+  updateSttDetailsDisplay(sttEnabledFlag);
   var globalToolsToggle = document.getElementById("mcpGlobalToolsToggle");
   if (globalToolsToggle) globalToolsToggle.checked = ds.state.settings.enableTools !== false;
 }
@@ -430,7 +444,11 @@ export function handleSaveSettingsClick() {
   var enableTtsInput = document.getElementById("cfgEnableTts");
   var ttsRateInput = document.getElementById("cfgTtsRate");
   var ttsVoiceInput = document.getElementById("cfgTtsVoice");
+  var enableSttInput = document.getElementById("cfgEnableStt");
+  var preloadSttInput = document.getElementById("cfgPreloadStt");
   var newEnableTts = enableTtsInput ? enableTtsInput.checked : true;
+  var newEnableStt = enableSttInput ? Boolean(enableSttInput.checked) : false;
+  var newPreloadStt = preloadSttInput ? Boolean(preloadSttInput.checked) : false;
   var parsedTtsRate = ttsRateInput ? parseFloat(ttsRateInput.value) : 1.0;
   var newTtsRate = (!isNaN(parsedTtsRate) && parsedTtsRate >= 0.5 && parsedTtsRate <= 2.0) ? parsedTtsRate : 1.0;
   var newTtsVoice = ttsVoiceInput ? ttsVoiceInput.value.trim() : "";
@@ -445,10 +463,16 @@ export function handleSaveSettingsClick() {
   ds.state.settings.streaming = newStreaming;
   ds.state.settings.showThinking = newShowThinking;
   ds.state.settings.confirmDangerous = newConfirm;
+  ds.state.settings.enableStt = newEnableStt;
+  ds.state.settings.preloadDictationModel = newPreloadStt;
   ds.state.settings.enableTts = newEnableTts;
   ds.state.settings.ttsRate = newTtsRate;
   ds.state.settings.ttsVoice = newTtsVoice;
   ds.state.settings.apiType = customApiType;
+  if (typeof window.setDictationEnabled === "function") {
+    window.setDictationEnabled(newEnableStt);
+  }
+  updateSttDetailsDisplay(newEnableStt);
 
   ds.state.selectedProvider = newProvider;
   ds.state.modelSelectionDirty = false;
@@ -479,6 +503,8 @@ export function handleSaveSettingsClick() {
         streaming: newStreaming,
         showThinking: newShowThinking,
         confirmDangerous: newConfirm,
+        enableStt: newEnableStt,
+        preloadDictationModel: newPreloadStt,
         enableTts: newEnableTts,
         ttsRate: newTtsRate,
         ttsVoice: newTtsVoice,
@@ -522,4 +548,50 @@ export function handleClearAllConvClick() {
     return;
   }
   if (confirm("Delete all conversations?")) ds.hooks.performClearAll();
+}
+
+function updateSttDetailsDisplay(isEnabled) {
+  var sttState = ds.state.sttState || {};
+  var preloadEl = document.getElementById("cfgPreloadStt");
+  var statusEl = document.getElementById("cfgSttStatusText");
+  var prepBtn = document.getElementById("cfgPrepareSttBtn");
+  if (preloadEl) {
+    preloadEl.disabled = !isEnabled;
+  }
+  if (prepBtn) {
+    prepBtn.disabled = !isEnabled;
+    prepBtn.textContent = sttState.modelCached ? "Speech Model Ready (Choose Folder...)" : "Download Speech Model...";
+  }
+  if (statusEl) {
+    if (!isEnabled) {
+      statusEl.textContent = "Disabled (Not loaded in RAM)";
+    } else if (sttState.modelLoaded) {
+      statusEl.textContent = "Loaded in RAM (Using on-device CPU/GPU)";
+    } else if (sttState.modelCached) {
+      statusEl.textContent = "Cached locally (Not in RAM until used)";
+    } else {
+      statusEl.textContent = "Not downloaded yet (Requires consent)";
+    }
+  }
+}
+
+export function handleCfgEnableSttChange() {
+  var enableEl = document.getElementById("cfgEnableStt");
+  var nextEnabled = Boolean(enableEl && enableEl.checked);
+  updateSttDetailsDisplay(nextEnabled);
+}
+
+export function handlePrepareSttClick() {
+  if (!ds.state.isVsCode || !window.VSCODE_API) return;
+  var enableEl = document.getElementById("cfgEnableStt");
+  if (enableEl && !enableEl.checked) {
+    enableEl.checked = true;
+  }
+  ds.state.settings.enableStt = true;
+  if (typeof window.setDictationEnabled === "function") {
+    window.setDictationEnabled(true);
+  }
+  updateSttDetailsDisplay(true);
+  window.VSCODE_API.postMessage({ type: "toggleStt", enabled: true });
+  window.VSCODE_API.postMessage({ command: "prepareSttModel" });
 }
