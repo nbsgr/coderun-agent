@@ -43,6 +43,49 @@
   background: var(--vscode-sideBar-background, var(--vscode-editor-background, transparent)) !important;
 }
 
+.cr-load-older-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--vscode-widget-border, rgba(148, 163, 184, 0.22));
+  background: var(--vscode-editorWidget-background, rgba(30, 41, 59, 0.55));
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground, #94a3b8);
+}
+
+.cr-load-older-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cr-load-older-btn,
+.cr-load-older-all-btn {
+  padding: 4px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--vscode-button-border, rgba(148, 163, 184, 0.3));
+  background: var(--vscode-button-secondaryBackground, rgba(51, 65, 85, 0.7));
+  color: var(--vscode-button-secondaryForeground, #e2e8f0);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cr-load-older-btn:hover:not(:disabled),
+.cr-load-older-all-btn:hover:not(:disabled) {
+  background: var(--vscode-button-secondaryHoverBackground, rgba(71, 85, 105, 0.85));
+}
+
+.cr-load-older-btn:disabled,
+.cr-load-older-all-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .cr-scroll-bottom-btn {
   position: absolute;
   right: 16px;

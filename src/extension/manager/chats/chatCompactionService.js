@@ -33,12 +33,17 @@ export async function compactConversation(message, webview, extensionContext) {
   try {
     var sourceMsgs = compactMessages;
     if (extensionContext && conversationId) {
-      var rawAll = await csa.loadStoredConversationsUnified(extensionContext);
-      var list = JSON.parse(rawAll || '[]');
-      for (var i = 0; i < list.length; i++) {
-        if (list[i] && list[i].id === conversationId && Array.isArray(list[i].messages) && list[i].messages.length > 0) {
-          sourceMsgs = list[i].messages;
-          break;
+      var singleOffloaded = await csa.loadSingleOffloadedConversation(extensionContext, conversationId);
+      if (singleOffloaded && Array.isArray(singleOffloaded.messages) && singleOffloaded.messages.length > 0) {
+        sourceMsgs = singleOffloaded.messages;
+      } else {
+        var rawAll = await csa.loadStoredConversationsUnified(extensionContext);
+        var list = JSON.parse(rawAll || '[]');
+        for (var i = 0; i < list.length; i++) {
+          if (list[i] && list[i].id === conversationId && Array.isArray(list[i].messages) && list[i].messages.length > 0) {
+            sourceMsgs = list[i].messages;
+            break;
+          }
         }
       }
     }

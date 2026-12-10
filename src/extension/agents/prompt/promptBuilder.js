@@ -375,9 +375,9 @@ export async function buildMessages(userPrompt, options) {
   var compactCheckpoint = options.compactCheckpoint || null;
   var historyStartIndex = 0;
 
-  if (compactCheckpoint && compactCheckpoint.content && compactCheckpoint.compactedUpTo >= 0) {
+  if (compactCheckpoint && compactCheckpoint.content && (compactCheckpoint.compactedUpTo >= 0 || compactCheckpoint.compactedUpToSeq > 0)) {
     messages.push({ role: 'user', content: compactCheckpoint.content });
-    historyStartIndex = resolveSafeHistoryStartIndex(history, compactCheckpoint.compactedUpTo);
+    historyStartIndex = resolveSafeHistoryStartIndex(history, compactCheckpoint);
   }
 
   // 3. History (skip system messages, start after checkpoint boundary, preserve actual tool outputs)
@@ -539,10 +539,44 @@ export async function buildSubagentMessages(task, subContext, workspace, agentId
 }
 
 function resolveSafeHistoryStartIndex(history, rawCompactedUpTo) {
-  if (!Array.isArray(history) || typeof rawCompactedUpTo !== 'number' || rawCompactedUpTo < 0) {
+  if (!Array.isArray(history)) {
     return 0;
   }
-  var startIdx = rawCompactedUpTo + 1;
+  var startIdx = 0;
+  var resolvedBySeq = false;
+  if (rawCompactedUpTo && typeof rawCompactedUpTo === 'object') {
+    var cpSeq = Number(rawCompactedUpTo.compactedUpToSeq);
+    if (Number.isFinite(cpSeq) && cpSeq > 0) {
+      var anySeqPresent = false;
+      var firstGreaterIdx = history.length;
+      for (var si = 0; si < history.length; si++) {
+        var hSeq = history[si] && history[si].seq;
+        if (typeof hSeq === 'number' && Number.isFinite(hSeq) && hSeq > 0) {
+          anySeqPresent = true;
+          if (hSeq > cpSeq) {
+            firstGreaterIdx = si;
+            break;
+          }
+        }
+      }
+      if (anySeqPresent) {
+        startIdx = firstGreaterIdx;
+        resolvedBySeq = true;
+      }
+    }
+    if (!resolvedBySeq) {
+      var cpIdx = rawCompactedUpTo.compactedUpTo;
+      if (typeof cpIdx !== 'number' || cpIdx < 0) {
+        return 0;
+      }
+      startIdx = cpIdx + 1;
+    }
+  } else {
+    if (typeof rawCompactedUpTo !== 'number' || rawCompactedUpTo < 0) {
+      return 0;
+    }
+    startIdx = rawCompactedUpTo + 1;
+  }
   if (startIdx >= history.length) {
     return history.length;
   }

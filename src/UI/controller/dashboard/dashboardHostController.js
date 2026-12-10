@@ -56,6 +56,12 @@ export function handleWindowMessage(event) {
   if (message.type === "singleConversationLoaded") {
     cv.handleSingleConversationLoaded(message);
   }
+  if (message.type === "olderTurnsLoaded") {
+    cv.handleOlderTurnsLoaded(message);
+  }
+  if (message.type === "conversationDeltaAck") {
+    cv.handleConversationDeltaAck(message);
+  }
   if (message.type === "subagentCountsLoaded") {
     if (message.counts && typeof message.counts === "object") {
       ds.state.subagentCountsBySession = ds.state.subagentCountsBySession || {};

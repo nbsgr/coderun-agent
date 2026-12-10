@@ -25,6 +25,14 @@ export function handleRequestSingleConversation(message, webview, extensionConte
   return cs.loadAndSendSingleConversation(webview, extensionContext, convId);
 }
 
+export function handleSaveConversationDelta(message, webview, extensionContext) {
+  return cs.saveConversationDeltaOnHost(message, webview, extensionContext);
+}
+
+export function handleRequestOlderConversationTurns(message, webview, extensionContext) {
+  return cs.loadAndSendOlderTurns(message, webview, extensionContext);
+}
+
 export function handleRenameConversation(message, extensionContext) {
   var convId = message && (message.conversationId || message.id);
   var nextTitle = message && message.title;

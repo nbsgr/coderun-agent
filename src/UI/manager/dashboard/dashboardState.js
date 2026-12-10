@@ -62,6 +62,7 @@ export var state = {
   loadingSubagents: {},
   loadingSubagentTraces: {},
   loadingConversationIds: {},
+  loadingOlderConversationIds: {},
   sttState: {
     enabled: false,
     preload: false,

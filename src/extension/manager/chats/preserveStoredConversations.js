@@ -51,6 +51,35 @@ function mergeStoredResultFields(nextMsg, oldMsg) {
 }
 
 // Preserve rich saved tool outputs and diffs in VS Code globalState against compacted overwrites
+// Find index offset in oldMsgs when an incoming partial/windowed array starts mid-conversation
+function findIncomingWindowStartOffset(oldMsgs, incomingMsgs) {
+  if (!Array.isArray(oldMsgs) || !Array.isArray(incomingMsgs) || incomingMsgs.length === 0) {
+    return 0;
+  }
+  if (incomingMsgs.length >= oldMsgs.length) {
+    return 0;
+  }
+  var firstInc = incomingMsgs[0];
+  if (!firstInc || typeof firstInc !== 'object') {
+    return 0;
+  }
+  if (typeof firstInc.seq === 'number' && firstInc.seq > 0) {
+    for (var si = 0; si < oldMsgs.length; si++) {
+      if (oldMsgs[si] && oldMsgs[si].seq === firstInc.seq) {
+        return si;
+      }
+    }
+  }
+  if (typeof firstInc.msgId === 'string' && firstInc.msgId) {
+    for (var mi = 0; mi < oldMsgs.length; mi++) {
+      if (oldMsgs[mi] && oldMsgs[mi].msgId === firstInc.msgId) {
+        return mi;
+      }
+    }
+  }
+  return 0;
+}
+
 export function preserveStoredConversationToolData(existingRawOrList, incomingRawOrList) {
   var wasString = typeof incomingRawOrList === 'string';
   var incomingList = incomingRawOrList;
@@ -95,6 +124,16 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
 
     var oldConv = existingById[conv.id];
     var oldMsgs = Array.isArray(oldConv.messages) ? oldConv.messages : [];
+    if (conv.isWindowed === true && conv.messages.length === 0 && oldMsgs.length > 0) {
+      protectedList.push(Object.assign({}, conv, { messages: oldMsgs.slice() }));
+      continue;
+    }
+
+    var windowOffset = findIncomingWindowStartOffset(oldMsgs, conv.messages);
+    if (windowOffset === 0 && conv.isWindowed === true && typeof conv.windowStartIndex === 'number' && conv.windowStartIndex > 0 && conv.windowStartIndex < oldMsgs.length) {
+      windowOffset = Math.floor(conv.windowStartIndex);
+    }
+
     var oldToolById = {};
     for (var omi = 0; omi < oldMsgs.length; omi++) {
       var om = oldMsgs[omi];
@@ -106,13 +145,14 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
     var nextMessages = [];
     for (var mi = 0; mi < conv.messages.length; mi++) {
       var msg = conv.messages[mi];
+      var alignedIdx = windowOffset + mi;
       if (!msg || typeof msg !== 'object') {
         nextMessages.push(msg);
         continue;
       }
 
       if (msg.role === 'assistant') {
-        var oldAsst = (oldMsgs[mi] && oldMsgs[mi].role === 'assistant') ? oldMsgs[mi] : null;
+        var oldAsst = (oldMsgs[alignedIdx] && oldMsgs[alignedIdx].role === 'assistant') ? oldMsgs[alignedIdx] : null;
         if (!oldAsst && Array.isArray(msg.tool_calls) && msg.tool_calls[0] && msg.tool_calls[0].id) {
           for (var oa = 0; oa < oldMsgs.length; oa++) {
             var candOa = oldMsgs[oa];
@@ -139,6 +179,9 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
           if (typeof oldAsst.seq === 'number' && Number.isFinite(oldAsst.seq) && typeof nextAsst.seq !== 'number') {
             nextAsst.seq = oldAsst.seq;
           }
+          if (!nextAsst.msgId && oldAsst.msgId) {
+            nextAsst.msgId = oldAsst.msgId;
+          }
           nextMessages.push(nextAsst);
         } else {
           nextMessages.push(msg);
@@ -152,7 +195,7 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
       }
 
       var oldTool = (msg.tool_call_id && oldToolById[msg.tool_call_id]) ||
-        (oldMsgs[mi] && oldMsgs[mi].role === 'tool' ? oldMsgs[mi] : null);
+        (oldMsgs[alignedIdx] && oldMsgs[alignedIdx].role === 'tool' ? oldMsgs[alignedIdx] : null);
       if (!oldTool) {
         nextMessages.push(msg);
         continue;
@@ -177,8 +220,13 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
       nextMessages.push(nextMsg);
     }
 
+    // Never allow a windowed tail payload to erase earlier stored prefix messages [0 .. windowOffset - 1]
+    if (windowOffset > 0 && oldMsgs.length > windowOffset) {
+      nextMessages = oldMsgs.slice(0, windowOffset).concat(nextMessages);
+    }
+
     // Preserve trailing stored messages when a partial save omits them at matching prefix positions
-    if (nextMessages.length > 0 && nextMessages.length < oldMsgs.length) {
+    if (windowOffset === 0 && nextMessages.length > 0 && nextMessages.length < oldMsgs.length) {
       var prefixRolesMatch = true;
       for (var pri = 0; pri < nextMessages.length; pri++) {
         if (!nextMessages[pri] || !oldMsgs[pri] || nextMessages[pri].role !== oldMsgs[pri].role) {

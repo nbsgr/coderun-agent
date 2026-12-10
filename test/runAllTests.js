@@ -28,6 +28,7 @@ import { runBudgetAndCapabilitiesTests } from './unit/budgetAndCapabilities.test
 import { runCompactionV2EngineTests } from './unit/compactionV2Engine.test.js';
 import { runStorageAdapterAndUiParityTests } from './unit/storageAdapterAndUiParity.test.js';
 import { runChatDedupeAndHydrationTests } from './unit/chatDedupeAndHydration.test.js';
+import { runPhase2WindowingAndDeltaSyncTests } from './unit/phase2WindowingAndDeltaSync.test.js';
 
 var SUITES = [
   { name: 'securityAndPaths', run: runSecurityAndPathsTests },
@@ -47,7 +48,8 @@ var SUITES = [
   { name: 'budgetAndCapabilities', run: runBudgetAndCapabilitiesTests },
   { name: 'compactionV2Engine', run: runCompactionV2EngineTests },
   { name: 'storageAdapterAndUiParity', run: runStorageAdapterAndUiParityTests },
-  { name: 'chatDedupeAndHydration', run: runChatDedupeAndHydrationTests }
+  { name: 'chatDedupeAndHydration', run: runChatDedupeAndHydrationTests },
+  { name: 'phase2WindowingAndDeltaSync', run: runPhase2WindowingAndDeltaSyncTests }
 ];
 
 function countSuiteTestGroups(suiteName) {

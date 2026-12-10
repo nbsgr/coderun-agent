@@ -14,6 +14,8 @@ import * as cm from './conversationSchemaMigrator.js';
 import * as csr from './conversationStatusReconciler.js';
 import * as lsh from './liveStatusHooks.js';
 import * as ps from './preserveStoredConversations.js';
+import * as wcm from './windowConversationMessages.js';
+import * as cds from './conversationDeltaSync.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
 import * as vs from 'vscode';
 
@@ -28,6 +30,32 @@ var _pendingPartialsById = {};
 var _pendingContext = null;
 var _debounceTimer = null;
 var _knownJsonByScope = Object.create(null);
+var _deltaChainsByConvId = Object.create(null);
+
+function enqueueConversationDeltaWrite(convId, deltaTaskFn) {
+  var key = String(convId || '_default');
+  var prev = _deltaChainsByConvId[key] || Promise.resolve();
+  var next = prev.catch(function ignorePriorDeltaErr() { return null; }).then(deltaTaskFn);
+  function clearDeltaChain() {
+    if (_deltaChainsByConvId[key] === tracked) {
+      delete _deltaChainsByConvId[key];
+    }
+    return null;
+  }
+  var tracked = next.then(clearDeltaChain, clearDeltaChain);
+  _deltaChainsByConvId[key] = tracked;
+  return next;
+}
+
+async function awaitPendingDeltaChains() {
+  var pendingKeys = Object.keys(_deltaChainsByConvId);
+  if (pendingKeys.length === 0) return;
+  var promises = [];
+  for (var i = 0; i < pendingKeys.length; i++) {
+    promises.push(_deltaChainsByConvId[pendingKeys[i]]);
+  }
+  await Promise.allSettled(promises);
+}
 
 function resolveStorageScopeKey(extensionContext) {
   var uri = extensionContext && extensionContext.globalStorageUri;
@@ -223,7 +251,7 @@ export async function saveConversations(message, extensionContext, opts) {
         var protectedArr = existingSingle
           ? ps.preserveStoredConversationToolData([existingSingle], [nextConv])
           : [nextConv];
-        var finalConv = protectedArr[0] || nextConv;
+        var finalConv = wcm.stripWindowingRuntimeFields(protectedArr[0] || nextConv);
         await csa.saveConversationFileAtomic(chatsDir, finalConv);
         snapPartial[finalConv.id] = computeConversationDigest(finalConv);
         delete _dirtyConversationIds[finalConv.id];
@@ -266,8 +294,10 @@ export async function saveConversations(message, extensionContext, opts) {
 
     var stampedPayload = cm.migrateConversationsPayload(incomingPayload);
     var protectedPayload = ps.preserveStoredConversationToolData(existingRaw, stampedPayload);
+    var cleanedPayloadList = parseConversationArraySafe(protectedPayload).map(wcm.stripWindowingRuntimeFields);
+    var cleanedPayloadStr = typeof protectedPayload === 'string' ? JSON.stringify(cleanedPayloadList) : cleanedPayloadList;
     if (!dirtyMap) {
-      dirtyMap = detectChangedConversationIds(existingRaw, protectedPayload);
+      dirtyMap = detectChangedConversationIds(existingRaw, cleanedPayloadList);
     }
     var configuredThreshold = 0;
     try {
@@ -277,11 +307,11 @@ export async function saveConversations(message, extensionContext, opts) {
       console.debug('[STORAGE] Threshold config fallback:', cfgErr ? cfgErr.message : cfgErr);
     }
     var thresholdBytes = (opts && opts.thresholdBytes) || (configuredThreshold >= 65536 ? configuredThreshold : csa.DEFAULT_PER_CHAT_OFFLOAD_BYTES);
-    var result = await csa.saveStoredConversationsUnified(extensionContext, protectedPayload, {
+    var result = await csa.saveStoredConversationsUnified(extensionContext, cleanedPayloadStr, {
       dirtyIds: dirtyMap,
       thresholdBytes: thresholdBytes
     });
-    updateScopeSnapshotFromList(extensionContext, parseConversationArraySafe(protectedPayload));
+    updateScopeSnapshotFromList(extensionContext, cleanedPayloadList);
     for (var flushedId in dirtyMap) {
       delete _dirtyConversationIds[flushedId];
     }
@@ -347,6 +377,7 @@ export async function flushDirtyConversations(extensionContext, opts) {
     clearTimeout(_debounceTimer);
     _debounceTimer = null;
   }
+  await awaitPendingDeltaChains();
   var targetCtx = extensionContext || _pendingContext;
   var dirtyKeys = Object.keys(_dirtyConversationIds);
   var pendingPartialKeys = Object.keys(_pendingPartialsById);
@@ -419,12 +450,24 @@ export function attachExternalV2CheckpointBanners(reconciledPayload, extensionCo
 }
 
 // Normalize a parsed conversation array once for webview display (single-pass pipeline)
-export function normalizeConversationsListForWebview(webview, extensionContext, convList) {
+export function normalizeConversationsListForWebview(webview, extensionContext, convList, opts) {
   if (!Array.isArray(convList)) return [];
   var migrated = cm.migrateConversationsPayload(convList);
   var reconciled = csr.reconcileOrphanedToolStatuses(migrated, lsh.getLiveConversationHooks());
   var withBanners = attachExternalV2CheckpointBanners(reconciled, extensionContext);
-  return mu.convertStoredConversationsToWebviewUris(webview, withBanners);
+  var windowedList = withBanners;
+  if (!(opts && opts.disableWindowing === true)) {
+    windowedList = [];
+    for (var wi = 0; wi < withBanners.length; wi++) {
+      var item = withBanners[wi];
+      if (item && Array.isArray(item.messages) && (item.messages.length > wcm.DEFAULT_MIN_MESSAGES_TO_WINDOW || (opts && opts.forceWindow))) {
+        windowedList.push(wcm.windowConversationMessages(item, opts));
+      } else {
+        windowedList.push(item);
+      }
+    }
+  }
+  return mu.convertStoredConversationsToWebviewUris(webview, windowedList);
 }
 
 function sendLoadedConversationsToWebview(webview, extensionContext, storedPayload) {
@@ -491,6 +534,150 @@ export async function loadAndSendSingleConversation(webview, extensionContext, c
       error: loadErr ? loadErr.message : 'Load failed'
     }, '[CHAT]');
     return { ok: false, error: loadErr ? loadErr.message : 'Load failed' };
+  }
+}
+
+// Apply a host-authoritative delta upsert/truncate onto storage without risking prefix loss
+export async function saveConversationDeltaOnHost(message, webview, extensionContext, opts) {
+  var convId = (message && (message.conversationId || (message.delta && message.delta.conversationId) || message.id)) || '';
+  if (!extensionContext || !convId) {
+    return { ok: false, error: 'Missing extensionContext or conversationId' };
+  }
+  return await enqueueConversationDeltaWrite(convId, async function runLockedDeltaSave() {
+    try {
+      var deltaObj = Object.assign({ conversationId: convId }, (message && message.delta && typeof message.delta === 'object') ? message.delta : message);
+      var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
+        ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
+        : null;
+      var isOffloaded = Boolean(idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri);
+
+      var existingConv = null;
+      var inlineList = null;
+      var inlineMatchIdx = -1;
+      if (isOffloaded) {
+        existingConv = await csa.loadSingleOffloadedConversation(extensionContext, convId);
+      } else {
+        inlineList = parseConversationArraySafe(cs.loadStoredConversations(extensionContext));
+        for (var ii = 0; ii < inlineList.length; ii++) {
+          if (inlineList[ii] && inlineList[ii].id === convId) {
+            existingConv = inlineList[ii];
+            inlineMatchIdx = ii;
+            break;
+          }
+        }
+      }
+
+      var deltaResult = cds.applyConversationDeltaToRecord(existingConv, deltaObj);
+      var finalConv = wcm.stripWindowingRuntimeFields(deltaResult.conversation);
+
+      if (isOffloaded) {
+        var chatsDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
+        await csa.saveConversationFileAtomic(chatsDir, finalConv);
+      } else {
+        var nextList = Array.isArray(inlineList) ? inlineList.slice() : [];
+        if (inlineMatchIdx !== -1) {
+          nextList[inlineMatchIdx] = finalConv;
+        } else {
+          nextList.unshift(finalConv);
+        }
+        var thresholdBytes = (opts && opts.thresholdBytes) || csa.DEFAULT_PER_CHAT_OFFLOAD_BYTES;
+        await csa.saveStoredConversationsUnified(extensionContext, JSON.stringify(nextList), {
+          dirtyIds: Object.assign({}, { [convId]: true }),
+          thresholdBytes: thresholdBytes
+        });
+      }
+
+      updateScopeSnapshotFromList(extensionContext, [finalConv]);
+      delete _dirtyConversationIds[convId];
+      delete _pendingPartialsById[convId];
+
+      if (webview) {
+        wr.postWebviewMessage(webview, {
+          type: 'conversationDeltaAck',
+          conversationId: convId,
+          seqAssigns: deltaResult.seqAssigns,
+          totalMessageCount: deltaResult.totalMessageCount
+        }, '[CHAT]');
+      }
+      return {
+        ok: true,
+        conversation: finalConv,
+        seqAssigns: deltaResult.seqAssigns,
+        totalMessageCount: deltaResult.totalMessageCount
+      };
+    } catch (deltaErr) {
+      console.error('[STORAGE] Failed saving conversation delta for ' + convId + ':', deltaErr ? deltaErr.message : deltaErr);
+      return { ok: false, error: deltaErr ? deltaErr.message : 'Delta save failed' };
+    }
+  });
+}
+
+// Load the preceding batch of older turns for a windowed conversation on user request
+export async function loadAndSendOlderTurns(message, webview, extensionContext) {
+  var convId = (message && (message.conversationId || message.id)) || '';
+  if (!webview || !extensionContext || !convId) return { ok: false };
+  try {
+    var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
+      ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
+      : null;
+    var targetConv = null;
+    if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
+      targetConv = await csa.loadSingleOffloadedConversation(extensionContext, convId);
+    } else {
+      var inlineList = parseConversationArraySafe(cs.loadStoredConversations(extensionContext));
+      for (var i = 0; i < inlineList.length; i++) {
+        if (inlineList[i] && inlineList[i].id === convId) {
+          targetConv = inlineList[i];
+          break;
+        }
+      }
+    }
+    if (!targetConv) {
+      wr.postWebviewMessage(webview, {
+        type: 'olderTurnsLoaded',
+        conversationId: convId,
+        olderMessages: [],
+        windowStartIndex: 0,
+        windowStartSeq: 0,
+        hasMoreOlder: false,
+        totalMessageCount: 0
+      }, '[CHAT]');
+      return { ok: false, notFound: true };
+    }
+
+    var migratedArr = cm.migrateConversationsPayload([targetConv]);
+    var canonicalConv = migratedArr[0] || targetConv;
+    var sliceRes = wcm.extractOlderConversationWindow(canonicalConv, {
+      beforeSeq: message.beforeSeq,
+      windowStartIndex: message.windowStartIndex,
+      maxTurns: message.maxTurns,
+      loadAll: Boolean(message.loadAll)
+    });
+    var uriFixedArr = mu.convertStoredConversationsToWebviewUris(webview, [{ id: convId, messages: sliceRes.olderMessages }]);
+    var olderForWebview = (uriFixedArr && uriFixedArr[0] && Array.isArray(uriFixedArr[0].messages))
+      ? uriFixedArr[0].messages
+      : sliceRes.olderMessages;
+
+    wr.postWebviewMessage(webview, {
+      type: 'olderTurnsLoaded',
+      conversationId: convId,
+      olderMessages: olderForWebview,
+      windowStartIndex: sliceRes.windowStartIndex,
+      windowStartSeq: sliceRes.windowStartSeq,
+      hasMoreOlder: sliceRes.hasMoreOlder,
+      totalMessageCount: sliceRes.totalMessageCount
+    }, '[CHAT]');
+    return {
+      ok: true,
+      olderMessages: olderForWebview,
+      windowStartIndex: sliceRes.windowStartIndex,
+      windowStartSeq: sliceRes.windowStartSeq,
+      hasMoreOlder: sliceRes.hasMoreOlder,
+      totalMessageCount: sliceRes.totalMessageCount
+    };
+  } catch (olderErr) {
+    console.error('[CHAT] Failed loading older turns for ' + convId + ':', olderErr ? olderErr.message : olderErr);
+    return { ok: false, error: olderErr ? olderErr.message : 'Older turns load failed' };
   }
 }
 

@@ -89,6 +89,14 @@ function routeRequestSingleConversation(ctx) {
   cc.handleRequestSingleConversation(ctx.message, ctx.webview, ctx.context);
 }
 
+function routeSaveConversationDelta(ctx) {
+  cc.handleSaveConversationDelta(ctx.message, ctx.webview, ctx.context);
+}
+
+function routeRequestOlderConversationTurns(ctx) {
+  cc.handleRequestOlderConversationTurns(ctx.message, ctx.webview, ctx.context);
+}
+
 function routeRenameConversation(ctx) {
   cc.handleRenameConversation(ctx.message, ctx.context);
 }
@@ -336,7 +344,9 @@ var IPC_ROUTE_TABLE = {
   terminalCommand: routeRunInTerminal,
   requestWorkspaceFolder: routeRequestWorkspaceFolder,
   saveConversations: routeSaveConversations,
+  saveConversationDelta: routeSaveConversationDelta,
   requestSingleConversation: routeRequestSingleConversation,
+  requestOlderConversationTurns: routeRequestOlderConversationTurns,
   renameConversation: routeRenameConversation,
   deleteConversation: routeDeleteConversation,
   clearAllConversations: routeClearAllConversations,

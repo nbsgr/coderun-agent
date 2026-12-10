@@ -848,7 +848,16 @@ export function applyCompactCheckpointMessage(message, targetChatCtx) {
       if (matchesTargetConv) {
         convMsgsForEst = Array.isArray(convs[ci].messages) ? convs[ci].messages : convMsgsForEst;
         if (typeof message.keptTailCount === 'number' && message.keptTailCount >= 0 && convMsgsForEst.length > 0) {
-          cpData.compactedUpTo = Math.max(-1, convMsgsForEst.length - message.keptTailCount - 1);
+          var splitWindowIdx = convMsgsForEst.length - message.keptTailCount - 1;
+          var winOffset = Number(convs[ci].windowStartIndex) || 0;
+          var totalEstCount = Math.max(convMsgsForEst.length + winOffset, Number(convs[ci].totalMessageCount) || 0);
+          cpData.compactedUpTo = Math.max(-1, totalEstCount - message.keptTailCount - 1);
+          if (!(typeof cpData.compactedUpToSeq === 'number' && cpData.compactedUpToSeq > 0) && splitWindowIdx >= 0 && splitWindowIdx < convMsgsForEst.length) {
+            var splitSeq = convMsgsForEst[splitWindowIdx] && convMsgsForEst[splitWindowIdx].seq;
+            if (typeof splitSeq === 'number' && splitSeq > 0) {
+              cpData.compactedUpToSeq = splitSeq;
+            }
+          }
         }
         if (cpData.isV2) {
           convs[ci].v2CompactionCheckpoint = cpData;
@@ -862,7 +871,9 @@ export function applyCompactCheckpointMessage(message, targetChatCtx) {
         break;
       }
     }
-    if (typeof window.saveDashboardConversations === 'function') {
+    if (typeof window.saveDashboardConversationById === 'function' && message.conversationId) {
+      window.saveDashboardConversationById(message.conversationId);
+    } else if (typeof window.saveDashboardConversations === 'function') {
       window.saveDashboardConversations(convs);
     }
   }

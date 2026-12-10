@@ -72,6 +72,22 @@ function migrateSingleConversation(conv) {
   var seqState = { _nextSeq: Number(upgraded._nextSeq) || 1 };
   upgraded.messages = acs.assignHostMessageSeqAndKind(normalizedList, seqState);
   upgraded._nextSeq = seqState._nextSeq;
+  if (
+    upgraded.compactCheckpoint &&
+    typeof upgraded.compactCheckpoint === 'object' &&
+    typeof upgraded.compactCheckpoint.compactedUpTo === 'number' &&
+    upgraded.compactCheckpoint.compactedUpTo >= 0 &&
+    !(typeof upgraded.compactCheckpoint.compactedUpToSeq === 'number' && upgraded.compactCheckpoint.compactedUpToSeq > 0) &&
+    upgraded.messages.length > 0
+  ) {
+    var cpBoundIdx = Math.min(Math.floor(upgraded.compactCheckpoint.compactedUpTo), upgraded.messages.length - 1);
+    var boundMsg = upgraded.messages[cpBoundIdx];
+    if (boundMsg && typeof boundMsg.seq === 'number' && boundMsg.seq > 0) {
+      upgraded.compactCheckpoint = Object.assign({}, upgraded.compactCheckpoint, {
+        compactedUpToSeq: boundMsg.seq
+      });
+    }
+  }
   return cd.deduplicateConversationRecord(upgraded, CURRENT_CHAT_SCHEMA_VERSION);
 }
 

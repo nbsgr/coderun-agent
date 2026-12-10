@@ -76,7 +76,65 @@ function findConversationById(list, convId) {
   return null;
 }
 
-export function saveConversations(changedConvId) {
+var _uiMsgCounter = 0;
+
+function ensureUiMsgId(msg) {
+  if (msg && typeof msg === 'object' && (!msg.msgId || typeof msg.msgId !== 'string')) {
+    _uiMsgCounter += 1;
+    msg.msgId = 'uim_' + Date.now() + '_' + _uiMsgCounter;
+  }
+  return msg;
+}
+
+function isConversationWindowed(conv) {
+  return Boolean(
+    conv &&
+    typeof conv === 'object' &&
+    (conv.isWindowed === true || conv.hasMoreOlder === true || (typeof conv.windowStartIndex === 'number' && conv.windowStartIndex > 0))
+  );
+}
+
+function stripWindowFieldsForPortableCopy(conv) {
+  if (!conv || typeof conv !== 'object') return conv;
+  var clean = Object.assign({}, conv);
+  delete clean.isWindowed;
+  delete clean.hasMoreOlder;
+  delete clean.windowStartIndex;
+  delete clean.windowStartSeq;
+  delete clean.totalMessageCount;
+  return clean;
+}
+
+function sendConversationDeltaToHost(conv, upsertMessages, deltaMeta) {
+  if (!conv || !conv.id || !ds.state.isVsCode || !window.VSCODE_API) return;
+  var msgSubset = Array.isArray(upsertMessages) ? upsertMessages : [];
+  var portableConv = ms.sanitizeConversationsForStorage([Object.assign({ id: conv.id, messages: msgSubset })])[0] || { id: conv.id, messages: [] };
+  var deltaPayload = {
+    conversationId: conv.id,
+    title: conv.title,
+    updatedAt: conv.updatedAt,
+    createdAt: conv.createdAt,
+    model: conv.model,
+    provider: conv.provider,
+    plan: conv.plan,
+    usage: conv.usage,
+    compactCheckpoint: conv.compactCheckpoint,
+    v2CompactionCheckpoint: conv.v2CompactionCheckpoint,
+    upsertMessages: Array.isArray(portableConv.messages) ? portableConv.messages : []
+  };
+  if (deltaMeta && typeof deltaMeta === 'object') {
+    if (typeof deltaMeta.truncateFromSeq === 'number' && deltaMeta.truncateFromSeq > 0) {
+      deltaPayload.truncateFromSeq = deltaMeta.truncateFromSeq;
+    }
+  }
+  window.VSCODE_API.postMessage({
+    type: "saveConversationDelta",
+    conversationId: conv.id,
+    delta: deltaPayload
+  });
+}
+
+export function saveConversations(changedConvId, opts) {
   saveStateToVscode();
   if (ds.state.isVsCode && window.VSCODE_API) {
     if (typeof changedConvId === 'string' && changedConvId) {
@@ -85,7 +143,15 @@ export function saveConversations(changedConvId) {
         if (targetConv.isSummaryOnly === true) {
           return;
         }
-        var portableSingle = ms.sanitizeConversationsForStorage([targetConv]);
+        if (isConversationWindowed(targetConv)) {
+          sendConversationDeltaToHost(
+            targetConv,
+            opts && Array.isArray(opts.upsertMessages) ? opts.upsertMessages : null,
+            opts && opts.deltaMeta ? opts.deltaMeta : null
+          );
+          return;
+        }
+        var portableSingle = ms.sanitizeConversationsForStorage([stripWindowFieldsForPortableCopy(targetConv)]);
         window.VSCODE_API.postMessage({
           type: "saveConversations",
           changedIds: [changedConvId],
@@ -94,18 +160,23 @@ export function saveConversations(changedConvId) {
         return;
       }
     }
-    var loadedOnly = [];
+    var nonWindowedLoaded = [];
     for (var li = 0; li < ds.state.conversations.length; li++) {
       var candidate = ds.state.conversations[li];
-      if (candidate && candidate.isSummaryOnly !== true) {
-        loadedOnly.push(candidate);
+      if (!candidate || candidate.isSummaryOnly === true) continue;
+      if (isConversationWindowed(candidate)) {
+        sendConversationDeltaToHost(candidate, null, null);
+        continue;
       }
+      nonWindowedLoaded.push(stripWindowFieldsForPortableCopy(candidate));
     }
-    var portableAll = ms.sanitizeConversationsForStorage(loadedOnly);
-    window.VSCODE_API.postMessage({
-      type: "saveConversations",
-      conversations: JSON.stringify(portableAll)
-    });
+    if (nonWindowedLoaded.length > 0) {
+      var portableAll = ms.sanitizeConversationsForStorage(nonWindowedLoaded);
+      window.VSCODE_API.postMessage({
+        type: "saveConversations",
+        conversations: JSON.stringify(portableAll)
+      });
+    }
     return;
   }
 
@@ -318,6 +389,79 @@ export function handleSingleConversationLoaded(msg) {
   }
 }
 
+// Reconcile host-assigned seq values onto UI messages after a delta upsert
+export function handleConversationDeltaAck(msg) {
+  if (!msg || !msg.conversationId) return;
+  var conv = findConversationById(ds.state.conversations, msg.conversationId);
+  if (!conv) return;
+  if (typeof msg.totalMessageCount === 'number' && msg.totalMessageCount >= 0) {
+    conv.totalMessageCount = msg.totalMessageCount;
+  }
+  var assigns = Array.isArray(msg.seqAssigns) ? msg.seqAssigns : [];
+  if (assigns.length === 0 || !Array.isArray(conv.messages)) return;
+  var assignMap = Object.create(null);
+  for (var ai = 0; ai < assigns.length; ai++) {
+    var a = assigns[ai];
+    if (a && a.msgId && typeof a.seq === 'number') {
+      assignMap[a.msgId] = a.seq;
+    }
+  }
+  for (var mi = 0; mi < conv.messages.length; mi++) {
+    var m = conv.messages[mi];
+    if (m && m.msgId && Object.prototype.hasOwnProperty.call(assignMap, m.msgId)) {
+      m.seq = assignMap[m.msgId];
+    }
+  }
+}
+
+// Prepend older turns received from the host idempotently without duplicating loaded messages
+export function handleOlderTurnsLoaded(msg) {
+  var convId = msg && msg.conversationId;
+  if (convId && ds.state.loadingOlderConversationIds) {
+    delete ds.state.loadingOlderConversationIds[convId];
+  }
+  if (!convId) return;
+  var conv = findConversationById(ds.state.conversations, convId);
+  if (!conv) return;
+
+  var existing = Array.isArray(conv.messages) ? conv.messages : [];
+  var existingSeqs = Object.create(null);
+  var existingMsgIds = Object.create(null);
+  for (var ei = 0; ei < existing.length; ei++) {
+    var em = existing[ei];
+    if (!em) continue;
+    if (typeof em.seq === 'number' && em.seq > 0) existingSeqs[em.seq] = true;
+    if (typeof em.msgId === 'string' && em.msgId) existingMsgIds[em.msgId] = true;
+  }
+
+  var incomingOlder = Array.isArray(msg.olderMessages) ? msg.olderMessages : [];
+  var uniqueOlder = [];
+  for (var oi = 0; oi < incomingOlder.length; oi++) {
+    var om = incomingOlder[oi];
+    if (!om) continue;
+    if (typeof om.seq === 'number' && om.seq > 0 && existingSeqs[om.seq]) continue;
+    if (typeof om.msgId === 'string' && om.msgId && existingMsgIds[om.msgId]) continue;
+    uniqueOlder.push(om);
+  }
+
+  conv.messages = uniqueOlder.concat(existing);
+  conv.windowStartIndex = typeof msg.windowStartIndex === 'number' ? msg.windowStartIndex : 0;
+  conv.windowStartSeq = typeof msg.windowStartSeq === 'number' ? msg.windowStartSeq : 0;
+  conv.hasMoreOlder = Boolean(msg.hasMoreOlder);
+  conv.totalMessageCount = typeof msg.totalMessageCount === 'number' ? msg.totalMessageCount : conv.messages.length;
+  conv.isWindowed = Boolean(conv.hasMoreOlder || conv.windowStartIndex > 0);
+
+  if (ds.state.activeConversationId === conv.id) {
+    if (typeof window !== 'undefined' && typeof window.prependOlderHistoryTurns === 'function') {
+      window.prependOlderHistoryTurns(conv, uniqueOlder, msg);
+    } else if (typeof ds.hooks.prependOlderHistoryTurns === 'function') {
+      ds.hooks.prependOlderHistoryTurns(conv, uniqueOlder, msg);
+    } else if (typeof ds.hooks.selectConversation === 'function') {
+      ds.hooks.selectConversation(conv.id, { skipSidebarRender: true });
+    }
+  }
+}
+
 export function saveConversationMessage(convId, role, content, extra) {
   extra = extra || {};
   var conversation = null;
@@ -358,7 +502,9 @@ export function saveConversationMessage(convId, role, content, extra) {
   if (extra.error) message.error = extra.error;
 
   var last = conversation.messages[conversation.messages.length - 1];
+  var touchedMsg = null;
   if (last && last.role === role) {
+    ensureUiMsgId(last);
     if (content) last.content = content;
     if (message.thinking) last.thinking = message.thinking;
     if (message.thinkingKey) last.thinkingKey = message.thinkingKey;
@@ -371,8 +517,14 @@ export function saveConversationMessage(convId, role, content, extra) {
     if (message.tool_name) last.tool_name = message.tool_name;
     if (message.result) last.result = message.result;
     if (message.error) last.error = message.error;
+    touchedMsg = last;
   } else {
+    ensureUiMsgId(message);
     conversation.messages.push(message);
+    if (typeof conversation.totalMessageCount === 'number') {
+      conversation.totalMessageCount += 1;
+    }
+    touchedMsg = message;
   }
 
   if (conversation.title === "New chat" && role === "user" && content) {
@@ -381,7 +533,7 @@ export function saveConversationMessage(convId, role, content, extra) {
 
   conversation.updatedAt = message.timestamp || Date.now();
   sortConversationsByRecentActivity(ds.state.conversations);
-  saveConversations(convId);
+  saveConversations(convId, isConversationWindowed(conversation) ? { upsertMessages: [touchedMsg] } : null);
   ds.hooks.renderSidebar();
 }
 
@@ -412,6 +564,7 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
     }
   }
 
+  var deltaUpserts = [];
   if (newMessages && newMessages.length) {
     var firstNew = newMessages[0];
     var firstNewText = firstNew && typeof firstNew.content === 'string' ? firstNew.content.trim() : '';
@@ -426,12 +579,14 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
         firstNewText.startsWith('[SYSTEM RUNTIME NOTICE:')
       )
     );
+    var convWindowed = isConversationWindowed(conversation);
     var firstOld = (conversation.messages && conversation.messages[0]) ? conversation.messages[0] : null;
     var canSafelyReplaceHistory = Boolean(
       firstNew &&
       firstNew.role === 'user' &&
       !isFirstNewSynthetic &&
       (
+        convWindowed ||
         !firstOld ||
         firstOld.role !== 'user' ||
         newMessages.length >= conversation.messages.length
@@ -439,14 +594,34 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
     );
     if (canSafelyReplaceHistory) {
       var existingToolById = {};
+      var existingByMsgId = {};
+      var existingBySeq = {};
       for (var oti = 0; oti < (conversation.messages || []).length; oti++) {
         var oldEntry = conversation.messages[oti];
-        if (oldEntry && oldEntry.role === 'tool' && oldEntry.tool_call_id) {
+        if (!oldEntry) continue;
+        if (oldEntry.role === 'tool' && oldEntry.tool_call_id) {
           existingToolById[oldEntry.tool_call_id] = oldEntry;
+        }
+        if (typeof oldEntry.msgId === 'string' && oldEntry.msgId) {
+          existingByMsgId[oldEntry.msgId] = oldEntry;
+        }
+        if (typeof oldEntry.seq === 'number' && oldEntry.seq > 0) {
+          existingBySeq[oldEntry.seq] = oldEntry;
+        }
+      }
+      var windowStartSeq = Number(conversation.windowStartSeq) || 0;
+      var windowSliceStart = 0;
+      if (convWindowed && windowStartSeq > 0) {
+        for (var ws = 0; ws < newMessages.length; ws++) {
+          var wsMsg = newMessages[ws];
+          if (wsMsg && typeof wsMsg.seq === 'number' && wsMsg.seq >= windowStartSeq) {
+            windowSliceStart = ws;
+            break;
+          }
         }
       }
       var mergedAll = [];
-      for (var ma = 0; ma < newMessages.length; ma++) {
+      for (var ma = windowSliceStart; ma < newMessages.length; ma++) {
         if (newMessages[ma] && (
           newMessages[ma].kind === 'checkpoint' ||
           newMessages[ma].kind === 'notice' ||
@@ -461,7 +636,9 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
         var nMsg = Object.assign({}, newMessages[ma]);
         var oldMsg = (nMsg.role === 'tool' && nMsg.tool_call_id && existingToolById[nMsg.tool_call_id])
           ? existingToolById[nMsg.tool_call_id]
-          : ((conversation.messages && conversation.messages[ma]) ? conversation.messages[ma] : null);
+          : ((typeof nMsg.seq === 'number' && existingBySeq[nMsg.seq]) ||
+             (nMsg.msgId && existingByMsgId[nMsg.msgId]) ||
+             ((conversation.messages && conversation.messages[ma - windowSliceStart]) ? conversation.messages[ma - windowSliceStart] : null));
         if (!nMsg.model) {
           nMsg.model = (oldMsg && oldMsg.model) || (nMsg.role === 'user' ? ds.state.selectedModel : '') || '';
         }
@@ -495,6 +672,10 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
         if (typeof nMsg.seq !== 'number' && oldMsg && typeof oldMsg.seq === 'number') {
           nMsg.seq = oldMsg.seq;
         }
+        if (!nMsg.msgId && oldMsg && oldMsg.msgId) {
+          nMsg.msgId = oldMsg.msgId;
+        }
+        ensureUiMsgId(nMsg);
         if (!nMsg.kind && oldMsg && oldMsg.kind) {
           nMsg.kind = oldMsg.kind;
         }
@@ -503,6 +684,15 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
       }
       if (mergedAll.length > 0) {
         conversation.messages = mergedAll;
+        if (convWindowed) {
+          conversation.totalMessageCount = (Number(conversation.windowStartIndex) || 0) + mergedAll.length;
+          // Send delta only for the active trailing turn so IPC stays compact
+          var tailDeltaStart = mergedAll.length - 1;
+          while (tailDeltaStart > 0 && mergedAll[tailDeltaStart] && mergedAll[tailDeltaStart].role !== 'user') {
+            tailDeltaStart--;
+          }
+          deltaUpserts = mergedAll.slice(Math.max(0, tailDeltaStart));
+        }
       }
     } else {
       var lastUserIdx = -1;
@@ -522,6 +712,7 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
         var candText = typeof cand.content === 'string' ? cand.content.trim() : '';
         if (candText.startsWith('## COMPACTED CONTEXT CHECKPOINT') || candText.startsWith('[SYSTEM RUNTIME NOTICE:')) continue;
         var item = Object.assign({}, cand);
+        ensureUiMsgId(item);
         if (!item.model) item.model = ds.state.selectedModel || '';
         if (!item.provider) item.provider = ds.state.selectedProvider || '';
         if (item.thinkingKey && item.thinking && !item[item.thinkingKey]) {
@@ -536,6 +727,7 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
         } else {
           conversation.messages = conversation.messages.concat(msgsToAppend);
         }
+        deltaUpserts = msgsToAppend;
       }
     }
   }
@@ -561,7 +753,32 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
 
   conversation.updatedAt = Date.now();
   sortConversationsByRecentActivity(ds.state.conversations);
-  saveConversations(convId);
+  saveConversations(convId, isConversationWindowed(conversation) ? { upsertMessages: deltaUpserts } : null);
+  ds.hooks.renderSidebar();
+}
+
+// Rewind a conversation safely from a specific monotonic seq using host delta sync
+export function truncateConversationFromSeq(convId, fromSeq) {
+  var conversation = findConversationById(ds.state.conversations, convId);
+  if (!conversation || typeof fromSeq !== 'number' || fromSeq <= 0) return;
+  if (Array.isArray(conversation.messages)) {
+    var kept = [];
+    for (var i = 0; i < conversation.messages.length; i++) {
+      var m = conversation.messages[i];
+      if (!m || (typeof m.seq === 'number' && m.seq >= fromSeq)) continue;
+      kept.push(m);
+    }
+    conversation.messages = kept;
+    if (isConversationWindowed(conversation)) {
+      conversation.totalMessageCount = (Number(conversation.windowStartIndex) || 0) + kept.length;
+    }
+  }
+  conversation.updatedAt = Date.now();
+  if (ds.state.isVsCode && window.VSCODE_API) {
+    sendConversationDeltaToHost(conversation, null, { truncateFromSeq: Math.floor(fromSeq) });
+  } else {
+    saveConversations(convId);
+  }
   ds.hooks.renderSidebar();
 }
 

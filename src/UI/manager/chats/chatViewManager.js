@@ -572,6 +572,9 @@ export function registerChatHooks() {
   cx.hooks.handleWelcomeAction = cb.handleWelcomeAction;
   cx.hooks.handleEvent = se.handleEvent;
   cx.hooks.loadHistory = hl.loadHistory;
+  if (typeof window !== 'undefined') {
+    window.prependOlderHistoryTurns = hl.prependOlderHistoryTurns;
+  }
   cx.hooks.resolvePermissionItem = pm.resolvePermissionItem;
   cx.hooks.setDiffCardStatus = df.setDiffCardStatus;
   cx.hooks.setStreaming = se.setStreaming;

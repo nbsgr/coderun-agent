@@ -92,6 +92,8 @@ function bindWebviewGlobals() {
   window.selectDashboardConversation = cs.selectDashboardConversation;
   window.getDashboardConversations = ds.getDashboardConversations;
   window.saveDashboardConversations = cs.saveDashboardConversations;
+  window.saveDashboardConversationById = cs.saveConversations;
+  window.truncateConversationFromSeq = cs.truncateConversationFromSeq;
   window.renderDashboardTraces = tv.renderTracesView;
 
   window.markSubagentCheckpointUndone = ck.markSubagentCheckpointUndone;

@@ -402,6 +402,33 @@ function shouldAutoCompact(messages, checkpoint) {
   var totalTurns = countUserTurns(messages);
   var compactedTurns = 0;
 
+  var hasSeqBoundary = Boolean(
+    checkpoint &&
+    typeof checkpoint.compactedUpToSeq === 'number' &&
+    checkpoint.compactedUpToSeq > 0
+  );
+  if (hasSeqBoundary) {
+    var anyMsgHasSeq = false;
+    for (var si = 0; si < messages.length; si++) {
+      if (messages[si] && typeof messages[si].seq === 'number' && messages[si].seq > 0) {
+        anyMsgHasSeq = true;
+        break;
+      }
+    }
+    if (anyMsgHasSeq) {
+      for (var sj = 0; sj < messages.length; sj++) {
+        var sMsg = messages[sj];
+        if (!sMsg || typeof sMsg.seq !== 'number' || sMsg.seq > checkpoint.compactedUpToSeq) {
+          continue;
+        }
+        if (sMsg.role === 'user' && !isSyntheticFeedbackMessage(sMsg)) {
+          compactedTurns++;
+        }
+      }
+      return (totalTurns - compactedTurns) > COMPACT_TURN_THRESHOLD;
+    }
+  }
+
   if (checkpoint && checkpoint.compactedUpTo >= 0) {
     for (var i = 0; i <= checkpoint.compactedUpTo && i < messages.length; i++) {
       if (messages[i] && messages[i].role === 'user') {
@@ -437,14 +464,26 @@ function buildCompactCheckpoint(messages, checkpointNumber, previousCheckpoint) 
   checkpointNumber = checkpointNumber || 1;
 
   var isIncrementalSlice = Boolean(previousCheckpoint && previousCheckpoint._incrementalSlice);
-  var prevCp = (isIncrementalSlice || (previousCheckpoint &&
+  var prevHasSeq = Boolean(previousCheckpoint && typeof previousCheckpoint.compactedUpToSeq === 'number' && previousCheckpoint.compactedUpToSeq > 0);
+  var seqStartIdx = -1;
+  if (prevHasSeq && !isIncrementalSlice) {
+    for (var psi = 0; psi < messages.length; psi++) {
+      if (messages[psi] && typeof messages[psi].seq === 'number' && messages[psi].seq > previousCheckpoint.compactedUpToSeq) {
+        seqStartIdx = psi;
+        break;
+      }
+    }
+  }
+  var prevCp = (isIncrementalSlice || seqStartIdx > 0 || (previousCheckpoint &&
     typeof previousCheckpoint.compactedUpTo === 'number' &&
     previousCheckpoint.compactedUpTo >= 0 &&
     previousCheckpoint.compactedUpTo < messages.length - 1))
     ? previousCheckpoint
     : null;
 
-  var targetMessages = (prevCp && !isIncrementalSlice) ? messages.slice(prevCp.compactedUpTo + 1) : messages;
+  var targetMessages = (prevCp && !isIncrementalSlice)
+    ? (seqStartIdx > 0 ? messages.slice(seqStartIdx) : messages.slice(prevCp.compactedUpTo + 1))
+    : messages;
   var newPrompts = extractUserPrompts(targetMessages);
   var userPrompts = prevCp ? mergeIncrementalPromptList(prevCp.userPrompts, newPrompts) : newPrompts;
   var assistantData = extractAssistantContent(targetMessages);
@@ -483,6 +522,18 @@ function buildCompactCheckpoint(messages, checkpointNumber, previousCheckpoint) 
     assistantSummary = prevCp.responseSummary;
   }
 
+  var compactedUpToSeq = 0;
+  for (var sq = messages.length - 1; sq >= 0; sq--) {
+    var sqVal = messages[sq] && messages[sq].seq;
+    if (typeof sqVal === 'number' && Number.isFinite(sqVal) && sqVal > 0) {
+      compactedUpToSeq = Math.floor(sqVal);
+      break;
+    }
+  }
+  if (!compactedUpToSeq && prevCp && typeof prevCp.compactedUpToSeq === 'number' && prevCp.compactedUpToSeq > 0) {
+    compactedUpToSeq = prevCp.compactedUpToSeq;
+  }
+
   var checkpoint = {
     id: 'cp' + checkpointNumber,
     turnRange: turnRange,
@@ -493,6 +544,7 @@ function buildCompactCheckpoint(messages, checkpointNumber, previousCheckpoint) 
     assistantResponses: mergedResponses,
     toolLog: toolLog,
     compactedUpTo: messages.length - 1,
+    compactedUpToSeq: compactedUpToSeq,
     content: '',
     createdAt: Date.now()
   };

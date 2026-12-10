@@ -56,27 +56,102 @@ function findMatchingToolResponse(messages, toolId, assistantMsgIndex, toolCallI
   return null;
 }
 
-export function loadHistory(chatCtx, msgList, messages) {
-  if (!msgList || !messages) return;
-  msgList.innerHTML = '';
+function requestOlderTurnsFromHost(chatCtx, barEl, loadAll) {
+  var conv = chatCtx && chatCtx.conversation;
+  if (!conv || !conv.id || !window.VSCODE_API) return;
+  var buttons = barEl ? barEl.querySelectorAll('button') : [];
+  for (var bi = 0; bi < buttons.length; bi++) {
+    buttons[bi].disabled = true;
+  }
+  var labelEl = barEl ? barEl.querySelector('.cr-load-older-btn') : null;
+  if (labelEl) {
+    labelEl.textContent = loadAll ? 'Loading all turns...' : 'Loading earlier turns...';
+  }
+  window.VSCODE_API.postMessage({
+    type: 'requestOlderConversationTurns',
+    conversationId: conv.id,
+    beforeSeq: conv.windowStartSeq || 0,
+    windowStartIndex: conv.windowStartIndex || 0,
+    maxTurns: loadAll ? 0 : 20,
+    loadAll: Boolean(loadAll)
+  });
+}
 
-  if (messages.length === 0) {
-    cb.renderWelcomeScreen(chatCtx, msgList);
-    msgList.scrollTop = 0;
+function buildLoadOlderBar(chatCtx, conv) {
+  var loadedCount = (conv && Array.isArray(conv.messages)) ? conv.messages.length : 0;
+  var totalCount = (conv && typeof conv.totalMessageCount === 'number' && conv.totalMessageCount > loadedCount)
+    ? conv.totalMessageCount
+    : loadedCount;
+  var bar = cx.mk('div', 'cr-load-older-bar');
+
+  var infoSpan = cx.mk('span', 'cr-load-older-info');
+  infoSpan.textContent = 'Showing latest ' + loadedCount + ' of ' + totalCount + ' messages';
+  bar.appendChild(infoSpan);
+
+  var actionsWrap = cx.mk('div', 'cr-load-older-actions');
+  var loadMoreBtn = cx.mk('button', 'cr-load-older-btn');
+  loadMoreBtn.type = 'button';
+  loadMoreBtn.textContent = 'Load earlier turns';
+  function onLoadOlderClick() {
+    requestOlderTurnsFromHost(chatCtx, bar, false);
+  }
+  loadMoreBtn.addEventListener('click', onLoadOlderClick);
+  actionsWrap.appendChild(loadMoreBtn);
+
+  var loadAllBtn = cx.mk('button', 'cr-load-older-all-btn');
+  loadAllBtn.type = 'button';
+  loadAllBtn.textContent = 'Load all';
+  function onLoadAllClick() {
+    requestOlderTurnsFromHost(chatCtx, bar, true);
+  }
+  loadAllBtn.addEventListener('click', onLoadAllClick);
+  actionsWrap.appendChild(loadAllBtn);
+
+  bar.appendChild(actionsWrap);
+  return bar;
+}
+
+function syncLoadOlderBarInList(chatCtx, msgList) {
+  if (!msgList) return;
+  var conv = chatCtx && chatCtx.conversation;
+  var existingBar = msgList.querySelector('.cr-load-older-bar');
+  if (!conv || !conv.hasMoreOlder) {
+    if (existingBar && existingBar.parentNode) {
+      existingBar.parentNode.removeChild(existingBar);
+    }
     return;
   }
+  var nextBar = buildLoadOlderBar(chatCtx, conv);
+  if (existingBar && existingBar.parentNode) {
+    existingBar.parentNode.replaceChild(nextBar, existingBar);
+  } else {
+    msgList.insertBefore(nextBar, msgList.firstChild);
+  }
+}
 
-  var checkpoint = (chatCtx && chatCtx.conversation && chatCtx.conversation.compactCheckpoint)
-    ? chatCtx.conversation.compactCheckpoint
-    : ((chatCtx && chatCtx.conversation && chatCtx.conversation.v2CompactionCheckpoint) ? chatCtx.conversation.v2CompactionCheckpoint : null);
-  var checkpointRendered = false;
-  var compactedUpToIndex = (checkpoint && checkpoint.compactedUpTo >= 0) ? checkpoint.compactedUpTo : -1;
+function collapseNonRunningDetails(rootEl) {
+  if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+  var allDetails = rootEl.querySelectorAll('details');
+  for (var i = 0; i < allDetails.length; i++) {
+    var detEl = allDetails[i];
+    if (detEl.classList && (detEl.classList.contains('cr-checkpoint-bubble') || detEl.classList.contains('cr-diff-details'))) {
+      continue;
+    }
+    if (detEl.dataset && detEl.dataset.status === 'running') {
+      continue;
+    }
+    detEl.open = false;
+    delete detEl.dataset.userOpened;
+    delete detEl.dataset.userClosed;
+  }
+}
 
+// Group a contiguous message slice into user turns and render them into targetContainer
+function renderMessagesSliceIntoContainer(chatCtx, sliceMessages, targetListContainer, sliceStartIdx, cpState) {
   var turns = [];
   var currentTurn = null;
-
-  for (var i = 0; i < messages.length; i++) {
-    var m = messages[i];
+  for (var i = 0; i < sliceMessages.length; i++) {
+    var m = sliceMessages[i];
     if (m.role === 'user') {
       if (currentTurn) {
         turns.push(currentTurn);
@@ -93,19 +168,21 @@ export function loadHistory(chatCtx, msgList, messages) {
     turns.push(currentTurn);
   }
 
-  var targetListContainer = (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function')
-    ? document.createDocumentFragment()
-    : msgList;
+  var msgIndexTracker = sliceStartIdx - 1;
+  var checkpoint = cpState ? cpState.checkpoint : null;
+  var compactedUpToIndex = cpState ? cpState.compactedUpToIndex : -1;
+  var compactedUpToSeq = cpState ? cpState.compactedUpToSeq : 0;
 
-  var msgIndexTracker = -1;
-  if (chatCtx && chatCtx.S) {
-    chatCtx.S.isHistoryReplay = true;
-  }
-  try {
-    for (var ti = 0; ti < turns.length; ti++) {
+  for (var ti = 0; ti < turns.length; ti++) {
     var turn = turns[ti];
+    var turnMaxSeq = 0;
+    var turnHasSeq = false;
     if (turn.user) {
       msgIndexTracker++;
+      if (typeof turn.user.seq === 'number' && turn.user.seq > 0) {
+        turnHasSeq = true;
+        if (turn.user.seq > turnMaxSeq) turnMaxSeq = turn.user.seq;
+      }
       var renderUserText = typeof turn.user.content === 'string' ? turn.user.content : '';
       if (renderUserText.trim().startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
         var toolLogIdx = renderUserText.indexOf('### Tool Executions Log');
@@ -131,6 +208,10 @@ export function loadHistory(chatCtx, msgList, messages) {
       for (var mi = 0; mi < turn.botMessages.length; mi++) {
         msgIndexTracker++;
         var m = turn.botMessages[mi];
+        if (m && typeof m.seq === 'number' && m.seq > 0) {
+          turnHasSeq = true;
+          if (m.seq > turnMaxSeq) turnMaxSeq = m.seq;
+        }
         if (m.role === 'assistant') {
           var content = m.content || '';
           var thinking = m.thinking || m.reasoning_content || m.reasoning || m.thought || m.thoughts || m.thinking_content || m.reasoning_text || null;
@@ -330,16 +411,76 @@ export function loadHistory(chatCtx, msgList, messages) {
       }
     }
 
-    if (checkpoint && !checkpointRendered && msgIndexTracker >= compactedUpToIndex) {
-      ck.appendCompactCheckpoint(targetListContainer, checkpoint);
-      checkpointRendered = true;
+    if (checkpoint && cpState && !cpState.checkpointRendered) {
+      var hitSeqBoundary = Boolean(compactedUpToSeq > 0 && turnHasSeq && turnMaxSeq >= compactedUpToSeq);
+      var hitIdxBoundary = Boolean((compactedUpToSeq <= 0 || !turnHasSeq) && compactedUpToIndex >= 0 && msgIndexTracker >= compactedUpToIndex);
+      if (hitSeqBoundary || hitIdxBoundary) {
+        ck.appendCompactCheckpoint(targetListContainer, checkpoint);
+        cpState.checkpointRendered = true;
+      }
     }
   }
+}
 
-  if (checkpoint && !checkpointRendered) {
-    ck.appendCompactCheckpoint(targetListContainer, checkpoint);
-    checkpointRendered = true;
+export function loadHistory(chatCtx, msgList, messages) {
+  if (!msgList || !messages) return;
+  msgList.innerHTML = '';
+
+  var conv = chatCtx && chatCtx.conversation;
+  if (messages.length === 0 && !(conv && conv.hasMoreOlder)) {
+    cb.renderWelcomeScreen(chatCtx, msgList);
+    msgList.scrollTop = 0;
+    return;
   }
+
+  var checkpoint = (conv && conv.compactCheckpoint)
+    ? conv.compactCheckpoint
+    : ((conv && conv.v2CompactionCheckpoint) ? conv.v2CompactionCheckpoint : null);
+  var compactedUpToIndex = (checkpoint && checkpoint.compactedUpTo >= 0) ? checkpoint.compactedUpTo : -1;
+  var compactedUpToSeq = (checkpoint && typeof checkpoint.compactedUpToSeq === 'number' && checkpoint.compactedUpToSeq > 0) ? checkpoint.compactedUpToSeq : 0;
+  var sliceStartIdx = (conv && typeof conv.windowStartIndex === 'number' && conv.windowStartIndex > 0) ? conv.windowStartIndex : 0;
+
+  var targetListContainer = (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function')
+    ? document.createDocumentFragment()
+    : msgList;
+
+  if (conv && conv.hasMoreOlder) {
+    targetListContainer.appendChild(buildLoadOlderBar(chatCtx, conv));
+  }
+
+  var cpState = {
+    checkpoint: checkpoint,
+    compactedUpToIndex: compactedUpToIndex,
+    compactedUpToSeq: compactedUpToSeq,
+    checkpointRendered: false
+  };
+
+  // Show checkpoint summary right below load-older banner if compaction occurred in unloaded older turns
+  var firstMsgSeq = (messages[0] && typeof messages[0].seq === 'number') ? messages[0].seq : 0;
+  var checkpointIsBeforeWindow = Boolean(
+    checkpoint &&
+    conv &&
+    conv.isWindowed &&
+    ((compactedUpToSeq > 0 && firstMsgSeq > compactedUpToSeq) ||
+     (compactedUpToSeq <= 0 && compactedUpToIndex >= 0 && sliceStartIdx > compactedUpToIndex))
+  );
+  if (checkpointIsBeforeWindow) {
+    var topCpRow = ck.appendCompactCheckpoint(targetListContainer, checkpoint);
+    if (topCpRow && topCpRow.classList) {
+      topCpRow.classList.add('cr-cp-window-top');
+    }
+    cpState.checkpointRendered = true;
+  }
+
+  if (chatCtx && chatCtx.S) {
+    chatCtx.S.isHistoryReplay = true;
+  }
+  try {
+    renderMessagesSliceIntoContainer(chatCtx, messages, targetListContainer, sliceStartIdx, cpState);
+    if (checkpoint && !cpState.checkpointRendered) {
+      ck.appendCompactCheckpoint(targetListContainer, checkpoint);
+      cpState.checkpointRendered = true;
+    }
   } finally {
     if (chatCtx && chatCtx.S) {
       chatCtx.S.isHistoryReplay = false;
@@ -350,19 +491,70 @@ export function loadHistory(chatCtx, msgList, messages) {
     msgList.appendChild(targetListContainer);
   }
 
-  var allHistoryDetails = msgList.querySelectorAll('details');
-  for (var ahd = 0; ahd < allHistoryDetails.length; ahd++) {
-    var detEl = allHistoryDetails[ahd];
-    if (detEl.classList && (detEl.classList.contains('cr-checkpoint-bubble') || detEl.classList.contains('cr-diff-details'))) {
-      continue;
-    }
-    if (detEl.dataset && detEl.dataset.status === 'running') {
-      continue;
-    }
-    detEl.open = false;
-    delete detEl.dataset.userOpened;
-    delete detEl.dataset.userClosed;
+  collapseNonRunningDetails(msgList);
+  cx.scrollBottom(msgList, true);
+}
+
+// Prepend newly fetched older turns into the active chat DOM without resetting existing cards or scroll offset
+export function prependOlderHistoryTurns(conv, uniqueOlder, metaMsg) {
+  var chatCtx = (typeof window !== 'undefined' && window._activeChatCtx) ? window._activeChatCtx : null;
+  if (!chatCtx || !conv || chatCtx.convId !== conv.id || !chatCtx.msgList) return;
+  var msgList = chatCtx.msgList;
+  var prevHeight = msgList.scrollHeight || 0;
+  var prevTop = msgList.scrollTop || 0;
+
+  if (!Array.isArray(uniqueOlder) || uniqueOlder.length === 0) {
+    syncLoadOlderBarInList(chatCtx, msgList);
+    return;
   }
 
-  cx.scrollBottom(msgList, true);
+  var topCpFallback = msgList.querySelector('.cr-cp-window-top');
+  var checkpoint = (conv && conv.compactCheckpoint)
+    ? conv.compactCheckpoint
+    : ((conv && conv.v2CompactionCheckpoint) ? conv.v2CompactionCheckpoint : null);
+  var compactedUpToSeq = (checkpoint && typeof checkpoint.compactedUpToSeq === 'number' && checkpoint.compactedUpToSeq > 0) ? checkpoint.compactedUpToSeq : 0;
+  var compactedUpToIndex = (checkpoint && checkpoint.compactedUpTo >= 0) ? checkpoint.compactedUpTo : -1;
+  var newWindowStartIdx = (metaMsg && typeof metaMsg.windowStartIndex === 'number') ? metaMsg.windowStartIndex : (conv.windowStartIndex || 0);
+  var olderLastSeq = (uniqueOlder[uniqueOlder.length - 1] && typeof uniqueOlder[uniqueOlder.length - 1].seq === 'number') ? uniqueOlder[uniqueOlder.length - 1].seq : 0;
+  var olderEndIdx = newWindowStartIdx + uniqueOlder.length - 1;
+  var cpNowInsideLoaded = Boolean(
+    topCpFallback &&
+    checkpoint &&
+    ((compactedUpToSeq > 0 && olderLastSeq >= compactedUpToSeq) ||
+     (compactedUpToSeq <= 0 && compactedUpToIndex >= 0 && olderEndIdx >= compactedUpToIndex))
+  );
+
+  if (cpNowInsideLoaded) {
+    loadHistory(chatCtx, msgList, conv.messages || []);
+    msgList.scrollTop = Math.max(0, prevTop + ((msgList.scrollHeight || 0) - prevHeight));
+    return;
+  }
+
+  syncLoadOlderBarInList(chatCtx, msgList);
+
+  var frag = (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function')
+    ? document.createDocumentFragment()
+    : null;
+  if (!frag) {
+    loadHistory(chatCtx, msgList, conv.messages || []);
+    return;
+  }
+
+  if (chatCtx.S) chatCtx.S.isHistoryReplay = true;
+  try {
+    renderMessagesSliceIntoContainer(chatCtx, uniqueOlder, frag, newWindowStartIdx, {
+      checkpoint: null,
+      compactedUpToIndex: -1,
+      compactedUpToSeq: 0,
+      checkpointRendered: true
+    });
+  } finally {
+    if (chatCtx.S) chatCtx.S.isHistoryReplay = false;
+  }
+
+  collapseNonRunningDetails(frag);
+  var barAfterSync = msgList.querySelector('.cr-load-older-bar');
+  var insertAnchor = barAfterSync ? barAfterSync.nextSibling : msgList.firstChild;
+  msgList.insertBefore(frag, insertAnchor);
+  msgList.scrollTop = Math.max(0, prevTop + ((msgList.scrollHeight || 0) - prevHeight));
 }
