@@ -84,9 +84,26 @@ export function isLocalEndpoint(config) {
   }
 }
 
+export var MIN_PROVIDER_TIMEOUT_MS = 120000; // 2 minutes minimum for all API requests
+export var LOCAL_PROVIDER_TIMEOUT_MS = 600000; // 10 minutes default for local runtimes
+
+// Resolve initial request timeout (minimum 2 minutes for cloud APIs, 10 minutes for local endpoints)
 export function getProviderTimeout(config) {
-  if (isLocalEndpoint(config)) {
-    return 600000;
+  var configured = config && Number(config.requestTimeoutMs);
+  if (Number.isFinite(configured) && configured > 0) {
+    return Math.max(MIN_PROVIDER_TIMEOUT_MS, Math.floor(configured));
   }
-  return 30000;
+  if (isLocalEndpoint(config)) {
+    return LOCAL_PROVIDER_TIMEOUT_MS;
+  }
+  return MIN_PROVIDER_TIMEOUT_MS;
+}
+
+// Resolve between-chunk stream idle timeout (at least 2 minutes across cloud and local streams)
+export function getProviderStreamIdleTimeout(config) {
+  var configured = config && Number(config.requestTimeoutMs);
+  if (Number.isFinite(configured) && configured >= MIN_PROVIDER_TIMEOUT_MS) {
+    return Math.min(Math.floor(configured), 300000);
+  }
+  return MIN_PROVIDER_TIMEOUT_MS;
 }

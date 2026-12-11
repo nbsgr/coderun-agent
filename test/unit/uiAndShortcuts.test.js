@@ -29,6 +29,8 @@ import { handleSaveSettings } from '../../src/extension/controller/settings/sett
 import * as sbResizer114 from '../../src/UI/manager/dashboard/sidebarResizer.js';
 import * as sbThreads117 from '../../src/UI/manager/dashboard/sidebarThreads.js';
 import * as ds114 from '../../src/UI/manager/dashboard/dashboardState.js';
+import * as cb119 from '../../src/UI/manager/chats/chatBubbles.js';
+import * as cx119 from '../../src/UI/manager/chats/chatContextState.js';
 import { ensureToolsRegistered, createVmMockElement } from '../helpers/testEnv.js';
 import { readContractSource } from '../helpers/sourceContract.js';
 
@@ -1353,4 +1355,156 @@ export async function runUiAndShortcutsTests(ctx) {
     if (prevDoc117 === undefined) delete globalThis.document; else globalThis.document = prevDoc117;
   }
   console.log('✓ Vector 117 Passed: Narrow overlay sidebar auto-dismiss & wide mode preservation verified.');
+
+  // --- TEST 119: Stream Error Continue / Quit Controls & Zero-User-Bubble Resume ---
+  console.log('\n--- TEST 119: Stream Error Continue / Quit Controls & Resume Continuation ---');
+  var prevDoc119 = globalThis.document;
+  var prevHookCont119 = cx119.hooks.doContinue;
+  var prevHookStream119 = cx119.hooks.setStreaming;
+  try {
+    function makeMiniNode119(tag, cls) {
+      var listeners = {};
+      var node = {
+        tagName: String(tag || 'DIV').toUpperCase(),
+        className: cls || '',
+        children: [],
+        parentNode: null,
+        style: {},
+        _innerHtml: '',
+        textContent: '',
+        type: '',
+        appendChild: function appendChild119(ch) {
+          ch.parentNode = node;
+          node.children.push(ch);
+          return ch;
+        },
+        insertBefore: function insertBefore119(ch, ref) {
+          var idx = node.children.indexOf(ref);
+          ch.parentNode = node;
+          if (idx === -1) node.children.push(ch);
+          else node.children.splice(idx, 0, ch);
+          return ch;
+        },
+        removeChild: function removeChild119(ch) {
+          var idx = node.children.indexOf(ch);
+          if (idx !== -1) node.children.splice(idx, 1);
+          ch.parentNode = null;
+        },
+        replaceChild: function replaceChild119(nextEl, oldEl) {
+          var idx = node.children.indexOf(oldEl);
+          nextEl.parentNode = node;
+          if (idx !== -1) node.children[idx] = nextEl;
+          else node.children.push(nextEl);
+          oldEl.parentNode = null;
+        },
+        remove: function remove119() {
+          if (node.parentNode) node.parentNode.removeChild(node);
+        },
+        querySelector: function qs119(sel) {
+          var targetCls = String(sel || '').replace(/^\./, '');
+          for (var i = 0; i < node.children.length; i++) {
+            var c = node.children[i];
+            if (c.className && c.className.split(/\s+/).indexOf(targetCls) !== -1) return c;
+          }
+          return null;
+        },
+        querySelectorAll: function qsa119(sel) {
+          var targetCls = String(sel || '').replace(/^\./, '');
+          var matches = [];
+          for (var i = 0; i < node.children.length; i++) {
+            var c = node.children[i];
+            if (c.className && c.className.split(/\s+/).indexOf(targetCls) !== -1) matches.push(c);
+          }
+          return matches;
+        },
+        addEventListener: function addEv119(evName, fn) {
+          listeners[evName] = listeners[evName] || [];
+          listeners[evName].push(fn);
+        },
+        click: function click119() {
+          var list = listeners.click || [];
+          for (var i = 0; i < list.length; i++) list[i]();
+        }
+      };
+      Object.defineProperty(node, 'innerHTML', {
+        get: function getHtml119() { return node._innerHtml; },
+        set: function setHtml119(val) { node._innerHtml = String(val || ''); }
+      });
+      return node;
+    }
+
+    globalThis.document = {
+      createElement: function ce119(tag) { return makeMiniNode119(tag, ''); }
+    };
+
+    var continuedCount119 = 0;
+    var quitStreamingArg119 = null;
+    cx119.hooks.doContinue = function mockContinue119() { continuedCount119++; };
+    cx119.hooks.setStreaming = function mockSetStream119(_ctx, on) { quitStreamingArg119 = on; };
+
+    var botBody119 = makeMiniNode119('div', 'cr-msg-body');
+    var inputFocused119 = false;
+    var chatCtx119 = {
+      S: { botBody: botBody119 },
+      msgList: makeMiniNode119('div', 'cr-msg-list'),
+      input: { disabled: false, focus: function focus119() { inputFocused119 = true; } }
+    };
+
+    cb119.appendContinueButton(chatCtx119, botBody119);
+    cb119.appendContinueButton(chatCtx119, botBody119); // must not duplicate container
+    var contWrapCount = 0;
+    for (var ci = 0; ci < botBody119.children.length; ci++) {
+      if (botBody119.children[ci].className === 'cr-continue-container') contWrapCount++;
+    }
+    assert.strictEqual(contWrapCount, 1, 'appendContinueButton deduplicates prior continue bar cleanly');
+    var contContainer119 = botBody119.querySelector('.cr-continue-container');
+    assert.strictEqual(contContainer119.children[0].textContent, 'Continue');
+    assert.strictEqual(contContainer119.children[1].textContent, 'Quit');
+
+    // Click Continue: replaces buttons with inline Continue status (no user bubble) & invokes doContinue
+    contContainer119.children[0].click();
+    assert.strictEqual(continuedCount119, 1, 'Clicking Continue resumes via doContinue');
+    assert.strictEqual(botBody119.querySelector('.cr-continue-container'), null, 'Continue/Quit bar removed after Continue click');
+    assert.ok(botBody119.querySelector('.cr-continue-status') && botBody119.querySelector('.cr-continue-status').innerHTML.includes('Continue'), 'Shows inline Continue indicator inside bot response');
+
+    // Re-show buttons after hypothetical second error and click Quit
+    cb119.appendContinueButton(chatCtx119, botBody119);
+    var contContainer2 = botBody119.querySelector('.cr-continue-container');
+    contContainer2.children[1].click();
+    assert.strictEqual(quitStreamingArg119, false, 'Clicking Quit stops active streaming cleanly');
+    assert.strictEqual(botBody119.querySelector('.cr-continue-container'), null, 'Continue/Quit bar removed after Quit click');
+    assert.ok(botBody119.querySelector('.cr-stopped-tag'), 'Shows Stopped indicator cleanly inside bot body');
+    assert.strictEqual(inputFocused119, true, 'Quit returns focus to input composer so user decides next action');
+
+    // Backend continuation strips trailing empty error-only assistant stub without inserting a user bubble in UI
+    var errResumeMessages = await buildMessages(null, {
+      isContinuation: true,
+      history: [
+        { role: 'user', seq: 1, msgId: 'u1', content: 'Run check' },
+        { role: 'assistant', seq: 2, msgId: 'a1', content: 'Checking file', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a.js"}' } }] },
+        { role: 'tool', seq: 3, msgId: 't1', tool_call_id: 'c1', tool_name: 'read_file', content: 'file body' },
+        { role: 'assistant', seq: 4, msgId: 'a_err', content: '', error: 'Request to mercury-3 timed out (~65K tokens in context).' }
+      ]
+    });
+    assert.strictEqual(errResumeMessages[errResumeMessages.length - 1].role, 'tool', 'Trailing error-only assistant stub stripped cleanly on continuation');
+
+    var partialTextResume = await buildMessages(null, {
+      isContinuation: true,
+      history: [
+        { role: 'user', seq: 1, msgId: 'u1', content: 'Summarize' },
+        { role: 'assistant', seq: 2, msgId: 'a_part', content: 'Halfway answer', error: 'Stream stalled' }
+      ]
+    });
+    assert.strictEqual(partialTextResume[partialTextResume.length - 1].role, 'user', 'Wire-only continuation cue added when resuming mid-text reply without touching UI history');
+
+    var streamSrc119 = readContractSource('src/UI/manager/chats/chatStreamEngine.js');
+    assert.ok(streamSrc119.includes('cb.appendContinueButton(chatCtx, S.botBody)'), 'chatStreamEngine attaches Continue/Quit controls on stream errors');
+    assert.ok(streamSrc119.includes("window.saveConversationMessage(chatCtx.convId, 'assistant', S.fullResponse || '', partialAssistant)"), 'A failed stream saves partial assistant output and tool state before showing recovery controls');
+    assert.ok(streamSrc119.includes("historyMode: useHostAuthoritative ? 'host_authoritative' : 'inline'"), 'Continue hydrates authoritative history for windowed and offloaded conversations');
+  } finally {
+    cx119.hooks.doContinue = prevHookCont119;
+    cx119.hooks.setStreaming = prevHookStream119;
+    if (prevDoc119 === undefined) delete globalThis.document; else globalThis.document = prevDoc119;
+  }
+  console.log('✓ Vector 119 Passed: Stream error Continue/Quit controls & continuation cleanup verified.');
 }

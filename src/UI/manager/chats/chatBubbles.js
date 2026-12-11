@@ -408,18 +408,26 @@ export function appendSources(body, sources) {
 
 export function appendContinueButton(chatCtx, parent) {
   if (!parent) return;
+  if (typeof parent.querySelector === 'function') {
+    var existingWrap = parent.querySelector('.cr-continue-container');
+    if (existingWrap && existingWrap.parentNode) {
+      existingWrap.parentNode.removeChild(existingWrap);
+    }
+    var existingStatus = parent.querySelector('.cr-continue-status');
+    if (existingStatus && existingStatus.parentNode) {
+      existingStatus.parentNode.removeChild(existingStatus);
+    }
+  }
   var btnContainer = cx.mk('div', 'cr-continue-container');
-  btnContainer.style.padding = '8px 12px';
-  btnContainer.style.display = 'flex';
-  btnContainer.style.gap = '8px';
-  btnContainer.style.justifyContent = 'flex-start';
 
   var btnContinue = cx.mk('button', 'cr-btn cr-btn-continue-all');
+  btnContinue.type = 'button';
   btnContinue.textContent = 'Continue';
   function onContinueClick() { handleContinueClick(btnContainer, chatCtx); }
   btnContinue.addEventListener('click', onContinueClick);
 
   var btnQuit = cx.mk('button', 'cr-btn cr-btn-quit-all');
+  btnQuit.type = 'button';
   btnQuit.textContent = 'Quit';
   function onQuitClick() { handleQuitClick(btnContainer, chatCtx); }
   btnQuit.addEventListener('click', onQuitClick);
@@ -431,11 +439,36 @@ export function appendContinueButton(chatCtx, parent) {
 }
 
 function handleContinueClick(btnContainer, chatCtx) {
-  btnContainer.remove();
+  var parent = btnContainer ? btnContainer.parentNode : null;
+  var statusBadge = cx.mk('div', 'cr-continue-status');
+  statusBadge.innerHTML = '<span class="cr-continue-status-icon">↻</span><span>Continue</span>';
+  if (parent) {
+    parent.replaceChild(statusBadge, btnContainer);
+  } else if (btnContainer) {
+    btnContainer.remove();
+  }
   cx.hooks.doContinue(chatCtx);
 }
 
 function handleQuitClick(btnContainer, chatCtx) {
-  btnContainer.remove();
+  var parent = btnContainer ? btnContainer.parentNode : null;
+  if (btnContainer) btnContainer.remove();
+  if (chatCtx && chatCtx.S) {
+    removeCallingIndicator(chatCtx.S);
+    removeTyping(chatCtx.S.botBody);
+  }
+  if (parent && typeof parent.querySelector === 'function' && !parent.querySelector('.cr-stopped-tag')) {
+    var stopTag = cx.mk('div', 'cr-stopped-tag');
+    stopTag.innerHTML = '<span class="cr-stopped-icon">⏹</span><span>Stopped</span>';
+    var footerEl = parent.querySelector('.cr-bot-footer');
+    if (footerEl) {
+      parent.insertBefore(stopTag, footerEl);
+    } else {
+      parent.appendChild(stopTag);
+    }
+  }
   cx.hooks.setStreaming(chatCtx, false);
+  if (chatCtx && chatCtx.input && !chatCtx.input.disabled && typeof chatCtx.input.focus === 'function') {
+    chatCtx.input.focus();
+  }
 }

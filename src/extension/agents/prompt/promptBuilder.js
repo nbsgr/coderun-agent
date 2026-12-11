@@ -109,9 +109,26 @@ function sanitizeMessageSequence(messages) {
   return sanitized;
 }
 
+function isTrailingErrorOnlyAssistantStub(msg) {
+  if (!msg || typeof msg !== 'object' || msg.role !== 'assistant') return false;
+  if (!msg.error) return false;
+  if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) return false;
+  var txt = typeof msg.content === 'string' ? msg.content.trim() : '';
+  return txt.length === 0;
+}
+
+function normalizeHistoryForContinuation(history, isContinuation) {
+  var list = Array.isArray(history) ? history.slice() : [];
+  while (list.length > 0 && isTrailingErrorOnlyAssistantStub(list[list.length - 1])) {
+    list.pop();
+  }
+  return list;
+}
+
 export async function buildMessages(userPrompt, options) {
   options = options || {};
-  var history = options.history || [];
+  var isContinuationReq = Boolean(options.isContinuation);
+  var history = normalizeHistoryForContinuation(options.history || [], isContinuationReq);
   var workspace = options.workspace || '';
   var toolResults = options.toolResults || [];
   var skills = options.skills || [];
@@ -341,6 +358,15 @@ export async function buildMessages(userPrompt, options) {
         provider: options.provider || '',
         images: (options.images && options.images.length) ? options.images : undefined
       });
+    } else if (isContinuationReq && !userPrompt && lastHMsg && lastHMsg.role === 'assistant') {
+      immutableSource.push({
+        role: 'user',
+        kind: 'user',
+        seq: nextSeqCounter++,
+        content: 'Continue from where you stopped without repeating completed work.',
+        model: options.model || '',
+        provider: options.provider || ''
+      });
     }
     var hasProvContext = Boolean(options.provider || options.model || (options.providerConfig && options.providerConfig.provider));
     var provCaps = options.providerCaps || (hasProvContext
@@ -449,6 +475,13 @@ export async function buildMessages(userPrompt, options) {
       userMsg.images = currentImages;
     }
     messages.push(userMsg);
+  } else if (isContinuationReq && !userPrompt && lastHistoryMsg && lastHistoryMsg.role === 'assistant') {
+    messages.push({
+      role: 'user',
+      content: 'Continue from where you stopped without repeating completed work.',
+      model: options.model || '',
+      provider: options.provider || ''
+    });
   }
 
   return sanitizeMessageSequence(messages);

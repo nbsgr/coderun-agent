@@ -25,6 +25,7 @@ export function getConfig() {
       autoScroll: true,
       confirmDangerous: true,
       enableTools: true,
+      requestTimeoutMs: 120000,
       enableStt: false,
       preloadDictationModel: false,
       dictationModelPath: '',
@@ -49,6 +50,7 @@ export function getConfig() {
     subagentMaxDepth: cfg.get('subagentMaxDepth', 1),
     subagentMaxIterations: cfg.get('subagentMaxIterations', 20),
     subagentTimeoutMs: cfg.get('subagentTimeoutMs', 0),
+    requestTimeoutMs: cfg.get('requestTimeoutMs', 120000),
     organization: cfg.get('organization', null),
     project: cfg.get('project', null),
     enableTools: cfg.get('enableTools', true),
@@ -88,7 +90,8 @@ export function getProviderConfig() {
     enableTts: cfg.enableTts !== false,
     ttsRate: cfg.ttsRate || 1.0,
     ttsVoice: cfg.ttsVoice || '',
-    apiType: cfg.apiType || 'openai'
+    apiType: cfg.apiType || 'openai',
+    requestTimeoutMs: cfg.requestTimeoutMs || 120000
   };
 }
 
@@ -220,6 +223,7 @@ export async function getProviderConfigByName(context, providerName) {
     maxIterations: cfg.maxIterations,
     apiKey: apiKey,
     needsKey: defaults.needsKey,
-    apiType: saved.apiType || cfg.apiType || 'openai'
+    apiType: saved.apiType || cfg.apiType || 'openai',
+    requestTimeoutMs: cfg.requestTimeoutMs || 120000
   };
 }

@@ -192,6 +192,7 @@ export async function runAgentLoop(userPrompt, config, options) {
   var messages = await buildMessages(userPrompt, {
     workspace: workspace,
     history: history,
+    isContinuation: Boolean(isContinuation),
     compactCheckpoint: options.compactCheckpoint || null,
     v2CompactionRecord: initialV2Record,
     compactionEngine: activeCompactionEngine,

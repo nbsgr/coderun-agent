@@ -1,6 +1,6 @@
 import OpenAI from 'openai';
 import { handleApiResponseError, safeReadJson, safeJsonParse } from '../agents/config/utils.js';
-import { getProviderTimeout } from './modelClassifier.js';
+import { getProviderTimeout, getProviderStreamIdleTimeout } from './modelClassifier.js';
 import { createCompositeTimeoutSignal, withStreamTimeout, iterSseJsonEvents, extractOpenAIStyleChunk, convertOpenAIStyleMessages } from './providerUtils.js';
 
 var fallbackNativeCallSeq = 0;
@@ -95,6 +95,7 @@ function sanitizeGeminiTools(tools) {
 export async function* chat(config, messages, tools, reqOpts) {
   var baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : '';
   var timeoutMs = getProviderTimeout(config);
+  var idleTimeoutMs = getProviderStreamIdleTimeout(config);
   var cleanModel = String(config.model || 'gemini-1.5-flash').trim().replace(/^models\//, '');
   var cleanTools = (tools && tools.length) ? sanitizeGeminiTools(tools) : [];
 
@@ -116,7 +117,7 @@ export async function* chat(config, messages, tools, reqOpts) {
       } finally {
         openaiComposite.cleanup();
       }
-      for await (var chunk of withStreamTimeout(stream, timeoutMs, 60000, reqOpts && reqOpts.signal)) {
+      for await (var chunk of withStreamTimeout(stream, timeoutMs, idleTimeoutMs, reqOpts && reqOpts.signal)) {
         var parsedOpenAI = parseChunkOpenAI(chunk);
         if (parsedOpenAI.content || parsedOpenAI.thinking || parsedOpenAI.tool_calls || parsedOpenAI.usage) {
           yield parsedOpenAI;
@@ -189,7 +190,7 @@ export async function* chat(config, messages, tools, reqOpts) {
   }
 
   var nativeParseState = { callCounter: 0 };
-  for await (var sseEvt of iterSseJsonEvents(response, 'GEMINI', 60000, reqOpts && reqOpts.signal)) {
+  for await (var sseEvt of iterSseJsonEvents(response, 'GEMINI', idleTimeoutMs, reqOpts && reqOpts.signal)) {
     var parsedChunk = parseChunkNative(sseEvt.data, nativeParseState);
     if (parsedChunk.content || parsedChunk.thinking || parsedChunk.tool_calls || parsedChunk.usage) {
       yield parsedChunk;

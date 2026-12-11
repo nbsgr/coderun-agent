@@ -241,6 +241,48 @@ async function verifyHostDeltaSyncAndTruncate() {
   }
 }
 
+// Vector 123: Inline deltas from different chats must serialize their shared globalState update
+async function verifyInlineDeltaSerializationAcrossChats() {
+  var env = createTempStorageEnv('cr-p2-inline-concurrent-');
+  try {
+    var initialConversations = [
+      { id: 'conv_p2_inline_a', title: 'Inline A', messages: [{ role: 'user', seq: 1, msgId: 'a_u1', content: 'A start' }] },
+      { id: 'conv_p2_inline_b', title: 'Inline B', messages: [{ role: 'user', seq: 1, msgId: 'b_u1', content: 'B start' }] }
+    ];
+    await csa.saveStoredConversationsUnified(env.ctx, initialConversations, { thresholdBytes: 1048576 });
+
+    var originalUpdate = env.ctx.globalState.update;
+    env.ctx.globalState.update = async function delayedConversationUpdate(key, value) {
+      if (key === 'coderun_conversations') {
+        await new Promise(function waitForGlobalState(resolve) {
+          setTimeout(resolve, 10);
+        });
+      }
+      await originalUpdate(key, value);
+    };
+
+    var results = await Promise.all([
+      csv.saveConversationDeltaOnHost({
+        conversationId: 'conv_p2_inline_a',
+        delta: { upsertMessages: [{ role: 'assistant', msgId: 'a_a2', content: 'A update' }] }
+      }, env.webview, env.ctx),
+      csv.saveConversationDeltaOnHost({
+        conversationId: 'conv_p2_inline_b',
+        delta: { upsertMessages: [{ role: 'assistant', msgId: 'b_a2', content: 'B update' }] }
+      }, env.webview, env.ctx)
+    ]);
+
+    assert.ok(results[0].ok && results[1].ok);
+    var stored = JSON.parse(await csa.loadStoredConversationsUnified(env.ctx));
+    var storedA = stored.find(function findChatA(conv) { return conv.id === 'conv_p2_inline_a'; });
+    var storedB = stored.find(function findChatB(conv) { return conv.id === 'conv_p2_inline_b'; });
+    assert.strictEqual(storedA.messages[1].content, 'A update');
+    assert.strictEqual(storedB.messages[1].content, 'B update');
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+}
+
 // Vector 122: Host hydration window merge, compactedUpToSeq immunity & UI wiring checks
 async function verifyWindowHydrationAndSeqCheckpoints() {
   var env = createTempStorageEnv('cr-p2-hyd-');
@@ -289,5 +331,6 @@ export async function runPhase2WindowingAndDeltaSyncTests() {
   await verifyTurnBoundaryWindowingAndPagination();
   await verifyPrefixTruncationProtection();
   await verifyHostDeltaSyncAndTruncate();
+  await verifyInlineDeltaSerializationAcrossChats();
   await verifyWindowHydrationAndSeqCheckpoints();
 }

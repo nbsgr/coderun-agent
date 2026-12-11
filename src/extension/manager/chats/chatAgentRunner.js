@@ -20,8 +20,6 @@ import * as wr from '../../controller/ipc/webviewResponder.js';
 import * as mm from '../../mcp/mcpManager.js';
 import * as hh from './hydrateChatHistoryFromStorage.js';
 import * as ccs from '../../repository/chats/compactionCheckpointStore.js';
-import * as csa from '../../repository/chats/conversationStorageAdapter.js';
-import * as jcs from '../../repository/chats/jsonlChatStore.js';
 import * as csv from './conversationsService.js';
 import * as uh from '../agent/uiHistoryMirrorService.js';
 import * as rocl from '../../context/compaction/budget/resolveOllamaContextLimit.js';
@@ -35,6 +33,17 @@ import * as vs from 'vscode';
 
 var abortControllers = {};
 var activeRunPromises = {};
+
+export async function archiveCompactedHistoryMessages(extensionContext, conversationId, messages) {
+  var result = await csv.saveConversationDeltaOnHost({
+    conversationId: conversationId,
+    delta: { upsertMessages: messages }
+  }, null, extensionContext);
+  if (!result || result.ok !== true) {
+    throw new Error('Failed to archive compacted conversation messages for ' + conversationId + ': ' + ((result && result.error) || 'unknown storage error'));
+  }
+  return result;
+}
 
 export function getAbortControllers() {
   return abortControllers;
@@ -229,8 +238,7 @@ export async function startChatSession(message, webview, extensionContext) {
       var safeCutSeq = Math.max(lSnapSeq, sSnapSeq);
       if (safeCutSeq <= 0) return 0;
 
-      var chatsDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
-      if (!chatsDir || !(await jcs.hasJsonlConversationFiles(chatsDir, convSessionId))) return 0;
+      if (!extensionContext.globalStorageUri) return 0;
 
       archivePruneInFlight = true;
       try {
@@ -243,10 +251,7 @@ export async function startChatSession(message, webview, extensionContext) {
           }
         }
         if (toFlush.length > 0) {
-          await jcs.applyDeltaToJsonlConversation(chatsDir, {
-            id: convSessionId,
-            upsertMessages: toFlush
-          });
+          await archiveCompactedHistoryMessages(extensionContext, convSessionId, toFlush);
         }
         var keepAnchorSeq = (nextRec && nextRec.stepFoldSnapshot && typeof nextRec.stepFoldSnapshot.turnStartSeq === 'number')
           ? nextRec.stepFoldSnapshot.turnStartSeq

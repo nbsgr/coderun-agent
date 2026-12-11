@@ -517,6 +517,7 @@ export async function saveStoredConversationsUnified(context, conversationsPaylo
   }
 
   var dirtySet = (o.dirtyIds && typeof o.dirtyIds === 'object') ? o.dirtyIds : null;
+  var migratingInlineChats = !alreadyOffloaded;
   var chatsDir = resolveChatsDir(context.globalStorageUri);
   var writtenCount = 0;
 
@@ -524,7 +525,7 @@ export async function saveStoredConversationsUnified(context, conversationsPaylo
   for (var i = 0; i < parsedList.length; i++) {
     var conv = parsedList[i];
     if (!conv || !conv.id) continue;
-    if (dirtySet && !Object.prototype.hasOwnProperty.call(dirtySet, conv.id)) {
+    if (!migratingInlineChats && dirtySet && !Object.prototype.hasOwnProperty.call(dirtySet, conv.id)) {
       continue;
     }
     await saveConversationFileAtomic(chatsDir, conv);

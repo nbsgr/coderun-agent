@@ -119,6 +119,7 @@ export async function executeStreamingModelTurn(turnCtx) {
   var toolCalls = [];
   var bufferedJsonContent = '';
   var isBufferingPotentialToolCall = false;
+  var inlineToolMarkupState = {};
   var iterationThinkingKey = null;
   var currentPromptEstimate = 0;
   var currentOutputReservation = 0;
@@ -227,6 +228,8 @@ export async function executeStreamingModelTurn(turnCtx) {
             fullThinking += parsed.thinking;
             sendEvent({ message: { role: 'assistant', thinking: parsed.thinking, thinkingKey: iterationThinkingKey || 'reasoning_content' } });
           }
+          var inlineTextResult = tp.processInlineToolMarkupChunk(parsed.content, inlineToolMarkupState);
+          parsed.content = inlineTextResult.content;
           if (parsed.content) {
             iterationContent += parsed.content;
             var trimmedCurrent = iterationContent.trimStart();
@@ -270,6 +273,16 @@ export async function executeStreamingModelTurn(turnCtx) {
         }
       } else {
         throw streamErr;
+      }
+    }
+
+    var pendingInlineText = tp.finishInlineToolMarkup(inlineToolMarkupState);
+    if (pendingInlineText) {
+      iterationContent += pendingInlineText;
+      if (isBufferingPotentialToolCall) {
+        bufferedJsonContent += pendingInlineText;
+      } else {
+        sendEvent({ message: { role: 'assistant', content: pendingInlineText } });
       }
     }
 
@@ -345,7 +358,9 @@ export async function executeStreamingModelTurn(turnCtx) {
     }
   }
 
-  if (!iterationContent && !iterationThinking && toolCalls.length === 0 && (!signal || (!signal.stopped && !signal.aborted))) {
+  if (!iterationContent && !iterationThinking && toolCalls.length === 0 &&
+      (!inlineToolMarkupState.blocks || inlineToolMarkupState.blocks.length === 0) &&
+      (!signal || (!signal.stopped && !signal.aborted))) {
     var emptyMsg = 'The model returned an empty response. It may have closed the connection prematurely or does not support tool calling.';
     agentState.transitionWithTrace('failed', sessionId, executionTrace);
     events.emit('state_changed', { state: 'failed', sessionId: sessionId });
@@ -354,6 +369,30 @@ export async function executeStreamingModelTurn(turnCtx) {
   }
 
   var completedToolCalls = [];
+  if (inlineToolMarkupState.blocks && inlineToolMarkupState.blocks.length > 0) {
+    if (toolCalls.length > 0) {
+      throw new Error('Model returned both structured and inline tool calls in one response; no inline call was executed.');
+    }
+    for (var ib = 0; ib < inlineToolMarkupState.blocks.length; ib++) {
+      var inlineCalls = tp.extractInceptionToolCalls(inlineToolMarkupState.blocks[ib], activeToolDefinitions, iteration);
+      for (var ic = 0; ic < inlineCalls.length; ic++) {
+        var inlineArgsRes = robustParseToolArguments(inlineCalls[ic].function.arguments, inlineCalls[ic].function.name);
+        for (var iap = 0; iap < inlineArgsRes.argsList.length; iap++) {
+          completedToolCalls.push({
+            id: inlineCalls.length > 1 || inlineArgsRes.argsList.length > 1
+              ? inlineCalls[ic].id + '_' + iap
+              : inlineCalls[ic].id,
+            type: 'function',
+            function: {
+              name: inlineCalls[ic].function.name,
+              arguments: inlineArgsRes.argsList[iap]
+            }
+          });
+        }
+      }
+    }
+  }
+
   for (var tcIndex = 0; tcIndex < toolCalls.length; tcIndex++) {
     var t = toolCalls[tcIndex];
     if (!t) continue;

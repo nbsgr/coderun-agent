@@ -341,13 +341,24 @@ function handleStreamError(chatCtx, err, ev) {
   }
   if (S && S.botBody) {
     cb.appendBotCopyButton(S.botBody, S.fullResponse || errMsg, Date.now());
+    cb.appendContinueButton(chatCtx, S.botBody);
   }
   qb.clearQuestionBanner(chatCtx);
   pm.clearAllPendingControls(chatCtx, '✗ Cancelled');
   setStreaming(chatCtx, false);
 
   if (typeof window.saveConversationMessage === 'function') {
-    window.saveConversationMessage(chatCtx.convId, 'assistant', '', { error: errMsg });
+    var partialAssistant = {
+      error: errMsg
+    };
+    if (S.fullThinking) {
+      partialAssistant.thinking = S.fullThinking;
+      partialAssistant.thinkingKey = S.thinkingKey;
+    }
+    if (S.sources && S.sources.length) partialAssistant.sources = S.sources;
+    if (S.media) partialAssistant.media = S.media;
+    if (S._toolCalls && S._toolCalls.length) partialAssistant.tool_calls = S._toolCalls;
+    window.saveConversationMessage(chatCtx.convId, 'assistant', S.fullResponse || '', partialAssistant);
   }
 
   try {
@@ -762,10 +773,30 @@ export function doContinue(chatCtx) {
 
     if (!conversation.messages) conversation.messages = [];
 
+    var useHostAuthoritative = Boolean(
+      window.VSCODE &&
+      window.VSCODE_API &&
+      conversation &&
+      (conversation.isWindowed === true || conversation.storageFormat === 'jsonl_v1')
+    );
+
     clearStreamTurn(chatCtx);
     S.fullResponse = '';
     if (!S.botBody || !S.botBody.parentNode) {
       S.botBody = cb.appendBotWrapper(msgList);
+    } else if (typeof S.botBody.querySelector === 'function') {
+      var prevFooter = S.botBody.querySelector('.cr-bot-footer');
+      if (prevFooter && prevFooter.parentNode) {
+        prevFooter.parentNode.removeChild(prevFooter);
+      }
+      var prevContinueBtns = S.botBody.querySelector('.cr-continue-container');
+      if (prevContinueBtns && prevContinueBtns.parentNode) {
+        prevContinueBtns.parentNode.removeChild(prevContinueBtns);
+      }
+      var prevStoppedTag = S.botBody.querySelector('.cr-stopped-tag');
+      if (prevStoppedTag && prevStoppedTag.parentNode) {
+        prevStoppedTag.parentNode.removeChild(prevStoppedTag);
+      }
     }
     cb.showCallingIndicator(S, currentModel);
     setStreaming(chatCtx, true);
@@ -816,6 +847,7 @@ export function doContinue(chatCtx) {
         contextWindow: cx.getModelContextMetadataLimit(currentModel),
         provider: currentProvider,
         history: history,
+        historyMode: useHostAuthoritative ? 'host_authoritative' : 'inline',
         compactCheckpoint: conversation.compactCheckpoint || null,
         plan: conversation.plan || null,
         workspaceFolder: currentWorkspace
@@ -1712,6 +1744,9 @@ export function handleEvent(chatCtx, ev, S) {
           var errDiv = cx.mk('div', 'cr-error-line');
           errDiv.innerHTML = agentErrHtml;
           if (S.botBody) S.botBody.appendChild(errDiv);
+        }
+        if (S.botBody) {
+          cb.appendContinueButton(chatCtx, S.botBody);
         }
         cx.clearStatusLines(S);
         break;

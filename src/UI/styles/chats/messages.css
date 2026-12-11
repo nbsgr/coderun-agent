@@ -727,6 +727,38 @@
   color: #f48771;
 }
 
+.cr-continue-container {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  margin-top: 2px;
+}
+
+.cr-continue-container .cr-btn {
+  flex: 0 0 auto;
+  padding: 5px 14px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.cr-continue-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  margin: 4px 0;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--vscode-textLink-foreground, #58a6ff);
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+}
+
 /* ── Empty state ─────────────────────────────────────── */
 .cr-empty-state {
   display: flex;

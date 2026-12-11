@@ -135,6 +135,20 @@ async function verifyJsonlWindowAndSelfHealingIndex() {
       assert.strictEqual(stitched[i].seq, conv.messages[i].seq);
     }
 
+    var staleIndexConv = buildConversationFixture('conv_p3_stale_idx', 1, null);
+    await jcs.writeFullJsonlConversation(chatsDir, staleIndexConv);
+    var staleIndexPaths = jcs.resolveJsonlPaths(chatsDir, 'conv_p3_stale_idx');
+    fs.appendFileSync(staleIndexPaths.jsonlPath, JSON.stringify({
+      role: 'user',
+      kind: 'user',
+      seq: 4,
+      msgId: 'stale_idx_4',
+      content: 'Committed JSONL line with stale index'
+    }) + '\n', 'utf8');
+    var healedAppend = await jcs.readFullJsonlConversation(chatsDir, 'conv_p3_stale_idx');
+    assert.strictEqual(healedAppend.messages.length, 4, 'Existing index is rebuilt when JSONL bytes advanced before index commit');
+    assert.strictEqual(healedAppend.messages[3].seq, 4);
+
     // Delete .idx.json & append truncated partial crash line -> verify lossless index rebuild
     fs.unlinkSync(p.idxPath);
     fs.appendFileSync(p.jsonlPath, '{"role":"user","seq":999,"unterminated', 'utf8');
@@ -143,6 +157,32 @@ async function verifyJsonlWindowAndSelfHealingIndex() {
     assert.ok(fs.existsSync(p.idxPath), 'Missing .idx.json recreated automatically');
 
     console.log('  [PASS] Phase 3 JSONL byte-range windowing & crash index recovery verified.');
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+}
+
+async function verifyInitialOffloadMigratesAllChats() {
+  var env = createTempPhase3Env('cr-p3-offload-transition-');
+  try {
+    var conversations = [
+      { id: 'conv_p3_unchanged', title: 'Unchanged', messages: [{ role: 'user', content: 'Older chat' }] },
+      { id: 'conv_p3_changed', title: 'Changed', messages: [{ role: 'user', content: 'Recent chat' }] }
+    ];
+    await env.ctx.globalState.update('coderun_conversations', JSON.stringify(conversations));
+
+    var result = await csa.saveStoredConversationsUnified(env.ctx, conversations, {
+      thresholdBytes: 1,
+      dirtyIds: { conv_p3_changed: true }
+    });
+    var loaded = JSON.parse(await csa.loadStoredConversationsUnified(env.ctx));
+
+    assert.strictEqual(result.mode, 'file_offloaded');
+    assert.deepStrictEqual(loaded.map(function getConversationId(conv) { return conv.id; }).sort(), [
+      'conv_p3_changed',
+      'conv_p3_unchanged'
+    ], 'Initial offload migrates clean chats before clearing inline storage');
+    assert.strictEqual(env.store.coderun_conversations, '[]');
   } finally {
     fs.rmSync(env.root, { recursive: true, force: true });
   }
@@ -303,6 +343,96 @@ async function verifyMigrationHydrationAndUiChunking() {
   }
 }
 
+async function verifyHostAuthoritativeHydrationFailsClosed() {
+  var env = createTempPhase3Env('cr-p3-hydration-fail-closed-');
+  try {
+    await env.ctx.globalState.update('coderun_conversations_storage_index', {
+      mode: 'file_offloaded',
+      chatsDir: csa.resolveChatsDir(env.ctx.globalStorageUri)
+    });
+
+    await assert.rejects(
+      hh.hydrateHistoryFromStorageAsync(env.ctx, 'missing_offloaded_chat', [{ role: 'user', seq: 10, content: 'UI tail only' }], {
+        historyMode: 'host_authoritative'
+      }),
+      /Host-authoritative history hydration failed/
+    );
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+}
+
+async function verifyMissingExternalBlobStopsHostHydration() {
+  var env = createTempPhase3Env('cr-p3-missing-blob-hydration-');
+  try {
+    var chatsDir = csa.resolveChatsDir(env.ctx.globalStorageUri);
+    await jcs.writeFullJsonlConversation(chatsDir, {
+      id: 'conv_p3_missing_blob',
+      schemaVersion: 5,
+      messages: [{
+        role: 'tool',
+        seq: 1,
+        msgId: 'missing_blob_tool',
+        tool_call_id: 'missing_blob_call',
+        result: {
+          content: 'Tool preview',
+          blobRef: {
+            hash: 'a'.repeat(64),
+            byteLength: 65536,
+            preview: 'Tool preview'
+          }
+        }
+      }]
+    });
+    await env.ctx.globalState.update('coderun_conversations_storage_index', {
+      mode: 'file_offloaded',
+      chatsDir: chatsDir
+    });
+
+    await assert.rejects(
+      hh.hydrateHistoryFromStorageAsync(env.ctx, 'conv_p3_missing_blob', [], {
+        historyMode: 'host_authoritative'
+      }),
+      /External tool output blob is missing/
+    );
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+}
+
+async function verifyFailedConversationFlushCanRetry() {
+  var env = createTempPhase3Env('cr-p3-flush-retry-');
+  try {
+    var originalUpdate = env.ctx.globalState.update;
+    var failNextConversationWrite = true;
+    env.ctx.globalState.update = async function updateWithOneFailure(key, value) {
+      if (key === 'coderun_conversations' && failNextConversationWrite) {
+        failNextConversationWrite = false;
+        throw new Error('Injected transient storage failure');
+      }
+      await originalUpdate(key, value);
+    };
+
+    var payload = JSON.stringify([{
+      id: 'conv_p3_retry',
+      title: 'Retry',
+      schemaVersion: 5,
+      messages: [{ role: 'user', content: 'Must survive failed save' }]
+    }]);
+    csv.scheduleHostSaveConversations({ conversations: payload }, env.ctx, 10000);
+
+    var failedFlush = await csv.flushDirtyConversations(env.ctx);
+    assert.strictEqual(failedFlush.result.ok, false, 'First write reports the injected persistence error');
+
+    var retryFlush = await csv.flushDirtyConversations(env.ctx);
+    assert.strictEqual(retryFlush.result.ok, true, 'Pending payload remains available to a subsequent flush');
+    var saved = JSON.parse(env.store.coderun_conversations);
+    assert.strictEqual(saved[0].messages[0].content, 'Must survive failed save');
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+}
+
 // Vector 127: 5,000-message scale window open & delta latency guard
 async function verifyScaleWindowAndDeltaLatency() {
   var env = createTempPhase3Env('cr-p3-scale-');
@@ -339,8 +469,12 @@ async function verifyScaleWindowAndDeltaLatency() {
 export async function runPhase3JsonlAndBlobsTests() {
   console.log('\n[Running Phase 3 JSONL, External Blobs & Intra-Turn Chunking Tests]');
   await verifyJsonlWindowAndSelfHealingIndex();
+  await verifyInitialOffloadMigratesAllChats();
   await verifyJsonlDeltaAndTruncate();
   await verifyExternalBlobsGcAndFallback();
   await verifyMigrationHydrationAndUiChunking();
+  await verifyHostAuthoritativeHydrationFailsClosed();
+  await verifyMissingExternalBlobStopsHostHydration();
+  await verifyFailedConversationFlushCanRetry();
   await verifyScaleWindowAndDeltaLatency();
 }

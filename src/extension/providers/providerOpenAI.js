@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { extractModelModality, getProviderTimeout } from './modelClassifier.js';
+import { extractModelModality, getProviderTimeout, getProviderStreamIdleTimeout } from './modelClassifier.js';
 import { applyConfiguredOutputTokenLimit, withStreamTimeout } from './providerUtils.js';
 
 function createClient(config) {
@@ -55,8 +55,7 @@ export async function* chat(config, messages, tools, reqOpts) {
   }
 
   var initialTimeoutMs = getProviderTimeout(config);
-  var isLocal = initialTimeoutMs >= 300000;
-  var idleTimeoutMs = isLocal ? 120000 : 45000;
+  var idleTimeoutMs = getProviderStreamIdleTimeout(config);
   var streamSignal = (reqOpts && reqOpts.signal) ? reqOpts.signal : null;
   var monitoredStream = withStreamTimeout(stream, initialTimeoutMs, idleTimeoutMs, streamSignal);
 

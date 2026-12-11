@@ -1,4 +1,5 @@
 import { handleApiResponseError, safeReadJson } from '../agents/config/utils.js';
+import { getProviderTimeout, getProviderStreamIdleTimeout } from './modelClassifier.js';
 import { createCompositeTimeoutSignal, iterSseJsonEvents } from './providerUtils.js';
 
 export async function* chat(config, messages, tools, reqOpts) {
@@ -45,7 +46,9 @@ export async function* chat(config, messages, tools, reqOpts) {
     body.tools = anthropicTools;
   }
 
-  var fetchComposite = createCompositeTimeoutSignal(reqOpts && reqOpts.signal, 30000);
+  var timeoutMs = getProviderTimeout(config);
+  var idleTimeoutMs = getProviderStreamIdleTimeout(config);
+  var fetchComposite = createCompositeTimeoutSignal(reqOpts && reqOpts.signal, timeoutMs);
   var response;
   try {
     response = await fetch(url, {
@@ -68,7 +71,7 @@ export async function* chat(config, messages, tools, reqOpts) {
 
   var hasStreamedThinking = false;
   var toolState = { nextToolIndex: 0, toolIndexByBlockIndex: {} };
-  for await (var sseEvent of iterSseJsonEvents(response, 'Anthropic', 60000, reqOpts && reqOpts.signal)) {
+  for await (var sseEvent of iterSseJsonEvents(response, 'Anthropic', idleTimeoutMs, reqOpts && reqOpts.signal)) {
     var data = sseEvent.data;
     if (sseEvent.eventType === 'error' || (data && data.type === 'error')) {
       var streamErrMsg = (data && data.error && (data.error.message || data.error.type)) || (data && data.message) || 'Anthropic stream error';

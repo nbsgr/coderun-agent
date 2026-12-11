@@ -4,7 +4,7 @@ export const EXTENSION_ID = 'coderun';
 export const EXTENSION_NAME = 'CodeRun AI Agent';
 
 export var MAX_ITERATIONS = 20;
-export var DEFAULT_TIMEOUT = 30;
+export var DEFAULT_TIMEOUT = 120;
 export var COMPACT_TURN_THRESHOLD = 5;
 
 export const PROVIDERS = {

@@ -136,6 +136,16 @@ function applyStoredConversationToHistory(targetConv, conversationId, rawHistory
   return protectedTail;
 }
 
+function assertExternalToolBlobsAvailable(messages, conversationId) {
+  for (var i = 0; i < messages.length; i++) {
+    var msg = messages[i];
+    if (!msg || typeof msg !== 'object') continue;
+    if (msg.blobMissing === true || (msg.result && msg.result.blobMissing === true)) {
+      throw new Error('External tool output blob is missing for conversation ' + conversationId + ' at message ' + (msg.seq || msg.msgId || i));
+    }
+  }
+}
+
 // Hydrate outgoing agent history from authoritative VS Code globalState records
 export function hydrateHistoryFromStorage(extensionContext, conversationId, rawHistory, opts) {
   var isHostAuthoritative = Boolean(opts && opts.historyMode === 'host_authoritative');
@@ -170,11 +180,13 @@ export async function hydrateHistoryFromStorageAsync(extensionContext, conversat
   if (!extensionContext || !conversationId || (!isHostAuthoritative && (!Array.isArray(rawHistory) || rawHistory.length === 0))) {
     return rawHistory;
   }
+  var offloadedMode = false;
   try {
     var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
       ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
       : null;
-    if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
+    offloadedMode = Boolean(idxState && idxState.mode === 'file_offloaded');
+    if (offloadedMode && extensionContext.globalStorageUri) {
       var hydWin = resolveHostHydrationWindow(opts && opts.v2CompactionRecord, opts && opts.compactCheckpoint, opts);
       var loadOpts = {
         hydrateBlobs: true,
@@ -183,11 +195,22 @@ export async function hydrateHistoryFromStorageAsync(extensionContext, conversat
         includeSeqs: hydWin.includeSeqs
       };
       var offloadedConv = await csa.loadSingleOffloadedConversation(extensionContext, conversationId, loadOpts);
-      if (offloadedConv) {
+      if (offloadedConv && Array.isArray(offloadedConv.messages)) {
+        if (isHostAuthoritative) {
+          assertExternalToolBlobsAvailable(offloadedConv.messages, conversationId);
+        }
         return applyStoredConversationToHistory(offloadedConv, conversationId, rawHistory);
       }
+      if (isHostAuthoritative) {
+        throw new Error('Offloaded conversation history is missing or malformed: ' + conversationId);
+      }
+    } else if (offloadedMode && isHostAuthoritative) {
+      throw new Error('Offloaded conversation storage is unavailable for: ' + conversationId);
     }
   } catch (asyncErr) {
+    if (isHostAuthoritative) {
+      throw new Error('Host-authoritative history hydration failed for ' + conversationId + ': ' + (asyncErr ? (asyncErr.message || String(asyncErr)) : 'unknown error'));
+    }
     console.debug('[CHAT] Offloaded host history hydration fallback:', asyncErr ? asyncErr.message : asyncErr);
   }
   return hydrateHistoryFromStorage(extensionContext, conversationId, rawHistory, opts);

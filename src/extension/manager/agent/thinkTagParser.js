@@ -13,6 +13,14 @@ var THINK_TAG_PAIRS = [
   { open: '<thinking>', close: '</thinking>' },
   { open: '<reasoning>', close: '</reasoning>' }
 ];
+var INCEPTION_TOOL_OPEN_MARKERS = [
+  '<|inc_tool_call_ml|tool_calls>',
+  '<|tool_calls|>',
+  '<<tool_calls>',
+  '<tool_calls>',
+  '<|inc_tool_call_ml|invoke'
+];
+var INCEPTION_TOOL_CLOSE_MARKER = '</|inc_tool_call_ml|tool_calls>';
 
 export function processThinkTags(text, inThinkTag, buffer) {
   var contentPart = '';
@@ -180,4 +188,214 @@ export function extractFallbackToolCalls(content, activeDefs, iteration) {
     };
   }
   return null;
+}
+
+function isPrefixOfInlineToolOpenMarker(text) {
+  for (var i = 0; i < INCEPTION_TOOL_OPEN_MARKERS.length; i++) {
+    if (INCEPTION_TOOL_OPEN_MARKERS[i].startsWith(text)) return true;
+  }
+  return false;
+}
+
+// Hold potential inline Mercury tool-call markup until it can be validated or shown as plain text.
+export function processInlineToolMarkupChunk(text, state) {
+  var currentState = state || {};
+  if (!Array.isArray(currentState.blocks)) currentState.blocks = [];
+  if (typeof currentState.pending !== 'string') currentState.pending = '';
+  if (typeof currentState.buffer !== 'string') currentState.buffer = '';
+  currentState.capturing = Boolean(currentState.capturing);
+
+  var input = currentState.pending + String(text || '');
+  var visible = '';
+  currentState.pending = '';
+
+  while (input) {
+    if (currentState.capturing) {
+      var closeIndex = input.indexOf(INCEPTION_TOOL_CLOSE_MARKER);
+      if (closeIndex === -1) {
+        currentState.buffer += input;
+        input = '';
+        break;
+      }
+      var blockEnd = closeIndex + INCEPTION_TOOL_CLOSE_MARKER.length;
+      currentState.buffer += input.slice(0, blockEnd);
+      currentState.blocks.push(currentState.buffer);
+      currentState.buffer = '';
+      currentState.capturing = false;
+      input = input.slice(blockEnd);
+      continue;
+    }
+
+    var markerIndex = -1;
+    var markerLength = 0;
+    for (var mi = 0; mi < INCEPTION_TOOL_OPEN_MARKERS.length; mi++) {
+      var marker = INCEPTION_TOOL_OPEN_MARKERS[mi];
+      var foundIndex = input.indexOf(marker);
+      if (foundIndex !== -1 && (markerIndex === -1 || foundIndex < markerIndex)) {
+        markerIndex = foundIndex;
+        markerLength = marker.length;
+      }
+    }
+
+    if (markerIndex !== -1) {
+      visible += input.slice(0, markerIndex);
+      currentState.buffer = input.slice(markerIndex);
+      currentState.capturing = true;
+      input = currentState.buffer.slice(markerLength);
+      currentState.buffer = currentState.buffer.slice(0, markerLength);
+      continue;
+    }
+
+    var heldLength = 0;
+    for (var suffixLength = 1; suffixLength <= input.length; suffixLength++) {
+      if (isPrefixOfInlineToolOpenMarker(input.slice(-suffixLength))) {
+        heldLength = suffixLength;
+      }
+    }
+    visible += heldLength > 0 ? input.slice(0, -heldLength) : input;
+    currentState.pending = heldLength > 0 ? input.slice(-heldLength) : '';
+    input = '';
+  }
+
+  return { content: visible, state: currentState };
+}
+
+function decodeInlineParameterText(value) {
+  return String(value || '')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function matchesInlineSchemaType(value, expectedType) {
+  if (expectedType === 'string') return typeof value === 'string';
+  if (expectedType === 'boolean') return typeof value === 'boolean';
+  if (expectedType === 'number') return typeof value === 'number' && Number.isFinite(value);
+  if (expectedType === 'integer') return typeof value === 'number' && Number.isInteger(value);
+  if (expectedType === 'object') return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (expectedType === 'array') return Array.isArray(value);
+  return true;
+}
+
+function validateInlineToolArguments(toolDef, args, toolName) {
+  var schema = toolDef && toolDef.function && toolDef.function.parameters;
+  if (!schema || typeof schema !== 'object') return true;
+  var required = Array.isArray(schema.required) ? schema.required : [];
+  for (var ri = 0; ri < required.length; ri++) {
+    if (!Object.prototype.hasOwnProperty.call(args, required[ri])) {
+      throw new Error('Inline tool call "' + toolName + '" is missing required parameter "' + required[ri] + '".');
+    }
+  }
+  var properties = schema.properties && typeof schema.properties === 'object' ? schema.properties : null;
+  if (schema.additionalProperties === false && properties) {
+    for (var key in args) {
+      if (!Object.prototype.hasOwnProperty.call(properties, key)) {
+        throw new Error('Inline tool call "' + toolName + '" has unknown parameter "' + key + '".');
+      }
+    }
+  }
+  if (properties) {
+    for (var argName in args) {
+      var argSchema = properties[argName];
+      if (!argSchema || !argSchema.type) continue;
+      var value = args[argName];
+      if (!matchesInlineSchemaType(value, argSchema.type)) {
+        throw new Error('Inline tool call "' + toolName + '" has an invalid value type for parameter "' + argName + '".');
+      }
+      if (Array.isArray(argSchema.enum) && argSchema.enum.indexOf(value) === -1) {
+        throw new Error('Inline tool call "' + toolName + '" has an unsupported value for parameter "' + argName + '".');
+      }
+    }
+  }
+  return true;
+}
+
+// Convert a complete Mercury inline tool block only when every name and argument matches an active tool.
+export function extractInceptionToolCalls(block, activeDefs, iteration) {
+  if (typeof block !== 'string' || block.indexOf(INCEPTION_TOOL_CLOSE_MARKER) === -1) {
+    throw new Error('Mercury returned an incomplete inline tool-call block.');
+  }
+
+  var validDefs = Object.create(null);
+  if (Array.isArray(activeDefs)) {
+    for (var di = 0; di < activeDefs.length; di++) {
+      var def = activeDefs[di];
+      var defName = def && def.function && def.function.name;
+      if (defName) validDefs[defName] = def;
+    }
+  }
+
+  var invokePattern = /<\|inc_tool_call_ml\|invoke\b([^>]*)>([\s\S]*?)<\/\|inc_tool_call_ml\|invoke>/g;
+  var calls = [];
+  var invokeMatch;
+  while ((invokeMatch = invokePattern.exec(block)) !== null) {
+    var nameMatch = invokeMatch[1].match(/\bname="([^"]+)"/);
+    var toolName = nameMatch && nameMatch[1];
+    if (!toolName || !Object.prototype.hasOwnProperty.call(validDefs, toolName)) {
+      throw new Error('Mercury returned an inline call for an unavailable tool.');
+    }
+
+    var args = {};
+    var body = invokeMatch[2];
+    var parameterPattern = /<\|inc_tool_call_ml\|parameter\b([^>]*)>([\s\S]*?)<\/\|inc_tool_call_ml\|parameter>/g;
+    var parameterMatch;
+    while ((parameterMatch = parameterPattern.exec(body)) !== null) {
+      var parameterNameMatch = parameterMatch[1].match(/\bname="([^"]+)"/);
+      var parameterStringMatch = parameterMatch[1].match(/\bstring="(true|false)"/);
+      var parameterName = parameterNameMatch && parameterNameMatch[1];
+      if (!parameterName || Object.prototype.hasOwnProperty.call(args, parameterName)) {
+        throw new Error('Mercury returned an invalid or duplicate parameter for tool "' + toolName + '".');
+      }
+      var rawValue = decodeInlineParameterText(parameterMatch[2]);
+      if (parameterStringMatch && parameterStringMatch[1] === 'true') {
+        args[parameterName] = rawValue;
+      } else {
+        try {
+          args[parameterName] = JSON.parse(rawValue.trim());
+        } catch (argErr) {
+          throw new Error('Mercury returned invalid JSON for parameter "' + parameterName + '" on tool "' + toolName + '".');
+        }
+      }
+    }
+
+    var remainingMarkup = block.replace(
+      /<\|inc_tool_call_ml\|invoke\b[^>]*>[\s\S]*?<\/\|inc_tool_call_ml\|invoke>/g,
+      ''
+    );
+    for (var oi = 0; oi < INCEPTION_TOOL_OPEN_MARKERS.length - 1; oi++) {
+      remainingMarkup = remainingMarkup.split(INCEPTION_TOOL_OPEN_MARKERS[oi]).join('');
+    }
+    remainingMarkup = remainingMarkup.split(INCEPTION_TOOL_CLOSE_MARKER).join('');
+    if (remainingMarkup.trim()) {
+      throw new Error('Mercury returned malformed inline tool-call markup.');
+    }
+    if (body.replace(parameterPattern, '').trim()) {
+      throw new Error('Mercury returned unrecognized inline arguments for tool "' + toolName + '".');
+    }
+    validateInlineToolArguments(validDefs[toolName], args, toolName);
+    calls.push({
+      id: 'call_inline_' + iteration + '_' + calls.length,
+      type: 'function',
+      function: {
+        name: toolName,
+        arguments: JSON.stringify(args)
+      }
+    });
+  }
+
+  if (calls.length === 0) {
+    throw new Error('Mercury returned inline tool markup without a valid tool invocation.');
+  }
+  return calls;
+}
+
+// Return unfinished marker text as ordinary content, but reject an interrupted tool block.
+export function finishInlineToolMarkup(state) {
+  var currentState = state || {};
+  if (currentState.capturing) {
+    throw new Error('Mercury returned an incomplete inline tool-call block; no tool was executed.');
+  }
+  return currentState.pending || '';
 }

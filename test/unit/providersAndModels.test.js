@@ -22,6 +22,7 @@ import * as providerAnthropic from '../../src/extension/providers/providerAnthro
 import * as providerGemini from '../../src/extension/providers/providerGemini.js';
 import * as providerOpenRouter from '../../src/extension/providers/providerOpenRouter.js';
 import * as providerUtils from '../../src/extension/providers/providerUtils.js';
+import * as thinkTagParser from '../../src/extension/manager/agent/thinkTagParser.js';
 import * as modelClassifierMod from '../../src/extension/providers/modelClassifier.js';
 import * as providerManager from '../../src/extension/providers/providerManager.js';
 import { readContractSource } from '../helpers/sourceContract.js';
@@ -30,6 +31,54 @@ import { sendCurrentSettings } from '../../src/extension/manager/settings/readSe
 import { initializeWebviewState } from '../../src/extension/manager/chats/chatBootstrapService.js';
 
 export async function runProvidersAndModelsTests(ctx) {
+  // Inline Mercury tool markup is hidden from the chat and accepted only for active tools.
+  var mercuryToolDefs = [{
+    type: 'function',
+    function: {
+      name: 'run_terminal',
+      parameters: {
+        type: 'object',
+        properties: {
+          command: { type: 'string' },
+          background: { type: 'boolean' },
+          timeout: { type: 'number' }
+        },
+        required: ['command', 'background', 'timeout'],
+        additionalProperties: false
+      }
+    }
+  }];
+  var mercuryMarkupState = {};
+  var mercuryChunkOne = thinkTagParser.processInlineToolMarkupChunk(
+    'Restarting the local server.\n<<tool_calls><|inc_tool_call_ml|invoke name="run_terminal">',
+    mercuryMarkupState
+  );
+  var mercuryChunkTwo = thinkTagParser.processInlineToolMarkupChunk(
+    '<|inc_tool_call_ml|parameter name="command" string="true">python -m http.server 5500 --directory frontend --bind 127.0.0.1</|inc_tool_call_ml|parameter>' +
+    '<|inc_tool_call_ml|parameter name="background" string="false">false</|inc_tool_call_ml|parameter>' +
+    '<|inc_tool_call_ml|parameter name="timeout" string="false">30</|inc_tool_call_ml|parameter>' +
+    '</|inc_tool_call_ml|invoke></|inc_tool_call_ml|tool_calls>Server restarted.',
+    mercuryMarkupState
+  );
+  assert.strictEqual(mercuryChunkOne.content, 'Restarting the local server.\n', 'Inline tool markup is withheld while its call is incomplete');
+  assert.strictEqual(mercuryChunkTwo.content, 'Server restarted.', 'Only ordinary assistant text is emitted around inline tool markup');
+  assert.strictEqual(thinkTagParser.finishInlineToolMarkup(mercuryMarkupState), '');
+  var mercuryCalls = thinkTagParser.extractInceptionToolCalls(mercuryMarkupState.blocks[0], mercuryToolDefs, 3);
+  assert.strictEqual(mercuryCalls.length, 1);
+  assert.deepStrictEqual(JSON.parse(mercuryCalls[0].function.arguments), {
+    command: 'python -m http.server 5500 --directory frontend --bind 127.0.0.1',
+    background: false,
+    timeout: 30
+  });
+  assert.throws(function rejectUnknownMercuryTool() {
+    thinkTagParser.extractInceptionToolCalls(
+      '<|inc_tool_call_ml|invoke name="unknown_tool"></|inc_tool_call_ml|invoke></|inc_tool_call_ml|tool_calls>',
+      mercuryToolDefs,
+      3
+    );
+  }, /unavailable tool/);
+  console.log('✓ Mercury inline tool-call markup is parsed without leaking into assistant text.');
+
   // 45. Historical Tool Result Optimization & Wire Protocol Integrity
   console.log('--- TEST 45: Historical Tool Result Optimization & Wire Protocol Integrity ---');
 
@@ -268,11 +317,12 @@ export async function runProvidersAndModelsTests(ctx) {
   // TEST 78: Differentiated Request Timeouts (10m Local LLM vs 30s Cloud)
 
   // ============================================================================
-  console.log('\n--- TEST 78: Differentiated Request Timeouts (10m Local LLM vs 30s Cloud) ---');
+  console.log('\n--- TEST 78: Differentiated Request Timeouts (10m Local LLM vs 2m+ Cloud) ---');
 
   var modelClassifier = await import('../../src/extension/providers/modelClassifier.js');
   assert.strictEqual(typeof modelClassifier.isLocalEndpoint, 'function', 'modelClassifier exports isLocalEndpoint');
   assert.strictEqual(typeof modelClassifier.getProviderTimeout, 'function', 'modelClassifier exports getProviderTimeout');
+  assert.strictEqual(typeof modelClassifier.getProviderStreamIdleTimeout, 'function', 'modelClassifier exports getProviderStreamIdleTimeout');
 
   // 1. Verify local detection
   assert.strictEqual(modelClassifier.isLocalEndpoint({ provider: 'ollama' }), true, 'Ollama provider is local');
@@ -282,23 +332,29 @@ export async function runProvidersAndModelsTests(ctx) {
   assert.strictEqual(modelClassifier.isLocalEndpoint({ provider: 'compatible', baseUrl: 'https://api.openai.com/v1' }), false, 'OpenAI cloud is remote');
   assert.strictEqual(modelClassifier.isLocalEndpoint({ provider: 'compatible', baseUrl: 'https://apihub.agnes-ai.com/v1' }), false, 'Agnes cloud is remote');
 
-  // 2. Verify timeout mapping (10 minutes = 600,000ms for local, 30s = 30,000ms for cloud)
+  // 2. Verify timeout mapping (10m = 600,000ms for local, minimum 2m = 120,000ms for cloud)
   assert.strictEqual(modelClassifier.getProviderTimeout({ provider: 'ollama' }), 600000, 'Ollama timeout is 10 minutes');
   assert.strictEqual(modelClassifier.getProviderTimeout({ provider: 'compatible', baseUrl: 'http://localhost:11434/v1' }), 600000, 'Localhost timeout is 10 minutes');
-  assert.strictEqual(modelClassifier.getProviderTimeout({ provider: 'openai', baseUrl: 'https://api.openai.com/v1' }), 30000, 'OpenAI cloud timeout is 30 seconds');
-  assert.strictEqual(modelClassifier.getProviderTimeout({ provider: 'compatible', baseUrl: 'https://apihub.agnes-ai.com/v1' }), 30000, 'Agnes cloud timeout is 30 seconds');
+  assert.strictEqual(modelClassifier.getProviderTimeout({ provider: 'openai', baseUrl: 'https://api.openai.com/v1' }), 120000, 'OpenAI cloud timeout is at least 2 minutes');
+  assert.strictEqual(modelClassifier.getProviderTimeout({ provider: 'compatible', baseUrl: 'https://apihub.agnes-ai.com/v1' }), 120000, 'Agnes cloud timeout is at least 2 minutes');
+  assert.strictEqual(modelClassifier.getProviderTimeout({ provider: 'compatible', baseUrl: 'https://api.inceptionlabs.ai/v1', requestTimeoutMs: 45000 }), 120000, 'Configured timeout below 2 minutes enforces 2-minute floor');
+  assert.strictEqual(modelClassifier.getProviderTimeout({ provider: 'compatible', baseUrl: 'https://api.inceptionlabs.ai/v1', requestTimeoutMs: 240000 }), 240000, 'Custom >=2m requestTimeoutMs honored cleanly');
+  assert.strictEqual(modelClassifier.getProviderStreamIdleTimeout({ provider: 'compatible', baseUrl: 'https://api.inceptionlabs.ai/v1' }), 120000, 'Cloud stream idle timeout is at least 2 minutes');
 
-  // 3. Verify provider files use the 10m / dynamic timeout
+  // 3. Verify provider files use dynamic >= 2m / 10m timeouts
   var ollamaCode78 = fs.readFileSync(path.resolve('src/extension/providers/providerOllama.js'), 'utf-8');
   assert.ok(ollamaCode78.includes('timeout: 600000'), 'providerOllama uses 600000ms timeout');
 
   var compCode78 = fs.readFileSync(path.resolve('src/extension/providers/providerCompatible.js'), 'utf-8');
-  assert.ok(compCode78.includes('timeout: getProviderTimeout(config)'), 'providerCompatible uses dynamic getProviderTimeout');
+  assert.ok(compCode78.includes('timeout: getProviderTimeout(config)') && compCode78.includes('getProviderStreamIdleTimeout(config)'), 'providerCompatible uses dynamic >=2m getProviderTimeout & idle timeout');
 
   var openAICode78 = fs.readFileSync(path.resolve('src/extension/providers/providerOpenAI.js'), 'utf-8');
-  assert.ok(openAICode78.includes('timeout: getProviderTimeout(config)'), 'providerOpenAI uses dynamic getProviderTimeout');
+  assert.ok(openAICode78.includes('timeout: getProviderTimeout(config)') && openAICode78.includes('getProviderStreamIdleTimeout(config)'), 'providerOpenAI uses dynamic >=2m getProviderTimeout & idle timeout');
 
-  console.log('✓ Vector 78 Passed: Differentiated request timeouts (10m local vs 30s cloud) verified.');
+  var anthropicCode78 = fs.readFileSync(path.resolve('src/extension/providers/providerAnthropic.js'), 'utf-8');
+  assert.ok(anthropicCode78.includes('getProviderTimeout(config)') && anthropicCode78.includes('getProviderStreamIdleTimeout(config)'), 'providerAnthropic uses dynamic >=2m timeout & idle timeout');
+
+  console.log('✓ Vector 78 Passed: Differentiated request timeouts (10m local vs 2m+ cloud) verified.');
 
 
   // --- TEST 81: Calling Model API Animation & Unified Reasoning Tokens Contract ---

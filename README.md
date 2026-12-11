@@ -147,7 +147,7 @@ The repository enforces strict physical and logical separation between the Backe
 *   **Adaptive Self-Healing & Async Task Polling:** Automatically adapts payloads if an endpoint requires `mode: 'text'`, polls asynchronous video generation tasks across standard and custom routes, and automatically retries with exponential backoff on HTTP 503 `video_queue_full` errors.
 *   **Differentiated Request Timeouts (Local-First vs Cloud):**
     *   **Local LLMs (Ollama / Localhost / 127.0.0.1 / :11434):** Generous **10-Minute Timeout (600,000 ms)** allowing local models ample time for cold weight loading and extended inference without premature "Request timed out." errors.
-    *   **Remote Cloud Providers (OpenAI, Anthropic, OpenRouter, Groq):** **30-Second Timeout (30,000 ms)** for prompt network failure detection.
+    *   **Remote Cloud Providers (OpenAI, Anthropic, Gemini, OpenRouter, Groq, Inception/Custom):** At least a **2-Minute Timeout (`120,000 ms`)** minimum default for both initial response and between-chunk stream idle waits (configurable upward via `coderun.requestTimeoutMs`) so large-context reasoning requests never abort prematurely.
     *   **Automatic Detection:** Automatically identifies local runtimes via `isLocalEndpoint(config)`.
 *   **Saved Provider Configurations:** Save credentials (API keys, base URLs, default models) for multiple endpoints. Switch models on the fly in the middle of a chat session without resetting settings.
 *   **Unified Model Dropdown:** All models from your active and saved providers are dynamically retrieved and presented in a single, clean dropdown, grouped logically by provider.
@@ -565,7 +565,7 @@ CodeRun features a comprehensive modular test harness (`test/runAllTests.js` orc
 * Compiler and LSP diagnostics integration.
 * Background dev server port sniffing and daemon process lifecycle management.
 * High-speed SQLite codebase search abstraction.
-* Differentiated request timeouts for 10m local LLMs vs 30s cloud endpoints (Vector 78).
+* Differentiated request timeouts for 10m local LLMs vs minimum 2m (`120,000 ms`) cloud endpoints (Vector 78).
 * Dual dedicated terminal sessions (`CodeRun(main)` & `CodeRun(BG)`), distinct naming, lifecycle isolation, and selective stopping (Vector 79).
 * Pure JavaScript Python MCP Manager, environment isolation, unbuffered stdio, and template assets (Vector 80).
 * Calling model API animation & unified reasoning tokens contract (Vector 81).

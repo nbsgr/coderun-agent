@@ -274,11 +274,15 @@ async function readOrRebuildHeadAndIndex(chatsDir, convId) {
   var p = resolveJsonlPaths(chatsDir, convId);
   var headRaw = await fs.promises.readFile(p.headPath, 'utf8');
   var headObj = JSON.parse(headRaw);
+  var jsonlStat = await fs.promises.stat(p.jsonlPath);
   var idxObj = null;
   try {
     var idxRaw = await fs.promises.readFile(p.idxPath, 'utf8');
     idxObj = JSON.parse(idxRaw);
-    if (!idxObj || !Array.isArray(idxObj.entries)) {
+    if (!idxObj ||
+        !Array.isArray(idxObj.entries) ||
+        idxObj.version !== INDEX_FILE_VERSION ||
+        Number(idxObj.fileBytes) !== jsonlStat.size) {
       idxObj = null;
     }
   } catch (idxErr) {

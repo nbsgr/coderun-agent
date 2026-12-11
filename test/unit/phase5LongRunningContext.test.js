@@ -14,6 +14,7 @@ import * as csa from '../../src/extension/repository/chats/conversationStorageAd
 import * as ccs from '../../src/extension/repository/chats/compactionCheckpointStore.js';
 import * as hh from '../../src/extension/manager/chats/hydrateChatHistoryFromStorage.js';
 import * as uh from '../../src/extension/manager/agent/uiHistoryMirrorService.js';
+import * as car from '../../src/extension/manager/chats/chatAgentRunner.js';
 import { recallToolResultTool } from '../../src/extension/tools/history/recallToolResult.js';
 
 function createTempPhase5Env(prefix) {
@@ -240,6 +241,22 @@ export async function runPhase5LongRunningContextTests() {
     at.notStrictEqual(liveSessionCtx.immutableUiMessages[1].role, 'tool', 'Pruning never leaves orphaned tool response right after anchor');
     at.strictEqual(liveSessionCtx._isTailHydratedHistory, true, 'Marks sessionCtx tail-hydrated after mirror pruning');
     console.log('Phase 5 Live Mirror Pruning Passed.');
+
+    var archiveConversationId = 'conv_p5_archive_prune';
+    await jcs.writeFullJsonlConversation(chatsDir, {
+      id: archiveConversationId,
+      schemaVersion: 5,
+      messages: [{ role: 'user', seq: 1, msgId: 'archive_u1', content: 'Before archive' }]
+    });
+    var archiveRes = await car.archiveCompactedHistoryMessages(env.ctx, archiveConversationId, [{
+      role: 'user',
+      seq: 1,
+      msgId: 'archive_u1',
+      content: 'Archived mirror revision'
+    }]);
+    var archivedConversation = await jcs.readFullJsonlConversation(chatsDir, archiveConversationId);
+    at.strictEqual(archiveRes.ok, true, 'Archive helper calls the JSONL delta API with its required arguments');
+    at.strictEqual(archivedConversation.messages[0].content, 'Archived mirror revision');
   } finally {
     fs.rmSync(env.root, { recursive: true, force: true });
   }

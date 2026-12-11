@@ -369,6 +369,12 @@
           "minimum": 0,
           "description": "Optional Subagent execution timeout in milliseconds; zero disables the timeout"
         },
+        "coderun.requestTimeoutMs": {
+          "type": "integer",
+          "default": 120000,
+          "minimum": 120000,
+          "description": "Minimum request timeout in milliseconds for cloud LLM API calls (default and minimum 120000 ms / 2 minutes; local Ollama endpoints default to 600000 ms / 10 minutes)"
+        },
         "coderun.organization": {
           "type": [
             "string",

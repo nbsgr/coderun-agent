@@ -34,8 +34,9 @@ var _pendingContext = null;
 var _debounceTimer = null;
 var _knownJsonByScope = Object.create(null);
 var _deltaChainsByConvId = Object.create(null);
+var _inlineGlobalStateDeltaChain = Promise.resolve();
 
-function enqueueConversationDeltaWrite(convId, deltaTaskFn) {
+function enqueuePerConversationDeltaWrite(convId, deltaTaskFn) {
   var key = String(convId || '_default');
   var prev = _deltaChainsByConvId[key] || Promise.resolve();
   var next = prev.catch(function ignorePriorDeltaErr() { return null; }).then(deltaTaskFn);
@@ -50,10 +51,20 @@ function enqueueConversationDeltaWrite(convId, deltaTaskFn) {
   return next;
 }
 
+function enqueueConversationDeltaWrite(convId, deltaTaskFn, serializeGlobalState) {
+  if (!serializeGlobalState) {
+    return enqueuePerConversationDeltaWrite(convId, deltaTaskFn);
+  }
+  var next = _inlineGlobalStateDeltaChain.catch(function ignorePriorInlineDeltaErr() { return null; }).then(function runInlineDelta() {
+    return enqueuePerConversationDeltaWrite(convId, deltaTaskFn);
+  });
+  _inlineGlobalStateDeltaChain = next.then(function clearInlineSuccess() { return null; }, function clearInlineFailure() { return null; });
+  return next;
+}
+
 async function awaitPendingDeltaChains() {
   var pendingKeys = Object.keys(_deltaChainsByConvId);
-  if (pendingKeys.length === 0) return;
-  var promises = [];
+  var promises = [_inlineGlobalStateDeltaChain];
   for (var i = 0; i < pendingKeys.length; i++) {
     promises.push(_deltaChainsByConvId[pendingKeys[i]]);
   }
@@ -329,6 +340,7 @@ export async function saveConversations(message, extensionContext, opts) {
 export function scheduleHostSaveConversations(message, extensionContext, delayMs) {
   if (!message || (!message.conversations && !message.partialConversations) || !extensionContext) return;
   _pendingContext = extensionContext;
+  _flushRetryAttempts = 0;
 
   if (message.partialConversations) {
     var partialArr = filterOutSummaryOnlyStubs(parseConversationArraySafe(message.partialConversations));
@@ -410,8 +422,60 @@ export async function flushDirtyConversations(extensionContext, opts) {
   if (!saveOpts.dirtyIds && !payloadToWrite) {
     saveOpts.dirtyIds = Object.assign({}, _dirtyConversationIds);
   }
-  var res = await saveConversations(saveMsg, targetCtx, saveOpts);
+  var res;
+  try {
+    res = await saveConversations(saveMsg, targetCtx, saveOpts);
+  } catch (saveErr) {
+    console.error('[STORAGE] Conversation save rejected:', saveErr ? saveErr.message : saveErr);
+    res = { ok: false, error: saveErr ? (saveErr.message || String(saveErr)) : 'Conversation save rejected' };
+  }
+  if (!res || res.ok !== true) {
+    restoreFailedConversationSave(payloadToWrite, partialsToWrite, dirtyKeys);
+    scheduleFailedConversationSaveRetry(targetCtx);
+  } else {
+    _flushRetryAttempts = 0;
+  }
   return { flushed: Math.max(dirtyKeys.length, partialsToWrite.length), dirtyIds: dirtyKeys, result: res };
+}
+
+var _flushRetryAttempts = 0;
+
+function restoreFailedConversationSave(payloadToWrite, partialsToWrite, dirtyKeys) {
+  if (payloadToWrite) {
+    if (_pendingRawPayload) {
+      var failedList = filterOutSummaryOnlyStubs(parseConversationArraySafe(payloadToWrite));
+      var latestList = filterOutSummaryOnlyStubs(parseConversationArraySafe(_pendingRawPayload));
+      _pendingRawPayload = JSON.stringify(mergePartialConversationsIntoList(failedList, latestList));
+    } else {
+      _pendingRawPayload = payloadToWrite;
+    }
+  }
+
+  for (var i = 0; i < partialsToWrite.length; i++) {
+    var partial = partialsToWrite[i];
+    if (partial && partial.id && !Object.prototype.hasOwnProperty.call(_pendingPartialsById, partial.id)) {
+      _pendingPartialsById[partial.id] = partial;
+    }
+  }
+  for (var di = 0; di < dirtyKeys.length; di++) {
+    _dirtyConversationIds[dirtyKeys[di]] = true;
+  }
+}
+
+function scheduleFailedConversationSaveRetry(extensionContext) {
+  if (_debounceTimer || _flushRetryAttempts >= 3) {
+    console.error('[STORAGE] Conversation save failed; pending changes are retained for a later flush.');
+    return;
+  }
+  var retryDelayMs = HOST_SAVE_DEBOUNCE_MS * Math.pow(2, _flushRetryAttempts);
+  _flushRetryAttempts += 1;
+  _pendingContext = extensionContext;
+  _debounceTimer = setTimeout(function retryFailedConversationSave() {
+    _debounceTimer = null;
+    flushDirtyConversations(extensionContext).catch(function onRetryFlushErr(err) {
+      console.error('[STORAGE] Retried conversation flush failed:', err ? err.message : err);
+    });
+  }, retryDelayMs);
 }
 
 export function attachExternalV2CheckpointBanners(reconciledPayload, extensionContext) {
@@ -616,6 +680,10 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
   if (!extensionContext || !convId) {
     return { ok: false, error: 'Missing extensionContext or conversationId' };
   }
+  var queueIndexState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
+    ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
+    : null;
+  var serializeGlobalState = !(queueIndexState && queueIndexState.mode === 'file_offloaded' && extensionContext.globalStorageUri);
   return await enqueueConversationDeltaWrite(convId, async function runLockedDeltaSave() {
     try {
       var deltaObj = Object.assign({ conversationId: convId }, (message && message.delta && typeof message.delta === 'object') ? message.delta : message);
@@ -712,7 +780,7 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
       console.error('[STORAGE] Failed saving conversation delta for ' + convId + ':', deltaErr ? deltaErr.message : deltaErr);
       return { ok: false, error: deltaErr ? deltaErr.message : 'Delta save failed' };
     }
-  });
+  }, serializeGlobalState);
 }
 
 // Load one legacy or inline conversation cleanly for directional range slicing
