@@ -1878,7 +1878,7 @@
           <li><a href="#rules-engine" class="sidebar-link">Global & Workspace Rules</a></li>
           <li><a href="#engineering-contract" class="sidebar-link">Engineering Contract</a></li>
           <li><a href="#keyboard-shortcuts" class="sidebar-link">Keyboard Shortcuts UI</a></li>
-          <li><a href="#test-suite" class="sidebar-link">136 Adversarial Tests</a></li>
+          <li><a href="#test-suite" class="sidebar-link">137 Adversarial Tests</a></li>
           <li><a href="#troubleshooting" class="sidebar-link">Troubleshooting & FAQ</a></li>
         </ul>
       </div>
@@ -2020,7 +2020,7 @@
           </div>
           <pre><code>D:\coderun-ollama/
 ├── icons/                            ← Brand, logo, and avatar media assets
-├── test/                             ← 136-group modular test suite across 22 unit suites (+4 integration specs incl. 5-group MCP suite) (runAllTests.js, unit/, integration/, helpers/, mocks/)
+├── test/                             ← 137-group modular test suite across 22 unit suites (+4 integration specs incl. 5-group MCP suite) (runAllTests.js, unit/, integration/, helpers/, mocks/)
 ├── src/
 │   ├── extension/                    ← 100% Backend Extension Host Logic
 │   │   ├── main/                     ← Lifecycle &amp; activation (extension.js, agentview-manager.js, commands-manager.js, html-manager.js)
@@ -2104,7 +2104,7 @@
               <tr>
                 <td><strong>Non-Destructive 4-Stage Compaction</strong></td>
                 <td>Pure wire projection engine in <code>src/extension/context/compaction/</code> (reasoning &rarr; tools &rarr; narration &rarr; group fold) + external checkpoints in <code>coderun_compaction_checkpoints</code></td>
-                <td><span class="pill-badge green">✅ Non-Destructive</span> Fires at 80% idle / 92% emergency in-loop toward 50% target; UI &amp; storage stay 100% intact</td>
+                <td><span class="pill-badge green">✅ Non-Destructive</span> Fires at 80% idle / 92% emergency in-loop toward 50% target; saved history is not compacted in place, while outbound model context is summarized</td>
               </tr>
               <tr>
                 <td><strong>Tool Outcome Fidelity &amp; Recall</strong></td>
@@ -2169,12 +2169,12 @@
               <tr>
                 <td><strong>Reels-Style Sliding Window &amp; <code>jsonl_v1</code> Storage</strong></td>
                 <td>Indexed append-only <code>jsonl_v1</code> + <code>blobs/</code> (&gt;64 KB), 4 MB / 60-step direct gate, auto 18-step scroll paging, 8 MB / 60-step opposite-end eviction (steady ~5.75 MB / 42 steps), and <code>&lt;= 2</code> / <code>&lt;= 10 MB</code> inactive LRU cache</td>
-                <td><span class="pill-badge green">✅ ~150 MB RAM Cap</span> Handles 512 MB+ chats cleanly; snapshot-backed context tail hydration + O(1) disk <code>recall_tool_result</code></td>
+                <td><span class="pill-badge green">✅ Bounded Chat UI Caches</span> Handles large chats with snapshot-backed context tail hydration + disk <code>recall_tool_result</code>; cache thresholds are not a process-wide RAM cap</td>
               </tr>
               <tr>
                 <td><strong>Adversarial &amp; Integration Test Suites</strong></td>
                 <td>Standalone harness (<code>test/runAllTests.js</code>) + 4 integration specs + dry-run dedupe verification with zero external dependencies</td>
-                <td><span class="pill-badge green">✅ 136 Test Groups</span> Comprehensive coverage across 22 unit suites, 4 integration specs (5-group MCP suite), and live chat dry-run</td>
+                <td><span class="pill-badge green">✅ 137 Test Groups</span> Comprehensive coverage across 22 unit suites, 4 integration specs (5-group MCP suite), and live chat dry-run</td>
               </tr>
             </tbody>
           </table>
@@ -2766,7 +2766,7 @@ function sanitizeGeminiSchema(schema) {
             <div class="card-title">Local-First 10m vs Cloud 2m+ Timeouts</div>
             <div class="card-text">
               <strong>Local LLMs (Ollama / Localhost / 127.0.0.1):</strong> Generous <strong>10-Minute Timeout (600,000 ms)</strong> prevents premature "Request timed out." errors during cold weight loading.<br>
-              <strong>Remote Cloud Providers:</strong> At least a <strong>2-Minute Timeout (120,000 ms)</strong> minimum for both initial response and between-chunk stream idle waits (configurable via <code>coderun.requestTimeoutMs</code>).
+              <strong>Remote Cloud Providers:</strong> At least a <strong>2-Minute Timeout (120,000 ms)</strong> minimum for initial responses. Between-chunk idle waits are configurable up to <strong>5 minutes</strong>. Increase <code>coderun.requestTimeoutMs</code> for slower models; provider, proxy, and network limits can still end a request earlier.
             </div>
           </div>
         </div>
@@ -4184,7 +4184,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
       <section id="context-compaction">
         <h2 class="section-heading">📦 Non-Destructive 4-Stage Wire Compaction &amp; External Checkpoints</h2>
         <p>
-          CodeRun features zero-latency, deterministic 4-stage conversation compaction (<code>buildWireMessages.js</code> &amp; <code>compactionCheckpointStore.js</code>). Rather than overwriting saved chats or burning external summarization tokens mid-loop, CodeRun projects a compact wire view for the LLM while keeping every tool output, diff viewer, permission badge, and screenshot 100% intact in UI &amp; storage:
+          CodeRun features deterministic 4-stage conversation compaction (<code>buildWireMessages.js</code> &amp; <code>compactionCheckpointStore.js</code>). Compaction does not rewrite the saved transcript: it projects a smaller wire view for each model request. The UI can retain the original conversation while older details in the model context are represented by summaries or <code>recall_tool_result</code> pointers. Tool text outputs may be externalized into blobs, and screenshot/image assets are stored separately from chat records; missing or corrupted external files cannot be reconstructed.
         </p>
         <div class="card-grid">
           <div class="feature-card">
@@ -4194,8 +4194,8 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
           </div>
           <div class="feature-card">
             <div class="card-icon">🪜</div>
-            <div class="card-title">4-Stage Monotonic Frontier Ladder</div>
-            <div class="card-text">Compacts progressively by <code>seq</code> frontier: <strong>Stage 1</strong> strips older reasoning tokens, <strong>Stage 2</strong> replaces old re-fetchable tool results with fact-bearing stubs + <code>recall_tool_result(seq)</code> hints, <strong>Stage 3</strong> trims old narration, and <strong>Stage 4</strong> folds oldest turns into a ledger.</div>
+            <div class="card-title">4-Stage Ladder + Active-Turn Step Fold</div>
+            <div class="card-text">Compacts progressively by <code>seq</code> frontier: <strong>Stage 1</strong> strips older reasoning tokens, <strong>Stage 2</strong> replaces old re-fetchable tool results with fact-bearing stubs + <code>recall_tool_result(seq)</code> hints, <strong>Stage 3</strong> trims old narration, and <strong>Stage 4</strong> folds oldest turns into a ledger. A separate step fold can summarize completed earlier exchanges in an oversized active turn.</div>
           </div>
           <div class="feature-card">
             <div class="card-icon">🗄️</div>
@@ -4215,13 +4215,13 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
         <h2 class="section-heading">⚡ Tool Outcome Fidelity, Persistence Parity &amp; Workspace Polish</h2>
         <span id="diff-concurrency"></span>
         <p>
-          Every live tool card, permission decision, file diff, and browser screenshot stays identical after VS Code reloads, backed by atomic storage and hardened MCP/UI synchronization:
+          Chat records are designed to restore tool cards, permission decisions, diffs, and media references after reload, backed by atomic storage and hardened MCP/UI synchronization. External media and tool-output files must still exist and be readable:
         </p>
         <div class="card-grid">
           <div class="feature-card">
             <div class="card-icon">🛡️</div>
-            <div class="card-title">100% Untrimmed Storage, <code>jsonl_v1</code> &amp; Reload Parity</div>
-            <div class="card-text"><code>uiHistoryMirrorService.js</code>, <code>jsonlChatStore.js</code>, and <code>toolBlobStore.js</code> store full tool calls, outputs (&gt;64 KB externalized to ref-counted <code>blobs/</code>), diffs, <code>permissionDecision</code> states, and screenshots verbatim with 5x deduplication &mdash; atomically offloading chats into indexed per-chat <code>jsonl_v1</code> files under <code>globalStorageUri</code>.</div>
+            <div class="card-title">Non-Destructive Transcript Storage, <code>jsonl_v1</code> &amp; Reload Parity</div>
+            <div class="card-text"><code>uiHistoryMirrorService.js</code>, <code>jsonlChatStore.js</code>, and <code>toolBlobStore.js</code> persist tool calls, outputs (eligible text outputs of at least <code>64 KB</code> are externalized to ref-counted <code>blobs/</code>), diffs, and <code>permissionDecision</code> states in indexed per-chat <code>jsonl_v1</code> files under <code>globalStorageUri</code>. Chat records retain relative media references; screenshot/image assets are stored separately under <code>globalStorageUri/media/</code>. Compaction stubs affect the model request, not the saved transcript. Missing external tool-output blobs stop host-authoritative model hydration instead of silently sending only a preview.</div>
           </div>
           <div class="feature-card">
             <div class="card-icon">🔍</div>
@@ -4229,9 +4229,9 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
             <div class="card-text"><code>toolOutcomeClassifier.js</code> records explicit <code>outcomeStatus</code> (<code>succeeded</code>, <code>failed</code>, <code>denied</code>, <code>stopped</code>, <code>cancelled</code>) so denied plans/tools never mislead, and <code>recall_tool_result</code> retrieves any compacted or archived historical output directly via <code>.idx.json</code> byte-offset seek + <code>blobs/</code> hydration.</div>
           </div>
         </div>
-        <h3 style="margin-top: 24px; margin-bottom: 10px;">🎬 Reels-Style Bidirectional Sliding Window &amp; ~150 MB Chat RAM Budget</h3>
+        <h3 style="margin-top: 24px; margin-bottom: 10px;">🎬 Reels-Style Bidirectional Sliding Window &amp; Bounded Chat UI Caches</h3>
         <p>
-          Designed for multi-hundred-megabyte (<code>512 MB+</code>) and long-running single-turn tasks on <code>16 GB</code> laptops, CodeRun replaces manual "Load more" buttons with automatic bidirectional scroll loading and far-end offloading &mdash; without losing any message on disk or in LLM context:
+          Designed for multi-hundred-megabyte (<code>512 MB+</code>) and long-running single-turn tasks, CodeRun replaces manual "Load more" buttons with automatic bidirectional scroll loading and far-end UI offloading. UI paging does not delete saved messages; model context is separately compacted, and older details may need <code>recall_tool_result</code>. Cache thresholds are not a hard cap on total VS Code or extension-host RAM.
         </p>
         <div class="table-wrap" style="margin: 14px 0 18px 0;">
           <table>
@@ -4261,7 +4261,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
               <tr>
                 <td><strong>Inactive Webview LRU Cache</strong><br><code>coderun.storage.webviewCacheMaxBytes</code></td>
                 <td>Max <code>2</code> inactive chats &amp; <code>&le; 10 MB</code></td>
-                <td>Older idle threads revert cleanly to <code>isSummaryOnly: true</code> stubs; heavy threads (<code>&gt; 40</code> msgs) skip idle prefetch, holding chat-subsystem RAM headroom comfortably within <code>~150 MB</code>.</td>
+                <td>Older idle threads revert cleanly to <code>isSummaryOnly: true</code> stubs; heavy threads (<code>&gt; 40</code> msgs) skip idle prefetch. This bounds configured chat caches but does not guarantee a total RAM ceiling.</td>
               </tr>
               <tr>
                 <td><strong>Host LLM Context &amp; Marathon Pruning</strong></td>
@@ -4279,6 +4279,8 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
           <li><strong>100% Wire Protocol Integrity:</strong> Provider capability tables (<code>providerCapabilities.js</code>) enforce strict tool-call pairing, <code>strict9</code> ID normalization, alternation merging, and active-chain reasoning rules across OpenAI, Anthropic, Gemini, Mistral, and Ollama.</li>
           <li><strong>MCP Streamable HTTP &amp; Auto-Reconnect:</strong> Proper MCP initialization handshake, <code>Mcp-Session-Id</code> persistence, <code>text/event-stream</code> parsing, multi-image attachment aggregation, and automatic stale-server recovery.</li>
           <li><strong>Crash-Safe Tool Batching &amp; Terminal State:</strong> Group tracking by object identity prevents index-shift crashes (<code>splice</code> bugs) in paired tool histories, while interrupted terminals/subagents reconcile cleanly on reload.</li>
+          <li><strong>Timeout Recovery:</strong> A stream failure preserves the partial assistant response and offers <strong>Continue</strong> or <strong>Quit</strong>. Continue resumes assistant output without creating a user bubble and hydrates authoritative history for windowed/offloaded chats; Quit leaves the run stopped for the user to decide what to do next.</li>
+          <li><strong>Mercury Inline Tool Calls:</strong> Streamed <code>&lt;|inc_tool_call_ml|...&gt;</code> markup is buffered until complete and checked against active tool names and argument schemas. Malformed, incomplete, duplicate-parameter, or unavailable calls are rejected before execution.</li>
         </ul>
       </section>
 
@@ -4432,9 +4434,9 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
 
       <!-- Adversarial Test Suite -->
       <section id="test-suite">
-        <h2 class="section-heading">🧪 136 Adversarial Regression &amp; Integration Test Suites</h2>
+        <h2 class="section-heading">🧪 137 Adversarial Regression &amp; Integration Test Suites</h2>
         <p>
-          Every build of CodeRun is verified against an exhaustive <strong>136-group adversarial test suite across 22 unit suites</strong> (<code>test/unit/</code>), <strong>4 standalone integration specs</strong> (<code>test/integration/</code>, including the <strong>5-group MCP integration suite</strong>), ESLint AST checks (<code>npm run lint</code>), and live storage dedupe verification (<code>scripts/verifyChatDedupeDryRun.js</code>) with 0 external dependencies:
+          The current regression suite contains <strong>137 adversarial test groups across 22 unit suites</strong> (<code>test/unit/</code>), plus <strong>4 standalone integration specs</strong> (<code>test/integration/</code>, including the <strong>5-group MCP integration suite</strong>), ESLint AST checks (<code>npm run lint</code>), and live storage dedupe verification (<code>scripts/verifyChatDedupeDryRun.js</code>) with 0 external dependencies:
         </p>
         <div class="code-container">
           <div class="code-header">
@@ -4510,7 +4512,7 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
         <li class="toc-item"><a href="#rules-engine" class="toc-link">Rules Engine</a></li>
         <li class="toc-item"><a href="#engineering-contract" class="toc-link">Engineering Contract</a></li>
         <li class="toc-item"><a href="#keyboard-shortcuts" class="toc-link">Keyboard Shortcuts</a></li>
-        <li class="toc-item"><a href="#test-suite" class="toc-link">136 Test Suite</a></li>
+        <li class="toc-item"><a href="#test-suite" class="toc-link">137 Test Suite</a></li>
         <li class="toc-item"><a href="#troubleshooting" class="toc-link">Troubleshooting &amp; FAQ</a></li>
       </ul>
     </aside>
