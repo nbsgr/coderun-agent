@@ -10,6 +10,7 @@ import * as pct from '../../providers/capabilities/providerCapsTable.js';
 import * as rmb from '../../context/compaction/budget/resolveModelBudget.js';
 import * as cc from '../../context/compaction/config/compactionConstants.js';
 import * as ccs from '../../repository/chats/compactionCheckpointStore.js';
+import * as uh from './uiHistoryMirrorService.js';
 
 // ==========================================
 // PRE-FLIGHT CONTEXT COMPACTION & TRIMMING
@@ -99,7 +100,7 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
           console.warn('[COMPACTION] Failed saving unified external checkpoint:', err ? err.message : err);
         });
       }
-      if (proj.nextRecord && Array.isArray(sessionCtx.immutableUiMessages) && sessionCtx.immutableUiMessages.length > 160 && typeof sessionCtx.flushLiveArchiveAndPrune === 'function') {
+      if (proj.nextRecord && uh.shouldArchiveImmutableUiHistory(sessionCtx) && typeof sessionCtx.flushLiveArchiveAndPrune === 'function') {
         sessionCtx.flushLiveArchiveAndPrune(sessionCtx, proj.nextRecord).catch(function onArchivePruneErr(pruneErr) {
           console.debug('[COMPACTION] Async marathon mirror prune skipped:', pruneErr ? pruneErr.message : pruneErr);
         });

@@ -7,6 +7,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import * as csa from '../../src/extension/repository/chats/conversationStorageAdapter.js';
+import * as jcs from '../../src/extension/repository/chats/jsonlChatStore.js';
 import * as csv from '../../src/extension/manager/chats/conversationsService.js';
 import * as cbs from '../../src/extension/manager/chats/chatBootstrapService.js';
 import * as drh from '../../src/extension/tools/shared/diffRequestHelper.js';
@@ -72,14 +73,16 @@ async function verifyAtomicPerChatOffloadAndDirtyFlush() {
     assert.strictEqual(saveOut.mode, 'file_offloaded');
     assert.strictEqual(env.gs.coderun_conversations, '[]', 'Inline globalState payload cleared after offload verification (S7)');
     assert.strictEqual(env.gs.coderun_conversations_storage_index.mode, 'file_offloaded');
-    assert.ok(fs.existsSync(path.join(chatsDir, 'conv_a_prc.json')), 'Per-chat JSON written atomically');
+    var convAPaths = jcs.resolveJsonlPaths(chatsDir, 'conv_a_prc');
+    assert.ok(fs.existsSync(convAPaths.jsonlPath), 'First threshold offload writes JSONL payload');
+    assert.ok(fs.existsSync(convAPaths.idxPath) && fs.existsSync(convAPaths.headPath), 'First threshold offload writes JSONL index and header');
     assert.ok(fs.existsSync(path.join(chatsDir, 'conv_a_prc.meta.json')), '.meta.json written last (T10)');
 
     // Delete one .meta.json and confirm reconcileChatDirectoryMeta rebuilds missing meta & ignores orphan meta (T10)
     fs.unlinkSync(path.join(chatsDir, 'conv_b_prc.meta.json'));
     var recDir = await csa.reconcileChatDirectoryMeta(env.ctx.globalStorageUri);
     assert.strictEqual(recDir.rebuilt, 1, 'Rebuilt missing .meta.json from chat file (T10)');
-    assert.strictEqual(recDir.orphanedMetas, 1, 'Ignored orphan .meta.json without .json file (T10)');
+    assert.strictEqual(recDir.orphanedMetas, 1, 'Ignored orphan .meta.json without a JSON or JSONL conversation file (T10)');
     assert.strictEqual(recDir.metas.length, 2);
 
     // Reload via unified loader and verify full untouched tool outputs survive cleanly
@@ -90,8 +93,9 @@ async function verifyAtomicPerChatOffloadAndDirtyFlush() {
     assert.ok(reloadedA && reloadedA.messages[1].content.startsWith('FULL_OUTPUT_'), 'Full stored tool output survives per-chat offload & reload');
 
     // Verify dirty-only flush via host scheduler & deactivate path WITHOUT forced dirtyIds (T12)
-    var updatedA = Object.assign({}, convA, { updatedAt: 3000, title: 'Updated First Thread' });
-    csv.scheduleHostSaveConversations({ conversations: JSON.stringify([updatedA, convB]) }, env.ctx, 5000);
+    var reloadedB = reloadedList.find(function findReloadedB(c) { return c.id === 'conv_b_prc'; });
+    var updatedA = Object.assign({}, reloadedA, { updatedAt: 3000, title: 'Updated First Thread' });
+    csv.scheduleHostSaveConversations({ conversations: JSON.stringify([updatedA, reloadedB]) }, env.ctx, 5000);
     var dirtyBefore = csv.getDirtyConversationIds();
     assert.ok(dirtyBefore.indexOf('conv_a_prc') !== -1);
     var flushRes = await csv.flushDirtyConversations(env.ctx, { thresholdBytes: 600 });
@@ -318,7 +322,9 @@ async function verifyLazyChatHydrationAndZeroDataLoss() {
       ]
     };
 
-    await csa.saveStoredConversationsUnified(env.ctx, [conv1, conv2], { thresholdBytes: 100 });
+    await csa.saveConversationFileAtomic(chatsDir, conv1);
+    await csa.saveConversationFileAtomic(chatsDir, conv2);
+    await env.ctx.globalState.update('coderun_conversations_storage_index', { mode: 'file_offloaded', chatsDir: chatsDir });
 
     // 1. Legacy .meta.json without preview/messageCount is enriched without altering <convId>.json bytes
     var conv1JsonPath = path.join(chatsDir, 'conv_lazy_1.json');

@@ -5,6 +5,9 @@
 import * as shu from '../../agents/subagents/subagentHistoryUpdater.js';
 import * as acs from '../chats/assignConversationSeq.js';
 
+var ACTIVE_MIRROR_ARCHIVE_THRESHOLD_BYTES = 8388608;
+var ACTIVE_MIRROR_ARCHIVE_THRESHOLD_MESSAGES = 160;
+
 // Deep-clone message tool_calls and result so prompt trimming never mutates saved UI history
 function cloneMessageSafely(msg) {
   if (!msg || typeof msg !== 'object') return msg;
@@ -84,13 +87,47 @@ export function seedImmutableUiHistory(sessionCtx, rawHistory) {
   return seeded;
 }
 
+// Estimate the active mirror footprint without allocating a serialized copy of large tool outputs.
+export function estimateImmutableUiHistoryBytes(messages) {
+  if (!Array.isArray(messages)) return 0;
+  var totalBytes = 0;
+  for (var mi = 0; mi < messages.length; mi++) {
+    var pending = [messages[mi]];
+    var visited = new WeakSet();
+    while (pending.length > 0) {
+      var value = pending.pop();
+      if (typeof value === 'string') {
+        totalBytes += value.length * 2;
+      } else if (typeof value === 'number' || typeof value === 'boolean') {
+        totalBytes += 8;
+      } else if (value && typeof value === 'object' && !visited.has(value)) {
+        visited.add(value);
+        var keys = Object.keys(value);
+        totalBytes += Array.isArray(value) ? 24 : 32;
+        for (var ki = 0; ki < keys.length; ki++) {
+          totalBytes += keys[ki].length * 2;
+          pending.push(value[keys[ki]]);
+        }
+      }
+    }
+  }
+  return totalBytes;
+}
+
+// Keep active-run history bounded by either message count or estimated payload size.
+export function shouldArchiveImmutableUiHistory(sessionCtx) {
+  var messages = sessionCtx && sessionCtx.immutableUiMessages;
+  if (!Array.isArray(messages) || messages.length === 0) return false;
+  return messages.length > ACTIVE_MIRROR_ARCHIVE_THRESHOLD_MESSAGES ||
+    estimateImmutableUiHistoryBytes(messages) >= ACTIVE_MIRROR_ARCHIVE_THRESHOLD_BYTES;
+}
+
 // Safely remove already-archived compacted prefix messages from immutableUiMessages while preserving turn anchors
 export function pruneCompactedImmutableMirrorEntries(sessionCtx, maxSafeCutSeq, keepTurnAnchorSeq) {
   if (!sessionCtx || !Array.isArray(sessionCtx.immutableUiMessages) || maxSafeCutSeq <= 0) {
     return 0;
   }
   var mirror = sessionCtx.immutableUiMessages;
-  if (mirror.length <= 120) return 0;
 
   var keepSet = Object.create(null);
   if (typeof keepTurnAnchorSeq === 'number' && keepTurnAnchorSeq > 0) {
@@ -104,6 +141,9 @@ export function pruneCompactedImmutableMirrorEntries(sessionCtx, maxSafeCutSeq, 
       cutIdx = i;
       break;
     }
+  }
+  if (cutIdx === -1) {
+    cutIdx = mirror.length;
   }
   if (cutIdx <= 0) return 0;
 

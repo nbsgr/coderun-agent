@@ -871,8 +871,12 @@ export function handleToolOutputBlobLoaded(msg) {
       nextRes.content = msg.content;
     } else {
       var prev = typeof meta.preview === 'string' ? meta.preview : '';
-      nextRes.content = prev + '\n\n[Output unavailable: external blob missing on disk]';
+      var unavailableReason = msg.integrityError
+        ? '[Output integrity check failed: external blob SHA-256 mismatch]'
+        : '[Output unavailable: external blob missing on disk]';
+      nextRes.content = prev + '\n\n' + unavailableReason;
       nextRes.blobMissing = true;
+      if (msg.integrityError) nextRes.blobCorrupted = true;
     }
     var renderedText = formatToolResultText(meta.toolName, nextRes) || nextRes.content;
     um.renderToolResultContent(meta.resultContainer, meta.toolName, meta.status, nextRes, renderedText);

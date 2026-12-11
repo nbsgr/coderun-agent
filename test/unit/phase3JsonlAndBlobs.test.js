@@ -153,7 +153,7 @@ async function verifyJsonlWindowAndSelfHealingIndex() {
     fs.unlinkSync(p.idxPath);
     fs.appendFileSync(p.jsonlPath, '{"role":"user","seq":999,"unterminated', 'utf8');
     var healedWin = await jcs.readJsonlWindow(chatsDir, 'conv_p3_win', { tailUserTurns: 10, minMessagesToWindow: 80 });
-    assert.strictEqual(healedWin.index.entries.length, 180, 'Rebuilt index skips truncated crash tail and recovers all 180 msgs');
+    assert.strictEqual(healedWin.index.entryCount, 180, 'Rebuilt index skips truncated crash tail and recovers all 180 msgs');
     assert.ok(fs.existsSync(p.idxPath), 'Missing .idx.json recreated automatically');
 
     console.log('  [PASS] Phase 3 JSONL byte-range windowing & crash index recovery verified.');
@@ -167,7 +167,7 @@ async function verifyInitialOffloadMigratesAllChats() {
   try {
     var conversations = [
       { id: 'conv_p3_unchanged', title: 'Unchanged', messages: [{ role: 'user', content: 'Older chat' }] },
-      { id: 'conv_p3_changed', title: 'Changed', messages: [{ role: 'user', content: 'Recent chat' }] }
+      buildConversationFixture('conv_p3_changed', 20, null)
     ];
     await env.ctx.globalState.update('coderun_conversations', JSON.stringify(conversations));
 
@@ -183,6 +183,45 @@ async function verifyInitialOffloadMigratesAllChats() {
       'conv_p3_unchanged'
     ], 'Initial offload migrates clean chats before clearing inline storage');
     assert.strictEqual(env.store.coderun_conversations, '[]');
+
+    var changedPaths = jcs.resolveJsonlPaths(csa.resolveChatsDir(env.ctx.globalStorageUri), 'conv_p3_changed');
+    assert.ok(fs.existsSync(changedPaths.jsonlPath), 'First offload writes JSONL payload immediately');
+    assert.ok(fs.existsSync(changedPaths.idxPath) && fs.existsSync(changedPaths.headPath) && fs.existsSync(changedPaths.metaPath), 'First JSONL offload commits its index, header, and sidebar metadata');
+
+    var windowed = await csa.loadSingleOffloadedConversation(env.ctx, 'conv_p3_changed', {
+      windowOnly: true,
+      tailUserTurns: 1,
+      minMessagesToWindow: 10
+    });
+    assert.strictEqual(windowed.storageFormat, jcs.JSONL_FORMAT_VERSION, 'First offloaded chat reloads through JSONL storage');
+    assert.strictEqual(windowed.isWindowed, true, 'First offloaded chat supports window-only loading immediately');
+    assert.ok(windowed.messages.length < 60, 'First offloaded chat reads only the requested trailing window');
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+}
+
+async function verifyFailedInitialOffloadPreservesInlineHistory() {
+  var env = createTempPhase3Env('cr-p3-offload-failure-');
+  try {
+    var conversations = [{ id: 'conv_p3_failed_offload', messages: [{ role: 'user', seq: 1, content: 'Keep source intact' }] }];
+    var sourcePayload = JSON.stringify(conversations);
+    await env.ctx.globalState.update('coderun_conversations', sourcePayload);
+
+    var blockedRoot = path.join(env.root, 'not-a-directory');
+    fs.writeFileSync(blockedRoot, 'block chat directory creation');
+    env.ctx.globalStorageUri = { fsPath: blockedRoot, path: blockedRoot };
+
+    var failed = false;
+    try {
+      await csa.saveStoredConversationsUnified(env.ctx, sourcePayload, { thresholdBytes: 1 });
+    } catch (offloadErr) {
+      failed = true;
+    }
+
+    assert.strictEqual(failed, true, 'Failed JSONL write is surfaced to the caller');
+    assert.strictEqual(env.store.coderun_conversations, sourcePayload, 'Inline source remains intact when initial JSONL offload fails');
+    assert.strictEqual(env.store.coderun_conversations_storage_index, undefined, 'Offloaded mode is not committed after a failed JSONL write');
   } finally {
     fs.rmSync(env.root, { recursive: true, force: true });
   }
@@ -245,7 +284,7 @@ async function verifyJsonlDeltaAndTruncate() {
   }
 }
 
-// Vector 125: Content-addressed >64 KB tool blobs, deduplication, ref-counted GC & missing blob fallback
+// Vector 125: Content-addressed tool blobs, integrity checks, safe GC & missing blob fallback
 async function verifyExternalBlobsGcAndFallback() {
   var env = createTempPhase3Env('cr-p3-blobs-');
   try {
@@ -276,6 +315,37 @@ async function verifyExternalBlobsGcAndFallback() {
     assert.strictEqual(env.posted[0].content, sharedHugeText);
     assert.strictEqual(env.posted[0].missing, false);
 
+    // Same-size blob corruption must not pass content-addressed deduplication.
+    var sharedBlobPath = path.join(blobsDir, blobFiles[0]);
+    fs.writeFileSync(sharedBlobPath, 'Z'.repeat(Buffer.byteLength(sharedHugeText)), 'utf8');
+    var repairedBlob = await tb.writeToolTextBlob(chatsDir, sharedHugeText);
+    assert.strictEqual(repairedBlob.deduplicated, false, 'Same-size corrupt blob is replaced instead of deduplicated');
+    assert.strictEqual((await tb.readToolTextBlob(chatsDir, sharedHash)).content, sharedHugeText);
+
+    // Refuse garbage collection when a stored message payload cannot be scanned safely.
+    var convBJsonlPath = path.join(chatsDir, 'conv_blob_b.jsonl');
+    var convBJsonlRaw = fs.readFileSync(convBJsonlPath, 'utf8');
+    fs.writeFileSync(convBJsonlPath, '{invalid\n', 'utf8');
+    var abortedGc = await tb.garbageCollectUnreferencedBlobs(chatsDir);
+    assert.strictEqual(abortedGc.aborted, true, 'Unreadable message payload aborts blob GC to protect unknown references');
+    assert.strictEqual(fs.existsSync(sharedBlobPath), true, 'Blob is retained when reference scan is incomplete');
+    fs.writeFileSync(convBJsonlPath, convBJsonlRaw, 'utf8');
+
+    // Blob GC waits until active JSONL writes finish, preventing deletion between blob creation and transcript commit.
+    await tb.beginBlobStorageWrite();
+    var gcFinishedWhileWriterActive = false;
+    var concurrentGc = tb.garbageCollectUnreferencedBlobs(chatsDir).then(function markGcFinished(result) {
+      gcFinishedWhileWriterActive = true;
+      return result;
+    });
+    try {
+      assert.strictEqual(gcFinishedWhileWriterActive, false, 'Blob GC is blocked by an active JSONL writer');
+    } finally {
+      tb.endBlobStorageWrite();
+    }
+    await concurrentGc;
+    assert.strictEqual(gcFinishedWhileWriterActive, true, 'Blob GC resumes after the active writer commits');
+
     // Visual markdown result stays inline (never externalized)
     var bWindow = await csa.loadSingleOffloadedConversation(env.ctx, 'conv_blob_b', { windowOnly: true, minMessagesToWindow: 80 });
     assert.strictEqual(bWindow.messages[2].result.blobRef, undefined, 'Markdown image tool result stays inline');
@@ -290,6 +360,13 @@ async function verifyExternalBlobsGcAndFallback() {
     var missingTool = hydratedMissing.messages[hydratedMissing.messages.length - 1];
     assert.strictEqual(missingTool.result.blobMissing, true);
     assert.ok(missingTool.result.content.indexOf('[Output unavailable: external blob missing on disk]') !== -1);
+
+    // A present but corrupt blob is rejected rather than returned as valid tool output.
+    fs.writeFileSync(sharedBlobPath, 'Z'.repeat(Buffer.byteLength(sharedHugeText)), 'utf8');
+    var hydratedCorrupt = await jcs.readFullJsonlConversation(chatsDir, 'conv_blob_b', { hydrateBlobs: true });
+    var corruptTool = hydratedCorrupt.messages[hydratedCorrupt.messages.length - 1];
+    assert.strictEqual(corruptTool.result.blobCorrupted, true);
+    assert.ok(corruptTool.result.content.indexOf('[Output integrity check failed: external blob SHA-256 mismatch]') !== -1);
 
     // Re-write blob & delete Chat B -> GC removes unreferenced blob cleanly
     await jcs.writeFullJsonlConversation(chatsDir, convC);
@@ -311,7 +388,8 @@ async function verifyMigrationHydrationAndUiChunking() {
     var chatsDir = csa.resolveChatsDir(env.ctx.globalStorageUri);
     var bigOutput = 'BIG_MIG_TEXT_' + 'M'.repeat(72000);
     var conv = buildConversationFixture('conv_p3_mig', 5, bigOutput); // 15 msgs
-    await csa.saveStoredConversationsUnified(env.ctx, [conv], { thresholdBytes: 100 });
+    await csa.saveConversationFileAtomic(chatsDir, conv);
+    await env.ctx.globalState.update('coderun_conversations_storage_index', { mode: 'file_offloaded', chatsDir: chatsDir });
     assert.ok(fs.existsSync(path.join(chatsDir, 'conv_p3_mig.json')), 'Starts as legacy v4 .json');
 
     var migRes = await jms.migrateSingleChatToJsonl(env.ctx, 'conv_p3_mig');
@@ -338,6 +416,120 @@ async function verifyMigrationHydrationAndUiChunking() {
     assert.ok(streamSrc.indexOf('host_authoritative') !== -1, 'Webview startChat skips redundant history serialization when host-authoritative');
 
     console.log('  [PASS] Phase 3 v4 -> jsonl_v1 migration, host_authoritative hydration & UI chunking verified.');
+  } finally {
+    fs.rmSync(env.root, { recursive: true, force: true });
+  }
+}
+
+async function verifyLegacyStreamingAndPagedIndexUpgrade() {
+  var env = createTempPhase3Env('cr-p3-streamed-legacy-');
+  try {
+    var chatsDir = csa.resolveChatsDir(env.ctx.globalStorageUri);
+    await fs.promises.mkdir(chatsDir, { recursive: true });
+    var legacyConv = buildConversationFixture('conv_p3_streamed_legacy', 200, null);
+    var legacyPath = path.join(chatsDir, 'conv_p3_streamed_legacy.json');
+    var legacySerialized = JSON.stringify(legacyConv);
+    fs.writeFileSync(legacyPath, legacySerialized, 'utf8');
+    await env.ctx.globalState.update('coderun_conversations_storage_index', {
+      mode: 'file_offloaded',
+      chatsDir: chatsDir
+    });
+
+    var originalReadFile = fs.promises.readFile;
+    async function rejectWholeLegacyRead(filePath) {
+      if (path.resolve(String(filePath)) === path.resolve(legacyPath)) {
+        throw new Error('Legacy transcript must not be read as a whole string');
+      }
+      return await Reflect.apply(originalReadFile, fs.promises, arguments);
+    }
+    fs.promises.readFile = rejectWholeLegacyRead;
+    try {
+      var reconciled = await csa.reconcileChatDirectoryMeta(env.ctx.globalStorageUri);
+      assert.strictEqual(reconciled.metas[0].messageCount, 600, 'Missing legacy metadata is rebuilt with streamed message counting');
+      var legacyWindow = await csa.loadSingleOffloadedConversation(env.ctx, legacyConv.id, {
+        windowOnly: true,
+        tailUserTurns: 5,
+        minMessagesToWindow: 80
+      });
+      assert.strictEqual(legacyWindow.isWindowed, true);
+      assert.strictEqual(legacyWindow.totalMessageCount, 600);
+      assert.strictEqual(legacyWindow.messages.length, 15, 'Legacy first-open keeps only the requested trailing turns');
+
+      var longRunMessages = [{ role: 'user', seq: 1, content: 'Long-running task' }];
+      for (var longRunIndex = 0; longRunIndex < 100; longRunIndex++) {
+        longRunMessages.push({
+          role: 'assistant',
+          seq: longRunIndex + 2,
+          content: 'Completed agent step ' + longRunIndex
+        });
+      }
+      var longRunPath = path.join(chatsDir, 'conv_p3_long_single_turn.json');
+      fs.writeFileSync(longRunPath, JSON.stringify({
+        id: 'conv_p3_long_single_turn',
+        messages: longRunMessages
+      }), 'utf8');
+      var longRunWindow = await jcs.readLegacyJsonConversationWindow(longRunPath, {
+        directLoadMaxMessages: 30,
+        tailUserTurns: 5
+      });
+      assert.strictEqual(longRunWindow.messages.length, 30, 'A single long agent turn remains bounded by the message cap');
+      assert.strictEqual(longRunWindow.hasMoreOlder, true);
+
+      var migration = await jms.migrateSingleChatToJsonl(env.ctx, legacyConv.id);
+      assert.strictEqual(migration.migrated, true, 'Legacy migration consumes a message stream without loading the chat JSON');
+      assert.strictEqual(migration.messageCount, 600);
+    } finally {
+      fs.promises.readFile = originalReadFile;
+    }
+
+    assert.strictEqual(fs.existsSync(legacyPath), false, 'Legacy source is removed only after streamed JSONL verification');
+    var migrated = await jcs.readFullJsonlConversation(chatsDir, legacyConv.id);
+    assert.strictEqual(migrated.messages.length, 600);
+    assert.deepStrictEqual(migrated.messages, JSON.parse(legacySerialized).messages, 'Stream migration preserves every stored message field');
+    var indexManifest = JSON.parse(fs.readFileSync(path.join(chatsDir, 'conv_p3_streamed_legacy.idx.json'), 'utf8'));
+    assert.strictEqual(indexManifest.version, 2);
+    assert.strictEqual(indexManifest.entryCount, 600);
+    assert.ok(indexManifest.pages.length > 1, 'Large chat index is stored as bounded pages');
+    assert.ok(fs.readdirSync(path.join(env.root, 'backups')).length > 0, 'Streamed source backup is retained');
+
+    var legacyIndexConv = buildConversationFixture('conv_p3_v1_index', 3, null);
+    await jcs.writeFullJsonlConversation(chatsDir, legacyIndexConv);
+    var legacyIndexPaths = jcs.resolveJsonlPaths(chatsDir, legacyIndexConv.id);
+    var jsonlPayload = fs.readFileSync(legacyIndexPaths.jsonlPath, 'utf8');
+    var legacyEntries = [];
+    var byteOffset = 0;
+    var jsonlLines = jsonlPayload.split('\n');
+    for (var lineIndex = 0; lineIndex < jsonlLines.length - 1; lineIndex++) {
+      var line = jsonlLines[lineIndex] + '\n';
+      var message = JSON.parse(jsonlLines[lineIndex]);
+      var lineLength = Buffer.byteLength(line, 'utf8');
+      legacyEntries.push({
+        s: message.seq || 0,
+        id: message.msgId || '',
+        r: message.role || '',
+        k: message.kind || message.role || '',
+        tc: message.role === 'tool' ? message.tool_call_id || '' : '',
+        o: byteOffset,
+        l: lineLength,
+        u: message.role === 'user' ? 1 : 0,
+        b: []
+      });
+      byteOffset += lineLength;
+    }
+    fs.writeFileSync(legacyIndexPaths.idxPath, JSON.stringify({
+      version: 1,
+      convId: legacyIndexConv.id,
+      fileBytes: byteOffset,
+      deadBytes: 0,
+      entries: legacyEntries
+    }), 'utf8');
+    var upgradedWindow = await jcs.readJsonlWindow(chatsDir, legacyIndexConv.id, {
+      tailUserTurns: 1,
+      minMessagesToWindow: 0
+    });
+    assert.strictEqual(upgradedWindow.index.version, 2, 'Legacy monolithic indexes are streamed into paged manifests');
+    assert.strictEqual(upgradedWindow.index.entryCount, 9);
+    assert.ok(!Object.prototype.hasOwnProperty.call(upgradedWindow.index, 'entries'));
   } finally {
     fs.rmSync(env.root, { recursive: true, force: true });
   }
@@ -470,9 +662,11 @@ export async function runPhase3JsonlAndBlobsTests() {
   console.log('\n[Running Phase 3 JSONL, External Blobs & Intra-Turn Chunking Tests]');
   await verifyJsonlWindowAndSelfHealingIndex();
   await verifyInitialOffloadMigratesAllChats();
+  await verifyFailedInitialOffloadPreservesInlineHistory();
   await verifyJsonlDeltaAndTruncate();
   await verifyExternalBlobsGcAndFallback();
   await verifyMigrationHydrationAndUiChunking();
+  await verifyLegacyStreamingAndPagedIndexUpgrade();
   await verifyHostAuthoritativeHydrationFailsClosed();
   await verifyMissingExternalBlobStopsHostHydration();
   await verifyFailedConversationFlushCanRetry();

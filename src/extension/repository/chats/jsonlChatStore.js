@@ -4,15 +4,24 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import * as cr from 'node:crypto';
 import * as tb from './toolBlobStore.js';
-import * as wa from './resolveWindowAnchorIndex.js';
+import { parser as jsonParser } from 'stream-json';
+import { pick as pickJsonValue } from 'stream-json/filters/pick.js';
+import { ignore as ignoreJsonValue } from 'stream-json/filters/ignore.js';
+import { streamArray as streamJsonArray } from 'stream-json/streamers/stream-array.js';
+import { streamObject as streamJsonObject } from 'stream-json/streamers/stream-object.js';
+import chainJson from 'stream-chain';
 
 // ==========================================
 // INDEXED APPEND-ONLY JSONL CONVERSATION STORE
 // ==========================================
 
 export var JSONL_FORMAT_VERSION = 'jsonl_v1';
-var INDEX_FILE_VERSION = 1;
+var INDEX_FILE_VERSION = 2;
+var LEGACY_INDEX_FILE_VERSION = 1;
+var INDEX_PAGE_SIZE = 512;
+var MAX_INDEX_MANIFEST_BYTES = 4194304;
 var READ_CHUNK_LIMIT_BYTES = 16 * 1024 * 1024;
 var VACUUM_MIN_DEAD_BYTES = 1048576; // 1 MB
 var WINDOWS_RENAME_BACKOFF_MS = [40, 120, 280];
@@ -71,6 +80,196 @@ async function writeJsonAtomic(filePath, obj) {
   }
 }
 
+// Hash a JSONL file incrementally before making it the active conversation payload.
+async function computeFileSha256(filePath) {
+  var hash = cr.createHash('sha256');
+  var stream = fs.createReadStream(filePath, { highWaterMark: 65536 });
+  for await (var chunk of stream) {
+    hash.update(chunk);
+  }
+  return hash.digest('hex');
+}
+
+function createPagedIndexBuilder(chatsDir, convId) {
+  _jsonlTmpCounter += 1;
+  return {
+    chatsDir: chatsDir,
+    safeId: sanitizeConvId(convId),
+    convId: convId,
+    generation: process.pid + '-' + Date.now() + '-' + _jsonlTmpCounter,
+    entries: [],
+    pages: [],
+    entryCount: 0,
+    liveBytes: 0
+  };
+}
+
+async function writePagedIndexPage(chatsDir, safeId, generation, pageNumber, entries) {
+  var fileName = safeId + '.idxp.' + generation + '.' + pageNumber;
+  var pageBytes = 0;
+  var userBoundaryCount = 0;
+  for (var i = 0; i < entries.length; i++) {
+    pageBytes += Number(entries[i].l) || 0;
+    if (entries[i].u === 1) userBoundaryCount++;
+  }
+  await writeJsonAtomic(path.join(chatsDir, fileName), entries);
+  return {
+    file: fileName,
+    count: entries.length,
+    liveBytes: pageBytes,
+    userBoundaryCount: userBoundaryCount
+  };
+}
+
+async function flushPagedIndexBuilderPage(builder) {
+  if (!builder || builder.entries.length === 0) return;
+  var pageNumber = builder.pages.length;
+  var entries = builder.entries;
+  var pageDescriptor = await writePagedIndexPage(
+    builder.chatsDir,
+    builder.safeId,
+    builder.generation,
+    pageNumber,
+    entries
+  );
+  builder.pages.push(pageDescriptor);
+  builder.entryCount += entries.length;
+  builder.liveBytes += pageDescriptor.liveBytes;
+  builder.entries = [];
+}
+
+async function appendPagedIndexEntry(builder, entry) {
+  builder.entries.push(entry);
+  if (builder.entries.length >= INDEX_PAGE_SIZE) {
+    await flushPagedIndexBuilderPage(builder);
+  }
+}
+
+async function replacePagedIndexEntry(builder, position, entry, oldEntry) {
+  var pageNumber = Math.floor(position / INDEX_PAGE_SIZE);
+  var localIndex = position % INDEX_PAGE_SIZE;
+  if (pageNumber === builder.pages.length) {
+    builder.entries[localIndex] = entry;
+    return;
+  }
+  var pageEntries = JSON.parse(await fs.promises.readFile(
+    path.join(builder.chatsDir, builder.pages[pageNumber].file),
+    'utf8'
+  ));
+  pageEntries[localIndex] = entry;
+  var nextDescriptor = await writePagedIndexPage(
+    builder.chatsDir,
+    builder.safeId,
+    builder.generation,
+    pageNumber,
+    pageEntries
+  );
+  builder.pages[pageNumber] = nextDescriptor;
+  builder.liveBytes += (Number(entry.l) || 0) - (Number(oldEntry.l) || 0);
+}
+
+async function readPagedIndexBuilderEntry(builder, position) {
+  var pageNumber = Math.floor(position / INDEX_PAGE_SIZE);
+  var localIndex = position % INDEX_PAGE_SIZE;
+  if (pageNumber === builder.pages.length) return builder.entries[localIndex] || null;
+  var pageEntries = JSON.parse(await fs.promises.readFile(
+    path.join(builder.chatsDir, builder.pages[pageNumber].file),
+    'utf8'
+  ));
+  return pageEntries[localIndex] || null;
+}
+
+async function listPagedIndexFiles(chatsDir, safeId) {
+  var prefix = safeId + '.idxp.';
+  var files = [];
+  try {
+    var names = await fs.promises.readdir(chatsDir);
+    for (var i = 0; i < names.length; i++) {
+      if (names[i].indexOf(prefix) === 0) files.push(names[i]);
+    }
+  } catch (readDirErr) {
+    if (!readDirErr || readDirErr.code !== 'ENOENT') throw readDirErr;
+  }
+  return files;
+}
+
+async function commitPagedIndexManifest(chatsDir, safeId, convId, generation, pages, stats, entryCount, liveBytes) {
+  var manifest = {
+    version: INDEX_FILE_VERSION,
+    convId: convId,
+    generation: generation,
+    fileBytes: Number(stats && stats.fileBytes) || 0,
+    deadBytes: Number(stats && stats.deadBytes) || 0,
+    entryCount: entryCount,
+    liveBytes: liveBytes,
+    pageSize: INDEX_PAGE_SIZE,
+    pages: pages
+  };
+  var idxPath = resolveJsonlPaths(chatsDir, convId).idxPath;
+  await writeJsonAtomic(idxPath, manifest);
+
+  var currentFiles = Object.create(null);
+  for (var i = 0; i < pages.length; i++) {
+    currentFiles[pages[i].file] = true;
+  }
+  var existingFiles = await listPagedIndexFiles(chatsDir, safeId);
+  for (var j = 0; j < existingFiles.length; j++) {
+    if (currentFiles[existingFiles[j]]) continue;
+    try {
+      await fs.promises.unlink(path.join(chatsDir, existingFiles[j]));
+    } catch (unlinkErr) {
+      if (!unlinkErr || unlinkErr.code !== 'ENOENT') {
+        console.warn('[JSONL] Obsolete index page cleanup deferred:', unlinkErr ? unlinkErr.message : unlinkErr);
+      }
+    }
+  }
+  return manifest;
+}
+
+async function finalizePagedIndexBuilder(builder, stats) {
+  await flushPagedIndexBuilderPage(builder);
+  return await commitPagedIndexManifest(
+    builder.chatsDir,
+    builder.safeId,
+    builder.convId,
+    builder.generation,
+    builder.pages,
+    stats,
+    builder.entryCount,
+    builder.liveBytes
+  );
+}
+
+async function readPagedIndexPage(chatsDir, index, pageNumber) {
+  var page = index && Array.isArray(index.pages) ? index.pages[pageNumber] : null;
+  if (!page || typeof page.file !== 'string' || path.basename(page.file) !== page.file ||
+      page.file.indexOf(sanitizeConvId(index.convId) + '.idxp.') !== 0) {
+    throw new Error('Invalid JSONL index page descriptor at page ' + pageNumber);
+  }
+  var pageEntries = JSON.parse(await fs.promises.readFile(path.join(chatsDir, page.file), 'utf8'));
+  if (!Array.isArray(pageEntries) || pageEntries.length !== page.count) {
+    throw new Error('JSONL index page length mismatch at page ' + pageNumber);
+  }
+  return pageEntries;
+}
+
+async function readPagedIndexRange(chatsDir, index, startIndex, endIndex) {
+  var start = Math.max(0, Math.floor(startIndex));
+  var end = Math.min(Number(index.entryCount) || 0, Math.max(start, Math.floor(endIndex)));
+  if (start >= end) return [];
+  var result = [];
+  var firstPage = Math.floor(start / index.pageSize);
+  var lastPage = Math.floor((end - 1) / index.pageSize);
+  for (var pageNumber = firstPage; pageNumber <= lastPage; pageNumber++) {
+    var pageEntries = await readPagedIndexPage(chatsDir, index, pageNumber);
+    var pageStart = pageNumber * index.pageSize;
+    var localStart = Math.max(0, start - pageStart);
+    var localEnd = Math.min(pageEntries.length, end - pageStart);
+    for (var i = localStart; i < localEnd; i++) result.push(pageEntries[i]);
+  }
+  return result;
+}
+
 export function enqueueJsonlOperation(convId, taskFn) {
   var key = sanitizeConvId(convId);
   var prev = _jsonlOpChains[key] || Promise.resolve();
@@ -120,7 +319,18 @@ function buildIndexEntry(msg, byteOffset, byteLength, blobHashes) {
 }
 
 function extractHeaderFromConversation(conv, convIdFallback) {
-  return {
+  var header = Object.assign({}, conv || {});
+  delete header.messages;
+  delete header.isWindowed;
+  delete header.hasMoreOlder;
+  delete header.hasMoreNewer;
+  delete header.windowStartIndex;
+  delete header.windowStartSeq;
+  delete header.windowEndIndex;
+  delete header.windowEndSeq;
+  delete header.totalMessageCount;
+  delete header.tailHydratedFromSeq;
+  return Object.assign(header, {
     id: (conv && conv.id) || convIdFallback,
     title: (conv && conv.title) || 'New Chat',
     createdAt: (conv && Number(conv.createdAt)) || Date.now(),
@@ -134,7 +344,7 @@ function extractHeaderFromConversation(conv, convIdFallback) {
     schemaVersion: (conv && Number(conv.schemaVersion)) || 4,
     storageFormat: JSONL_FORMAT_VERSION,
     _nextSeq: (conv && Number(conv._nextSeq)) || 1
-  };
+  });
 }
 
 function computePreviewFromMessages(messages, existingPreview) {
@@ -190,7 +400,7 @@ export async function hasJsonlConversationFiles(chatsDir, convId) {
 export async function rebuildJsonlIndexFromDisk(chatsDir, convId) {
   var p = resolveJsonlPaths(chatsDir, convId);
   var stat = await fs.promises.stat(p.jsonlPath);
-  var entries = [];
+  var builder = createPagedIndexBuilder(chatsDir, convId);
   var bySeq = Object.create(null);
   var byMsgId = Object.create(null);
   var deadBytes = 0;
@@ -199,74 +409,152 @@ export async function rebuildJsonlIndexFromDisk(chatsDir, convId) {
   var remainder = Buffer.alloc(0);
   var fileOffset = 0;
 
-  await new Promise(function scanJsonlStream(resolve, reject) {
-    function processLineBuffer(lineBuf, lineStartOffset, totalLineBytes) {
-      var lineStr = lineBuf.toString('utf8').trim();
-      if (!lineStr) {
-        deadBytes += totalLineBytes;
-        return;
-      }
-      try {
-        var msg = JSON.parse(lineStr);
-        var entry = buildIndexEntry(msg, lineStartOffset, totalLineBytes, tb.collectMessageBlobHashes(msg));
-        var replacePos = -1;
-        if (entry.s > 0 && Object.prototype.hasOwnProperty.call(bySeq, entry.s)) {
-          replacePos = bySeq[entry.s];
-        } else if (entry.id && Object.prototype.hasOwnProperty.call(byMsgId, entry.id)) {
-          replacePos = byMsgId[entry.id];
-        }
-        if (replacePos !== -1) {
-          deadBytes += entries[replacePos].l;
-          entries[replacePos] = entry;
-          if (entry.s > 0) bySeq[entry.s] = replacePos;
-          if (entry.id) byMsgId[entry.id] = replacePos;
-        } else {
-          var nextPos = entries.length;
-          entries.push(entry);
-          if (entry.s > 0) bySeq[entry.s] = nextPos;
-          if (entry.id) byMsgId[entry.id] = nextPos;
-        }
-      } catch (parseLineErr) {
-        // Ignore truncated trailing line cleanly after unexpected crash mid-write
-        deadBytes += totalLineBytes;
-        console.warn('[JSONL] Skipped unreadable line during index rebuild:', parseLineErr ? parseLineErr.message : parseLineErr);
-      }
+  async function processIndexLine(lineBuf, lineStartOffset, totalLineBytes) {
+    var lineStr = lineBuf.toString('utf8').trim();
+    if (!lineStr) {
+      deadBytes += totalLineBytes;
+      return;
+    }
+    var msg;
+    try {
+      msg = JSON.parse(lineStr);
+    } catch (parseLineErr) {
+      deadBytes += totalLineBytes;
+      console.warn('[JSONL] Skipped unreadable line during index rebuild:', parseLineErr ? parseLineErr.message : parseLineErr);
+      return;
     }
 
-    function onChunk(chunk) {
-      var buf = remainder.length > 0 ? Buffer.concat([remainder, chunk]) : chunk;
-      var pos = 0;
-      while (pos < buf.length) {
-        var nlIdx = buf.indexOf(0x0a, pos);
-        if (nlIdx === -1) break;
-        var lineBytes = (nlIdx - pos) + 1;
-        processLineBuffer(buf.subarray(pos, nlIdx), fileOffset, lineBytes);
-        fileOffset += lineBytes;
-        pos = nlIdx + 1;
-      }
-      remainder = pos < buf.length ? Buffer.from(buf.subarray(pos)) : Buffer.alloc(0);
+    var entry = buildIndexEntry(msg, lineStartOffset, totalLineBytes, tb.collectMessageBlobHashes(msg));
+    var replacePos = -1;
+    if (entry.s > 0 && Object.prototype.hasOwnProperty.call(bySeq, entry.s)) {
+      replacePos = bySeq[entry.s];
+    } else if (entry.id && Object.prototype.hasOwnProperty.call(byMsgId, entry.id)) {
+      replacePos = byMsgId[entry.id];
     }
-
-    function onEnd() {
-      if (remainder.length > 0) {
-        processLineBuffer(remainder, fileOffset, remainder.length);
-      }
-      resolve();
+    if (replacePos !== -1) {
+      var oldEntry = await readPagedIndexBuilderEntry(builder, replacePos);
+      deadBytes += Number(oldEntry && oldEntry.l) || 0;
+      await replacePagedIndexEntry(builder, replacePos, entry, oldEntry);
+      if (entry.s > 0) bySeq[entry.s] = replacePos;
+      if (entry.id) byMsgId[entry.id] = replacePos;
+    } else {
+      var nextPos = (builder.pages.length * INDEX_PAGE_SIZE) + builder.entries.length;
+      await appendPagedIndexEntry(builder, entry);
+      if (entry.s > 0) bySeq[entry.s] = nextPos;
+      if (entry.id) byMsgId[entry.id] = nextPos;
     }
+  }
 
-    stream.on('data', onChunk);
-    stream.on('end', onEnd);
-    stream.on('error', reject);
-  });
-
-  var idxObj = {
-    version: INDEX_FILE_VERSION,
-    convId: convId,
+  for await (var chunk of stream) {
+    var buf = remainder.length > 0 ? Buffer.concat([remainder, chunk]) : chunk;
+    var pos = 0;
+    while (pos < buf.length) {
+      var nlIdx = buf.indexOf(0x0a, pos);
+      if (nlIdx === -1) break;
+      var lineBytes = (nlIdx - pos) + 1;
+      await processIndexLine(buf.subarray(pos, nlIdx), fileOffset, lineBytes);
+      fileOffset += lineBytes;
+      pos = nlIdx + 1;
+    }
+    remainder = pos < buf.length ? Buffer.from(buf.subarray(pos)) : Buffer.alloc(0);
+  }
+  if (remainder.length > 0) await processIndexLine(remainder, fileOffset, remainder.length);
+  return await finalizePagedIndexBuilder(builder, {
     fileBytes: stat.size,
-    deadBytes: deadBytes,
-    entries: entries
-  };
-  await writeJsonAtomic(p.idxPath, idxObj);
+    deadBytes: deadBytes
+  });
+}
+
+async function convertLegacyJsonlIndexToPages(chatsDir, convId, jsonlStat) {
+  var p = resolveJsonlPaths(chatsDir, convId);
+  var builder = createPagedIndexBuilder(chatsDir, convId);
+  var source = chainJson([
+    fs.createReadStream(p.idxPath, { highWaterMark: 65536 }),
+    jsonParser(),
+    pickJsonValue({ filter: 'entries' }),
+    streamJsonArray()
+  ]);
+  try {
+    for await (var item of source) {
+      await appendPagedIndexEntry(builder, item.value);
+    }
+  } catch (parseErr) {
+    source.destroy();
+    throw new Error('Legacy JSONL index could not be streamed: ' + (parseErr ? parseErr.message : parseErr));
+  }
+  await flushPagedIndexBuilderPage(builder);
+  return await commitPagedIndexManifest(
+    chatsDir,
+    builder.safeId,
+    convId,
+    builder.generation,
+    builder.pages,
+    {
+      fileBytes: jsonlStat.size,
+      deadBytes: Math.max(0, jsonlStat.size - builder.liveBytes)
+    },
+    builder.entryCount,
+    builder.liveBytes
+  );
+}
+
+async function readJsonlIndexManifest(chatsDir, convId, jsonlStat) {
+  var p = resolveJsonlPaths(chatsDir, convId);
+  var idxStat = await fs.promises.stat(p.idxPath);
+  if (idxStat.size > MAX_INDEX_MANIFEST_BYTES) {
+    var fh = await fs.promises.open(p.idxPath, 'r');
+    var prefixBuf = Buffer.alloc(512);
+    var prefixRead;
+    try {
+      prefixRead = await fh.read(prefixBuf, 0, prefixBuf.length, 0);
+    } finally {
+      await fh.close();
+    }
+    var prefix = prefixBuf.subarray(0, prefixRead.bytesRead).toString('utf8');
+    if (/"version"\s*:\s*1(?:\s*[,}])/.test(prefix)) {
+      var fileBytesMatch = /"fileBytes"\s*:\s*(\d+)/.exec(prefix);
+      if (!fileBytesMatch || Number(fileBytesMatch[1]) !== jsonlStat.size) return null;
+      return await convertLegacyJsonlIndexToPages(chatsDir, convId, jsonlStat);
+    }
+    throw new Error('JSONL index manifest exceeds the supported size limit');
+  }
+
+  var idxRaw = await fs.promises.readFile(p.idxPath, 'utf8');
+  var idxObj = JSON.parse(idxRaw);
+  if (idxObj && idxObj.version === LEGACY_INDEX_FILE_VERSION && Array.isArray(idxObj.entries)) {
+    if (Number(idxObj.fileBytes) !== jsonlStat.size) return null;
+    var builder = createPagedIndexBuilder(chatsDir, convId);
+    for (var i = 0; i < idxObj.entries.length; i++) {
+      await appendPagedIndexEntry(builder, idxObj.entries[i]);
+    }
+    return await finalizePagedIndexBuilder(builder, {
+      fileBytes: jsonlStat.size,
+      deadBytes: Number(idxObj.deadBytes) || 0
+    });
+  }
+  if (!idxObj ||
+      idxObj.version !== INDEX_FILE_VERSION ||
+      sanitizeConvId(idxObj.convId) !== sanitizeConvId(convId) ||
+      !Array.isArray(idxObj.pages) ||
+      !Number.isInteger(idxObj.entryCount) ||
+      idxObj.entryCount < 0 ||
+      idxObj.pageSize !== INDEX_PAGE_SIZE ||
+      Number(idxObj.fileBytes) !== jsonlStat.size) {
+    return null;
+  }
+  var pageCount = idxObj.pages.length;
+  var describedCount = 0;
+  for (var pageIndex = 0; pageIndex < pageCount; pageIndex++) {
+    var page = idxObj.pages[pageIndex];
+    if (!page || typeof page.file !== 'string' || !Number.isInteger(page.count) ||
+        page.count <= 0 || page.count > INDEX_PAGE_SIZE) {
+      return null;
+    }
+    describedCount += page.count;
+  }
+  if (describedCount !== idxObj.entryCount || (idxObj.entryCount === 0 && pageCount !== 0)) {
+    return null;
+  }
   return idxObj;
 }
 
@@ -277,14 +565,7 @@ async function readOrRebuildHeadAndIndex(chatsDir, convId) {
   var jsonlStat = await fs.promises.stat(p.jsonlPath);
   var idxObj = null;
   try {
-    var idxRaw = await fs.promises.readFile(p.idxPath, 'utf8');
-    idxObj = JSON.parse(idxRaw);
-    if (!idxObj ||
-        !Array.isArray(idxObj.entries) ||
-        idxObj.version !== INDEX_FILE_VERSION ||
-        Number(idxObj.fileBytes) !== jsonlStat.size) {
-      idxObj = null;
-    }
+    idxObj = await readJsonlIndexManifest(chatsDir, convId, jsonlStat);
   } catch (idxErr) {
     console.warn('[JSONL] Rebuilding index sidecar for ' + p.safeId + ':', idxErr ? idxErr.message : idxErr);
     idxObj = null;
@@ -342,74 +623,430 @@ async function readEntriesFromJsonlFile(jsonlPath, entriesSlice) {
   return out;
 }
 
+// Read legacy conversation metadata while dropping the large messages property from assembly.
+export async function readLegacyJsonConversationMetadata(filePath) {
+  var header = {};
+  var source = chainJson([
+    fs.createReadStream(filePath, { highWaterMark: 65536 }),
+    jsonParser(),
+    ignoreJsonValue({ filter: 'messages' }),
+    streamJsonObject()
+  ]);
+  try {
+    for await (var field of source) {
+      header[field.key] = field.value;
+    }
+  } catch (parseErr) {
+    source.destroy();
+    throw new Error('Legacy conversation metadata could not be streamed: ' + (parseErr ? parseErr.message : parseErr));
+  }
+  return header;
+}
+
+function createLegacyJsonStreamPair(filePath) {
+  var tokenSource = chainJson([
+    fs.createReadStream(filePath, { highWaterMark: 65536 }),
+    jsonParser()
+  ]);
+  return {
+    metadata: chainJson([tokenSource, ignoreJsonValue({ filter: 'messages' }), streamJsonObject()]),
+    messages: chainJson([tokenSource, pickJsonValue({ filter: 'messages' }), streamJsonArray()])
+  };
+}
+
+// Yield one legacy message at a time without parsing the full conversation document.
+export async function* streamLegacyJsonConversationMessages(filePath) {
+  var source = chainJson([
+    fs.createReadStream(filePath, { highWaterMark: 65536 }),
+    jsonParser(),
+    pickJsonValue({ filter: 'messages' }),
+    streamJsonArray()
+  ]);
+  try {
+    for await (var item of source) yield item.value;
+  } catch (parseErr) {
+    source.destroy();
+    throw new Error('Legacy conversation messages could not be streamed: ' + (parseErr ? parseErr.message : parseErr));
+  }
+}
+
+// Scan header fields and message sequence metadata in one parser pass.
+export async function scanLegacyJsonConversation(filePath) {
+  var streams = createLegacyJsonStreamPair(filePath);
+  var scan = { header: {}, count: 0, maxSeq: 0, alreadyNormalized: true };
+  async function readHeaderFields() {
+    for await (var field of streams.metadata) scan.header[field.key] = field.value;
+  }
+  async function inspectMessages() {
+    for await (var item of streams.messages) {
+      scan.count++;
+      var message = item.value;
+      if (!message || typeof message !== 'object') continue;
+      if (message.role === 'tool' && !message.result && typeof message.content === 'string') {
+        scan.alreadyNormalized = false;
+      }
+      if (typeof message.kind !== 'string' || !message.kind) scan.alreadyNormalized = false;
+      if (typeof message.seq !== 'number' || !Number.isFinite(message.seq) ||
+          message.seq <= 0 || Math.floor(message.seq) !== message.seq) {
+        scan.alreadyNormalized = false;
+      } else if (message.seq > scan.maxSeq) {
+        scan.maxSeq = Math.floor(message.seq);
+      }
+    }
+  }
+  try {
+    await Promise.all([readHeaderFields(), inspectMessages()]);
+  } catch (scanErr) {
+    streams.metadata.destroy();
+    streams.messages.destroy();
+    throw new Error('Legacy conversation could not be scanned: ' + (scanErr ? scanErr.message : scanErr));
+  }
+  return scan;
+}
+
+// Load a legacy chat when a caller genuinely requires the entire message array.
+export async function readFullLegacyJsonConversation(filePath) {
+  var streams = createLegacyJsonStreamPair(filePath);
+  var conv = { messages: [] };
+  async function collectHeader() {
+    for await (var field of streams.metadata) conv[field.key] = field.value;
+  }
+  async function collectMessages() {
+    for await (var item of streams.messages) conv.messages.push(item.value);
+  }
+  await Promise.all([collectHeader(), collectMessages()]);
+  return conv;
+}
+
+// Hydrate only post-checkpoint legacy messages and explicit sequence anchors.
+export async function readLegacyJsonConversationTail(filePath, opts) {
+  var o = opts || {};
+  var streams = createLegacyJsonStreamPair(filePath);
+  var conv = {};
+  var afterSeq = Number(o.afterSeq) || 0;
+  var includeSeqs = Object.create(null);
+  var includeMatches = [];
+  var tail = [];
+  var tailStartIndex = 0;
+  var totalCount = 0;
+  var previousMessage = null;
+  if (Array.isArray(o.includeSeqs)) {
+    for (var si = 0; si < o.includeSeqs.length; si++) {
+      var seq = Number(o.includeSeqs[si]) || 0;
+      if (seq > 0) includeSeqs[seq] = true;
+    }
+  }
+
+  async function readHeader() {
+    for await (var field of streams.metadata) conv[field.key] = field.value;
+  }
+
+  async function readMessages() {
+    for await (var item of streams.messages) {
+      var message = item.value;
+      var messageIndex = totalCount;
+      var seq = Number(message && message.seq) || 0;
+      if (includeSeqs[seq] && seq <= afterSeq) {
+        includeMatches.push({ index: messageIndex, message: message });
+      }
+      if (afterSeq <= 0 || seq > afterSeq || seq <= 0) {
+        if (tail.length === 0 && message && message.role === 'tool' &&
+            previousMessage && previousMessage.role === 'assistant') {
+          tail.push(previousMessage);
+          tailStartIndex = Math.max(0, messageIndex - 1);
+        }
+        tail.push(message);
+      } else {
+        tail = [];
+        tailStartIndex = messageIndex + 1;
+      }
+      previousMessage = message;
+      totalCount++;
+    }
+  }
+
+  try {
+    await Promise.all([readHeader(), readMessages()]);
+  } catch (streamErr) {
+    streams.metadata.destroy();
+    streams.messages.destroy();
+    throw new Error('Legacy conversation tail could not be streamed: ' + (streamErr ? streamErr.message : streamErr));
+  }
+
+  function filterPreFrontier(item) {
+    return item.index < tailStartIndex;
+  }
+  function sortByOriginalPosition(a, b) {
+    return a.index - b.index;
+  }
+  var selected = includeMatches.filter(filterPreFrontier);
+  for (var ti = 0; ti < tail.length; ti++) {
+    selected.push({ index: tailStartIndex + ti, message: tail[ti] });
+  }
+  selected.sort(sortByOriginalPosition);
+  conv.messages = [];
+  for (var selectedIndex = 0; selectedIndex < selected.length; selectedIndex++) {
+    var selectedMessage = selected[selectedIndex].message;
+    if (o.hydrateBlobs !== false) {
+      selectedMessage = await tb.hydrateToolMessageBlobs(path.dirname(filePath), selectedMessage);
+    }
+    conv.messages.push(selectedMessage);
+  }
+  conv.totalMessageCount = totalCount;
+  conv.tailHydratedFromSeq = afterSeq;
+  return conv;
+}
+
+// Find one legacy tool result without loading the complete transcript into memory.
+export async function readLegacyJsonMessageBySeqOrCallId(filePath, targetSeq, targetCallId) {
+  var seqNum = (typeof targetSeq === 'number' && Number.isFinite(targetSeq)) ? Math.floor(targetSeq) : 0;
+  var callId = targetCallId ? String(targetCallId) : '';
+  var seqMatch = null;
+  var callMatch = null;
+  var callMatchCount = 0;
+  for await (var message of streamLegacyJsonConversationMessages(filePath)) {
+    if (!message || message.role !== 'tool') continue;
+    if (seqNum > 0 && message.seq === seqNum) {
+      seqMatch = message;
+      break;
+    }
+    if (callId && message.tool_call_id === callId) {
+      callMatch = message;
+      callMatchCount++;
+    }
+  }
+  if (seqMatch) return { message: seqMatch, ambiguous: false, matchCount: 1 };
+  return {
+    message: callMatch,
+    ambiguous: callMatchCount > 1,
+    matchCount: callMatchCount
+  };
+}
+
+// Stream a bounded trailing legacy window, preserving the original transcript on disk.
+export async function readLegacyJsonConversationWindow(filePath, opts) {
+  var o = opts || {};
+  var streams = createLegacyJsonStreamPair(filePath);
+  var conv = {};
+  var maxMessages = (typeof o.directLoadMaxMessages === 'number' && o.directLoadMaxMessages > 0) ? Math.floor(o.directLoadMaxMessages) : 60;
+  var maxBytes = (typeof o.directLoadMaxBytes === 'number' && o.directLoadMaxBytes > 0) ? o.directLoadMaxBytes : 4194304;
+  var tailTurns = (typeof o.tailUserTurns === 'number' && o.tailUserTurns > 0) ? Math.floor(o.tailUserTurns) : 20;
+  var tailSteps = (typeof o.tailSteps === 'number' && o.tailSteps > 0) ? Math.floor(o.tailSteps) : 36;
+  var allowStepSlice = Boolean(o.allowStepSlice || (typeof o.tailSteps === 'number' && o.tailSteps > 0));
+  var messages = [];
+  var messageBytes = [];
+  var totalBytes = 0;
+  var totalCount = 0;
+  var startIndex = 0;
+  var userBoundaryCount = 0;
+  var windowed = false;
+
+  async function readLegacyHeader() {
+    for await (var field of streams.metadata) conv[field.key] = field.value;
+  }
+
+  async function readLegacyMessages() {
+    for await (var item of streams.messages) {
+      var message = item.value;
+      var messageSize = Buffer.byteLength(JSON.stringify(message), 'utf8');
+      messages.push(message);
+      messageBytes.push(messageSize);
+      totalBytes += messageSize;
+      totalCount++;
+      if (isUserBoundaryMessage(message)) userBoundaryCount++;
+
+      if (!windowed && (totalCount > maxMessages || totalBytes > maxBytes)) windowed = true;
+      if (!windowed) continue;
+
+      if (allowStepSlice) {
+        while (messages.length > tailSteps) {
+          totalBytes -= messageBytes.shift();
+          messages.shift();
+          startIndex++;
+        }
+        while (messages.length > 1 && !isSafeStepIndexEntry(messages[0])) {
+          totalBytes -= messageBytes.shift();
+          messages.shift();
+          startIndex++;
+        }
+      } else {
+        while (userBoundaryCount > tailTurns && messages.length > 1) {
+          var nextTurnStart = -1;
+          for (var turnSearch = 1; turnSearch < messages.length; turnSearch++) {
+            if (isUserBoundaryMessage(messages[turnSearch])) {
+              nextTurnStart = turnSearch;
+              break;
+            }
+          }
+          if (nextTurnStart < 0) break;
+          for (var turnDrop = 0; turnDrop < nextTurnStart; turnDrop++) {
+            var dropped = messages.shift();
+            totalBytes -= messageBytes.shift();
+            startIndex++;
+            if (isUserBoundaryMessage(dropped)) userBoundaryCount--;
+          }
+        }
+      }
+
+      while (messages.length > maxMessages) {
+        var hardCapStart = -1;
+        for (var hardCapSearch = 1; hardCapSearch < messages.length; hardCapSearch++) {
+          if (isSafeStepIndexEntry(messages[hardCapSearch])) {
+            hardCapStart = hardCapSearch;
+            break;
+          }
+        }
+        var hardCapDropCount = hardCapStart > 0 ? hardCapStart : 1;
+        for (var hardCapDrop = 0; hardCapDrop < hardCapDropCount; hardCapDrop++) {
+          var hardCapDropped = messages.shift();
+          totalBytes -= messageBytes.shift();
+          startIndex++;
+          if (isUserBoundaryMessage(hardCapDropped)) userBoundaryCount--;
+        }
+      }
+
+      while (totalBytes > maxBytes && messages.length > 1) {
+        var boundaryIndex = -1;
+        for (var boundarySearch = 1; boundarySearch < messages.length; boundarySearch++) {
+          if (allowStepSlice
+            ? isSafeStepIndexEntry(messages[boundarySearch])
+            : isUserBoundaryMessage(messages[boundarySearch])) {
+            boundaryIndex = boundarySearch;
+            break;
+          }
+        }
+        if (boundaryIndex < 0) {
+          for (var safeSearch = 1; safeSearch < messages.length; safeSearch++) {
+            if (isSafeStepIndexEntry(messages[safeSearch])) {
+              boundaryIndex = safeSearch;
+              break;
+            }
+          }
+        }
+        if (boundaryIndex < 0) boundaryIndex = messages.length - 1;
+        for (var trimIndex = 0; trimIndex < boundaryIndex; trimIndex++) {
+          var trimmed = messages.shift();
+          totalBytes -= messageBytes.shift();
+          startIndex++;
+          if (isUserBoundaryMessage(trimmed)) userBoundaryCount--;
+        }
+      }
+    }
+  }
+
+  try {
+    await Promise.all([readLegacyHeader(), readLegacyMessages()]);
+  } catch (streamErr) {
+    streams.metadata.destroy();
+    streams.messages.destroy();
+    throw new Error('Legacy conversation window could not be streamed: ' + (streamErr ? streamErr.message : streamErr));
+  }
+
+  conv.messages = messages;
+  if (windowed) {
+    conv.isWindowed = true;
+    conv.hasMoreOlder = startIndex > 0;
+    conv.hasMoreNewer = false;
+    conv.windowStartIndex = startIndex;
+    conv.windowStartSeq = (messages[0] && Number(messages[0].seq)) || 0;
+    conv.windowEndIndex = totalCount > 0 ? totalCount - 1 : 0;
+    conv.windowEndSeq = (messages.length > 0 && Number(messages[messages.length - 1].seq)) || 0;
+    conv.totalMessageCount = totalCount;
+  }
+  return conv;
+}
+
 // Write a complete conversation atomically into jsonl_v1 layout with external >64 KB tool blobs
 export async function writeFullJsonlConversation(chatsDir, conv, opts) {
   if (!chatsDir || !conv || !conv.id) return { ok: false, error: 'Missing chatsDir or conv.id' };
+  var messages = Array.isArray(conv.messages) ? conv.messages : [];
+  async function* iterateConversationMessages() {
+    for (var i = 0; i < messages.length; i++) yield messages[i];
+  }
+  return await writeJsonlConversationStream(chatsDir, conv, iterateConversationMessages(), opts);
+}
+
+// Persist an async message stream without materializing the conversation's full messages array.
+export async function writeJsonlConversationStream(chatsDir, conv, messageStream, opts) {
+  if (!chatsDir || !conv || !conv.id || !messageStream || typeof messageStream[Symbol.asyncIterator] !== 'function') {
+    return { ok: false, error: 'Missing chatsDir, conv.id, or async message stream' };
+  }
   return await enqueueJsonlOperation(conv.id, async function executeFullJsonlWrite() {
-    await fs.promises.mkdir(chatsDir, { recursive: true });
-    var p = resolveJsonlPaths(chatsDir, conv.id);
-    var tmpJsonlPath = buildTempPath(p.jsonlPath);
-    var headObj = extractHeaderFromConversation(conv, conv.id);
-    var msgs = Array.isArray(conv.messages) ? conv.messages : [];
-    var entries = [];
-    var offset = 0;
-    var maxSeq = Math.max(0, (Number(headObj._nextSeq) || 1) - 1);
-
-    var fh = await fs.promises.open(tmpJsonlPath, 'w');
+    await tb.beginBlobStorageWrite();
     try {
-      var chunkLines = [];
-      var chunkBytes = 0;
-      for (var i = 0; i < msgs.length; i++) {
-        var extRes = await tb.externalizeToolMessageBlobs(chatsDir, msgs[i], opts);
-        var storedMsg = extRes.message;
-        if (storedMsg && typeof storedMsg.seq === 'number' && storedMsg.seq > maxSeq) {
-          maxSeq = Math.floor(storedMsg.seq);
+      await fs.promises.mkdir(chatsDir, { recursive: true });
+      var p = resolveJsonlPaths(chatsDir, conv.id);
+      var tmpJsonlPath = buildTempPath(p.jsonlPath);
+      var headObj = extractHeaderFromConversation(conv, conv.id);
+      var indexBuilder = createPagedIndexBuilder(chatsDir, conv.id);
+      var offset = 0;
+      var expectedPayloadHash = cr.createHash('sha256');
+      var maxSeq = Math.max(0, (Number(headObj._nextSeq) || 1) - 1);
+      var previewMessages = [];
+
+      var fh = await fs.promises.open(tmpJsonlPath, 'w');
+      try {
+        var chunkLines = [];
+        var chunkBytes = 0;
+        for await (var sourceMessage of messageStream) {
+          var extRes = await tb.externalizeToolMessageBlobs(chatsDir, sourceMessage, opts);
+          var storedMsg = extRes.message;
+          if (storedMsg && typeof storedMsg.seq === 'number' && storedMsg.seq > maxSeq) {
+            maxSeq = Math.floor(storedMsg.seq);
+          }
+          var lineStr = JSON.stringify(storedMsg) + '\n';
+          var lineLen = Buffer.byteLength(lineStr, 'utf8');
+          expectedPayloadHash.update(lineStr, 'utf8');
+          await appendPagedIndexEntry(indexBuilder, buildIndexEntry(storedMsg, offset, lineLen, extRes.blobHashes));
+          offset += lineLen;
+          previewMessages.push(storedMsg);
+          if (previewMessages.length > 25) previewMessages.shift();
+          chunkLines.push(lineStr);
+          chunkBytes += lineLen;
+          if (chunkBytes >= 4194304) {
+            await fh.write(chunkLines.join(''), null, 'utf8');
+            chunkLines = [];
+            chunkBytes = 0;
+          }
         }
-        var lineStr = JSON.stringify(storedMsg) + '\n';
-        var lineLen = Buffer.byteLength(lineStr, 'utf8');
-        entries.push(buildIndexEntry(storedMsg, offset, lineLen, extRes.blobHashes));
-        offset += lineLen;
-        chunkLines.push(lineStr);
-        chunkBytes += lineLen;
-        if (chunkBytes >= 4194304) {
+        if (chunkLines.length > 0) {
           await fh.write(chunkLines.join(''), null, 'utf8');
-          chunkLines = [];
-          chunkBytes = 0;
         }
+      } finally {
+        await fh.close();
       }
-      if (chunkLines.length > 0) {
-        await fh.write(chunkLines.join(''), null, 'utf8');
+
+      headObj = Object.assign(headObj, extractHeaderFromConversation(conv, conv.id));
+      var expectedPayloadDigest = expectedPayloadHash.digest('hex');
+      var actualPayloadDigest = await computeFileSha256(tmpJsonlPath);
+      if (actualPayloadDigest !== expectedPayloadDigest) {
+        await fs.promises.unlink(tmpJsonlPath);
+        throw new Error('JSONL payload integrity verification failed for conversation ' + conv.id);
       }
+
+      headObj._nextSeq = Math.max(Number(headObj._nextSeq) || 1, maxSeq + 1);
+      await renameAtomicWithRetry(tmpJsonlPath, p.jsonlPath);
+
+      var idxObj = await finalizePagedIndexBuilder(indexBuilder, { fileBytes: offset, deadBytes: 0 });
+      var idxBytes = Buffer.byteLength(JSON.stringify(idxObj), 'utf8');
+      var headBytes = await writeJsonAtomic(p.headPath, headObj);
+      var totalSizeBytes = offset + idxBytes + headBytes;
+      var preview = computePreviewFromMessages(previewMessages, conv.preview);
+      var metaObj = buildMetaFromHeaderAndStats(headObj, indexBuilder.entryCount, totalSizeBytes, preview);
+      await writeJsonAtomic(p.metaPath, metaObj);
+
+      return {
+        ok: true,
+        storageFormat: JSONL_FORMAT_VERSION,
+        messageCount: indexBuilder.entryCount,
+        jsonlBytes: offset,
+        sizeBytes: totalSizeBytes,
+        head: headObj,
+        meta: metaObj
+      };
     } finally {
-      await fh.close();
+      tb.endBlobStorageWrite();
     }
-
-    headObj._nextSeq = Math.max(Number(headObj._nextSeq) || 1, maxSeq + 1);
-    await renameAtomicWithRetry(tmpJsonlPath, p.jsonlPath);
-
-    var idxObj = {
-      version: INDEX_FILE_VERSION,
-      convId: headObj.id,
-      fileBytes: offset,
-      deadBytes: 0,
-      entries: entries
-    };
-    var idxBytes = await writeJsonAtomic(p.idxPath, idxObj);
-    var headBytes = await writeJsonAtomic(p.headPath, headObj);
-    var totalSizeBytes = offset + idxBytes + headBytes;
-    var preview = computePreviewFromMessages(msgs.slice(-25), conv.preview);
-    var metaObj = buildMetaFromHeaderAndStats(headObj, entries.length, totalSizeBytes, preview);
-    await writeJsonAtomic(p.metaPath, metaObj);
-
-    return {
-      ok: true,
-      storageFormat: JSONL_FORMAT_VERSION,
-      messageCount: entries.length,
-      jsonlBytes: offset,
-      sizeBytes: totalSizeBytes,
-      head: headObj,
-      meta: metaObj
-    };
   });
 }
 
@@ -419,140 +1056,141 @@ async function vacuumJsonlIfNeeded(chatsDir, convId, headObj, idxObj) {
     return idxObj;
   }
   var p = resolveJsonlPaths(chatsDir, convId);
-  var liveEntries = idxObj.entries || [];
-  var liveMsgs = await readEntriesFromJsonlFile(p.jsonlPath, liveEntries);
   var tmpJsonl = buildTempPath(p.jsonlPath);
-  var nextEntries = [];
+  var builder = createPagedIndexBuilder(chatsDir, convId);
   var nextOffset = 0;
 
   var fh = await fs.promises.open(tmpJsonl, 'w');
   try {
-    var batch = [];
-    var batchBytes = 0;
-    for (var i = 0; i < liveMsgs.length; i++) {
-      var lineStr = JSON.stringify(liveMsgs[i]) + '\n';
-      var lineLen = Buffer.byteLength(lineStr, 'utf8');
-      nextEntries.push(buildIndexEntry(liveMsgs[i], nextOffset, lineLen, tb.collectMessageBlobHashes(liveMsgs[i])));
-      nextOffset += lineLen;
-      batch.push(lineStr);
-      batchBytes += lineLen;
-      if (batchBytes >= 4194304) {
-        await fh.write(batch.join(''), null, 'utf8');
-        batch = [];
-        batchBytes = 0;
+    for (var pageNumber = 0; pageNumber < idxObj.pages.length; pageNumber++) {
+      var entries = await readPagedIndexPage(chatsDir, idxObj, pageNumber);
+      for (var i = 0; i < entries.length; i++) {
+        var parsed = await readEntriesFromJsonlFile(p.jsonlPath, [entries[i]]);
+        var message = parsed[0];
+        var lineStr = JSON.stringify(message) + '\n';
+        var lineLen = Buffer.byteLength(lineStr, 'utf8');
+        await fh.write(lineStr, null, 'utf8');
+        await appendPagedIndexEntry(builder, buildIndexEntry(message, nextOffset, lineLen, tb.collectMessageBlobHashes(message)));
+        nextOffset += lineLen;
       }
-    }
-    if (batch.length > 0) {
-      await fh.write(batch.join(''), null, 'utf8');
     }
   } finally {
     await fh.close();
   }
 
   await renameAtomicWithRetry(tmpJsonl, p.jsonlPath);
-  var vacuumedIdx = {
-    version: INDEX_FILE_VERSION,
-    convId: headObj.id,
-    fileBytes: nextOffset,
-    deadBytes: 0,
-    entries: nextEntries
-  };
-  await writeJsonAtomic(p.idxPath, vacuumedIdx);
-  return vacuumedIdx;
+  return await finalizePagedIndexBuilder(builder, { fileBytes: nextOffset, deadBytes: 0 }, idxObj);
 }
 
-// Compute turn-boundary slice start directly from index entries without reading earlier turns
-// Compute step-or-turn slice start directly from index entries without reading earlier turns
 function isSafeStepIndexEntry(entry) {
-  return Boolean(entry && (entry.u === 1 || entry.r === 'assistant'));
+  return Boolean(entry && (entry.u === 1 || entry.r === 'assistant' || entry.role === 'user' || entry.role === 'assistant'));
 }
 
-function resolveWindowSliceStartFromIndex(entries, totalCount, opts) {
+async function resolvePagedWindowSlice(chatsDir, index, opts) {
   var o = opts || {};
+  var totalCount = Number(index.entryCount) || 0;
   var minMessages = (typeof o.minMessagesToWindow === 'number' && o.minMessagesToWindow >= 0) ? o.minMessagesToWindow : 60;
   var maxDirectBytes = (typeof o.maxDirectBytes === 'number' && o.maxDirectBytes >= 0) ? o.maxDirectBytes : 4194304;
   var allowStepSlice = Boolean(o.allowStepSlice || (typeof o.tailSteps === 'number' && o.tailSteps >= 1));
   var tailTurns = (typeof o.tailUserTurns === 'number' && o.tailUserTurns >= 1) ? Math.floor(o.tailUserTurns) : 20;
   var tailSteps = (typeof o.tailSteps === 'number' && o.tailSteps >= 1) ? Math.floor(o.tailSteps) : 36;
+  var liveBytes = Number(index.liveBytes) || 0;
+  var overDirectBytes = maxDirectBytes > 0 && liveBytes > maxDirectBytes;
 
-  var totalIndexBytes = 0;
-  for (var bi = 0; bi < totalCount; bi++) {
-    if (entries[bi]) totalIndexBytes += (Number(entries[bi].l) || 0);
-  }
-  var overDirectBytes = maxDirectBytes > 0 && totalIndexBytes > maxDirectBytes;
   if (!o.forceWindow && totalCount <= minMessages && !overDirectBytes) {
-    return 0;
+    return { startIndex: 0, entries: await readPagedIndexRange(chatsDir, index, 0, totalCount) };
+  }
+  if (totalCount === 0) {
+    return { startIndex: 0, entries: [] };
   }
 
+  var startIndex = 0;
   if (allowStepSlice) {
-    var stepStarts = [];
-    for (var si = 0; si < totalCount; si++) {
-      if (isSafeStepIndexEntry(entries[si])) {
-        stepStarts.push(si);
-      }
-    }
-    var goalIdx = Math.max(0, totalCount - tailSteps);
-    var chosen = 0;
-    for (var sj = 0; sj < stepStarts.length; sj++) {
-      if (stepStarts[sj] >= goalIdx) {
-        chosen = stepStarts[sj];
+    var goalIndex = Math.max(0, totalCount - tailSteps);
+    startIndex = goalIndex;
+    var tailEntries = await readPagedIndexRange(chatsDir, index, goalIndex, totalCount);
+    var chosenLocal = -1;
+    for (var i = 0; i < tailEntries.length; i++) {
+      if (isSafeStepIndexEntry(tailEntries[i])) {
+        chosenLocal = i;
         break;
       }
     }
-    if (chosen === 0 && stepStarts.length > 1 && totalCount > tailSteps) {
-      chosen = stepStarts[stepStarts.length - 1];
+    if (chosenLocal === -1) {
+      for (var pageNumber = index.pages.length - 1; pageNumber >= 0 && chosenLocal === -1; pageNumber--) {
+        var pageEntries = await readPagedIndexPage(chatsDir, index, pageNumber);
+        for (var ri = pageEntries.length - 1; ri >= 0; ri--) {
+          if (isSafeStepIndexEntry(pageEntries[ri])) {
+            startIndex = pageNumber * index.pageSize + ri;
+            chosenLocal = -2;
+            break;
+          }
+        }
+      }
+    } else {
+      startIndex += chosenLocal;
     }
-    // Enforce initial tail byte cap (<= 4 MB direct cap when triggered by bytes, else <= 6 MB steady window) using .idx byte lengths
+
     var steadyCap = (typeof o.steadyWindowMaxBytes === 'number' && o.steadyWindowMaxBytes > 0) ? o.steadyWindowMaxBytes : 6291456;
-    if (overDirectBytes && maxDirectBytes > 0 && steadyCap > maxDirectBytes) {
-      steadyCap = maxDirectBytes;
-    }
-    var tailBytes = 0;
-    for (var ti = chosen; ti < totalCount; ti++) {
-      if (entries[ti]) tailBytes += (Number(entries[ti].l) || 0);
-    }
-    while (tailBytes > steadyCap && chosen < totalCount - 1) {
-      var nextStep = -1;
-      for (var sk = 0; sk < stepStarts.length; sk++) {
-        if (stepStarts[sk] > chosen) {
-          nextStep = stepStarts[sk];
+    if (overDirectBytes && maxDirectBytes > 0 && steadyCap > maxDirectBytes) steadyCap = maxDirectBytes;
+    var selected = await readPagedIndexRange(chatsDir, index, startIndex, totalCount);
+    var selectedBytes = 0;
+    for (var bi = 0; bi < selected.length; bi++) selectedBytes += Number(selected[bi].l) || 0;
+    while (selectedBytes > steadyCap && startIndex < totalCount - 1) {
+      var nextSafeOffset = -1;
+      for (var si = 1; si < selected.length; si++) {
+        if (isSafeStepIndexEntry(selected[si])) {
+          nextSafeOffset = si;
           break;
         }
       }
-      if (nextStep === -1) break;
-      for (var d = chosen; d < nextStep; d++) {
-        if (entries[d]) tailBytes -= (Number(entries[d].l) || 0);
-      }
-      chosen = nextStep;
+      if (nextSafeOffset === -1) break;
+      for (var drop = 0; drop < nextSafeOffset; drop++) selectedBytes -= Number(selected[drop].l) || 0;
+      startIndex += nextSafeOffset;
+      selected = selected.slice(nextSafeOffset);
     }
-    return chosen;
+    return { startIndex: startIndex, entries: selected };
   }
 
-  var userTurnIndices = [];
-  for (var i = 0; i < totalCount; i++) {
-    if (entries[i] && entries[i].u === 1) {
-      userTurnIndices.push(i);
+  var boundaryCount = 0;
+  for (var pn = index.pages.length - 1; pn >= 0; pn--) {
+    var page = index.pages[pn];
+    if (boundaryCount + (Number(page.userBoundaryCount) || 0) < tailTurns) {
+      boundaryCount += Number(page.userBoundaryCount) || 0;
+      continue;
     }
+    var pageEntriesForBoundary = await readPagedIndexPage(chatsDir, index, pn);
+    for (var ui = pageEntriesForBoundary.length - 1; ui >= 0; ui--) {
+      if (pageEntriesForBoundary[ui].u === 1) {
+        boundaryCount++;
+        if (boundaryCount === tailTurns) {
+          startIndex = pn * index.pageSize + ui;
+          break;
+        }
+      }
+    }
+    break;
   }
-  if (userTurnIndices.length > tailTurns) {
-    return userTurnIndices[userTurnIndices.length - tailTurns];
-  }
-  return 0;
+  return {
+    startIndex: startIndex,
+    entries: await readPagedIndexRange(chatsDir, index, startIndex, totalCount)
+  };
 }
 
 // Read only the trailing window of a jsonl_v1 conversation cleanly in O(window) bytes
 export async function readJsonlWindow(chatsDir, convId, opts) {
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
-  var entries = state.index.entries;
-  var totalCount = entries.length;
-  var sliceStartIdx = resolveWindowSliceStartFromIndex(entries, totalCount, opts);
-  var targetEntries = sliceStartIdx > 0 ? entries.slice(sliceStartIdx) : entries;
+  var totalCount = state.index.entryCount;
+  var windowSlice = await resolvePagedWindowSlice(chatsDir, state.index, opts);
+  var sliceStartIdx = windowSlice.startIndex;
+  var targetEntries = windowSlice.entries;
   var msgs = await readEntriesFromJsonlFile(state.paths.jsonlPath, targetEntries);
 
   var isWindowed = sliceStartIdx > 0;
-  var startSeq = (entries[sliceStartIdx] && typeof entries[sliceStartIdx].s === 'number') ? entries[sliceStartIdx].s : 0;
+  var startSeq = (targetEntries[0] && typeof targetEntries[0].s === 'number') ? targetEntries[0].s : 0;
+  var endEntries = totalCount > 0 ? await readPagedIndexRange(chatsDir, state.index, totalCount - 1, totalCount) : [];
   var lastIdx = totalCount > 0 ? totalCount - 1 : 0;
-  var endSeq = (entries[lastIdx] && typeof entries[lastIdx].s === 'number') ? entries[lastIdx].s : 0;
+  var endSeq = (endEntries[0] && typeof endEntries[0].s === 'number') ? endEntries[0].s : 0;
   var conv = Object.assign({}, state.head, {
     messages: msgs,
     storageFormat: JSONL_FORMAT_VERSION
@@ -575,19 +1213,76 @@ export async function readJsonlWindow(chatsDir, convId, opts) {
 }
 
 // Read preceding N turns or steps strictly from .jsonl byte offsets for backward scrolling
+async function findIndexAnchor(chatsDir, index, targetSeq, fallbackIndex, newer) {
+  var totalCount = index.entryCount;
+  var target = Number(targetSeq) || 0;
+  var hint = Number.isFinite(Number(fallbackIndex)) ? Math.floor(Number(fallbackIndex)) : -1;
+  if (hint >= 0 && hint < totalCount) {
+    var hinted = await readPagedIndexRange(chatsDir, index, hint, hint + 1);
+    if (hinted[0] && (target <= 0 || hinted[0].s === target)) return newer ? hint + 1 : hint;
+  } else if (hint === totalCount && !newer) {
+    return hint;
+  }
+  var firstPassing = -1;
+  var lastExact = -1;
+  for (var pageNumber = 0; pageNumber < index.pages.length; pageNumber++) {
+    var entries = await readPagedIndexPage(chatsDir, index, pageNumber);
+    var pageStart = pageNumber * index.pageSize;
+    for (var i = 0; i < entries.length; i++) {
+      var seq = Number(entries[i] && entries[i].s) || 0;
+      if (target > 0 && seq === target) lastExact = pageStart + i;
+      if (firstPassing === -1 && target > 0 && (newer ? seq > target : seq >= target)) {
+        firstPassing = pageStart + i;
+      }
+    }
+  }
+  if (lastExact !== -1) return newer ? lastExact + 1 : lastExact;
+  if (hint >= 0 && hint <= totalCount) return newer ? Math.min(totalCount, hint + 1) : hint;
+  if (firstPassing !== -1) return firstPassing;
+  return newer ? 0 : totalCount;
+}
+
+async function findPreviousSafeIndex(chatsDir, index, fromIndex) {
+  var end = Math.min(index.entryCount - 1, Math.floor(fromIndex));
+  if (end < 0) return 0;
+  var firstPage = Math.floor(end / index.pageSize);
+  for (var pageNumber = firstPage; pageNumber >= 0; pageNumber--) {
+    var entries = await readPagedIndexPage(chatsDir, index, pageNumber);
+    var pageStart = pageNumber * index.pageSize;
+    var localEnd = Math.min(entries.length - 1, end - pageStart);
+    for (var i = localEnd; i >= 0; i--) {
+      if (isSafeStepIndexEntry(entries[i])) return pageStart + i;
+    }
+  }
+  return 0;
+}
+
+async function findNextSafeIndex(chatsDir, index, fromIndex) {
+  var start = Math.max(0, Math.floor(fromIndex));
+  for (var pageNumber = Math.floor(start / index.pageSize); pageNumber < index.pages.length; pageNumber++) {
+    var entries = await readPagedIndexPage(chatsDir, index, pageNumber);
+    var pageStart = pageNumber * index.pageSize;
+    var localStart = Math.max(0, start - pageStart);
+    for (var i = localStart; i < entries.length; i++) {
+      if (isSafeStepIndexEntry(entries[i])) return pageStart + i;
+    }
+  }
+  return index.entryCount;
+}
+
 export async function extractOlderJsonlWindow(chatsDir, convId, opts) {
   var o = opts || {};
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
-  var entries = state.index.entries;
-  var totalCount = entries.length;
+  var totalCount = state.index.entryCount;
   if (totalCount === 0) {
     return { olderMessages: [], windowStartIndex: 0, windowStartSeq: 0, hasMoreOlder: false, totalMessageCount: 0 };
   }
 
-  var anchorIdx = wa.resolveWindowOlderAnchorIndex(entries, o.beforeSeq, o.windowStartIndex);
+  var anchorIdx = await findIndexAnchor(chatsDir, state.index, o.beforeSeq, o.windowStartIndex, false);
 
   if (anchorIdx <= 0) {
-    var topSeq = (entries[0] && typeof entries[0].s === 'number') ? entries[0].s : 0;
+    var firstEntry = await readPagedIndexRange(chatsDir, state.index, 0, 1);
+    var topSeq = (firstEntry[0] && typeof firstEntry[0].s === 'number') ? firstEntry[0].s : 0;
     return { olderMessages: [], windowStartIndex: 0, windowStartSeq: topSeq, hasMoreOlder: false, totalMessageCount: totalCount };
   }
 
@@ -597,31 +1292,29 @@ export async function extractOlderJsonlWindow(chatsDir, convId, opts) {
     if (useSteps) {
       var maxSteps = (typeof o.maxSteps === 'number' && o.maxSteps >= 1) ? Math.floor(o.maxSteps) : 18;
       var goalIdx = Math.max(0, anchorIdx - maxSteps);
-      if (goalIdx > 0) {
-        for (var si = goalIdx; si >= 0; si--) {
-          if (isSafeStepIndexEntry(entries[si])) {
-            newStartIdx = si;
-            break;
-          }
-        }
-      }
+      newStartIdx = await findPreviousSafeIndex(chatsDir, state.index, goalIdx);
     } else {
       var maxTurns = (typeof o.maxTurns === 'number' && o.maxTurns >= 1) ? Math.floor(o.maxTurns) : 20;
-      var earlierTurns = [];
-      for (var ti = 0; ti < anchorIdx; ti++) {
-        if (entries[ti] && entries[ti].u === 1) {
-          earlierTurns.push(ti);
+      var turnsFound = 0;
+      for (var pageNumber = Math.floor(Math.max(0, anchorIdx - 1) / state.index.pageSize); pageNumber >= 0 && turnsFound < maxTurns; pageNumber--) {
+        var pageEntries = await readPagedIndexPage(chatsDir, state.index, pageNumber);
+        var pageStart = pageNumber * state.index.pageSize;
+        var localEnd = Math.min(pageEntries.length - 1, anchorIdx - 1 - pageStart);
+        for (var ti = localEnd; ti >= 0; ti--) {
+          if (pageEntries[ti] && pageEntries[ti].u === 1) {
+            turnsFound++;
+            newStartIdx = pageStart + ti;
+            if (turnsFound === maxTurns) break;
+          }
         }
-      }
-      if (earlierTurns.length > maxTurns) {
-        newStartIdx = earlierTurns[earlierTurns.length - maxTurns];
       }
     }
   }
 
-  var olderEntries = entries.slice(newStartIdx, anchorIdx);
+  var olderEntries = await readPagedIndexRange(chatsDir, state.index, newStartIdx, anchorIdx);
   var olderMessages = await readEntriesFromJsonlFile(state.paths.jsonlPath, olderEntries);
-  var nextStartSeq = (entries[newStartIdx] && typeof entries[newStartIdx].s === 'number') ? entries[newStartIdx].s : 0;
+  var startEntry = olderEntries[0] || (await readPagedIndexRange(chatsDir, state.index, newStartIdx, newStartIdx + 1))[0];
+  var nextStartSeq = (startEntry && typeof startEntry.s === 'number') ? startEntry.s : 0;
 
   return {
     olderMessages: olderMessages,
@@ -636,8 +1329,7 @@ export async function extractOlderJsonlWindow(chatsDir, convId, opts) {
 export async function extractNewerJsonlWindow(chatsDir, convId, opts) {
   var o = opts || {};
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
-  var entries = state.index.entries;
-  var totalCount = entries.length;
+  var totalCount = state.index.entryCount;
   if (totalCount === 0) {
     return {
       newerMessages: [],
@@ -655,12 +1347,13 @@ export async function extractNewerJsonlWindow(chatsDir, convId, opts) {
   if (o.jumpToLatest) {
     var winRes = await readJsonlWindow(chatsDir, convId, Object.assign({ allowStepSlice: true }, o));
     var wConv = winRes.conversation;
+    var lastEntry = await readPagedIndexRange(chatsDir, state.index, totalCount - 1, totalCount);
     return {
       newerMessages: wConv.messages || [],
       windowStartIndex: wConv.windowStartIndex || 0,
       windowStartSeq: wConv.windowStartSeq || 0,
       windowEndIndex: totalCount - 1,
-      windowEndSeq: (entries[totalCount - 1] && typeof entries[totalCount - 1].s === 'number') ? entries[totalCount - 1].s : 0,
+      windowEndSeq: (lastEntry[0] && typeof lastEntry[0].s === 'number') ? lastEntry[0].s : 0,
       hasMoreOlder: Boolean(wConv.hasMoreOlder),
       hasMoreNewer: false,
       totalMessageCount: totalCount,
@@ -668,10 +1361,11 @@ export async function extractNewerJsonlWindow(chatsDir, convId, opts) {
     };
   }
 
-  var anchorEndExclusive = wa.resolveWindowNewerAnchorEndExclusive(entries, o.afterSeq, o.windowEndIndex);
+  var anchorEndExclusive = await findIndexAnchor(chatsDir, state.index, o.afterSeq, o.windowEndIndex, true);
 
   if (anchorEndExclusive >= totalCount) {
-    var endSeqDone = (entries[totalCount - 1] && typeof entries[totalCount - 1].s === 'number') ? entries[totalCount - 1].s : 0;
+    var lastDone = await readPagedIndexRange(chatsDir, state.index, totalCount - 1, totalCount);
+    var endSeqDone = (lastDone[0] && typeof lastDone[0].s === 'number') ? lastDone[0].s : 0;
     return {
       newerMessages: [],
       windowEndIndex: totalCount - 1,
@@ -685,15 +1379,15 @@ export async function extractNewerJsonlWindow(chatsDir, convId, opts) {
   var maxSteps = (typeof o.maxSteps === 'number' && o.maxSteps >= 1) ? Math.floor(o.maxSteps) : 18;
   var nextEndExclusive = Math.min(totalCount, anchorEndExclusive + maxSteps);
   if (nextEndExclusive < totalCount) {
-    while (nextEndExclusive < totalCount && entries[nextEndExclusive] && !isSafeStepIndexEntry(entries[nextEndExclusive])) {
-      nextEndExclusive++;
-    }
+    var safeIndex = await findNextSafeIndex(chatsDir, state.index, nextEndExclusive);
+    if (safeIndex < totalCount) nextEndExclusive = safeIndex;
   }
 
-  var newerEntries = entries.slice(anchorEndExclusive, nextEndExclusive);
+  var newerEntries = await readPagedIndexRange(chatsDir, state.index, anchorEndExclusive, nextEndExclusive);
   var newerMessages = await readEntriesFromJsonlFile(state.paths.jsonlPath, newerEntries);
   var lastIdx = nextEndExclusive - 1;
-  var nextEndSeq = (entries[lastIdx] && typeof entries[lastIdx].s === 'number') ? entries[lastIdx].s : 0;
+  var lastAdded = newerEntries.length > 0 ? newerEntries[newerEntries.length - 1] : null;
+  var nextEndSeq = (lastAdded && typeof lastAdded.s === 'number') ? lastAdded.s : 0;
 
   return {
     newerMessages: newerMessages,
@@ -705,46 +1399,63 @@ export async function extractNewerJsonlWindow(chatsDir, convId, opts) {
   };
 }
 
-function selectEntriesForTailRead(entries, afterSeq, includeSeqs) {
+async function findTailStartIndex(chatsDir, index, afterSeq) {
   var cutSeq = Number(afterSeq) || 0;
-  var includeSet = Object.create(null);
-  var hasInclude = false;
-  if (Array.isArray(includeSeqs)) {
-    for (var isi = 0; isi < includeSeqs.length; isi++) {
-      var sVal = Number(includeSeqs[isi]) || 0;
-      if (sVal > 0) {
-        includeSet[sVal] = true;
-        hasInclude = true;
+  for (var pageNumber = index.pages.length - 1; pageNumber >= 0; pageNumber--) {
+    var entries = await readPagedIndexPage(chatsDir, index, pageNumber);
+    for (var i = entries.length - 1; i >= 0; i--) {
+      var seq = Number(entries[i] && entries[i].s) || 0;
+      if (!(seq > cutSeq || seq <= 0)) {
+        return Math.min(index.entryCount, pageNumber * index.pageSize + i + 1);
       }
     }
   }
-  if (cutSeq <= 0 && !hasInclude) return entries;
+  return 0;
+}
 
-  // Scan backward from tail past entries <= cutSeq so out-of-order prefix seqs never force start=0
-  var tailStartIdx = entries.length;
-  while (tailStartIdx > 0 && entries[tailStartIdx - 1] && ((entries[tailStartIdx - 1].s > cutSeq) || entries[tailStartIdx - 1].s <= 0)) {
-    tailStartIdx -= 1;
-  }
-  while (tailStartIdx > 0 && tailStartIdx < entries.length && entries[tailStartIdx] && entries[tailStartIdx].r === 'tool') {
-    tailStartIdx -= 1;
-  }
-
-  var selected = [];
-  var seenIdx = Object.create(null);
-  if (hasInclude) {
-    for (var hi = 0; hi < tailStartIdx; hi++) {
-      if (entries[hi] && includeSet[entries[hi].s]) {
-        selected.push(entries[hi]);
-        seenIdx[hi] = true;
+async function readSelectedJsonlMessages(chatsDir, jsonlPath, index, opts) {
+  var o = opts || {};
+  var afterSeq = Number(o.afterSeq) || 0;
+  var includes = Object.create(null);
+  var hasIncludes = false;
+  if (Array.isArray(o.includeSeqs)) {
+    for (var i = 0; i < o.includeSeqs.length; i++) {
+      var includeSeq = Number(o.includeSeqs[i]) || 0;
+      if (includeSeq > 0) {
+        includes[includeSeq] = true;
+        hasIncludes = true;
       }
     }
   }
-  for (var ti = tailStartIdx; ti < entries.length; ti++) {
-    if (!seenIdx[ti]) {
-      selected.push(entries[ti]);
+  var tailStart = (afterSeq <= 0 && !hasIncludes)
+    ? 0
+    : await findTailStartIndex(chatsDir, index, afterSeq);
+  if (tailStart > 0) {
+    while (tailStart < index.entryCount) {
+      var firstTail = await readPagedIndexRange(chatsDir, index, tailStart, tailStart + 1);
+      if (!firstTail[0] || firstTail[0].r !== 'tool') break;
+      tailStart--;
     }
   }
-  return selected;
+
+  var messages = [];
+  for (var pageNumber = 0; pageNumber < index.pages.length; pageNumber++) {
+    var pageEntries = await readPagedIndexPage(chatsDir, index, pageNumber);
+    var pageStart = pageNumber * index.pageSize;
+    var selected = [];
+    for (var entryIndex = 0; entryIndex < pageEntries.length; entryIndex++) {
+      var globalIndex = pageStart + entryIndex;
+      var entry = pageEntries[entryIndex];
+      if (globalIndex >= tailStart || (globalIndex < tailStart && hasIncludes && includes[entry.s])) {
+        selected.push(entry);
+      }
+    }
+    if (selected.length > 0) {
+      var pageMessages = await hydrateMessagesSliceFromEntries(chatsDir, jsonlPath, selected, o);
+      for (var mi = 0; mi < pageMessages.length; mi++) messages.push(pageMessages[mi]);
+    }
+  }
+  return messages;
 }
 
 async function hydrateMessagesSliceFromEntries(chatsDir, jsonlPath, entriesSlice, opts) {
@@ -770,12 +1481,11 @@ async function hydrateMessagesSliceFromEntries(chatsDir, jsonlPath, entriesSlice
 export async function readJsonlTailFromSeq(chatsDir, convId, opts) {
   var o = opts || {};
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
-  var selectedEntries = selectEntriesForTailRead(state.index.entries, o.afterSeq, o.includeSeqs);
-  var finalMessages = await hydrateMessagesSliceFromEntries(chatsDir, state.paths.jsonlPath, selectedEntries, o);
+  var finalMessages = await readSelectedJsonlMessages(chatsDir, state.paths.jsonlPath, state.index, o);
   return Object.assign({}, state.head, {
     messages: finalMessages,
     storageFormat: JSONL_FORMAT_VERSION,
-    totalMessageCount: state.index.entries.length,
+    totalMessageCount: state.index.entryCount,
     tailHydratedFromSeq: Number(o.afterSeq) || 0
   });
 }
@@ -786,35 +1496,35 @@ export async function readSingleJsonlMessageBySeqOrCallId(chatsDir, convId, opts
   var seqNum = (typeof o.seq === 'number' && Number.isFinite(o.seq)) ? Math.floor(o.seq) : 0;
   var targetCallId = o.toolCallId ? String(o.toolCallId) : '';
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
-  var entries = state.index.entries;
   var picked = null;
   var ambiguous = false;
   var matchCount = 0;
 
   if (seqNum > 0) {
-    for (var i = 0; i < entries.length; i++) {
-      var e = entries[i];
-      if (e && e.s === seqNum && (!e.r || e.r === 'tool')) {
-        picked = e;
-        matchCount = 1;
-        break;
+    for (var seqPage = 0; seqPage < state.index.pages.length && !picked; seqPage++) {
+      var seqEntries = await readPagedIndexPage(chatsDir, state.index, seqPage);
+      for (var seqItem = 0; seqItem < seqEntries.length; seqItem++) {
+        var seqEntry = seqEntries[seqItem];
+        if (seqEntry && seqEntry.s === seqNum && (!seqEntry.r || seqEntry.r === 'tool')) {
+          picked = seqEntry;
+          matchCount = 1;
+          break;
+        }
       }
     }
   }
-
   if (!picked && targetCallId) {
-    var matches = [];
-    for (var j = 0; j < entries.length; j++) {
-      var ej = entries[j];
-      if (ej && ej.tc === targetCallId) {
-        matches.push(ej);
+    for (var callPage = 0; callPage < state.index.pages.length; callPage++) {
+      var callEntries = await readPagedIndexPage(chatsDir, state.index, callPage);
+      for (var callItem = 0; callItem < callEntries.length; callItem++) {
+        var callEntry = callEntries[callItem];
+        if (callEntry && callEntry.tc === targetCallId) {
+          picked = callEntry;
+          matchCount++;
+        }
       }
     }
-    if (matches.length > 0) {
-      picked = matches[matches.length - 1];
-      matchCount = matches.length;
-      ambiguous = matches.length > 1;
-    }
+    ambiguous = matchCount > 1;
   }
 
   if (!picked) {
@@ -832,8 +1542,7 @@ export async function readSingleJsonlMessageBySeqOrCallId(chatsDir, convId, opts
 export async function readFullJsonlConversation(chatsDir, convId, opts) {
   var o = opts || {};
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
-  var selectedEntries = selectEntriesForTailRead(state.index.entries, o.afterSeq, o.includeSeqs);
-  var finalMessages = await hydrateMessagesSliceFromEntries(chatsDir, state.paths.jsonlPath, selectedEntries, o);
+  var finalMessages = await readSelectedJsonlMessages(chatsDir, state.paths.jsonlPath, state.index, o);
 
   return Object.assign({}, state.head, {
     messages: finalMessages,
@@ -857,7 +1566,7 @@ export async function patchJsonlTitle(chatsDir, convId, newTitle) {
     }
     var nextMeta = buildMetaFromHeaderAndStats(
       nextHead,
-      state.index.entries.length,
+      state.index.entryCount,
       state.index.fileBytes,
       (existingMeta && existingMeta.preview) || 'New Chat'
     );
@@ -870,179 +1579,301 @@ export async function patchJsonlTitle(chatsDir, convId, newTitle) {
 // Apply an O(delta) append, in-place revision upsert, or truncateFromSeq cleanly under per-chat lock
 export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, applyDeltaFn, opts) {
   return await enqueueJsonlOperation(convId, async function runJsonlDelta() {
-    var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
-    var p = state.paths;
-    var headObj = Object.assign({}, state.head);
-    var idxObj = {
-      version: state.index.version || INDEX_FILE_VERSION,
-      convId: headObj.id,
-      fileBytes: Number(state.index.fileBytes) || 0,
-      deadBytes: Number(state.index.deadBytes) || 0,
-      entries: Array.isArray(state.index.entries) ? state.index.entries.slice() : []
-    };
+    await tb.beginBlobStorageWrite();
+    try {
+      var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
+      var p = state.paths;
+      var headObj = Object.assign({}, state.head);
+      var index = state.index;
 
-    var d = delta && typeof delta === 'object' ? delta : {};
-    var truncated = false;
-    var cutoffSeq = (typeof d.truncateFromSeq === 'number' && Number.isFinite(d.truncateFromSeq) && d.truncateFromSeq > 0)
-      ? Math.floor(d.truncateFromSeq)
-      : 0;
+      var d = delta && typeof delta === 'object' ? delta : {};
+      var cutoffSeq = (typeof d.truncateFromSeq === 'number' && Number.isFinite(d.truncateFromSeq) && d.truncateFromSeq > 0)
+        ? Math.floor(d.truncateFromSeq)
+        : 0;
 
-    if (cutoffSeq > 0) {
-      var keptEntries = [];
+      var rawUpserts = Array.isArray(d.upsertMessages) ? d.upsertMessages : [];
+      var wantedSeqs = Object.create(null);
+      var wantedMsgIds = Object.create(null);
+      var wantedToolCallIds = Object.create(null);
+      for (var ui = 0; ui < rawUpserts.length; ui++) {
+        var up = rawUpserts[ui];
+        if (!up || typeof up !== 'object') continue;
+        if (typeof up.seq === 'number' && Number.isFinite(up.seq) && up.seq > 0) {
+          wantedSeqs[Math.floor(up.seq)] = true;
+        }
+        if (typeof up.msgId === 'string' && up.msgId) {
+          wantedMsgIds[up.msgId] = true;
+        }
+        if (up.role === 'tool' && typeof up.tool_call_id === 'string' && up.tool_call_id) {
+          wantedToolCallIds[up.tool_call_id] = true;
+        }
+      }
+
+      // Keep lookup maps bounded to IDs in this delta rather than duplicating every index entry.
+      var idxBySeq = Object.create(null);
+      var idxByMsgId = Object.create(null);
+      var idxByToolCallId = Object.create(null);
+      var highestSeqInIdx = Math.max(0, (Number(headObj._nextSeq) || 1) - 1);
+      var didTruncate = false;
+      var deadBytes = Number(index.deadBytes) || 0;
+      var keptCount = 0;
       var maxKeptSeq = 0;
       var maxKeptEndByte = 0;
       var contiguousPrefix = true;
-      for (var ti = 0; ti < idxObj.entries.length; ti++) {
-        var te = idxObj.entries[ti];
-        if (!te) continue;
-        if (te.s >= cutoffSeq) {
-          idxObj.deadBytes += te.l;
-          truncated = true;
-          continue;
+      var globalIndex = 0;
+
+      for (var pageNumber = 0; pageNumber < index.pages.length; pageNumber++) {
+        var pageEntries = await readPagedIndexPage(chatsDir, index, pageNumber);
+        for (var ei = 0; ei < pageEntries.length; ei++) {
+          var ent = pageEntries[ei];
+          var isTruncated = Boolean(cutoffSeq > 0 && ent && ent.s >= cutoffSeq);
+          if (isTruncated) {
+            didTruncate = true;
+            deadBytes += Number(ent.l) || 0;
+            globalIndex++;
+            continue;
+          }
+          keptCount++;
+          if (ent && ent.o !== maxKeptEndByte) contiguousPrefix = false;
+          if (ent) {
+            maxKeptEndByte = Math.max(maxKeptEndByte, ent.o + ent.l);
+            if (ent.s > maxKeptSeq) maxKeptSeq = ent.s;
+            if (ent.s > highestSeqInIdx) highestSeqInIdx = ent.s;
+            var candidate = { position: globalIndex, entry: ent };
+            if (ent.s > 0 && wantedSeqs[ent.s]) idxBySeq[ent.s] = candidate;
+            if (ent.id && wantedMsgIds[ent.id]) idxByMsgId[ent.id] = candidate;
+            if (ent.r === 'tool' && ent.tc && wantedToolCallIds[ent.tc]) idxByToolCallId[ent.tc] = candidate;
+          }
+          globalIndex++;
         }
-        if (te.o !== maxKeptEndByte) {
-          contiguousPrefix = false;
-        }
-        maxKeptEndByte = Math.max(maxKeptEndByte, te.o + te.l);
-        if (te.s > maxKeptSeq) maxKeptSeq = te.s;
-        keptEntries.push(te);
       }
-      if (truncated) {
-        idxObj.entries = keptEntries;
+
+      var matchedEntries = [];
+      var seenMatchedPos = Object.create(null);
+      for (var ui = 0; ui < rawUpserts.length; ui++) {
+        var up = rawUpserts[ui];
+        if (!up || typeof up !== 'object') continue;
+        var match = null;
+        var uSeq = (typeof up.seq === 'number' && Number.isFinite(up.seq) && up.seq > 0) ? Math.floor(up.seq) : 0;
+        if (uSeq > 0 && Object.prototype.hasOwnProperty.call(idxBySeq, uSeq)) {
+          match = idxBySeq[uSeq];
+        } else if (typeof up.msgId === 'string' && up.msgId && Object.prototype.hasOwnProperty.call(idxByMsgId, up.msgId)) {
+          match = idxByMsgId[up.msgId];
+        } else if (up.role === 'tool' && typeof up.tool_call_id === 'string' && up.tool_call_id && Object.prototype.hasOwnProperty.call(idxByToolCallId, up.tool_call_id)) {
+          match = idxByToolCallId[up.tool_call_id];
+        }
+        if (match && !seenMatchedPos[match.position]) {
+          seenMatchedPos[match.position] = true;
+          matchedEntries.push(match);
+        }
+      }
+
+      var matchedIdxEntries = matchedEntries.map(function mapMatchedEntry(item) { return item.entry; });
+      var loadedMatchedMsgs = await readEntriesFromJsonlFile(p.jsonlPath, matchedIdxEntries);
+      // Hydrate external blobs ONLY on matched tool messages that are being updated so rich content is preserved
+      for (var lm = 0; lm < loadedMatchedMsgs.length; lm++) {
+        loadedMatchedMsgs[lm] = await tb.hydrateToolMessageBlobs(chatsDir, loadedMatchedMsgs[lm]);
+      }
+
+      var subsetConv = Object.assign({}, headObj, {
+        _nextSeq: Math.max(highestSeqInIdx + 1, Number(headObj._nextSeq) || 1),
+        messages: loadedMatchedMsgs
+      });
+      var deltaWithoutTruncate = Object.assign({}, d);
+      delete deltaWithoutTruncate.truncateFromSeq;
+
+      var applied = applyDeltaFn(subsetConv, deltaWithoutTruncate);
+      var nextHead = extractHeaderFromConversation(applied.conversation, convId);
+      var resultingMsgs = Array.isArray(applied.conversation.messages) ? applied.conversation.messages : [];
+
+      var linesToAppend = [];
+      var appendOffset = (didTruncate && contiguousPrefix) ? maxKeptEndByte : index.fileBytes;
+      var replacementEntries = Object.create(null);
+      var appendedEntries = [];
+      var tailMsgsForPreview = [];
+
+      for (var rm = 0; rm < resultingMsgs.length; rm++) {
+        var resMsg = resultingMsgs[rm];
+        if (!resMsg || typeof resMsg !== 'object') continue;
+        var extRes = await tb.externalizeToolMessageBlobs(chatsDir, resMsg, opts);
+        var storedMsg = extRes.message;
+        var lineStr = JSON.stringify(storedMsg) + '\n';
+        var lineBytes = Buffer.byteLength(lineStr, 'utf8');
+        var entryRec = buildIndexEntry(storedMsg, appendOffset, lineBytes, extRes.blobHashes);
+        linesToAppend.push(lineStr);
+        appendOffset += lineBytes;
+        if (tailMsgsForPreview.length < 25) {
+          tailMsgsForPreview.push(storedMsg);
+        } else {
+          tailMsgsForPreview.shift();
+          tailMsgsForPreview.push(storedMsg);
+        }
+
+        var existingMatch = null;
+        if (entryRec.s > 0 && Object.prototype.hasOwnProperty.call(idxBySeq, entryRec.s)) {
+          existingMatch = idxBySeq[entryRec.s];
+        } else if (entryRec.id && Object.prototype.hasOwnProperty.call(idxByMsgId, entryRec.id)) {
+          existingMatch = idxByMsgId[entryRec.id];
+        }
+        if (existingMatch) {
+          replacementEntries[existingMatch.position] = entryRec;
+        } else {
+          appendedEntries.push(entryRec);
+        }
+      }
+
+      if (didTruncate) {
         headObj._nextSeq = Math.max(1, maxKeptSeq + 1);
         if (headObj.compactCheckpoint && typeof headObj.compactCheckpoint === 'object') {
           var cpSeq = Number(headObj.compactCheckpoint.compactedUpToSeq) || 0;
           var cpIdx = Number(headObj.compactCheckpoint.compactedUpTo);
-          if ((cpSeq > 0 && cpSeq >= cutoffSeq) || (Number.isFinite(cpIdx) && cpIdx >= keptEntries.length)) {
+          if ((cpSeq > 0 && cpSeq >= cutoffSeq) || (Number.isFinite(cpIdx) && cpIdx >= keptCount)) {
             headObj.compactCheckpoint = null;
           }
         }
-        if (contiguousPrefix && maxKeptEndByte <= idxObj.fileBytes) {
+        if (contiguousPrefix && maxKeptEndByte <= index.fileBytes) {
           await fs.promises.truncate(p.jsonlPath, maxKeptEndByte);
-          idxObj.fileBytes = maxKeptEndByte;
-          idxObj.deadBytes = 0;
+          deadBytes = 0;
         }
       }
-    }
 
-    // Build lookup maps on index entries so we only read existing lines actually touched by this delta
-    var idxBySeq = Object.create(null);
-    var idxByMsgId = Object.create(null);
-    var idxByToolCallId = Object.create(null);
-    var highestSeqInIdx = Math.max(0, (Number(headObj._nextSeq) || 1) - 1);
-    for (var ei = 0; ei < idxObj.entries.length; ei++) {
-      var ent = idxObj.entries[ei];
-      if (!ent) continue;
-      if (ent.s > highestSeqInIdx) highestSeqInIdx = ent.s;
-      if (ent.s > 0) idxBySeq[ent.s] = ei;
-      if (ent.id) idxByMsgId[ent.id] = ei;
-      if (ent.r === 'tool' && ent.tc) idxByToolCallId[ent.tc] = ei;
-    }
-
-    var rawUpserts = Array.isArray(d.upsertMessages) ? d.upsertMessages : [];
-    var matchedEntryPositions = [];
-    var seenMatchedPos = Object.create(null);
-    for (var ui = 0; ui < rawUpserts.length; ui++) {
-      var up = rawUpserts[ui];
-      if (!up || typeof up !== 'object') continue;
-      var mPos = -1;
-      var uSeq = (typeof up.seq === 'number' && Number.isFinite(up.seq) && up.seq > 0) ? Math.floor(up.seq) : 0;
-      if (uSeq > 0 && Object.prototype.hasOwnProperty.call(idxBySeq, uSeq)) {
-        mPos = idxBySeq[uSeq];
-      } else if (typeof up.msgId === 'string' && up.msgId && Object.prototype.hasOwnProperty.call(idxByMsgId, up.msgId)) {
-        mPos = idxByMsgId[up.msgId];
-      } else if (up.role === 'tool' && typeof up.tool_call_id === 'string' && up.tool_call_id && Object.prototype.hasOwnProperty.call(idxByToolCallId, up.tool_call_id)) {
-        mPos = idxByToolCallId[up.tool_call_id];
-      }
-      if (mPos !== -1 && !seenMatchedPos[mPos]) {
-        seenMatchedPos[mPos] = true;
-        matchedEntryPositions.push(mPos);
-      }
-    }
-
-    var matchedIdxEntries = [];
-    for (var mp = 0; mp < matchedEntryPositions.length; mp++) {
-      matchedIdxEntries.push(idxObj.entries[matchedEntryPositions[mp]]);
-    }
-    var loadedMatchedMsgs = await readEntriesFromJsonlFile(p.jsonlPath, matchedIdxEntries);
-    // Hydrate external blobs ONLY on matched tool messages that are being updated so rich content is preserved
-    for (var lm = 0; lm < loadedMatchedMsgs.length; lm++) {
-      loadedMatchedMsgs[lm] = await tb.hydrateToolMessageBlobs(chatsDir, loadedMatchedMsgs[lm]);
-    }
-
-    var subsetConv = Object.assign({}, headObj, {
-      _nextSeq: Math.max(highestSeqInIdx + 1, Number(headObj._nextSeq) || 1),
-      messages: loadedMatchedMsgs
-    });
-    var deltaWithoutTruncate = Object.assign({}, d);
-    delete deltaWithoutTruncate.truncateFromSeq;
-
-    var applied = applyDeltaFn(subsetConv, deltaWithoutTruncate);
-    var nextHead = extractHeaderFromConversation(applied.conversation, convId);
-    var resultingMsgs = Array.isArray(applied.conversation.messages) ? applied.conversation.messages : [];
-
-    var linesToAppend = [];
-    var appendOffset = idxObj.fileBytes;
-    var tailMsgsForPreview = [];
-
-    for (var rm = 0; rm < resultingMsgs.length; rm++) {
-      var resMsg = resultingMsgs[rm];
-      if (!resMsg || typeof resMsg !== 'object') continue;
-      var extRes = await tb.externalizeToolMessageBlobs(chatsDir, resMsg, opts);
-      var storedMsg = extRes.message;
-      var lineStr = JSON.stringify(storedMsg) + '\n';
-      var lineBytes = Buffer.byteLength(lineStr, 'utf8');
-      var entryRec = buildIndexEntry(storedMsg, appendOffset, lineBytes, extRes.blobHashes);
-      linesToAppend.push(lineStr);
-      appendOffset += lineBytes;
-      tailMsgsForPreview.push(storedMsg);
-
-      var existingIdxPos = -1;
-      if (entryRec.s > 0 && Object.prototype.hasOwnProperty.call(idxBySeq, entryRec.s)) {
-        existingIdxPos = idxBySeq[entryRec.s];
-      } else if (entryRec.id && Object.prototype.hasOwnProperty.call(idxByMsgId, entryRec.id)) {
-        existingIdxPos = idxByMsgId[entryRec.id];
+      if (linesToAppend.length > 0) {
+        await fs.promises.appendFile(p.jsonlPath, linesToAppend.join(''), 'utf8');
       }
 
-      if (existingIdxPos !== -1) {
-        idxObj.deadBytes += idxObj.entries[existingIdxPos].l;
-        idxObj.entries[existingIdxPos] = entryRec;
+      var generation = createPagedIndexBuilder(chatsDir, convId).generation;
+      var nextPages = [];
+      var nextEntryCount = 0;
+      var nextLiveBytes = 0;
+      if (didTruncate) {
+        var rebuildBuilder = {
+          chatsDir: chatsDir,
+          safeId: p.safeId,
+          convId: convId,
+          generation: generation,
+          entries: [],
+          pages: [],
+          entryCount: 0,
+          liveBytes: 0
+        };
+        var sourcePosition = 0;
+        for (var sourcePage = 0; sourcePage < index.pages.length; sourcePage++) {
+          var sourceEntries = await readPagedIndexPage(chatsDir, index, sourcePage);
+          for (var sourceItem = 0; sourceItem < sourceEntries.length; sourceItem++) {
+            var sourceEntry = sourceEntries[sourceItem];
+            var removeEntry = cutoffSeq > 0 && sourceEntry && sourceEntry.s >= cutoffSeq;
+            if (removeEntry) {
+              sourcePosition++;
+              continue;
+            }
+            if (Object.prototype.hasOwnProperty.call(replacementEntries, sourcePosition)) {
+              deadBytes += Number(sourceEntry.l) || 0;
+              sourceEntry = replacementEntries[sourcePosition];
+            }
+            await appendPagedIndexEntry(rebuildBuilder, sourceEntry);
+            sourcePosition++;
+          }
+        }
+        for (var newEntryIndex = 0; newEntryIndex < appendedEntries.length; newEntryIndex++) {
+          await appendPagedIndexEntry(rebuildBuilder, appendedEntries[newEntryIndex]);
+        }
+        await flushPagedIndexBuilderPage(rebuildBuilder);
+        nextPages = rebuildBuilder.pages;
+        nextEntryCount = rebuildBuilder.entryCount;
+        nextLiveBytes = rebuildBuilder.liveBytes;
       } else {
-        var insertedPos = idxObj.entries.length;
-        idxObj.entries.push(entryRec);
-        if (entryRec.s > 0) idxBySeq[entryRec.s] = insertedPos;
-        if (entryRec.id) idxByMsgId[entryRec.id] = insertedPos;
-        if (entryRec.r === 'tool' && entryRec.tc) idxByToolCallId[entryRec.tc] = insertedPos;
+        nextPages = index.pages.slice();
+        nextEntryCount = index.entryCount;
+        nextLiveBytes = Number(index.liveBytes) || 0;
+        var replacementPositions = Object.keys(replacementEntries);
+        var changedPageNumbers = Object.create(null);
+        for (var rp = 0; rp < replacementPositions.length; rp++) {
+          changedPageNumbers[Math.floor(Number(replacementPositions[rp]) / index.pageSize)] = true;
+        }
+        for (var changedPageKey in changedPageNumbers) {
+          if (!Object.prototype.hasOwnProperty.call(changedPageNumbers, changedPageKey)) continue;
+          var changedPageNumber = Number(changedPageKey);
+          var changedEntries = await readPagedIndexPage(chatsDir, index, changedPageNumber);
+          var pageStart = changedPageNumber * index.pageSize;
+          for (var ci = 0; ci < changedEntries.length; ci++) {
+            var changedPosition = pageStart + ci;
+            if (!Object.prototype.hasOwnProperty.call(replacementEntries, changedPosition)) continue;
+            var oldEntry = changedEntries[ci];
+            var newEntry = replacementEntries[changedPosition];
+            deadBytes += Number(oldEntry.l) || 0;
+            nextLiveBytes += (Number(newEntry.l) || 0) - (Number(oldEntry.l) || 0);
+            changedEntries[ci] = newEntry;
+          }
+          nextPages[changedPageNumber] = await writePagedIndexPage(
+            chatsDir,
+            p.safeId,
+            generation,
+            changedPageNumber,
+            changedEntries
+          );
+        }
+
+        var lastPage = nextPages.length > 0 ? nextPages[nextPages.length - 1] : null;
+        var lastPageEntries = lastPage && lastPage.count < INDEX_PAGE_SIZE
+          ? await readPagedIndexPage(chatsDir, Object.assign({}, index, { pages: nextPages }), nextPages.length - 1)
+          : [];
+        for (var appendIndex = 0; appendIndex < appendedEntries.length; appendIndex++) {
+          var appendEntry = appendedEntries[appendIndex];
+          if (!lastPage || lastPageEntries.length >= INDEX_PAGE_SIZE) {
+            lastPageEntries = [appendEntry];
+            lastPage = await writePagedIndexPage(chatsDir, p.safeId, generation, nextPages.length, [appendEntry]);
+            nextPages.push(lastPage);
+          } else {
+            lastPageEntries.push(appendEntry);
+            lastPage = await writePagedIndexPage(
+              chatsDir,
+              p.safeId,
+              generation,
+              nextPages.length - 1,
+              lastPageEntries
+            );
+            nextPages[nextPages.length - 1] = lastPage;
+          }
+          nextEntryCount++;
+          nextLiveBytes += Number(appendEntry.l) || 0;
+        }
       }
+
+      var nextFileBytes = appendOffset;
+      var idxObj = await commitPagedIndexManifest(
+        chatsDir,
+        p.safeId,
+        convId,
+        generation,
+        nextPages,
+        { fileBytes: nextFileBytes, deadBytes: deadBytes },
+        nextEntryCount,
+        nextLiveBytes
+      );
+      idxObj = await vacuumJsonlIfNeeded(chatsDir, convId, nextHead, idxObj);
+
+      var existingMeta = null;
+      try {
+        existingMeta = JSON.parse(await fs.promises.readFile(p.metaPath, 'utf8'));
+      } catch (metaReadErr) {
+        console.debug('[JSONL] Meta rebuild note during delta:', metaReadErr ? metaReadErr.message : metaReadErr);
+      }
+      var previewText = computePreviewFromMessages(tailMsgsForPreview, existingMeta && existingMeta.preview);
+      await writeJsonAtomic(p.headPath, nextHead);
+      var metaObj = buildMetaFromHeaderAndStats(nextHead, idxObj.entryCount, idxObj.fileBytes, previewText);
+      await writeJsonAtomic(p.metaPath, metaObj);
+
+      return {
+        ok: true,
+        head: nextHead,
+        meta: metaObj,
+        index: idxObj,
+        seqAssigns: applied.seqAssigns,
+        totalMessageCount: idxObj.entryCount
+      };
+    } finally {
+      tb.endBlobStorageWrite();
     }
-
-    if (linesToAppend.length > 0) {
-      await fs.promises.appendFile(p.jsonlPath, linesToAppend.join(''), 'utf8');
-      idxObj.fileBytes = appendOffset;
-    }
-
-    idxObj = await vacuumJsonlIfNeeded(chatsDir, convId, nextHead, idxObj);
-
-    var existingMeta = null;
-    try {
-      existingMeta = JSON.parse(await fs.promises.readFile(p.metaPath, 'utf8'));
-    } catch (metaReadErr) {
-      console.debug('[JSONL] Meta rebuild note during delta:', metaReadErr ? metaReadErr.message : metaReadErr);
-    }
-    var previewText = computePreviewFromMessages(tailMsgsForPreview, existingMeta && existingMeta.preview);
-    await writeJsonAtomic(p.idxPath, idxObj);
-    await writeJsonAtomic(p.headPath, nextHead);
-    var metaObj = buildMetaFromHeaderAndStats(nextHead, idxObj.entries.length, idxObj.fileBytes, previewText);
-    await writeJsonAtomic(p.metaPath, metaObj);
-
-    return {
-      ok: true,
-      head: nextHead,
-      meta: metaObj,
-      index: idxObj,
-      seqAssigns: applied.seqAssigns,
-      totalMessageCount: idxObj.entries.length
-    };
   });
 }
 
@@ -1051,12 +1882,14 @@ export async function computeJsonlHeadFingerprint(chatsDir, convId) {
   try {
     var p = resolveJsonlPaths(chatsDir, convId);
     var headRaw = await fs.promises.readFile(p.headPath, 'utf8');
-    var idxRaw = await fs.promises.readFile(p.idxPath, 'utf8');
-    var idxObj = JSON.parse(idxRaw);
-    var lastEntry = idxObj && Array.isArray(idxObj.entries) && idxObj.entries.length > 0
-      ? idxObj.entries[idxObj.entries.length - 1]
-      : null;
-    return headRaw + '|len:' + (idxObj && idxObj.entries ? idxObj.entries.length : 0) + '|last:' + (lastEntry ? (lastEntry.s + ':' + lastEntry.o) : '0');
+    var jsonlStat = await fs.promises.stat(p.jsonlPath);
+    var idxObj = await readJsonlIndexManifest(chatsDir, convId, jsonlStat);
+    if (!idxObj) idxObj = await rebuildJsonlIndexFromDisk(chatsDir, convId);
+    var lastEntryList = idxObj.entryCount > 0
+      ? await readPagedIndexRange(chatsDir, idxObj, idxObj.entryCount - 1, idxObj.entryCount)
+      : [];
+    var lastEntry = lastEntryList[0] || null;
+    return headRaw + '|len:' + idxObj.entryCount + '|last:' + (lastEntry ? (lastEntry.s + ':' + lastEntry.o) : '0');
   } catch (err) {
     return '';
   }

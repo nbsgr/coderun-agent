@@ -2,7 +2,7 @@
   "name": "ai-agent",
   "displayName": "CODERUN:AI-AGENT",
   "description": "Multi-provider AI coding agent with Ollama, OpenAI, Anthropic, Gemini, OpenRouter support. Copilot-style chat with tool permissions.",
-  "version": "1.9.5",
+  "version": "1.9.6",
   "publisher": "Bala-Siva-Ganesh",
   "icon": "icons/logo.png",
   "repository": {
@@ -519,7 +519,8 @@
     "@kstonekuan/audio-capture": "^0.0.3",
     "foundry-local-sdk": "2.2.1",
     "openai": "^7.4.0",
-    "sql.js": "^1.14.1"
+    "sql.js": "^1.14.1",
+    "stream-json": "^3.9.0"
   },
   "allowScripts": {
     "foundry-local-sdk@2.2.1": true

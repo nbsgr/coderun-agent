@@ -192,7 +192,8 @@ async function verifyHostDeltaSyncAndTruncate() {
     assert.strictEqual(ack1.totalMessageCount, 108);
     assert.strictEqual(ack1.seqAssigns.length, 3);
     assert.strictEqual(ack1.seqAssigns[0].seq, 106);
-    assert.strictEqual(ack1.conversation.messages[107].result.result, undefined, 'Delta sync still writes clean v4 deduplicated tool payloads');
+    var afterFirstDelta = await csa.loadSingleOffloadedConversation(env.ctx, 'conv_p2_delta');
+    assert.strictEqual(afterFirstDelta.messages[107].result.result, undefined, 'Delta sync still writes clean v4 deduplicated tool payloads');
 
     // Replaying exact same delta must be strictly idempotent
     var ackReplay = await csv.saveConversationDeltaOnHost(appendDelta, env.webview, env.ctx);
@@ -217,8 +218,9 @@ async function verifyHostDeltaSyncAndTruncate() {
     }, env.webview, env.ctx);
     assert.strictEqual(truncRes.ok, true);
     assert.strictEqual(truncRes.totalMessageCount, 106);
-    assert.strictEqual(truncRes.conversation.messages[105].content, 'Regenerated Turn 36');
-    assert.ok(truncRes.conversation.messages[105].seq >= 106, 'Monotonic seq advances cleanly after rewind');
+    var afterTruncate = await csa.loadSingleOffloadedConversation(env.ctx, 'conv_p2_delta');
+    assert.strictEqual(afterTruncate.messages[105].content, 'Regenerated Turn 36');
+    assert.ok(afterTruncate.messages[105].seq >= 106, 'Monotonic seq advances cleanly after rewind');
 
     // Verify loadAndSendOlderTurns rewrites media URIs and paginates properly
     env.posted.length = 0;

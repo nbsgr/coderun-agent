@@ -2,8 +2,6 @@
 // Coordinates saving and loading conversation histories with webview media URI resolution.
 // Pure functions, traditional function declarations only.
 
-import * as fs from 'fs';
-import * as path from 'path';
 import * as cr from 'node:crypto';
 import * as cs from '../../repository/chats/conversationStore.js';
 import * as csa from '../../repository/chats/conversationStorageAdapter.js';
@@ -87,7 +85,12 @@ function getScopeSnapshotMap(extensionContext) {
 
 function computeConversationDigest(conv) {
   if (!conv) return '';
-  var serialized = typeof conv === 'string' ? conv : JSON.stringify(conv);
+  var comparable = conv;
+  if (typeof conv !== 'string' && conv.storageFormat) {
+    comparable = Object.assign({}, conv);
+    delete comparable.storageFormat;
+  }
+  var serialized = typeof comparable === 'string' ? comparable : JSON.stringify(comparable);
   return cr.createHash('sha256').update(serialized).digest('hex') + ':' + serialized.length;
 }
 
@@ -162,19 +165,7 @@ function parseConversationArraySafe(payload) {
 
 async function readSingleOffloadedConversation(extensionContext, convId) {
   if (!extensionContext || !extensionContext.globalStorageUri || !convId) return null;
-  var chatsDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
-  if (!chatsDir) return null;
-  var safeId = String(convId).replace(/[^A-Za-z0-9_-]/g, '_') || 'default';
-  var filePath = path.join(chatsDir, safeId + '.json');
-  try {
-    var raw = await fs.promises.readFile(filePath, 'utf8');
-    return JSON.parse(raw);
-  } catch (readErr) {
-    if (!readErr || readErr.code !== 'ENOENT') {
-      console.debug('[STORAGE] Single offloaded chat read skipped for ' + safeId + ':', readErr ? readErr.message : readErr);
-    }
-    return null;
-  }
+  return await csa.loadSingleOffloadedConversation(extensionContext, convId);
 }
 
 function mergePartialConversationsIntoList(existingList, partialList) {
@@ -962,7 +953,8 @@ export async function loadAndSendToolOutputBlob(message, webview, extensionConte
     cardKey: cardKey,
     hash: hash,
     content: blobRes.content,
-    missing: Boolean(blobRes.missing)
+    missing: Boolean(blobRes.missing),
+    integrityError: Boolean(blobRes.corrupted)
   }, '[CHAT]');
   return blobRes;
 }

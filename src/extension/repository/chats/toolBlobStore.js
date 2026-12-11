@@ -4,6 +4,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import * as rl from 'node:readline';
 import * as cr from 'node:crypto';
 
 // ==========================================
@@ -13,10 +14,64 @@ import * as cr from 'node:crypto';
 export var EXTERNAL_BLOB_MIN_BYTES = 65536; // 64 KB
 export var BLOB_PREVIEW_CHARS = 1024;
 var _tmpBlobCounter = 0;
+var _activeBlobWriters = 0;
+var _blobGcActive = false;
+var _blobWriteWaiters = [];
+var _blobGcWaiters = [];
+var _blobWriterDrainWaiters = [];
 
 export function resolveBlobsDir(chatsDir) {
   if (!chatsDir) return '';
   return path.join(chatsDir, 'blobs');
+}
+
+// Keep blob collection exclusive with conversation payload writes while allowing writers to run concurrently.
+export async function beginBlobStorageWrite() {
+  while (_blobGcActive) {
+    await new Promise(function waitForBlobGc(resolve) {
+      _blobWriteWaiters.push(resolve);
+    });
+  }
+  _activeBlobWriters += 1;
+}
+
+export function endBlobStorageWrite() {
+  _activeBlobWriters = Math.max(0, _activeBlobWriters - 1);
+  if (_activeBlobWriters === 0) {
+    var waiters = _blobWriterDrainWaiters;
+    _blobWriterDrainWaiters = [];
+    for (var i = 0; i < waiters.length; i++) {
+      waiters[i]();
+    }
+  }
+}
+
+async function beginBlobStorageGc() {
+  while (_blobGcActive) {
+    await new Promise(function waitForBlobGcTurn(resolve) {
+      _blobGcWaiters.push(resolve);
+    });
+  }
+  _blobGcActive = true;
+  if (_activeBlobWriters > 0) {
+    await new Promise(function waitForBlobWriters(resolve) {
+      _blobWriterDrainWaiters.push(resolve);
+    });
+  }
+}
+
+function endBlobStorageGc() {
+  _blobGcActive = false;
+  var writeWaiters = _blobWriteWaiters;
+  var gcWaiters = _blobGcWaiters;
+  _blobWriteWaiters = [];
+  _blobGcWaiters = [];
+  for (var wi = 0; wi < writeWaiters.length; wi++) {
+    writeWaiters[wi]();
+  }
+  for (var gi = 0; gi < gcWaiters.length; gi++) {
+    gcWaiters[gi]();
+  }
 }
 
 function isValidBlobHash(hash) {
@@ -47,10 +102,13 @@ export async function writeToolTextBlob(chatsDir, rawText) {
   try {
     var existingStat = await fs.promises.stat(blobPath);
     if (existingStat && existingStat.size === byteLength) {
-      return { ok: true, hash: hash, byteLength: byteLength, deduplicated: true };
+      var existingHash = await computeFileSha256(blobPath);
+      if (existingHash === hash) {
+        return { ok: true, hash: hash, byteLength: byteLength, deduplicated: true };
+      }
     }
   } catch (statErr) {
-    if (!statErr || statErr.code !== 'ENOENT') {
+    if (statErr && statErr.code !== 'ENOENT') {
       console.debug('[BLOB] Stat notice for ' + hash + ':', statErr ? statErr.message : statErr);
     }
   }
@@ -72,7 +130,17 @@ export async function writeToolTextBlob(chatsDir, rawText) {
   }
 }
 
-// Read external tool text blob cleanly, returning missing: true instead of throwing when absent
+// Hash a blob incrementally so integrity checks do not duplicate large tool outputs in memory.
+async function computeFileSha256(filePath) {
+  var hash = cr.createHash('sha256');
+  var stream = fs.createReadStream(filePath, { highWaterMark: 65536 });
+  for await (var chunk of stream) {
+    hash.update(chunk);
+  }
+  return hash.digest('hex');
+}
+
+// Read external tool text blobs and reject content that does not match its content-addressed name.
 export async function readToolTextBlob(chatsDir, hash) {
   if (!chatsDir || !isValidBlobHash(hash)) {
     return { ok: false, missing: true, content: null };
@@ -80,6 +148,10 @@ export async function readToolTextBlob(chatsDir, hash) {
   var blobPath = path.join(resolveBlobsDir(chatsDir), String(hash).toLowerCase() + '.txt');
   try {
     var raw = await fs.promises.readFile(blobPath, 'utf8');
+    if (computeTextSha256(raw) !== String(hash).toLowerCase()) {
+      console.error('[BLOB] Integrity check failed for blob ' + hash);
+      return { ok: false, missing: false, corrupted: true, content: null, error: 'Blob SHA-256 mismatch' };
+    }
     return { ok: true, missing: false, content: raw, byteLength: Buffer.byteLength(raw, 'utf8') };
   } catch (readErr) {
     if (!readErr || readErr.code !== 'ENOENT') {
@@ -197,8 +269,12 @@ export async function hydrateToolMessageBlobs(chatsDir, msg) {
       delete cloned.result.hasExternalBlob;
     } else {
       var rPrev = typeof rRef.preview === 'string' ? rRef.preview : '';
-      cloned.result.content = rPrev + '\n\n[Output unavailable: external blob missing on disk]';
+      var rUnavailableReason = rRead && rRead.corrupted
+        ? '[Output integrity check failed: external blob SHA-256 mismatch]'
+        : '[Output unavailable: external blob missing on disk]';
+      cloned.result.content = rPrev + '\n\n' + rUnavailableReason;
       cloned.result.blobMissing = true;
+      if (rRead && rRead.corrupted) cloned.result.blobCorrupted = true;
     }
   }
 
@@ -210,88 +286,109 @@ export async function hydrateToolMessageBlobs(chatsDir, msg) {
       delete cloned.contentBlobRef;
     } else {
       var oPrev = typeof oRef.preview === 'string' ? oRef.preview : '';
-      cloned.content = oPrev + '\n\n[Output unavailable: external blob missing on disk]';
+      var oUnavailableReason = oRead && oRead.corrupted
+        ? '[Output integrity check failed: external blob SHA-256 mismatch]'
+        : '[Output unavailable: external blob missing on disk]';
+      cloned.content = oPrev + '\n\n' + oUnavailableReason;
       cloned.blobMissing = true;
+      if (oRead && oRead.corrupted) cloned.blobCorrupted = true;
     }
   }
 
   return cloned;
 }
 
-// Scan remaining .idx.json and .json files in chatsDir and delete unreferenced blob files cleanly
+// Scan JSONL records incrementally so blob collection does not trust a stale index or load a whole chat.
+async function collectJsonlBlobReferences(chatsDir, fileName, referenced) {
+  var stream = fs.createReadStream(path.join(chatsDir, fileName));
+  var lines = rl.createInterface({ input: stream, crlfDelay: Infinity });
+  for await (var line of lines) {
+    if (!line) continue;
+    var msg = JSON.parse(line);
+    var hashes = collectMessageBlobHashes(msg);
+    for (var i = 0; i < hashes.length; i++) {
+      referenced[hashes[i]] = true;
+    }
+  }
+}
+
+// Delete unreferenced blobs only after scanning every stored conversation payload successfully.
 export async function garbageCollectUnreferencedBlobs(chatsDir) {
   var blobsDir = resolveBlobsDir(chatsDir);
   if (!blobsDir) return { deleted: 0, kept: 0 };
 
-  var referenced = Object.create(null);
+  await beginBlobStorageGc();
   try {
-    var chatEntries = await fs.promises.readdir(chatsDir);
-    for (var i = 0; i < chatEntries.length; i++) {
-      var fname = chatEntries[i];
-      if (fname.endsWith('.idx.json')) {
-        try {
-          var rawIdx = await fs.promises.readFile(path.join(chatsDir, fname), 'utf8');
-          var parsedIdx = JSON.parse(rawIdx);
-          var list = parsedIdx && Array.isArray(parsedIdx.entries) ? parsedIdx.entries : [];
-          for (var ei = 0; ei < list.length; ei++) {
-            var bArr = list[ei] && list[ei].b;
-            if (Array.isArray(bArr)) {
-              for (var bi = 0; bi < bArr.length; bi++) {
-                if (isValidBlobHash(bArr[bi])) {
-                  referenced[String(bArr[bi]).toLowerCase()] = true;
-                }
+    var referenced = Object.create(null);
+    var scanError = null;
+    try {
+      var chatEntries = await fs.promises.readdir(chatsDir);
+      for (var i = 0; i < chatEntries.length; i++) {
+        var fname = chatEntries[i];
+        if (fname.endsWith('.jsonl')) {
+          try {
+            await collectJsonlBlobReferences(chatsDir, fname, referenced);
+          } catch (jsonlErr) {
+            scanError = 'Unable to verify blob references in ' + fname + ': ' + (jsonlErr ? jsonlErr.message : jsonlErr);
+            break;
+          }
+        } else if (fname.endsWith('.json') && !fname.endsWith('.meta.json') && !fname.endsWith('.head.json') && !fname.endsWith('.idx.json')) {
+          try {
+            var rawChat = await fs.promises.readFile(path.join(chatsDir, fname), 'utf8');
+            var parsedChat = JSON.parse(rawChat);
+            if (!parsedChat || !Array.isArray(parsedChat.messages)) {
+              throw new Error('Conversation has no messages array');
+            }
+            var msgs = parsedChat.messages;
+            for (var mi = 0; mi < msgs.length; mi++) {
+              var mHashes = collectMessageBlobHashes(msgs[mi]);
+              for (var mhi = 0; mhi < mHashes.length; mhi++) {
+                referenced[mHashes[mhi]] = true;
               }
             }
+          } catch (chatErr) {
+            scanError = 'Unable to verify blob references in ' + fname + ': ' + (chatErr ? chatErr.message : chatErr);
+            break;
           }
-        } catch (idxErr) {
-          console.debug('[BLOB GC] Index scan notice for ' + fname + ':', idxErr ? idxErr.message : idxErr);
-        }
-      } else if (fname.endsWith('.json') && !fname.endsWith('.meta.json') && !fname.endsWith('.head.json')) {
-        try {
-          var rawChat = await fs.promises.readFile(path.join(chatsDir, fname), 'utf8');
-          var parsedChat = JSON.parse(rawChat);
-          var msgs = parsedChat && Array.isArray(parsedChat.messages) ? parsedChat.messages : [];
-          for (var mi = 0; mi < msgs.length; mi++) {
-            var mHashes = collectMessageBlobHashes(msgs[mi]);
-            for (var mhi = 0; mhi < mHashes.length; mhi++) {
-              referenced[mHashes[mhi]] = true;
-            }
-          }
-        } catch (chatErr) {
-          console.debug('[BLOB GC] Chat scan notice for ' + fname + ':', chatErr ? chatErr.message : chatErr);
         }
       }
+    } catch (dirErr) {
+      if (!dirErr || dirErr.code !== 'ENOENT') {
+        console.warn('[BLOB GC] chatsDir scan failed:', dirErr ? dirErr.message : dirErr);
+      }
+      return { deleted: 0, kept: 0 };
     }
-  } catch (dirErr) {
-    if (!dirErr || dirErr.code !== 'ENOENT') {
-      console.warn('[BLOB GC] chatsDir scan failed:', dirErr ? dirErr.message : dirErr);
+    if (scanError) {
+      console.warn('[BLOB GC] Aborting cleanup to protect possibly referenced blobs:', scanError);
+      return { deleted: 0, kept: 0, aborted: true, error: scanError };
     }
-    return { deleted: 0, kept: 0 };
-  }
 
-  var deleted = 0;
-  var kept = 0;
-  try {
-    var blobFiles = await fs.promises.readdir(blobsDir);
-    for (var fi = 0; fi < blobFiles.length; fi++) {
-      var bFile = blobFiles[fi];
-      if (!bFile.endsWith('.txt')) continue;
-      var baseHash = bFile.slice(0, -4).toLowerCase();
-      if (referenced[baseHash]) {
-        kept++;
-        continue;
+    var deleted = 0;
+    var kept = 0;
+    try {
+      var blobFiles = await fs.promises.readdir(blobsDir);
+      for (var fi = 0; fi < blobFiles.length; fi++) {
+        var bFile = blobFiles[fi];
+        if (!bFile.endsWith('.txt')) continue;
+        var baseHash = bFile.slice(0, -4).toLowerCase();
+        if (referenced[baseHash]) {
+          kept++;
+          continue;
+        }
+        try {
+          await fs.promises.unlink(path.join(blobsDir, bFile));
+          deleted++;
+        } catch (delErr) {
+          console.debug('[BLOB GC] Unlink notice for ' + bFile + ':', delErr ? delErr.message : delErr);
+        }
       }
-      try {
-        await fs.promises.unlink(path.join(blobsDir, bFile));
-        deleted++;
-      } catch (delErr) {
-        console.debug('[BLOB GC] Unlink notice for ' + bFile + ':', delErr ? delErr.message : delErr);
+    } catch (blobDirErr) {
+      if (!blobDirErr || blobDirErr.code !== 'ENOENT') {
+        console.warn('[BLOB GC] blobsDir read failed:', blobDirErr ? blobDirErr.message : blobDirErr);
       }
     }
-  } catch (blobDirErr) {
-    if (!blobDirErr || blobDirErr.code !== 'ENOENT') {
-      console.warn('[BLOB GC] blobsDir read failed:', blobDirErr ? blobDirErr.message : blobDirErr);
-    }
+    return { deleted: deleted, kept: kept };
+  } finally {
+    endBlobStorageGc();
   }
-  return { deleted: deleted, kept: kept };
 }

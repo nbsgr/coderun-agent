@@ -1776,10 +1776,10 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
       </button>
       <a href="#introduction" class="nav-brand">
-        <img src="logo.png?v=1.9.5" alt="CodeRun AI Agent" class="nav-logo-img">
+        <img src="logo.png?v=1.9.6" alt="CodeRun AI Agent" class="nav-logo-img">
         <div class="nav-title">
           CodeRun AI Agent
-          <span class="nav-badge">v1.9.5</span>
+          <span class="nav-badge">v1.9.6</span>
         </div>
       </a>
     </div>
@@ -1903,7 +1903,7 @@
           The comprehensive developer reference manual and architecture specification for <strong>CodeRun AI Agent</strong> (<code>AI-AGENT</code>) — Visual Studio Code's multi-provider autonomous software engineer.
         </p>
         <div class="hero-logo-banner-wrap" style="margin: 28px 0 12px 0; text-align: center;">
-          <img src="logo.png?v=1.9.5" alt="CodeRun: AI Agent for Software Engineering" style="max-width: 620px; width: 100%; height: auto; aspect-ratio: 1536 / 1024; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(56, 189, 248, 0.25); display: inline-block;" />
+          <img src="logo.png?v=1.9.6" alt="CodeRun: AI Agent for Software Engineering" style="max-width: 620px; width: 100%; height: auto; aspect-ratio: 1536 / 1024; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(56, 189, 248, 0.25); display: inline-block;" />
         </div>
       </section>
 
@@ -2291,7 +2291,7 @@
               <span>VSIX Installation</span>
               <button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button>
             </div>
-            <pre><code>code --install-extension ai-agent-1.9.5.vsix</code></pre>
+            <pre><code>code --install-extension ai-agent-1.9.6.vsix</code></pre>
           </div>
           <p style="font-size: 13px; color: var(--text-muted); margin-top: 6px;">Or in VS Code: open the Extensions view &rarr; click the <strong>···</strong> (More Actions) menu &rarr; select <strong>Install from VSIX...</strong>.</p>
         </div>
@@ -4221,7 +4221,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
           <div class="feature-card">
             <div class="card-icon">🛡️</div>
             <div class="card-title">Non-Destructive Transcript Storage, <code>jsonl_v1</code> &amp; Reload Parity</div>
-            <div class="card-text"><code>uiHistoryMirrorService.js</code>, <code>jsonlChatStore.js</code>, and <code>toolBlobStore.js</code> persist tool calls, outputs (eligible text outputs of at least <code>64 KB</code> are externalized to ref-counted <code>blobs/</code>), diffs, and <code>permissionDecision</code> states in indexed per-chat <code>jsonl_v1</code> files under <code>globalStorageUri</code>. Chat records retain relative media references; screenshot/image assets are stored separately under <code>globalStorageUri/media/</code>. Compaction stubs affect the model request, not the saved transcript. Missing external tool-output blobs stop host-authoritative model hydration instead of silently sending only a preview.</div>
+            <div class="card-text"><code>uiHistoryMirrorService.js</code>, <code>jsonlChatStore.js</code>, and <code>toolBlobStore.js</code> persist tool calls, outputs (eligible text outputs of at least <code>64 KB</code> are externalized to ref-counted <code>blobs/</code>), diffs, and <code>permissionDecision</code> states in per-chat <code>jsonl_v1</code> files under <code>globalStorageUri</code>. The v2 <code>.idx.json</code> manifest points to 512-entry index pages; legacy v1 indexes are streamed into pages, and missing indexes are rebuilt page-by-page. Legacy <code>.json</code> first-open windows and lazy migrations use streaming reads; the source remains until a backup and migrated JSONL payload are verified. New threshold-triggered offloads verify the serialized JSONL payload before clearing inline history. Blob reads validate SHA-256, and blob GC streams conversation payloads under a write barrier, stopping if it cannot verify references. Chat records retain relative media references; screenshot/image assets are stored separately under <code>globalStorageUri/media/</code>. Compaction stubs affect the model request, not the saved transcript. Missing or corrupted external tool-output blobs stop host-authoritative model hydration instead of silently sending only a preview.</div>
           </div>
           <div class="feature-card">
             <div class="card-icon">🔍</div>
@@ -4266,7 +4266,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
               <tr>
                 <td><strong>Host LLM Context &amp; Marathon Pruning</strong></td>
                 <td>Snapshot-backed <code>v2CompactionRecord</code> + <code>pruneCompactedImmutableMirrorEntries</code></td>
-                <td><code>buildWireMessages.js</code> persists compact <code>ledgerSnapshot</code> &amp; <code>stepFoldSnapshot</code> summaries so <code>hydrateHistoryFromStorageAsync</code> seeks past frontiers in <code>O(active context)</code> and marathon runs prune flushed host mirrors past <code>160</code> items.</td>
+                <td><code>buildWireMessages.js</code> persists compact <code>ledgerSnapshot</code> &amp; <code>stepFoldSnapshot</code> summaries so <code>hydrateHistoryFromStorageAsync</code> seeks past frontiers in <code>O(active context)</code>; after a safe archive frontier, marathon mirrors prune at <code>160</code> messages or an estimated <code>8 MB</code>.</td>
               </tr>
             </tbody>
           </table>

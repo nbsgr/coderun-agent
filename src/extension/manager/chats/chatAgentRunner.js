@@ -230,7 +230,7 @@ export async function startChatSession(message, webview, extensionContext) {
       if (archivePruneInFlight || !liveSessionCtx || !extensionContext || !extensionContext.globalStorageUri || !convSessionId) {
         return 0;
       }
-      if (!Array.isArray(liveSessionCtx.immutableUiMessages) || liveSessionCtx.immutableUiMessages.length <= 160) {
+      if (!Array.isArray(liveSessionCtx.immutableUiMessages) || liveSessionCtx.immutableUiMessages.length === 0) {
         return 0;
       }
       var lSnapSeq = (nextRec && nextRec.ledgerSnapshot && typeof nextRec.ledgerSnapshot.upToSeq === 'number') ? nextRec.ledgerSnapshot.upToSeq : 0;

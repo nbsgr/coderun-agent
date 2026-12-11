@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as cs from '../../repository/chats/conversationStore.js';
 import * as csa from '../../repository/chats/conversationStorageAdapter.js';
+import * as jcs from '../../repository/chats/jsonlChatStore.js';
 import * as wbf from '../../repository/chats/writeMigrationBackupFile.js';
 import * as pbm from '../../repository/chats/pruneExpiredMigrationBackups.js';
 import * as acs from './assignConversationSeq.js';
@@ -174,7 +175,8 @@ export async function migrateSingleOffloadedConversationOnOpen(extensionContext,
   }
   _pendingOffloadMigrations[lockKey] = true;
   try {
-    if (!fs.existsSync(chatFilePath)) {
+    var hasJsonlStorage = await jcs.hasJsonlConversationFiles(chatsDir, conv.id);
+    if (!hasJsonlStorage && !fs.existsSync(chatFilePath)) {
       return { migrated: false, skippedMissing: true };
     }
     var backupRes = await wbf.writeSingleChatBackupFile(extensionContext.globalStorageUri, conv);

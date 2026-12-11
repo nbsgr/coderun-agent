@@ -240,6 +240,19 @@ export async function runPhase5LongRunningContextTests() {
     at.strictEqual(liveSessionCtx.immutableUiMessages[0].seq, 1, 'Preserves opening user anchor seq=1');
     at.notStrictEqual(liveSessionCtx.immutableUiMessages[1].role, 'tool', 'Pruning never leaves orphaned tool response right after anchor');
     at.strictEqual(liveSessionCtx._isTailHydratedHistory, true, 'Marks sessionCtx tail-hydrated after mirror pruning');
+
+    var largeMirrorCtx = {
+      immutableUiMessages: [
+        { role: 'user', seq: 1, content: 'Keep this turn anchor' },
+        { role: 'assistant', seq: 2, tool_calls: [{ id: 'tc_large', function: { name: 'read_file', arguments: '{}' } }] },
+        { role: 'tool', seq: 3, tool_call_id: 'tc_large', content: 'X'.repeat(4194305) },
+        { role: 'assistant', seq: 4, content: 'Recent tail' }
+      ]
+    };
+    at.strictEqual(uh.shouldArchiveImmutableUiHistory(largeMirrorCtx), true, 'Large active history triggers archive before the message-count cap');
+    var largeRemoved = uh.pruneCompactedImmutableMirrorEntries(largeMirrorCtx, 3, 1);
+    at.strictEqual(largeRemoved, 2, 'Byte-triggered pruning can release large archived turns in small chats');
+    at.deepStrictEqual(largeMirrorCtx.immutableUiMessages.map(function getSeq(message) { return message.seq; }), [1, 4], 'Keeps the turn anchor and recent assistant tail');
     console.log('Phase 5 Live Mirror Pruning Passed.');
 
     var archiveConversationId = 'conv_p5_archive_prune';
