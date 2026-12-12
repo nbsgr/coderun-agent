@@ -272,6 +272,8 @@ async function indexWorkspace() {
       kd.saveRegistry();
     }
     kd.saveProjectDb();
+    var heapMb = (process.memoryUsage().heapUsed / 1048576).toFixed(2);
+    console.log('[PK] Indexing complete — indexed: ' + result.indexed + ', unchanged: ' + result.unchanged + ', heapUsed: ' + heapMb + ' MB');
   } catch (e) {
     console.error('[PK] Indexing error:', e.message);
     if (st.registryDb) {
@@ -341,14 +343,18 @@ export async function initialize(context) {
   }
   st.workspaceHash = crypto.createHash('sha256').update(st.workspace).digest('hex').substring(0, 8).toUpperCase();
   st.projectFolder = st.projectName + '_' + st.workspaceHash;
+  var legacyProjectDir = path.join(st.globalStorage, 'projects', st.projectFolder);
   var workspaceStoragePath = context && context.storageUri && context.storageUri.fsPath ? context.storageUri.fsPath : '';
-  st.projectDir = workspaceStoragePath ? workspaceStoragePath : path.join(st.globalStorage, 'projects', st.projectFolder);
+  st.projectDir = workspaceStoragePath ? workspaceStoragePath : legacyProjectDir;
   st.projectDbPath = path.join(st.projectDir, 'index.db');
   st.SQL = await initSqlJs();
   st.registryPath = path.join(st.globalStorage, 'registry.db');
   await kd.openRegistry();
   await kd.registerWorkspace();
   await kd.openProjectDb();
+  if (workspaceStoragePath && st.projectDir !== legacyProjectDir) {
+    await kd.migrateAndRemoveLegacyProjectDir(legacyProjectDir);
+  }
   setupWatcher();
   indexWorkspace();
   st.ready = true;

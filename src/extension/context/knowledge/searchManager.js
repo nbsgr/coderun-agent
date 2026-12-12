@@ -19,6 +19,9 @@ function normalizePathSlashes(p) {
 }
 
 var MAX_GREP_FILE_BYTES = 524288; // 512 KB cap per file during content grep
+var MAX_GREP_FILES_SCANNED = 5000;
+var MAX_GREP_RAW_MATCHES = 100;
+var MAX_GREP_DURATION_MS = 2500;
 var MAX_TOUCH_BATCH_PER_WALK = 25;
 
 var SEARCH_IGNORED_DIRS = {
@@ -280,10 +283,21 @@ function sortSearchResultsByMatches(a, b) {
   return b.matches - a.matches;
 }
 
-async function walkGrepFallback(dir, lowerQuery, rootDir, results) {
+function isGrepBudgetExhausted(scanState) {
+  if (!scanState) return false;
+  if (scanState.filesScanned >= MAX_GREP_FILES_SCANNED || scanState.matchesFound >= MAX_GREP_RAW_MATCHES || Date.now() >= scanState.deadlineMs) {
+    scanState.truncated = true;
+    return true;
+  }
+  return false;
+}
+
+async function walkGrepFallback(dir, lowerQuery, rootDir, results, scanState) {
+  if (isGrepBudgetExhausted(scanState)) return;
   try {
     var entries = await fs.readdir(dir, { withFileTypes: true });
     for (var i = 0; i < entries.length; i++) {
+      if (isGrepBudgetExhausted(scanState)) return;
       var entry = entries[i];
       var fullPath = path.resolve(dir, entry.name);
 
@@ -299,11 +313,12 @@ async function walkGrepFallback(dir, lowerQuery, rootDir, results) {
 
       if (entry.isDirectory()) {
         if (entry.name.startsWith('.') || SEARCH_IGNORED_DIRS[entry.name]) continue;
-        await walkGrepFallback(fullPath, lowerQuery, rootDir, results);
+        await walkGrepFallback(fullPath, lowerQuery, rootDir, results, scanState);
       } else {
         if (isIgnoredSearchFile(entry.name)) continue;
         var ext = path.extname(entry.name).toLowerCase();
         if (GREP_BINARY_EXTS[ext]) continue;
+        scanState.filesScanned += 1;
         try {
           var stat = await fs.stat(fullPath);
           if (!stat.isFile() || stat.size > MAX_GREP_FILE_BYTES) continue;
@@ -322,6 +337,7 @@ async function walkGrepFallback(dir, lowerQuery, rootDir, results) {
               matchesCount += 1;
               scanPos = lowerContent.indexOf(lowerQuery, scanPos + step);
             }
+            scanState.matchesFound += 1;
             results.push({
               path: relPath,
               matches: matchesCount,
@@ -341,8 +357,14 @@ async function walkGrepFallback(dir, lowerQuery, rootDir, results) {
 async function fallbackGrep(query, rootDir) {
   var results = [];
   var lowerQuery = query.toLowerCase();
+  var scanState = {
+    filesScanned: 0,
+    matchesFound: 0,
+    deadlineMs: Date.now() + MAX_GREP_DURATION_MS,
+    truncated: false
+  };
 
-  await walkGrepFallback(rootDir, lowerQuery, rootDir, results);
+  await walkGrepFallback(rootDir, lowerQuery, rootDir, results, scanState);
   results.sort(sortSearchResultsByMatches);
   return results.slice(0, 20);
 }

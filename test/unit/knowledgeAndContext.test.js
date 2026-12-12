@@ -668,6 +668,74 @@ export async function runKnowledgeAndContextTests(ctx) {
   var wiSrc105b = readContractSource('src/extension/manager/knowledge/workspaceIndexer.js');
   assert.strictEqual(wiSrc105b.includes('INSERT INTO chunks'), false, 'workspaceIndexer no longer populates chunks table');
   assert.ok(wiSrc105b.includes('context.storageUri'), 'workspaceIndexer uses context.storageUri when available');
-  console.log('✓ Vector 105B Passed: Atomic SQLite saves, metadata-only index & bounded searchManager verified.');
+  assert.ok(wiSrc105b.includes('process.memoryUsage().heapUsed'), 'workspaceIndexer logs heapUsed telemetry after indexing');
+
+  // Legacy v2 index.db chunk purge, checkpoint preservation, and legacy directory cleanup
+  var kd105b = await import('../../src/extension/manager/knowledge/knowledgeDbState.js');
+  var st105b = kd105b.getKnowledgeState();
+  var prevDb105b = st105b.projectDb;
+  var prevDbPath105b = st105b.projectDbPath;
+  var prevDir105b = st105b.projectDir;
+  var prevSql105b = st105b.SQL;
+  var legacyDir105b = path.join(testDir, 'legacy_global_105b');
+  var newStorageDir105b = path.join(testDir, 'new_storage_105b');
+  fs.mkdirSync(legacyDir105b, { recursive: true });
+  fs.mkdirSync(newStorageDir105b, { recursive: true });
+  try {
+    var legacyDb105b = new SQL105b.Database();
+    legacyDb105b.run('CREATE TABLE files (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, language TEXT, size INTEGER, hash TEXT, last_modified TEXT, last_indexed INTEGER)');
+    legacyDb105b.run('CREATE TABLE chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL, chunk_index INTEGER NOT NULL DEFAULT 0, content TEXT NOT NULL DEFAULT "", embedding BLOB DEFAULT NULL)');
+    legacyDb105b.run('CREATE TABLE checkpoints (id TEXT PRIMARY KEY, file_path TEXT, content TEXT, created_at INTEGER, session_id TEXT, label TEXT, existed INTEGER, is_dir INTEGER, extra_data TEXT, agent_id TEXT)');
+    legacyDb105b.run('CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT)');
+    legacyDb105b.run("INSERT INTO metadata (key, value) VALUES ('db_version', '2')");
+    legacyDb105b.run("INSERT INTO chunks (file_id, chunk_index, content) VALUES (1, 0, 'heavy_legacy_chunk_text')");
+    legacyDb105b.run("INSERT INTO checkpoints (id, file_path, content, created_at, session_id, label, existed, is_dir, extra_data, agent_id) VALUES ('cp_legacy_1', 'a.js', 'old_code', 123, 's1', 'Edit', 1, 0, '', NULL)");
+    var legacyDbPath105b = path.join(legacyDir105b, 'index.db');
+    fs.writeFileSync(legacyDbPath105b, Buffer.from(legacyDb105b.export()));
+    legacyDb105b.close();
+
+    // Case 1: Opening an existing v2 DB directly purges chunks and upgrades db_version to 3
+    st105b.SQL = SQL105b;
+    st105b.projectDir = legacyDir105b;
+    st105b.projectDbPath = legacyDbPath105b;
+    await kd105b.openProjectDb();
+    var purgedChunksRes = st105b.projectDb.exec('SELECT COUNT(*) FROM chunks');
+    assert.strictEqual(purgedChunksRes[0].values[0][0], 0, 'openProjectDb purges legacy chunks rows on v2->v3 upgrade');
+    var keptCpRes = st105b.projectDb.exec("SELECT content FROM checkpoints WHERE id = 'cp_legacy_1'");
+    assert.strictEqual(keptCpRes[0].values[0][0], 'old_code', 'openProjectDb preserves undo checkpoints during purge');
+    st105b.projectDb.close();
+
+    // Re-seed legacy DB and test Case 2: storageUri migration preserves checkpoints and deletes legacy folder
+    var legacyDb2 = new SQL105b.Database();
+    legacyDb2.run('CREATE TABLE checkpoints (id TEXT PRIMARY KEY, file_path TEXT, content TEXT, created_at INTEGER, session_id TEXT, label TEXT, existed INTEGER, is_dir INTEGER, extra_data TEXT, agent_id TEXT)');
+    legacyDb2.run("INSERT INTO checkpoints (id, file_path, content, created_at, session_id, label, existed, is_dir, extra_data, agent_id) VALUES ('cp_mig_keep', 'b.js', 'kept_on_move', 456, 's2', 'Write', 1, 0, '', NULL)");
+    fs.writeFileSync(legacyDbPath105b, Buffer.from(legacyDb2.export()));
+    legacyDb2.close();
+
+    st105b.projectDir = newStorageDir105b;
+    st105b.projectDbPath = path.join(newStorageDir105b, 'index.db');
+    await kd105b.openProjectDb();
+    var migratedOk = await kd105b.migrateAndRemoveLegacyProjectDir(legacyDir105b);
+    assert.strictEqual(migratedOk, true, 'Legacy folder migration succeeds');
+    assert.strictEqual(fs.existsSync(legacyDir105b), false, 'Legacy globalStorageUri project folder deleted after migration');
+    var movedCpRes = st105b.projectDb.exec("SELECT content FROM checkpoints WHERE id = 'cp_mig_keep'");
+    assert.strictEqual(movedCpRes[0].values[0][0], 'kept_on_move', 'Legacy checkpoint preserved in new storageUri index.db');
+    st105b.projectDb.close();
+  } finally {
+    st105b.projectDb = prevDb105b;
+    st105b.projectDbPath = prevDbPath105b;
+    st105b.projectDir = prevDir105b;
+    st105b.SQL = prevSql105b;
+  }
+
+  // Search early-stop match cap (> 100 matching files caps cleanly and returns top 20)
+  var capSearchDir105b = path.join(testDir, 'cap_search_105b');
+  fs.mkdirSync(capSearchDir105b, { recursive: true });
+  for (var mfi = 0; mfi < 120; mfi++) {
+    fs.writeFileSync(path.join(capSearchDir105b, 'f_' + mfi + '.txt'), 'CAP_TOKEN_105B match ' + mfi, 'utf-8');
+  }
+  var capSearchHits = await searchManager.searchContent('CAP_TOKEN_105B', capSearchDir105b);
+  assert.strictEqual(capSearchHits.length, 20, 'Bounded search caps returned results at 20 cleanly');
+  console.log('✓ Vector 105B Passed: Atomic SQLite saves, legacy DB purge/migration & bounded searchManager verified.');
 
 }
