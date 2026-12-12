@@ -6,35 +6,41 @@ import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 
 var _tmpFileSeq = 0;
+var WINDOWS_RENAME_BACKOFF_MS = [40, 120, 280];
 
-function resolveDelay20ms(resolve) {
-  setTimeout(resolve, 20);
+function waitTraceDelayMs(ms) {
+  return new Promise(function resolveTraceDelay(resolve) {
+    setTimeout(resolve, ms);
+  });
 }
 
-// Write trace JSON atomically via temp file + rename with retry fallback
+// Write trace JSON atomically via temp file + rename with multi-step backoff retry fallback
 export async function atomicWriteTraceJson(filePath, jsonStr) {
   _tmpFileSeq += 1;
   var tmpPath = filePath + '.tmp.' + process.pid + '.' + _tmpFileSeq;
   try {
     await fs.writeFile(tmpPath, jsonStr, 'utf-8');
-    try {
-      await fs.rename(tmpPath, filePath);
-      return;
-    } catch (renameErr) {
-      var errCode = renameErr && renameErr.code ? String(renameErr.code) : '';
-      if (errCode === 'EPERM' || errCode === 'EBUSY' || errCode === 'EXDEV') {
-        await new Promise(resolveDelay20ms);
-        try {
-          await fs.rename(tmpPath, filePath);
-          return;
-        } catch (retryErr) {
-          console.warn('[REPO:TRACE] Atomic rename blocked (' + (retryErr ? retryErr.message : errCode) + '); using direct write fallback.');
+    var lastErr = null;
+    for (var attempt = 0; attempt <= WINDOWS_RENAME_BACKOFF_MS.length; attempt++) {
+      try {
+        await fs.rename(tmpPath, filePath);
+        return;
+      } catch (renameErr) {
+        lastErr = renameErr;
+        var errCode = renameErr && renameErr.code ? String(renameErr.code) : '';
+        if ((errCode === 'EPERM' || errCode === 'EBUSY') && attempt < WINDOWS_RENAME_BACKOFF_MS.length) {
+          await waitTraceDelayMs(WINDOWS_RENAME_BACKOFF_MS[attempt]);
+          continue;
+        }
+        if (errCode === 'EPERM' || errCode === 'EBUSY' || errCode === 'EXDEV') {
+          console.warn('[REPO:TRACE] Atomic rename blocked (' + (renameErr ? renameErr.message : errCode) + '); using direct write fallback.');
           await fs.writeFile(filePath, jsonStr, 'utf-8');
           return;
         }
+        throw renameErr;
       }
-      throw renameErr;
     }
+    throw lastErr;
   } finally {
     try {
       if (existsSync(tmpPath)) {

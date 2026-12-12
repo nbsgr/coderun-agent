@@ -123,12 +123,40 @@ async function runTraceConcurrencyTests() {
     assert.strictEqual(recovered.length, 1, 'Valid trace file written after backing up corrupt file');
     assert.strictEqual(recovered[0].id, 'run_after_corrupt', 'Recovered file holds the clean trace');
 
-    console.log('✓ testTraceConcurrentSave passed: burst serialization, disk history retention & .corrupt backup verified.');
+    // 4. Conditional eviction: evict excess completed runs ONLY after confirmed disk flush; never evict on write failure
+    var sessionEvictOk = 'trace_evict_ok_' + ts;
+    for (var ei = 1; ei <= 8; ei++) {
+      executionTrace.startRun(sessionEvictOk, 'run_ev_' + ei, 'Evict query ' + ei, {}, 'qwen3', 'ollama');
+      executionTrace.finishRun(sessionEvictOk, 'completed');
+    }
+    var okSavedPath = await executionTrace.saveTraceToDisk(tempRoot, sessionEvictOk, { disableFallbackDirs: true });
+    assert.ok(okSavedPath, 'Primary disk flush succeeds for eviction test');
+    var memAfterOk = executionTrace.getTraces(sessionEvictOk);
+    assert.strictEqual(memAfterOk.length, 5, 'In-memory completed traces capped at 5 after confirmed flush');
+    assert.strictEqual(memAfterOk[0].id, 'run_ev_4', 'Oldest completed runs evicted from RAM first');
+    var allDiskAfterOk = await executionTrace.loadTracesFromDisk(tempRoot, sessionEvictOk);
+    assert.strictEqual(allDiskAfterOk.length, 8, 'All 8 runs remain intact on disk and reload cleanly');
+    assert.strictEqual(executionTrace.getTraces(sessionEvictOk).length, 5, 'loadTracesFromDisk keeps in-memory cache bounded to 5');
+
+    var sessionEvictFail = 'trace_evict_fail_' + ts;
+    var blockedFilePath = path.join(tempRoot, 'blocked_trace_root_file');
+    fs.writeFileSync(blockedFilePath, 'not-a-directory', 'utf-8');
+    for (var fi = 1; fi <= 8; fi++) {
+      executionTrace.startRun(sessionEvictFail, 'run_fail_' + fi, 'Fail query ' + fi, {}, 'qwen3', 'ollama');
+      executionTrace.finishRun(sessionEvictFail, 'completed');
+    }
+    var failSavedPath = await executionTrace.saveTraceToDisk(blockedFilePath, sessionEvictFail, { disableFallbackDirs: true });
+    assert.strictEqual(failSavedPath, '', 'Failed disk flush returns empty path');
+    assert.strictEqual(executionTrace.getTraces(sessionEvictFail).length, 8, 'Failed disk write must NOT evict any completed traces from RAM');
+
+    console.log('✓ testTraceConcurrentSave passed: burst serialization, disk history retention, .corrupt backup & conditional eviction verified.');
   } finally {
     cleanupHomeTestTraces([
       'trace_' + sessionBurst,
       'trace_' + sessionMerge,
-      'trace_' + sessionCorrupt
+      'trace_' + sessionCorrupt,
+      'trace_' + sessionEvictOk,
+      'trace_' + sessionEvictFail
     ]);
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
