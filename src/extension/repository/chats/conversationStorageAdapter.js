@@ -13,7 +13,6 @@ import * as tb from './toolBlobStore.js';
 
 export var DEFAULT_PER_CHAT_OFFLOAD_BYTES = 2621440; // 2.5 MB
 var STORAGE_INDEX_KEY = 'coderun_conversations_storage_index';
-var WINDOWS_RENAME_BACKOFF_MS = [40, 120, 280];
 var _tempWriteCounter = 0;
 var _fileWriteChains = Object.create(null);
 
@@ -38,12 +37,6 @@ function enqueueSerializedWrite(lockKey, writeTask) {
   var tracked = next.then(cleanupChain, cleanupChain);
   _fileWriteChains[lockKey] = tracked;
   return next;
-}
-
-function waitMs(ms) {
-  return new Promise(function onDelayResolve(resolve) {
-    setTimeout(resolve, ms);
-  });
 }
 
 // Resolve canonical globalStorageUri/chats directory path safely
@@ -122,24 +115,9 @@ async function buildLegacyMetaDescriptorFromFile(chatsDir, fileName, convId) {
   return descriptor;
 }
 
-// Execute atomic rename retried 2-3 times on transient Windows EPERM/EBUSY file locks (T11)
+// Execute atomic rename with shared Windows EPERM/EBUSY retry and copyFile fallback (T11)
 export async function renameWithWindowsRetry(tempPath, targetPath) {
-  var lastErr = null;
-  for (var attempt = 0; attempt <= WINDOWS_RENAME_BACKOFF_MS.length; attempt++) {
-    try {
-      await fs.promises.rename(tempPath, targetPath);
-      return true;
-    } catch (err) {
-      lastErr = err;
-      var code = err && err.code;
-      if ((code === 'EPERM' || code === 'EBUSY') && attempt < WINDOWS_RENAME_BACKOFF_MS.length) {
-        await waitMs(WINDOWS_RENAME_BACKOFF_MS[attempt]);
-        continue;
-      }
-      throw err;
-    }
-  }
-  throw lastErr;
+  return await jcs.renameAtomicWithRetry(tempPath, targetPath);
 }
 
 // Delete stale *.tmp files left behind from crashes inside globalStorageUri/chats on startup (T11)

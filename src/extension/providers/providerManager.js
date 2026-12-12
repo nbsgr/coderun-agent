@@ -4,11 +4,38 @@
 import { PROVIDERS } from '../agents/config/constants.js';
 import * as providerOllama from './providerOllama.js';
 import * as providerOpenAI from './providerOpenAI.js';
+import * as providerResponses from './providerResponses.js';
 import * as providerAnthropic from './providerAnthropic.js';
 import * as providerGemini from './providerGemini.js';
 import * as providerOpenRouter from './providerOpenRouter.js';
 import * as providerCompatible from './providerCompatible.js';
 import * as providerGroq from './providerGroq.js';
+
+function createCompatibleResponsesProvider() {
+  return {
+    chat: async function* compatibleResponsesChat(cfg, msgs, tools, reqOpts) {
+      yield* providerResponses.chat(cfg, msgs, tools, reqOpts);
+    },
+    listModels: function compatibleResponsesListModels(cfg) {
+      return providerCompatible.listModels(cfg);
+    },
+    embeddings: function compatibleResponsesEmbeddings(cfg, texts) {
+      return providerCompatible.embeddings(cfg, texts);
+    },
+    images: function compatibleResponsesImages(cfg, prompt, size) {
+      return providerCompatible.images(cfg, prompt, size);
+    },
+    videos: function compatibleResponsesVideos(cfg, prompt, opts) {
+      return providerCompatible.videos(cfg, prompt, opts);
+    }
+  };
+}
+
+var COMPATIBLE_API_ADAPTERS = {
+  anthropic: providerAnthropic,
+  gemini: providerGemini,
+  'openai-responses': createCompatibleResponsesProvider()
+};
 
 export function createProvider(config) {
   if (!config || typeof config !== 'object') {
@@ -19,19 +46,22 @@ export function createProvider(config) {
 
   if (provider.startsWith('compatible')) {
     var apiType = config.apiType || 'openai';
-    if (apiType === 'anthropic') {
-      return providerAnthropic;
-    } else if (apiType === 'gemini') {
-      return providerGemini;
-    } else {
-      return providerCompatible;
-    }
+    return COMPATIBLE_API_ADAPTERS[apiType] || providerCompatible;
   }
 
   switch (provider) {
     case PROVIDERS.OLLAMA:
       return providerOllama;
     case PROVIDERS.OPENAI:
+      if (config.apiType === 'openai-responses') {
+        return {
+          chat: providerResponses.chat,
+          listModels: providerOpenAI.listModels,
+          embeddings: providerOpenAI.embeddings,
+          images: providerOpenAI.images,
+          videos: providerOpenAI.videos
+        };
+      }
       return providerOpenAI;
     case PROVIDERS.ANTHROPIC:
       return providerAnthropic;

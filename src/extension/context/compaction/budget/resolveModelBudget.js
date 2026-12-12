@@ -8,7 +8,7 @@ import * as cc from '../config/compactionConstants.js';
 function isReasoningCapableModel(modelName, opts) {
   if (opts && opts.observedReasoning) return true;
   var lower = String(modelName || '').toLowerCase();
-  var patterns = ['deepseek-r', 'deepseek-reasoner', 'o1', 'o3', 'o4', 'qwen3', 'thinking', 'gemini-2.5', 'gemini-3', 'r1'];
+  var patterns = ['deepseek-r', 'deepseek-reasoner', 'o1', 'o3', 'o4', 'qwen3', 'thinking', 'gemini-2.5', 'gemini-3', 'gpt-5', 'gpt-6', 'r1'];
   for (var i = 0; i < patterns.length; i++) {
     if (lower.indexOf(patterns[i]) !== -1) return true;
   }

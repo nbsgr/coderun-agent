@@ -1064,6 +1064,71 @@ async function verifyMultiTurnUiToolOutputAndDiffPreservation(ctx) {
   console.log('✓ Vector 113 Passed: Multi-turn LLM compaction never overwrites stored UI tool outputs or edit diffs.');
 }
 
+// Vector 114: Stage 3 narration trimming & Stage 4/6 wire artifacts never overwrite or duplicate UI history
+async function verifyCompactedNarrationAndFoldedHistoryPreservation() {
+  console.log('Running Vector 114: Stage 3/4/6 Wire Compaction Never Overwrites Assistant Narration or Duplicates UI Turns...');
+  var fullNarration = 'I have access to these tool categories:\n- Workspace files: list, search, read, create, edit, and delete files and folders.\n- Terminal: run commands, tests, builds, and Git operations in your workspace.\n' + 'Details '.repeat(90) + 'I work within the active workspace and the repository root.';
+  var origHistory = [
+    { role: 'user', seq: 1, content: 'Demonstrate all the tools you have access to' },
+    {
+      role: 'assistant',
+      seq: 2,
+      content: fullNarration,
+      thinking: 'Checking available tool schemas before summarizing.',
+      tool_calls: [{ id: 'tc_list_114', type: 'function', function: { name: 'list_directory', arguments: '{"folder_path":"."}' } }]
+    },
+    { role: 'tool', seq: 3, tool_call_id: 'tc_list_114', tool_name: 'list_directory', content: 'src/\ntest/\npackage.json' },
+    { role: 'assistant', seq: 4, content: 'Final turn answer completed.' },
+    { role: 'user', seq: 5, content: 'why not tools' }
+  ];
+
+  var sessionCtx114 = {
+    contextCompacted: true,
+    _wireIdToOrigId: { wtc_1: 'tc_list_114' }
+  };
+  uhm.seedImmutableUiHistory(sessionCtx114, origHistory);
+
+  var compactedWireMsgs = [
+    { role: 'system', content: 'System prompt' },
+    { role: 'user', _isCompactedFoldGroup: true, content: '[Earlier steps in this task (seq 1-1): list_directory. Full details recallable via recall_tool_result.]' },
+    {
+      role: 'assistant',
+      seq: 2,
+      content: 'I have access to these tool categories:\n[... 584 chars trimmed (narration) ...]\nI work within the active workspace and the',
+      tool_calls: [{ id: 'wtc_1', type: 'function', function: { name: 'list_directory', arguments: '{"_omitted_chars":2048}' } }]
+    },
+    { role: 'tool', seq: 3, tool_call_id: 'wtc_1', tool_name: 'list_directory', content: '[emergency_capped] list_directory output (900 chars omitted; call recall_tool_result(seq=3) to view).' },
+    { role: 'assistant', seq: 4, content: 'Final turn answer completed.' },
+    { role: 'user', seq: 5, content: 'why not tools' }
+  ];
+
+  var emittedMsgs = [];
+  hs.forwardHistoryUpdate(compactedWireMsgs, 0, function onUpdate114(ev) {
+    if (ev && ev.type === 'chat_history_update') {
+      emittedMsgs = ev.messages;
+    }
+  }, sessionCtx114, { model: 'gpt-6-luna', provider: 'openai' });
+
+  assert.strictEqual(emittedMsgs.length, origHistory.length, 'Compacted wire update never duplicates or injects Stage 4 fold rows');
+  assert.strictEqual(emittedMsgs[1].content, fullNarration, 'Full assistant narration is preserved over Stage 3 trimmed snippet');
+  assert.strictEqual(emittedMsgs[1].tool_calls[0].id, 'tc_list_114', 'Canonical tool_call id stays intact');
+  assert.strictEqual(emittedMsgs[1].tool_calls[0].function.arguments, '{"folder_path":"."}', 'Full tool_call arguments stay intact over Stage 6 _omitted_chars');
+  assert.strictEqual(emittedMsgs[2].content, 'src/\ntest/\npackage.json', 'Full tool output stays intact over [emergency_capped] stub');
+  assert.ok(!emittedMsgs.some(function hasFoldText(m) { return String(m.content || '').indexOf('[Earlier steps in this task') !== -1; }), 'No Stage 4 fold summary leaks into UI history');
+
+  var preservedAsst = pth113.preserveExistingAssistantFields(
+    {
+      role: 'assistant',
+      content: 'I have access...\n[... 584 chars trimmed (narration) ...]\nI work...',
+      tool_calls: [{ id: 'tc_list_114', type: 'function', function: { name: 'list_directory', arguments: '{"_omitted_chars":2048}' } }]
+    },
+    origHistory[1]
+  );
+  assert.strictEqual(preservedAsst.content, fullNarration, 'UI conversationStore assistant guard blocks Stage 3 narration overwrite');
+  assert.strictEqual(preservedAsst.tool_calls[0].function.arguments, '{"folder_path":"."}', 'UI conversationStore assistant guard blocks Stage 6 argument overwrite');
+  console.log('✓ Vector 114 Passed: Stage 3/4/6 compaction artifacts never overwrite or duplicate UI history.');
+}
+
 // Execute reload parity and tool remediation tests
 export async function runReloadParityAndFixesTests(ctx) {
   await verifyReloadParityAndPersistence(ctx);
@@ -1073,4 +1138,5 @@ export async function runReloadParityAndFixesTests(ctx) {
   await verifyConcurrencySymbolsCoverageSideEffectsAndVision(ctx);
   await verifySelectOptionAndLiveLedger(ctx);
   await verifyMultiTurnUiToolOutputAndDiffPreservation(ctx);
+  await verifyCompactedNarrationAndFoldedHistoryPreservation();
 }

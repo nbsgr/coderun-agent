@@ -22,7 +22,7 @@ function extractSettingsPatch(incoming) {
     'confirmDangerous', 'enableTools', 'enableStt', 'preloadDictationModel', 'dictationModelPath',
     'enableTts', 'ttsRate', 'ttsVoice',
     'subagentProvider', 'subagentModel', 'subagentMaxConcurrent',
-    'subagentMaxIterations', 'subagentMaxDepth', 'apiType'
+    'subagentMaxIterations', 'subagentMaxDepth', 'apiType', 'reasoningEffort'
   ];
   var patch = {};
   for (var i = 0; i < fields.length; i++) {
@@ -56,7 +56,14 @@ export async function saveSettings(message, webview, extensionContext, statusBar
       console.error('[SETTINGS] Failed to update subagent limits:', limErr ? limErr.message : limErr);
     }
 
-    if (message.settings.provider !== undefined || message.settings.baseUrl !== undefined || message.settings.model !== undefined || message.apiKey !== undefined) {
+    if (
+      message.settings.provider !== undefined ||
+      message.settings.baseUrl !== undefined ||
+      message.settings.model !== undefined ||
+      message.settings.apiType !== undefined ||
+      message.settings.reasoningEffort !== undefined ||
+      message.apiKey !== undefined
+    ) {
       var savedProvider = message.settings.provider || cf.getConfig().provider;
       var existingSaved = cf.getSavedProviderConfig(extensionContext, savedProvider) || {};
       var savedBaseUrl = message.settings.baseUrl !== undefined
@@ -66,6 +73,9 @@ export async function saveSettings(message, webview, extensionContext, statusBar
         ? message.settings.model
         : (existingSaved.model || '');
       var savedApiType = message.settings.apiType || existingSaved.apiType || cf.getConfig().apiType || 'openai';
+      var savedReasoningEffort = message.settings.reasoningEffort !== undefined
+        ? String(message.settings.reasoningEffort || '')
+        : (existingSaved.reasoningEffort !== undefined ? String(existingSaved.reasoningEffort || '') : (cf.getConfig().reasoningEffort || ''));
       var resolvedApiKey = '';
 
       if (message.apiKey !== undefined && message.apiKey !== null) {
@@ -87,7 +97,8 @@ export async function saveSettings(message, webview, extensionContext, statusBar
         baseUrl: savedBaseUrl,
         apiKey: resolvedApiKey,
         model: savedModelVal,
-        apiType: savedApiType
+        apiType: savedApiType,
+        reasoningEffort: savedReasoningEffort
       });
 
       if (extensionContext && extensionContext.globalState) {
@@ -104,6 +115,7 @@ export async function saveSettings(message, webview, extensionContext, statusBar
       if (savedBaseUrl) overrideCfg.baseUrl = savedBaseUrl;
       if (message.settings.model !== undefined) overrideCfg.model = message.settings.model;
       if (savedApiType) overrideCfg.apiType = savedApiType;
+      overrideCfg.reasoningEffort = savedReasoningEffort;
       if (resolvedApiKey) overrideCfg.apiKey = resolvedApiKey;
 
       hc.invalidateHealthCache(overrideCfg.provider);

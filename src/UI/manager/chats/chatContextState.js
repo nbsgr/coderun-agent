@@ -406,6 +406,9 @@ function getKnownModelFamilyLimit(modelName) {
   if (m.indexOf('gemini') !== -1) {
     return 1048576;
   }
+  if (m.indexOf('gpt-6') !== -1) {
+    return 1047576;
+  }
   if (m.indexOf('gpt-5') !== -1) {
     return 272000;
   }

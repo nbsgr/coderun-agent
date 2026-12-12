@@ -168,16 +168,6 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
       null,
       caps
     );
-    if (proj.status === 'budget_impossible') {
-      return {
-        compacted: false,
-        budgetImpossible: true,
-        error: proj.error || 'Prompt exceeds model input budget even after emergency compaction.',
-        checkpoint: proj.nextRecord,
-        keptTailCount: 0,
-        estimatedTokens: proj.metrics ? proj.metrics.afterTokens : preEst
-      };
-    }
     if (proj.status === 'below_trigger') {
       sessionCtx.v2CompactionRecord = proj.nextRecord;
       if (Array.isArray(sessionCtx.activeRuntimeNotices) && sessionCtx.activeRuntimeNotices.length > 0) {
@@ -204,7 +194,10 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
       var afterProjTokens = activeNotices.length > 0
         ? te.estimatePromptTokens(list, activeToolDefinitions)
         : proj.metrics.afterTokens;
-      var compactedNow = (proj.status === 'compacted') || Boolean(proj.metrics && proj.metrics.compactionRan && proj.metrics.afterTokens < proj.metrics.beforeTokens);
+      var overSafeBudget = proj.status === 'budget_impossible' || afterProjTokens > v2Budget.effectiveInputLimit;
+      var compactedNow = (proj.status === 'compacted' || proj.status === 'emergency_compacted') ||
+        Boolean(proj.metrics && proj.metrics.compactionRan && proj.metrics.afterTokens < proj.metrics.beforeTokens) ||
+        (overSafeBudget && afterProjTokens < preEst);
       var prevF = (prevRecBefore && prevRecBefore.frontiers) || {};
       var nextF = (proj.nextRecord && proj.nextRecord.frontiers) || {};
       var frontiersAdvanced = Boolean(
@@ -245,9 +238,25 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
       }
       return {
         compacted: compactedNow,
+        budgetImpossible: overSafeBudget,
+        overSafeLimit: overSafeBudget,
+        limitTokens: v2Budget.effectiveInputLimit,
+        error: proj.error || '',
         checkpoint: proj.nextRecord,
         keptTailCount: list.length,
         estimatedTokens: afterProjTokens
+      };
+    }
+    if (proj.status === 'budget_impossible') {
+      return {
+        compacted: false,
+        budgetImpossible: true,
+        overSafeLimit: true,
+        limitTokens: v2Budget.effectiveInputLimit,
+        error: proj.error || 'Prompt exceeds model input budget even after emergency compaction.',
+        checkpoint: proj.nextRecord,
+        keptTailCount: 0,
+        estimatedTokens: proj.metrics ? proj.metrics.afterTokens : preEst
       };
     }
   }

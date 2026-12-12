@@ -3,13 +3,16 @@
 // ==========================================
 
 import * as pt from '../../../tools/shared/pairConversationToolCalls.js';
+import * as te from '../../../manager/agent/tokenEstimator.js';
 
-// Estimate raw message tokens including JSON wrapper overhead for incremental running sums (T7)
+// Estimate raw message tokens including JSON wrapper overhead without inflating base64 images (T7)
 export function estimateMessageRawTokens(msg) {
   if (!msg || typeof msg !== 'object') return 6;
+  var rawContent = msg.content !== undefined ? msg.content : (msg.role === 'assistant' ? null : '');
+  var strippedContent = te.stripContentImagesForEstimate(rawContent);
   var wireObj = {
     role: msg.role || 'user',
-    content: msg.content !== undefined ? msg.content : (msg.role === 'assistant' ? null : '')
+    content: strippedContent.content
   };
   if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
     wireObj.tool_calls = msg.tool_calls;
@@ -21,7 +24,8 @@ export function estimateMessageRawTokens(msg) {
   else if (msg.thought) wireObj.thought = msg.thought;
 
   var chars = JSON.stringify(wireObj).length;
-  var imgCount = Array.isArray(msg.images) ? msg.images.length : (msg.image ? 1 : 0);
+  var rawImagesCount = Array.isArray(msg.images) ? msg.images.length : (msg.image ? 1 : 0);
+  var imgCount = Math.max(strippedContent.imageCount, rawImagesCount);
   return Math.ceil((chars + 2) / 2.6) + (imgCount * 1500);
 }
 

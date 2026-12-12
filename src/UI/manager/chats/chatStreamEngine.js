@@ -1760,6 +1760,22 @@ export function handleEvent(chatCtx, ev, S) {
         if (rawMsg) cx.appendStatusLine(S, S.botBody, rawMsg);
         break;
       }
+      case 'context_warning': {
+        cb.removeTyping(S.botBody);
+        var warnText = ev.message || 'Context tokens exceeded safe limit — no error from official provider; continuing.';
+        if (S.botBody) {
+          var existingWarn = S.botBody.querySelector('.cr-context-warning-line');
+          var warnHtml = '<span class="cr-context-warning-icon">⚠</span><span class="cr-context-warning-text">' + cx.esc(warnText) + '</span>';
+          if (existingWarn) {
+            existingWarn.innerHTML = warnHtml;
+          } else {
+            var warnDiv = cx.mk('div', 'cr-context-warning-line');
+            warnDiv.innerHTML = warnHtml;
+            S.botBody.appendChild(warnDiv);
+          }
+        }
+        break;
+      }
       case 'context_estimate': {
         var reportedContextLimit = Number(ev.context_limit) || 0;
         var reportedRequests = Number(ev.requests) || 0;

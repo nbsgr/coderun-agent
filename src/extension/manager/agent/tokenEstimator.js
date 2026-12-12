@@ -11,7 +11,13 @@ import * as pct from '../../providers/capabilities/providerCapsTable.js';
 // PROMPT TOKEN ESTIMATION & BUDGET LIMITS
 // ==========================================
 
-function stripContentImagesForEstimate(content) {
+export function stripContentImagesForEstimate(content) {
+  if (typeof content === 'string') {
+    if (content.indexOf('data:image/') === 0 && content.indexOf(';base64,') !== -1) {
+      return { content: '[image]', imageCount: 1 };
+    }
+    return { content: content, imageCount: 0 };
+  }
   if (!Array.isArray(content)) {
     return { content: content, imageCount: 0 };
   }
@@ -22,6 +28,7 @@ function stripContentImagesForEstimate(content) {
     if (block && typeof block === 'object') {
       var isImageBlock = block.type === 'image_url' ||
         block.type === 'image' ||
+        block.type === 'input_image' ||
         Boolean(block.inlineData) ||
         (block.source && block.source.type === 'base64');
       if (isImageBlock) {
@@ -215,6 +222,7 @@ export function parseContextLimitErrorTokens(rawMsg) {
 }
 
 var EXTENSION_MODEL_INPUT_LIMIT_RULES = [
+  { tokens: ['gpt-6'], limit: 1047576 },
   { tokens: ['gpt-5'], limit: 272000 },
   { tokens: ['gpt-4.1'], limit: 1047576 },
   { tokens: ['o4-mini', 'o3', 'o1'], limit: 200000 },

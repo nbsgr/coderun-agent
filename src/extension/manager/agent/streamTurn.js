@@ -90,6 +90,29 @@ function stripTransientVisualObservationImages(messages) {
   return strippedAny;
 }
 
+function formatCompactTokenCount(tokens) {
+  var num = Number(tokens) || 0;
+  if (num >= 1000000) return (num / 1000000).toFixed(2) + 'M';
+  if (num >= 1000) return Math.round(num / 1000) + 'K';
+  return String(Math.round(num));
+}
+
+function emitSafeLimitContextWarning(sendEvent, compactRes, fallbackLimit, modelName) {
+  if (typeof sendEvent !== 'function' || !compactRes) return;
+  var estTokens = Number(compactRes.estimatedTokens) || 0;
+  var safeLimit = Number(compactRes.limitTokens) || Number(fallbackLimit) || 0;
+  var labelModel = modelName || 'active model';
+  sendEvent({
+    type: 'context_warning',
+    estimatedTokens: estTokens,
+    limitTokens: safeLimit,
+    model: modelName || '',
+    message: 'Context tokens exceeded safe limit (' +
+      (estTokens > 0 ? ('~' + formatCompactTokenCount(estTokens) + ' vs ' + formatCompactTokenCount(safeLimit) + ' safe limit') : (formatCompactTokenCount(safeLimit) + ' safe limit')) +
+      ' on ' + labelModel + ') — no error from official provider; continuing without stopping.'
+  });
+}
+
 export async function executeStreamingModelTurn(turnCtx) {
   var provider = turnCtx.provider;
   var config = turnCtx.config;
@@ -145,20 +168,18 @@ export async function executeStreamingModelTurn(turnCtx) {
     // Auto-compact only at turn entry (iteration === 1, >=80%); active loop uses >=92% emergency projection only.
     if (iteration === 1) {
       var autoCompactRes = cb.tryAutoCompactInLoop(messages, activeToolDefinitions, availableInputBudget, sendEvent, sessionCtx, sessionId);
-      if (autoCompactRes && autoCompactRes.budgetImpossible) {
-        var budgetErr1 = new Error(autoCompactRes.error || 'Prompt exceeds model input budget even after emergency compaction.');
-        budgetErr1.code = 'BUDGET_IMPOSSIBLE';
-        throw budgetErr1;
+      if (autoCompactRes && (autoCompactRes.overSafeLimit || autoCompactRes.budgetImpossible)) {
+        console.warn('[COMPACTION] Pre-send estimate exceeds safe limit (' + (autoCompactRes.estimatedTokens || 0) + ' > ' + (autoCompactRes.limitTokens || availableInputBudget) + '); sending compacted wire to official provider without blocking.');
+        emitSafeLimitContextWarning(sendEvent, autoCompactRes, availableInputBudget, config && config.model);
       }
-      if (autoCompactRes.compacted) {
+      if (autoCompactRes && autoCompactRes.compacted) {
         sendHistoryUpdate();
       }
     } else if (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages)) {
       var inLoopRes = cb.projectV2WireInLoop(messages, activeToolDefinitions, availableInputBudget, sessionCtx, sessionId);
-      if (inLoopRes && inLoopRes.budgetImpossible) {
-        var budgetErr2 = new Error(inLoopRes.error || 'Prompt exceeds model input budget even after emergency compaction.');
-        budgetErr2.code = 'BUDGET_IMPOSSIBLE';
-        throw budgetErr2;
+      if (inLoopRes && (inLoopRes.overSafeLimit || inLoopRes.budgetImpossible)) {
+        console.warn('[COMPACTION] In-loop estimate exceeds safe limit (' + (inLoopRes.estimatedTokens || 0) + ' > ' + (inLoopRes.limitTokens || availableInputBudget) + '); sending compacted wire to official provider without blocking.');
+        emitSafeLimitContextWarning(sendEvent, inLoopRes, availableInputBudget, config && config.model);
       }
     }
     var preflightTrim = (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages))

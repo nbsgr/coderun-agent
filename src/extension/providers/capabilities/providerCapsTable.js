@@ -6,7 +6,8 @@ export var CONSERVATIVE_PROVIDER_CAPS = {
   requiresActiveChainReasoning: true,
   usageIncludesCachedTokens: false,
   toolCallIdPattern: 'strict9',
-  requiresAlternation: true
+  requiresAlternation: true,
+  supportsResponsesApi: true
 };
 
 export var KNOWN_PROVIDER_CAPS = {
@@ -20,7 +21,8 @@ export var KNOWN_PROVIDER_CAPS = {
     requiresActiveChainReasoning: false,
     usageIncludesCachedTokens: true,
     toolCallIdPattern: 'alnum40',
-    requiresAlternation: false
+    requiresAlternation: false,
+    supportsResponsesApi: true
   },
   anthropic: {
     requiresActiveChainReasoning: true,

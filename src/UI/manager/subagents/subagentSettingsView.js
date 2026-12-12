@@ -26,15 +26,7 @@ export function renderSubagentSettings() {
   for (var i = 0; i < keys.length; i++) {
     var key = keys[i];
     var cfg = configs[key] || {};
-    var label = key;
-    if (key.startsWith('compatible:')) {
-      var name = key.substring(11);
-      var type = cfg.apiType || 'openai';
-      var typeLabel = type === 'anthropic' ? 'Anthropic' : (type === 'gemini' ? 'Gemini' : 'Compatible');
-      label = name + ' (' + typeLabel + ')';
-    } else {
-      label = key.charAt(0).toUpperCase() + key.slice(1);
-    }
+    var label = ds.formatProviderDisplayLabel(key, cfg);
     html += '<option value="' + ds.esc(key) + '">' + ds.esc(label) + '</option>';
   }
   provSelect.innerHTML = html;

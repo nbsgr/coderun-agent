@@ -32,7 +32,8 @@ export function getConfig() {
       enableTts: true,
       ttsRate: 1.0,
       ttsVoice: '',
-      apiType: 'openai'
+      apiType: 'openai',
+      reasoningEffort: ''
     };
   }
   _cached = {
@@ -61,6 +62,7 @@ export function getConfig() {
     ttsRate: cfg.get('ttsRate', 1.0),
     ttsVoice: cfg.get('ttsVoice', ''),
     apiType: cfg.get('apiType', 'openai'),
+    reasoningEffort: cfg.get('reasoningEffort', ''),
     browserBackend: cfg.get('browserBackend', 'vscodeLm'),
     browserHeadless: cfg.get('browserHeadless', true)
   };
@@ -91,6 +93,7 @@ export function getProviderConfig() {
     ttsRate: cfg.ttsRate || 1.0,
     ttsVoice: cfg.ttsVoice || '',
     apiType: cfg.apiType || 'openai',
+    reasoningEffort: cfg.reasoningEffort || '',
     requestTimeoutMs: cfg.requestTimeoutMs || 120000
   };
 }
@@ -224,6 +227,7 @@ export async function getProviderConfigByName(context, providerName) {
     apiKey: apiKey,
     needsKey: defaults.needsKey,
     apiType: saved.apiType || cfg.apiType || 'openai',
+    reasoningEffort: (saved.reasoningEffort !== undefined ? saved.reasoningEffort : cfg.reasoningEffort) || '',
     requestTimeoutMs: cfg.requestTimeoutMs || 120000
   };
 }

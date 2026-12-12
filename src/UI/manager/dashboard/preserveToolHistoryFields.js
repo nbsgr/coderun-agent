@@ -2,12 +2,30 @@
 // CONVERSATION STORE TOOL RECORD PRESERVER
 // ==========================================
 
-// Detect compacted or pre-flight trimmed tool text so full stored UI outputs stay intact
-function isCompactedToolOutputText(text) {
+// Detect compacted wire summaries, trimming markers, or stubs across assistant and tool records
+function isCompactedWireOutputText(text) {
   var str = typeof text === 'string' ? text.trim() : '';
   if (!str) return false;
   if (str.indexOf('[... Tool output trimmed pre-flight') !== -1) return true;
+  if (str.indexOf('[emergency_capped] ') === 0) return true;
+  if (str.indexOf('recall_tool_result(seq=') === 0 || str.indexOf('recall_tool_result ok (') === 0) return true;
+  if (str.indexOf('re-run read_file_lines or recall_tool_result(seq=') !== -1) return true;
+  if (str.indexOf('[Earlier steps in this task (') === 0) return true;
+  if (/\[\.\.\.\s*[\d,]+\s+chars?\s+trimmed(?:\s*\([^)]+\))?\s*\.\.\.\]/i.test(str)) return true;
   if (/^(?:✅|❌)\s+.+\s+(?:successfully|failed)\.?$/i.test(str)) return true;
+  return false;
+}
+
+// Detect Stage 6 emergency-trimmed tool_calls arguments so full stored UI args stay intact
+function hasTrimmedToolCallArgs(msg) {
+  if (!msg || !Array.isArray(msg.tool_calls)) return false;
+  for (var i = 0; i < msg.tool_calls.length; i++) {
+    var tc = msg.tool_calls[i];
+    var rawArgs = tc && tc.function ? tc.function.arguments : (tc && tc.arguments);
+    if (typeof rawArgs === 'string' && rawArgs.indexOf('"_omitted_chars"') !== -1) {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -30,10 +48,27 @@ export function preserveExistingToolFields(nextMsg, existingMsg) {
 
   var existingRich = typeof existingMsg.content === 'string' &&
     existingMsg.content.length > 0 &&
-    !isCompactedToolOutputText(existingMsg.content);
-  if (existingRich && (nextMsg._isHistoricalCompactedStub || isCompactedToolOutputText(nextMsg.content) || !nextMsg.content)) {
+    !isCompactedWireOutputText(existingMsg.content);
+  if (existingRich && (nextMsg._isHistoricalCompactedStub || isCompactedWireOutputText(nextMsg.content) || !nextMsg.content)) {
     nextMsg.content = existingMsg.content;
   }
   delete nextMsg._isHistoricalCompactedStub;
+  return nextMsg;
+}
+
+// Preserve full stored UI assistant narration and tool_calls over Stage 3/6 compacted wire payloads
+export function preserveExistingAssistantFields(nextMsg, existingMsg) {
+  if (!nextMsg || !existingMsg || nextMsg.role !== 'assistant') return nextMsg;
+  var existingText = typeof existingMsg.content === 'string' ? existingMsg.content : '';
+  var incomingText = typeof nextMsg.content === 'string' ? nextMsg.content : '';
+  var existingRich = Boolean(existingText.trim() && !isCompactedWireOutputText(existingText));
+  if (existingRich && (!incomingText || incomingText === '(No response)' || isCompactedWireOutputText(incomingText))) {
+    nextMsg.content = existingText;
+  }
+  if (Array.isArray(existingMsg.tool_calls) && existingMsg.tool_calls.length > 0) {
+    if (!Array.isArray(nextMsg.tool_calls) || nextMsg.tool_calls.length === 0 || hasTrimmedToolCallArgs(nextMsg) || existingMsg.tool_calls.length > nextMsg.tool_calls.length) {
+      nextMsg.tool_calls = existingMsg.tool_calls.slice();
+    }
+  }
   return nextMsg;
 }

@@ -75,7 +75,8 @@ export function shouldRecheckProviderHealth(e) {
     e.affectsConfiguration('coderun.provider') ||
     e.affectsConfiguration('coderun.baseUrl') ||
     e.affectsConfiguration('coderun.model') ||
-    e.affectsConfiguration('coderun.apiType')
+    e.affectsConfiguration('coderun.apiType') ||
+    e.affectsConfiguration('coderun.reasoningEffort')
   );
 }
 

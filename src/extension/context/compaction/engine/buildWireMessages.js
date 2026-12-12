@@ -214,9 +214,10 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
     };
   }
 
-  // Avoid re-compacting every turn when budget signature matches previously detected unreachable target
+  // Avoid re-compacting every turn when budget signature matches previously detected unreachable target and no new messages arrived
   var alreadyUnreachable = Boolean(
     !grewByTwoX && prevRecord && prevRecord.targetUnreachableSignature === signature && runningCalibrated > budget.targetTokens &&
+    prevRecord.lastMaxHistorySeq === maxHistorySeq &&
     frontiers.foldSeq >= (groups.length > 1 ? groups[groups.length - 2].endSeq : 0)
   );
 
@@ -298,6 +299,9 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
   var emergencyError = '';
   if (runningCalibrated > budget.effectiveInputLimit) {
     var emResult = runEmergencyStage6(
+      groups,
+      frontiers.foldSeq,
+      ledgerMsg,
       activeGroup,
       protectedTailStartSeq,
       liveState,
@@ -332,6 +336,7 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
       ? latestStepFoldSnap
       : ((stepFoldUpToSeq > 0 && prevStepSnap && prevStepSnap.upToSeq <= stepFoldUpToSeq) ? prevStepSnap : null),
     lastEffectiveInputLimit: lastCompactionLimit || budget.effectiveInputLimit,
+    lastMaxHistorySeq: maxHistorySeq,
     targetUnreachableSignature: (stillOverTarget && !emergencyStatus) ? signature : '',
     lastMetrics: Object.assign({
       beforeTokens: initialCalTokens,
@@ -374,8 +379,24 @@ function condensePlanToCurrentAndNext(planText) {
   return kept.join('\n').slice(0, 240);
 }
 
+// Recompute authoritative assembled token total before failing budget_impossible to eliminate incremental counter drift
+function computeAssembledWireTokens(groups, foldFrontierSeq, ledgerMsg, fixedTaxTokens, calRatio) {
+  var rawTotal = Math.max(0, Number(fixedTaxTokens) || 0);
+  if (ledgerMsg) {
+    rawTotal += gh.estimateMessageRawTokens(ledgerMsg);
+  }
+  for (var gi = 0; gi < (groups || []).length; gi++) {
+    var g = groups[gi];
+    if (!g || (!g.isActiveGroup && g.endSeq <= foldFrontierSeq)) continue;
+    for (var mi = 0; mi < g.messages.length; mi++) {
+      rawTotal += gh.estimateMessageRawTokens(g.messages[mi]);
+    }
+  }
+  return Math.round(rawTotal * calRatio);
+}
+
 // Stage 6 emergency handler: cap protected-tail tool outputs, shrink oldest protected exchange, condense plan, or flag budget_impossible
-function runEmergencyStage6(activeGroup, protectedTailStartSeq, liveState, budget, fixedTaxTokens, baselineRawHistory, counter, calRatio) {
+function runEmergencyStage6(groups, foldFrontierSeq, ledgerMsg, activeGroup, protectedTailStartSeq, liveState, budget, fixedTaxTokens, baselineRawHistory, counter, calRatio) {
   var running = Math.round((fixedTaxTokens + baselineRawHistory + counter.deltaTokens) * calRatio);
   var condensedPlanSummary = null;
 
@@ -424,10 +445,54 @@ function runEmergencyStage6(activeGroup, protectedTailStartSeq, liveState, budge
           if (om.thought) delete om.thought;
           if (typeof om.content === 'string' && om.content.length > 80) {
             om.content = om.content.slice(0, 60) + '...';
+          } else if (Array.isArray(om.content)) {
+            for (var oci = 0; oci < om.content.length; oci++) {
+              var part = om.content[oci];
+              if (part && part.type === 'text' && typeof part.text === 'string' && part.text.length > 120) {
+                part.text = part.text.slice(0, 80) + '...';
+              }
+            }
+          }
+          if (Array.isArray(om.tool_calls)) {
+            for (var tci = 0; tci < om.tool_calls.length; tci++) {
+              var otc = om.tool_calls[tci];
+              if (otc && otc.function && otc.function.arguments !== undefined) {
+                var rawFnArgs = typeof otc.function.arguments === 'string'
+                  ? otc.function.arguments
+                  : JSON.stringify(otc.function.arguments || {});
+                if (rawFnArgs.length > 1000) {
+                  otc.function.arguments = JSON.stringify({ _omitted_chars: rawFnArgs.length });
+                }
+              }
+            }
           }
         }
+        if (om.images) delete om.images;
+        if (om.image) delete om.image;
         var oAfter = gh.estimateMessageRawTokens(om);
         counter.deltaTokens += (oAfter - oBefore);
+        running = Math.round((fixedTaxTokens + baselineRawHistory + counter.deltaTokens) * calRatio);
+      }
+    }
+
+    // Step 2b: Shrink any pre-tail non-tool messages inside activeGroup left behind by Stage 5
+    if (running > budget.effectiveInputLimit && Array.isArray(activeGroup.messages)) {
+      for (var ami = 0; ami < activeGroup.messages.length && running > budget.effectiveInputLimit; ami++) {
+        var am = activeGroup.messages[ami];
+        if (!am || am === split.openingPrompt) continue;
+        var aSeq = am.seq || 0;
+        if (aSeq >= protectedTailStartSeq) continue;
+        var aBefore = gh.estimateMessageRawTokens(am);
+        if (am.reasoning_content) delete am.reasoning_content;
+        if (am.thinking) delete am.thinking;
+        if (am.thought) delete am.thought;
+        if (am.images) delete am.images;
+        if (am.image) delete am.image;
+        if (typeof am.content === 'string' && am.content.length > 140) {
+          am.content = am.content.slice(0, 100) + '...';
+        }
+        var aAfter = gh.estimateMessageRawTokens(am);
+        counter.deltaTokens += (aAfter - aBefore);
         running = Math.round((fixedTaxTokens + baselineRawHistory + counter.deltaTokens) * calRatio);
       }
     }
@@ -441,6 +506,14 @@ function runEmergencyStage6(activeGroup, protectedTailStartSeq, liveState, budge
       condensedPlanSummary = shortPlan;
       var savedPlanTok = Math.floor((origPlan.length - shortPlan.length) / 2.6);
       running = Math.max(0, running - Math.round(savedPlanTok * calRatio));
+    }
+  }
+
+  // Reconcile against authoritative assembled wire total so incremental delta drift never false-triggers budget_impossible
+  if (running > budget.effectiveInputLimit) {
+    var verifiedRunning = computeAssembledWireTokens(groups, foldFrontierSeq, ledgerMsg, fixedTaxTokens, calRatio);
+    if (verifiedRunning < running) {
+      running = verifiedRunning;
     }
   }
 

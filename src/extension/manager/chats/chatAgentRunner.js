@@ -268,7 +268,7 @@ export async function startChatSession(message, webview, extensionContext) {
     // Read external compaction checkpoint, budget ceiling, and per-model Ollama num_ctx
     var vsCfg = vs.workspace && typeof vs.workspace.getConfiguration === 'function' ? vs.workspace.getConfiguration('coderun') : null;
     var compactionEngineSetting = 'unified';
-    var workingCeilingSetting = (vsCfg && typeof vsCfg.get === 'function' && vsCfg.get('compaction.workingCeiling')) || 200000;
+    var workingCeilingSetting = (vsCfg && typeof vsCfg.get === 'function' && vsCfg.get('compaction.workingCeiling')) || 1000000;
     var tokenSaverSetting = Boolean(vsCfg && typeof vsCfg.get === 'function' && vsCfg.get('compaction.tokenSaver'));
     var ollamaNumCtxSetting = Number((vsCfg && typeof vsCfg.get === 'function' && vsCfg.get('ollama.numCtx')) || 0);
     if (ollamaNumCtxSetting >= 1024) {

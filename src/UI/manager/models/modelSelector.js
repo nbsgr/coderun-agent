@@ -103,17 +103,11 @@ export function loadModels(forceRefresh) {
 
 export function getProviderLabel(providerName) {
   providerName = String(providerName || '');
-  var displayLabel = providerName;
   if (providerName.startsWith('compatible:')) {
-    var name = providerName.substring(11);
     var saved = (ds.state.savedProviderConfigs || {})[providerName] || {};
-    var type = saved.apiType || 'openai';
-    var typeLabel = type === 'anthropic' ? 'Anthropic' : (type === 'gemini' ? 'Gemini' : 'Compatible');
-    displayLabel = name + ' (' + typeLabel + ')';
-  } else if (providerName) {
-    displayLabel = providerName.charAt(0).toUpperCase() + providerName.slice(1);
+    return ds.formatProviderDisplayLabel(providerName, saved);
   }
-  return displayLabel;
+  return ds.formatProviderDisplayLabel(providerName, null);
 }
 
 function isModelPinned(provider, model) {

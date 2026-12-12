@@ -4,6 +4,7 @@
 
 import * as shu from '../../agents/subagents/subagentHistoryUpdater.js';
 import * as acs from '../chats/assignConversationSeq.js';
+import * as wg from './wireCompactionMarkerGuard.js';
 
 var ACTIVE_MIRROR_ARCHIVE_THRESHOLD_BYTES = 8388608;
 var ACTIVE_MIRROR_ARCHIVE_THRESHOLD_MESSAGES = 160;
@@ -41,13 +42,7 @@ function cloneMessageSafely(msg) {
 
 // Detect compacted or pre-flight trimmed wire summaries so they never overwrite full UI tool outputs
 function isCompactedOrTrimmedToolStub(msg) {
-  if (!msg || typeof msg !== 'object') return false;
-  if (msg._isHistoricalCompactedStub) return true;
-  var text = typeof msg.content === 'string' ? msg.content.trim() : '';
-  if (!text) return false;
-  if (text.indexOf('[... Tool output trimmed pre-flight') !== -1) return true;
-  if (/^(?:✅|❌)\s+.+\s+(?:successfully|failed)\.?$/i.test(text)) return true;
-  return false;
+  return wg.isCompactedFoldOrStubMessage(msg) || wg.isCompactedWireText(msg && msg.content);
 }
 
 // Seed immutableUiMessages from raw untouched history before buildMessages compacts LLM prompt messages
@@ -226,12 +221,16 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
   }
   var mirror = sessionCtx.immutableUiMessages;
 
-  // Build quick lookup maps for tool messages and assistant tool_call groups already persisted
+  // Build quick lookup maps by seq, tool_call_id, and assistant tool_call IDs already persisted
   var toolIndexById = {};
   var asstIndexByCallId = {};
+  var seqIndexBySeq = {};
   for (var mi = 0; mi < mirror.length; mi++) {
     var mItem = mirror[mi];
     if (!mItem) continue;
+    if (typeof mItem.seq === 'number' && Number.isFinite(mItem.seq) && mItem.seq > 0) {
+      seqIndexBySeq[mItem.seq] = mi;
+    }
     if (mItem.role === 'tool' && mItem.tool_call_id) {
       toolIndexById[mItem.tool_call_id] = mi;
     } else if (mItem.role === 'assistant' && Array.isArray(mItem.tool_calls)) {
@@ -244,18 +243,24 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
     }
   }
 
-  // Upsert clean messages into mirror in order so evicted turns stay intact
+  // Upsert clean messages into mirror in order so evicted or compacted turns never overwrite full history
   var isCompactedView = Boolean(sessionCtx.contextCompacted || sessionCtx.contextEvicted || sessionCtx._isTailHydratedHistory);
   var wireToOrig = (sessionCtx._wireIdToOrigId && typeof sessionCtx._wireIdToOrigId === 'object') ? sessionCtx._wireIdToOrigId : {};
   for (var ri = 0; ri < cleanMessages.length; ri++) {
     var msg = cleanMessages[ri];
     if (!msg) continue;
+    var msgSeq = (typeof msg.seq === 'number' && Number.isFinite(msg.seq) && msg.seq > 0) ? msg.seq : 0;
+    if (msg._isCompactedFoldGroup || (typeof msg.content === 'string' && msg.content.trim().indexOf('[Earlier steps in this task (') === 0)) {
+      continue;
+    }
 
     if (msg.role === 'tool') {
       var matchedToolIdx = -1;
       var canonicalToolId = (msg.tool_call_id && wireToOrig[msg.tool_call_id]) ? wireToOrig[msg.tool_call_id] : msg.tool_call_id;
       if (canonicalToolId && Object.prototype.hasOwnProperty.call(toolIndexById, canonicalToolId)) {
         matchedToolIdx = toolIndexById[canonicalToolId];
+      } else if (msgSeq > 0 && Object.prototype.hasOwnProperty.call(seqIndexBySeq, msgSeq) && mirror[seqIndexBySeq[msgSeq]] && mirror[seqIndexBySeq[msgSeq]].role === 'tool') {
+        matchedToolIdx = seqIndexBySeq[msgSeq];
       } else if (!isCompactedView && ri < mirror.length && mirror[ri] && mirror[ri].role === 'tool') {
         matchedToolIdx = ri;
       }
@@ -263,49 +268,66 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
         mirror[matchedToolIdx] = mergePreservedToolMessage(mirror[matchedToolIdx], msg);
         continue;
       }
-    }
-
-    if (msg.role === 'assistant' && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
-      var rawFirstId = msg.tool_calls[0] && msg.tool_calls[0].id;
-      var firstId = (rawFirstId && wireToOrig[rawFirstId]) ? wireToOrig[rawFirstId] : rawFirstId;
-      if (firstId && Object.prototype.hasOwnProperty.call(asstIndexByCallId, firstId)) {
-        var existAsstIdx = asstIndexByCallId[firstId];
-        var updatedAsst = cloneMessageSafely(msg);
-        if (wireToOrig && Array.isArray(updatedAsst.tool_calls) && Array.isArray(mirror[existAsstIdx].tool_calls)) {
-          updatedAsst.tool_calls = mirror[existAsstIdx].tool_calls;
-        }
-        if (!updatedAsst.thinking && mirror[existAsstIdx].thinking) updatedAsst.thinking = mirror[existAsstIdx].thinking;
-        if (!updatedAsst.reasoning_content && mirror[existAsstIdx].reasoning_content) updatedAsst.reasoning_content = mirror[existAsstIdx].reasoning_content;
-        if (!updatedAsst.content && mirror[existAsstIdx].content) updatedAsst.content = mirror[existAsstIdx].content;
-        if (typeof mirror[existAsstIdx].seq === 'number' && Number.isFinite(mirror[existAsstIdx].seq)) {
-          updatedAsst.seq = mirror[existAsstIdx].seq;
-        }
-        updatedAsst.kind = mirror[existAsstIdx].kind || 'assistant';
-        mirror[existAsstIdx] = updatedAsst;
+      if (isCompactedView && isCompactedOrTrimmedToolStub(msg)) {
         continue;
       }
     }
 
-    // Avoid duplicating prior user turns or final plain assistant messages when syncing non-evicted full arrays
-    if (!isCompactedView && ri < mirror.length && mirror[ri] && mirror[ri].role === msg.role) {
-      if (msg.role === 'user' && mirror[ri].content === msg.content) {
+    if (msg.role === 'assistant') {
+      var matchedAsstIdx = -1;
+      if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+        var rawFirstId = msg.tool_calls[0] && msg.tool_calls[0].id;
+        var firstId = (rawFirstId && wireToOrig[rawFirstId]) ? wireToOrig[rawFirstId] : rawFirstId;
+        if (firstId && Object.prototype.hasOwnProperty.call(asstIndexByCallId, firstId)) {
+          matchedAsstIdx = asstIndexByCallId[firstId];
+        }
+      }
+      if (matchedAsstIdx === -1 && msgSeq > 0 && Object.prototype.hasOwnProperty.call(seqIndexBySeq, msgSeq) && mirror[seqIndexBySeq[msgSeq]] && mirror[seqIndexBySeq[msgSeq]].role === 'assistant') {
+        matchedAsstIdx = seqIndexBySeq[msgSeq];
+      } else if (matchedAsstIdx === -1 && !isCompactedView && ri < mirror.length && mirror[ri] && mirror[ri].role === 'assistant') {
+        if ((!Array.isArray(msg.tool_calls) || msg.tool_calls.length === 0) && (!Array.isArray(mirror[ri].tool_calls) || mirror[ri].tool_calls.length === 0)) {
+          matchedAsstIdx = ri;
+        }
+      }
+      if (matchedAsstIdx !== -1) {
+        mirror[matchedAsstIdx] = cloneMessageSafely(
+          wg.mergePreservedAssistantMessage(mirror[matchedAsstIdx], msg, wireToOrig, isCompactedView)
+        );
         continue;
       }
-      if (msg.role === 'assistant' && !Array.isArray(msg.tool_calls) && !Array.isArray(mirror[ri].tool_calls) && mirror[ri].content === msg.content) {
+      // Never duplicate or append a Stage 3/6 trimmed assistant artifact from a compacted wire array
+      if (wg.isCompactedWireText(msg.content) || wg.hasTrimmedToolCallArgs(msg)) {
         continue;
+      }
+      if (isCompactedView && (!Array.isArray(msg.tool_calls) || msg.tool_calls.length === 0)) {
+        var matchedPlainAsst = false;
+        for (var ai = mirror.length - 1; ai >= 0; ai--) {
+          if (mirror[ai] && mirror[ai].role === 'assistant' && mirror[ai].content === msg.content) {
+            matchedPlainAsst = true;
+            break;
+          }
+        }
+        if (matchedPlainAsst) continue;
       }
     }
 
-    // Skip duplicating already-recorded latest matching user message after compaction
-    if (isCompactedView && msg.role === 'user') {
-      var matchedUser = false;
-      for (var ui = mirror.length - 1; ui >= 0; ui--) {
-        if (mirror[ui] && mirror[ui].role === 'user' && mirror[ui].content === msg.content) {
-          matchedUser = true;
-          break;
-        }
+    if (msg.role === 'user') {
+      if (msgSeq > 0 && Object.prototype.hasOwnProperty.call(seqIndexBySeq, msgSeq) && mirror[seqIndexBySeq[msgSeq]] && mirror[seqIndexBySeq[msgSeq]].role === 'user') {
+        continue;
       }
-      if (matchedUser) continue;
+      if (!isCompactedView && ri < mirror.length && mirror[ri] && mirror[ri].role === 'user' && mirror[ri].content === msg.content) {
+        continue;
+      }
+      if (isCompactedView) {
+        var matchedUser = false;
+        for (var ui = mirror.length - 1; ui >= 0; ui--) {
+          if (mirror[ui] && mirror[ui].role === 'user' && mirror[ui].content === msg.content) {
+            matchedUser = true;
+            break;
+          }
+        }
+        if (matchedUser) continue;
+      }
     }
 
     if (!sessionCtx._hostSeqState || typeof sessionCtx._hostSeqState !== 'object') {
@@ -316,6 +338,9 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
     clonedEntry = stampedPair[0];
     var pushedIdx = mirror.length;
     mirror.push(clonedEntry);
+    if (typeof clonedEntry.seq === 'number' && Number.isFinite(clonedEntry.seq) && clonedEntry.seq > 0) {
+      seqIndexBySeq[clonedEntry.seq] = pushedIdx;
+    }
     if (clonedEntry.role === 'tool' && clonedEntry.tool_call_id) {
       toolIndexById[clonedEntry.tool_call_id] = pushedIdx;
     } else if (clonedEntry.role === 'assistant' && Array.isArray(clonedEntry.tool_calls)) {

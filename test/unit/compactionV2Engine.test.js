@@ -920,6 +920,48 @@ async function verifyReleaseReadinessAndEdgeGaps() {
   assert.ok(biFormatted.indexOf('Cannot fit prompt and required system context') !== -1, 'budget_impossible error names what exceeded the window');
   assert.ok(biFormatted.indexOf('contextLength') !== -1 || biFormatted.indexOf('num_ctx') !== -1, 'budget_impossible error explains actionable next steps');
 
+  // 6b. Pre-send safe-limit overflow emits context_warning WITHOUT throwing or blocking official provider call
+  var warnEvents = [];
+  var providerCalledWhenOverBudget = false;
+  var massivePrompt = 'CONSTRAINT_KEEP_RUNNING ' + 'X'.repeat(40000);
+  var overSafeSess = {
+    immutableUiMessages: [{ role: 'user', kind: 'user', seq: 1, content: massivePrompt }],
+    config: { provider: 'openai', model: 'gpt-4o', contextLength: 8192 },
+    systemPromptMessage: { role: 'system', content: 'SYS' }
+  };
+  var mockAcceptingProvider = {
+    chat: function mockAcceptChat() {
+      providerCalledWhenOverBudget = true;
+      async function* acceptGen() {
+        yield { content: 'Provider accepted request despite local estimate.' };
+      }
+      return acceptGen();
+    }
+  };
+  var overRes = await st.executeStreamingModelTurn({
+    provider: mockAcceptingProvider,
+    config: overSafeSess.config,
+    messages: [{ role: 'system', content: 'SYS' }, { role: 'user', content: massivePrompt }],
+    activeToolDefinitions: [],
+    signal: null,
+    iteration: 1,
+    sessionId: 'sess_over_safe_warn',
+    sessionCtx: overSafeSess,
+    sendEvent: function onOverEv(ev) { warnEvents.push(ev); },
+    sendHistoryUpdate: function noopOverH() {},
+    tokenManager: tmState.createTokenManager(),
+    effectivePrompt: massivePrompt,
+    fullThinking: '',
+    fullContent: '',
+    lastActualPromptTokens: 0,
+    lastRawPromptEstimate: 0,
+    sessionUsage: tmState.createTokenManager().getSessionUsage(),
+    handleStopRequest: function noopOverStop() { return {}; }
+  });
+  assert.strictEqual(providerCalledWhenOverBudget, true, 'Agent proceeds to call official provider when only local pre-send estimate exceeds safe limit');
+  assert.strictEqual(overRes.iterationContent, 'Provider accepted request despite local estimate.', 'Model response streams normally without agent precheck abort');
+  assert.ok(warnEvents.some(function isCtxWarn(ev) { return ev && ev.type === 'context_warning' && ev.message.indexOf('no error from official provider') !== -1; }), 'Emits non-blocking context_warning naming safe-limit exceedance without official provider error');
+
   // 7. End-to-end small num_ctx (6144) local-model final wire retains goal constraint + strict 1:1 tool pairs
   var smallCtxCfg = { provider: 'ollama', model: 'qwen2.5-coder:7b', num_ctx: 6144 };
   var smallHist = buildSyntheticTurnWithExchanges(8, 1800, false);
@@ -946,6 +988,60 @@ async function verifyReleaseReadinessAndEdgeGaps() {
   assert.ok(JSON.stringify(liveWire).indexOf('CONSTRAINT_NO_ARROWS_PLAIN_JS') !== -1, 'Final outgoing wire under num_ctx=6144 retains constraint verbatim');
 }
 
+async function verify1MCeilingImageEstimateAndWindowsRename() {
+  // 1. Default working ceiling & gpt-6-luna 1M-token effectiveInputLimit end-to-end
+  assert.strictEqual(cc.COMPACTION_CONSTANTS.WORKING_CEILING_DEFAULT, 1000000, 'Default compaction workingCeiling raised to 1,000,000 tokens');
+  var unifiedGpt6 = te.resolveUnifiedCompactionBudget({ model: 'gpt-6-luna', provider: 'openai' });
+  assert.strictEqual(unifiedGpt6.modelInputLimit, 1047576, 'gpt-6-luna resolves 1M class input window');
+  assert.strictEqual(unifiedGpt6.availableInputBudget, 1000000, 'effectiveInputLimit allows full 1,000,000 working ceiling');
+  var prevWin1M = globalThis.window;
+  if (!globalThis.window) globalThis.window = {};
+  try {
+    var uiCtxMod = await import('../../src/UI/manager/chats/chatContextState.js');
+    assert.strictEqual(uiCtxMod.getModelContextLimit('gpt-6-luna'), 1047576, 'UI known-model resolver mirrors 1M gpt-6 window');
+  } finally {
+    if (prevWin1M === undefined) delete globalThis.window;
+    else globalThis.window = prevWin1M;
+  }
+
+  // 2. estimateMessageRawTokens does not inflate base64 image data URIs as text tokens
+  var imgMsg = {
+    role: 'user',
+    content: [
+      { type: 'text', text: 'Inspect screenshot' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'A'.repeat(1000000) } }
+    ]
+  };
+  var rawImgTok = gh.estimateMessageRawTokens(imgMsg);
+  assert.ok(rawImgTok < 5000, '1 MB base64 image block estimates ~1500 tokens instead of 380K+ text tokens (got ' + rawImgTok + ')');
+
+  // 3. Stage 6 shrinks huge protected-tail tool_calls args and does not false-trigger budget_impossible on a 250K prompt under 1M ceiling
+  var bigWriteHist = [
+    { role: 'user', kind: 'user', seq: 1, content: 'Update large module safely' },
+    { role: 'assistant', kind: 'assistant', seq: 2, content: 'Writing file...', tool_calls: [{ id: 'c_big_w1', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ file_path: 'big.js', content: 'X'.repeat(60000) }) } }] },
+    { role: 'tool', kind: 'tool', seq: 3, tool_call_id: 'c_big_w1', tool_name: 'write_file', content: 'OK', result: { outcomeStatus: 'succeeded', success: true } },
+    { role: 'assistant', kind: 'assistant', seq: 4, content: 'Done first', tool_calls: [{ id: 'c_big_w2', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ file_path: 'big2.js', content: 'Y'.repeat(60000) }) } }] },
+    { role: 'tool', kind: 'tool', seq: 5, tool_call_id: 'c_big_w2', tool_name: 'write_file', content: 'OK', result: { outcomeStatus: 'succeeded', success: true } }
+  ];
+  var tightBudget = rmb.resolveModelBudget({ window: 10000, workingCeiling: 10000 });
+  var stage6Proj = bw.buildWireMessages(bigWriteHist, null, tightBudget, { systemPromptText: 'SYS', fixedTaxTokens: 200 }, null, {});
+  assert.ok(stage6Proj.status !== 'budget_impossible', 'Stage 6 shrinks protected-tail tool_calls args instead of triggering budget_impossible (' + stage6Proj.status + ')');
+  assert.strictEqual(JSON.stringify(stage6Proj.wire).indexOf('X'.repeat(2000)), -1, 'Oversized tail write_file argument omitted during Stage 6 trim');
+
+  // 4. Windows rename retry succeeds even across transient target replacement
+  var tmpWinDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'cr-win-ren-'));
+  try {
+    var srcTmp = path.join(tmpWinDir, 'chat.json.tmp.1');
+    var dstFile = path.join(tmpWinDir, 'chat.json');
+    await fsp.writeFile(dstFile, '{"v":1}', 'utf8');
+    await fsp.writeFile(srcTmp, '{"v":2}', 'utf8');
+    await csa.renameWithWindowsRetry(srcTmp, dstFile);
+    assert.strictEqual(await fsp.readFile(dstFile, 'utf8'), '{"v":2}', 'renameWithWindowsRetry atomically replaces target file');
+  } finally {
+    await fsp.rm(tmpWinDir, { recursive: true, force: true });
+  }
+}
+
 export async function runCompactionV2EngineTests() {
   await verifyCoreProjectionAndHygieneInvariants();
   await verifySixteenListAcceptanceAndPromptBuilder();
@@ -957,5 +1053,6 @@ export async function runCompactionV2EngineTests() {
   await verifySinglePipelineBugs1235();
   await verifyBug8SystemCapsAndModelFallback();
   await verifyReleaseReadinessAndEdgeGaps();
+  await verify1MCeilingImageEstimateAndWindowsRename();
   console.log('✓ PR B3/B4 Passed: Pure 4-stage engine, active step-fold, strict9/alternation wire sanitizer, <100ms 1000-msg bench, recall_tool_result, 16-list acceptance, and end-to-end wiring verified.');
 }

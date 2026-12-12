@@ -559,13 +559,20 @@ export function prependOlderHistoryTurns(conv, uniqueOlder, metaMsg) {
   var msgList = chatCtx.msgList;
   var prevHeight = msgList.scrollHeight || 0;
   var prevTop = msgList.scrollTop || 0;
+  var prevSpacerPx = (ws && ws.topSpacerHeightPx) || 0;
 
   if (!Array.isArray(uniqueOlder) || uniqueOlder.length === 0) {
-    if (ws && !conv.hasMoreOlder) {
+    if (metaMsg && (!Array.isArray(metaMsg.olderMessages) || metaMsg.olderMessages.length === 0)) {
+      conv.hasMoreOlder = false;
+    }
+    if (ws && (!conv.hasMoreOlder || ws.topSpacers.length === 0)) {
       ws.topSpacers = [];
       ws.topSpacerHeightPx = 0;
       var emptyTopSpacer = msgList.querySelector('.cr-window-top-spacer');
       if (emptyTopSpacer) emptyTopSpacer.style.height = '0px';
+      if (prevSpacerPx > 0 && prevTop > 0) {
+        msgList.scrollTop = Math.max(0, prevTop - prevSpacerPx);
+      }
     }
     return;
   }
@@ -598,7 +605,7 @@ export function prependOlderHistoryTurns(conv, uniqueOlder, metaMsg) {
       ws.topSpacerHeightPx = 0;
     } else {
       var reducedTop = consumeEvictedSpacerHeight(ws.topSpacers, uniqueOlder.length, true);
-      ws.topSpacerHeightPx = Math.max(0, ws.topSpacerHeightPx - reducedTop);
+      ws.topSpacerHeightPx = ws.topSpacers.length === 0 ? 0 : Math.max(0, ws.topSpacerHeightPx - reducedTop);
     }
     var topSpacerEl = msgList.querySelector('.cr-window-top-spacer');
     if (topSpacerEl) {
@@ -636,6 +643,10 @@ export function prependOlderHistoryTurns(conv, uniqueOlder, metaMsg) {
   sw.applyDomWindowEvictionIfNeeded(chatCtx, 'bottom');
   msgList._hasMoreNewerWindow = Boolean(conv.hasMoreNewer);
   cx.handleMsgListScroll(msgList);
+  // Continue chaining older slices if viewport is still inside or near the empty top spacer
+  if (conv.hasMoreOlder && ws && (msgList.scrollTop || 0) <= ((ws.topSpacerHeightPx || 0) + sw.SCROLL_SENTINEL_PX)) {
+    sw.handleSlidingWindowScroll(chatCtx);
+  }
 }
 
 // Append auto-scrolled newer chunks (or jump back to latest window) and evict excess top chunks cleanly
@@ -665,7 +676,7 @@ export function appendNewerHistoryTurns(conv, uniqueNewer, metaMsg) {
       ws.bottomSpacerHeightPx = 0;
     } else if (Array.isArray(uniqueNewer) && uniqueNewer.length > 0) {
       var reducedBot = consumeEvictedSpacerHeight(ws.bottomSpacers, uniqueNewer.length, false);
-      ws.bottomSpacerHeightPx = Math.max(0, ws.bottomSpacerHeightPx - reducedBot);
+      ws.bottomSpacerHeightPx = ws.bottomSpacers.length === 0 ? 0 : Math.max(0, ws.bottomSpacerHeightPx - reducedBot);
     }
     var botSpacerEl = msgList.querySelector('.cr-window-bottom-spacer');
     if (botSpacerEl) {

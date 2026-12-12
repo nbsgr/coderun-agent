@@ -77,7 +77,7 @@ The repository enforces strict separation between Backend Extension Host (`src/e
 Every change must pass:
 1. `node --check <file>`: Syntax check on edited files.
 2. `npm run lint`: ESLint AST checks (**0 errors**, 0 warnings target).
-3. `npm test`: Full **142 adversarial test groups across 22 unit suites** (`test/runAllTests.js`).
+3. `npm test`: Full **143 adversarial test groups across 22 unit suites** (`test/runAllTests.js`).
 4. Standalone integration & verification scripts:
    ```bash
    node test/integration/mcpIntegration.test.js
@@ -89,9 +89,9 @@ Every change must pass:
 
 ---
 
-## 🧪 Complete Adversarial & Integration Test Matrix (142 Unit Groups + 4 Integration Specs)
+## 🧪 Complete Adversarial & Integration Test Matrix (143 Unit Groups + 4 Integration Specs)
 
-CodeRun's dependency-free test harness (`test/runAllTests.js`) orchestrates **22 unit suites** covering **142 test groups**, plus **4 integration specs** in `test/integration/`:
+CodeRun's dependency-free test harness (`test/runAllTests.js`) orchestrates **22 unit suites** covering **143 test groups**, plus **4 integration specs** in `test/integration/`:
 
 * **Core Security, Locks & Tool Integrity (Vectors 1–50):**
   * Session isolation across terminal instances and permission choices.
@@ -109,6 +109,7 @@ CodeRun's dependency-free test harness (`test/runAllTests.js`) orchestrates **22
   * Token estimation, `budget_impossible` / `Stage 6` emergency tail capping, single-pipeline `buildWireMessages` + `sanitizeProviderWireWithMap`, pinned original goal + capped follow-up retention across compaction, `finally`-scoped active runtime notices, unknown-model 32K fallback logging, and generous `USER RULES` section caps (`Vectors 99, 105`).
   * Metadata-only `index.db` (`0` chunk rows), legacy chunk purge/migration (`v2/v3 -> v4`), bounded `searchManager` lookup/grep (`Vector 105B`), and externalized `.snap` checkpoint storage + legacy inline spill + disk unlink on delete/trim (`Vector 120`).
   * Live interactive terminal input (`terminal_input` with Windows backslash preservation, `background` routing, post-timeout idle-shell guard, `waiting_for_input`, and `stop_terminal` isolation — `Vector 119`).
+  * OpenAI `/v1/responses` streaming & tool-calling adapter (`providerResponses.js`), bounded 64-entry endpoint mode cache, HTTP 400 auto-recovery, and `reasoningEffort` / `openai-responses` settings persistence + error hints (`Vector 121`).
   * GlobalStorage migration, UI reload parity (`storageAdapterAndUiParity`, `chatDedupeAndHydration`), sequential stateful tool serialization, `selectOption` DOM verification, two-phase bootstrap, overlay sidebar dismiss, Step-A dedupe (`Vector 118`), `jsonl_v1` append + ref-counted `blobs/` (`Phase 3`), Reels-style bidirectional scroll sliding window (`Phase 4`), and `O(Active)` tail hydration + disk `recall_tool_result` (`Phase 5`).
 * **Standalone Integration Specs (`test/integration/`):**
   * `mcpIntegration.test.js` (**5 test groups**): Windows `DEP0190`-free stdio spawn specs, direct JSON-RPC MCP handshake & execution, dynamic MCP server lifecycle & permission gating, built-in tool toggles, and `add_mcp_server` / `list_mcp_servers` / `install_mcp_package` / `remove_mcp_server`.

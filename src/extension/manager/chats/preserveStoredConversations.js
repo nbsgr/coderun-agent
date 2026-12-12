@@ -2,12 +2,10 @@
 // VS CODE GLOBAL STATE TOOL DATA PROTECTOR
 // ==========================================
 
+import * as wg from '../agent/wireCompactionMarkerGuard.js';
+
 function isCompactedToolText(text) {
-  var str = typeof text === 'string' ? text.trim() : '';
-  if (!str) return false;
-  if (str.indexOf('[... Tool output trimmed pre-flight') !== -1) return true;
-  if (/^(?:✅|❌)\s+.+\s+(?:successfully|failed)\.?$/i.test(str)) return true;
-  return false;
+  return wg.isCompactedWireText(text);
 }
 
 // Merge persisted result metadata (diffs, permissions, checkpoints, entries, media) safely
@@ -168,20 +166,7 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
           }
         }
         if (oldAsst) {
-          var nextAsst = Object.assign({}, msg);
-          if (!nextAsst.thinking && oldAsst.thinking) nextAsst.thinking = oldAsst.thinking;
-          if (!nextAsst.reasoning_content && oldAsst.reasoning_content) nextAsst.reasoning_content = oldAsst.reasoning_content;
-          if (!nextAsst.thought && oldAsst.thought) nextAsst.thought = oldAsst.thought;
-          if ((!nextAsst.content || nextAsst.content === '(No response)') && oldAsst.content) nextAsst.content = oldAsst.content;
-          if ((!Array.isArray(nextAsst.tool_calls) || nextAsst.tool_calls.length === 0) && Array.isArray(oldAsst.tool_calls) && oldAsst.tool_calls.length > 0) {
-            nextAsst.tool_calls = oldAsst.tool_calls;
-          }
-          if (typeof oldAsst.seq === 'number' && Number.isFinite(oldAsst.seq) && typeof nextAsst.seq !== 'number') {
-            nextAsst.seq = oldAsst.seq;
-          }
-          if (!nextAsst.msgId && oldAsst.msgId) {
-            nextAsst.msgId = oldAsst.msgId;
-          }
+          var nextAsst = wg.mergePreservedAssistantMessage(oldAsst, msg, null, false);
           nextMessages.push(nextAsst);
         } else {
           nextMessages.push(msg);

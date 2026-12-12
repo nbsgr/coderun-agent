@@ -2,6 +2,8 @@ import OpenAI from 'openai';
 import { safeReadJson } from '../agents/config/utils.js';
 import { extractModelModality, getProviderTimeout, getProviderStreamIdleTimeout } from './modelClassifier.js';
 import { applyConfiguredOutputTokenLimit, withStreamTimeout } from './providerUtils.js';
+import * as pr from './providerResponses.js';
+import * as rf from './executeWithResponsesFallback.js';
 
 function normalizeCompatibleBaseUrl(rawBaseUrl, defaultUrl) {
   var baseUrl = rawBaseUrl ? String(rawBaseUrl).trim().replace(/\/+$/, '') : (defaultUrl || '');
@@ -25,8 +27,8 @@ function createClient(config) {
   });
 }
 
-export async function* chat(config, messages, tools, reqOpts) {
-  var client = createClient(config);
+async function* streamCompatibleCompletions(config, messages, tools, reqOpts, overrides) {
+  var client = (reqOpts && reqOpts.openaiClientOverride) ? reqOpts.openaiClientOverride : createClient(config);
   var body = {
     model: config.model,
     messages: convertMessages(messages, config),
@@ -34,12 +36,13 @@ export async function* chat(config, messages, tools, reqOpts) {
     stream_options: { include_usage: true }
   };
   applyConfiguredOutputTokenLimit(body, config);
+  var explicitEffort = (overrides && overrides.reasoningEffort) || (config && (config.reasoningEffort || config.reasoning_effort));
   var isInception = !!((config.baseUrl && config.baseUrl.toLowerCase().indexOf('inceptionlabs') !== -1) ||
                        (config.model && config.model.toLowerCase().indexOf('mercury') !== -1));
-  if (isInception) {
-    if (!body.reasoning_effort) {
-      body.reasoning_effort = config.reasoning_effort || 'medium';
-    }
+  if (explicitEffort) {
+    body.reasoning_effort = String(explicitEffort).trim().toLowerCase();
+  } else if (isInception) {
+    body.reasoning_effort = 'medium';
   }
 
   if (tools && tools.length) body.tools = tools;
@@ -93,6 +96,10 @@ export async function* chat(config, messages, tools, reqOpts) {
     }
     throw streamErr;
   }
+}
+
+export async function* chat(config, messages, tools, reqOpts) {
+  yield* rf.executeWithResponsesFallback(config, messages, tools, reqOpts, streamCompatibleCompletions, pr.chat);
 }
 
 function normalizeCompatibleModelList(rawEntries) {

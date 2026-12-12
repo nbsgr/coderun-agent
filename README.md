@@ -24,7 +24,7 @@ code --install-extension Bala-Siva-Ganesh.ai-agent
 # Or build/test locally from source:
 npm install && npm run lint && npm test
 ```
-Press `F5` in VS Code to launch the Extension Development Host, open CodeRun from the Activity Bar, and configure your provider (local **Ollama** or cloud API keys). Read [CONTRIBUTING.md](CONTRIBUTING.md) for the complete plain-JavaScript style contract (`Controller → Manager → Repository` / UI `Controller → Manager`, no TypeScript/arrows/classes) and all **142** test groups.
+Press `F5` in VS Code to launch the Extension Development Host, open CodeRun from the Activity Bar, and configure your provider (local **Ollama** or cloud API keys). Read [CONTRIBUTING.md](CONTRIBUTING.md) for the complete plain-JavaScript style contract (`Controller → Manager → Repository` / UI `Controller → Manager`, no TypeScript/arrows/classes) and all **143** test groups.
 
 ---
 
@@ -302,7 +302,7 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **Opt-In On-Device STT & Responsive Overlay Sidebar** | Consent-gated STT (`sttControlService.js`, `enableStt: false` default, immediate RAM unload) & capture-phase narrow-drawer dismiss (`sidebarThreads.js`) | ✅ **Zero idle RAM & hidden mic** until opted in; `<= 520px` overlay sidebar closes on chat-area click while wide mode stays pinned |
 | **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
 | **Reels-Style Sliding Window & `jsonl_v1` Storage** | Indexed `jsonl_v1` + `blobs/` (`>= 64 KB`), `4 MB` / `60` direct gate, auto `18`-step scroll paging, `8 MB` / `60`-step eviction (steady `~5.75 MB` / `42` steps), `<= 2` / `<= 10 MB` LRU cache, and snapshot-backed `O(Active)` LLM tail hydration | ✅ **Bounded Chat UI Caches & Streaming Readers** Handles large chats cleanly (`read_file_lines` heap delta `+6.37 MB -> -3.28 MB` on 200 MB slice vs legacy full-read); cache thresholds are not a process-wide RAM cap |
-| **Adversarial & Integration Tests** | Modular unit & integration test harness (`test/runAllTests.js`, `test/unit/`, `test/integration/`) + `scripts/verifyChatDedupeDryRun.js` with 0 external dependencies | ✅ **142 Test Groups across 22 unit suites** (+4 standalone integration specs including the **5-group MCP suite** & live dry-run audit) |
+| **Adversarial & Integration Tests** | Modular unit & integration test harness (`test/runAllTests.js`, `test/unit/`, `test/integration/`) + `scripts/verifyChatDedupeDryRun.js` with 0 external dependencies | ✅ **143 Test Groups across 22 unit suites** (+4 standalone integration specs including the **5-group MCP suite** & live dry-run audit) |
 
 
 ---
@@ -418,7 +418,7 @@ cd coderun-agent
 # Install dependencies
 npm install
 
-# Run lint, complete adversarial suite (142 groups across 22 suites), MCP integration suite, and dry-run audit
+# Run lint, complete adversarial suite (143 groups across 22 suites), MCP integration suite, and dry-run audit
 npm run lint
 npm test
 node test/integration/mcpIntegration.test.js
@@ -440,7 +440,7 @@ node scripts/compareCompactionEngines.js
 
 ## 🧪 Verification, Test Suites & Known Limitations
 
-CodeRun's dependency-free harness (`test/runAllTests.js`) executes **22 unit suites** covering **142 adversarial test groups** with mocked VS Code APIs (`node scripts/ensure-vscode-mock.js`), alongside **4 standalone integration specs** (`test/integration/`). See [CONTRIBUTING.md](CONTRIBUTING.md) for the complete vector-by-vector matrix.
+CodeRun's dependency-free harness (`test/runAllTests.js`) executes **22 unit suites** covering **143 adversarial test groups** with mocked VS Code APIs (`node scripts/ensure-vscode-mock.js`), alongside **4 standalone integration specs** (`test/integration/`). See [CONTRIBUTING.md](CONTRIBUTING.md) for the complete vector-by-vector matrix.
 
 ```bash
 npm run lint
@@ -469,8 +469,8 @@ coderun-ollama/
 │   ├── media-generation.png
 │   └── user-avatar.svg
 │
-├── CONTRIBUTING.md                   ← Plain-JS style contract & complete 142-group test matrix
-├── test/                             ← Modular regression & integration suite (142 adversarial groups across 22 unit suites + 4 integration specs)
+├── CONTRIBUTING.md                   ← Plain-JS style contract & complete 143-group test matrix
+├── test/                             ← Modular regression & integration suite (143 adversarial groups across 22 unit suites + 4 integration specs)
 │   ├── runAllTests.js                ← Unified test orchestrator across 22 unit suites
 │   ├── unit/                         ← Domain suites (securityAndPaths, phase2WindowingAndDeltaSync, phase3JsonlAndBlobs, phase4SlidingWindow, phase5LongRunningContext, etc.)
 │   ├── integration/                  ← 4 standalone specs (mcpIntegration [5 groups], binaryCheckpoint, qwenCleanup, traceConcurrentSave)

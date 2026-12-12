@@ -229,6 +229,7 @@ export function spawnSubagent(options, parentContext) {
             childConfig.baseUrl = provCfg.baseUrl;
             childConfig.apiKey = provCfg.apiKey;
             childConfig.apiType = provCfg.apiType;
+            childConfig.reasoningEffort = provCfg.reasoningEffort || '';
             if (provCfg.needsKey !== undefined) childConfig.needsKey = provCfg.needsKey;
             if (provCfg.model && !targetModel) targetModel = provCfg.model;
           } else {

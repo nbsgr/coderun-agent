@@ -17,6 +17,26 @@ export var PROVIDER_DEFAULT_URLS = {
   groq: "https://api.groq.com/openai/v1",
   compatible: ""
 };
+export var API_TYPE_LABELS = {
+  openai: 'Compatible',
+  'openai-responses': 'Responses',
+  anthropic: 'Anthropic',
+  gemini: 'Gemini'
+};
+
+// Format display label for saved provider dropdowns using Open/Closed lookup
+export function formatProviderDisplayLabel(providerName, savedCfg) {
+  var nameStr = String(providerName || '');
+  if (!nameStr) return '';
+  if (nameStr.startsWith('compatible:')) {
+    var shortName = nameStr.substring(11);
+    var apiType = (savedCfg && savedCfg.apiType) || 'openai';
+    var typeLabel = API_TYPE_LABELS[apiType] || 'Compatible';
+    return shortName + ' (' + typeLabel + ')';
+  }
+  return nameStr.charAt(0).toUpperCase() + nameStr.slice(1);
+}
+
 export var STORAGE_KEY = "coderun_conversations";
 export var SETTINGS_KEY = "coderun_settings";
 export var MODEL_KEY = "coderun_selected_model";
@@ -76,6 +96,8 @@ export var state = {
     baseUrl: DEFAULT_BASE_URL,
     apiKey: "",
     model: "",
+    apiType: "openai",
+    reasoningEffort: "",
     maxIterations: 20,
     streaming: true,
     showThinking: true,

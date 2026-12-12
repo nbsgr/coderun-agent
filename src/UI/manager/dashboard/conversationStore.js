@@ -734,10 +734,12 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
         firstNew.kind === 'checkpoint' ||
         firstNew.kind === 'notice' ||
         firstNew._isCompactedCheckpoint ||
+        firstNew._isCompactedFoldGroup ||
         firstNew.isSystemFeedback ||
         firstNew.source === 'runtime_feedback' ||
         firstNewText.startsWith('## COMPACTED CONTEXT CHECKPOINT') ||
-        firstNewText.startsWith('[SYSTEM RUNTIME NOTICE:')
+        firstNewText.startsWith('[SYSTEM RUNTIME NOTICE:') ||
+        firstNewText.startsWith('[Earlier steps in this task (')
       )
     );
     var convWindowed = isConversationWindowed(conversation);
@@ -791,10 +793,12 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
           newMessages[ma].kind === 'checkpoint' ||
           newMessages[ma].kind === 'notice' ||
           newMessages[ma]._isCompactedCheckpoint ||
+          newMessages[ma]._isCompactedFoldGroup ||
           newMessages[ma].isSystemFeedback ||
           newMessages[ma].source === 'runtime_feedback' ||
           String(newMessages[ma].content || '').trim().startsWith('## COMPACTED CONTEXT CHECKPOINT') ||
-          String(newMessages[ma].content || '').trim().startsWith('[SYSTEM RUNTIME NOTICE:')
+          String(newMessages[ma].content || '').trim().startsWith('[SYSTEM RUNTIME NOTICE:') ||
+          String(newMessages[ma].content || '').trim().startsWith('[Earlier steps in this task (')
         )) {
           continue;
         }
@@ -845,6 +849,7 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
           nMsg.kind = oldMsg.kind;
         }
         pt.preserveExistingToolFields(nMsg, oldMsg);
+        pt.preserveExistingAssistantFields(nMsg, oldMsg);
         mergedAll.push(nMsg);
       }
       if (mergedAll.length > 0) {
@@ -873,9 +878,9 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
         var cand = newMessages[k];
         if (!cand) continue;
         if (k === 0 && cand.role === 'user') continue;
-        if (cand.kind === 'checkpoint' || cand.kind === 'notice' || cand._isCompactedCheckpoint || cand.isSystemFeedback || cand.source === 'runtime_feedback') continue;
+        if (cand.kind === 'checkpoint' || cand.kind === 'notice' || cand._isCompactedCheckpoint || cand._isCompactedFoldGroup || cand.isSystemFeedback || cand.source === 'runtime_feedback') continue;
         var candText = typeof cand.content === 'string' ? cand.content.trim() : '';
-        if (candText.startsWith('## COMPACTED CONTEXT CHECKPOINT') || candText.startsWith('[SYSTEM RUNTIME NOTICE:')) continue;
+        if (candText.startsWith('## COMPACTED CONTEXT CHECKPOINT') || candText.startsWith('[SYSTEM RUNTIME NOTICE:') || candText.startsWith('[Earlier steps in this task (')) continue;
         var item = Object.assign({}, cand);
         ensureUiMsgId(item);
         if (!item.model) item.model = ds.state.selectedModel || '';

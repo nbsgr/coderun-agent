@@ -13,9 +13,11 @@ export var DEFAULT_STEADY_WINDOW_MAX_STEPS = 42;
 export var DEFAULT_SLIDING_CHUNK_SIZE = 18;
 export var SCROLL_SENTINEL_PX = 340;
 
-function isSafeStepSliceStart(msg) {
+function isSafeStepSliceStart(msg, prevMsg, allowAssistantSplit) {
   if (!msg || typeof msg !== 'object') return false;
-  if (msg.role === 'assistant') return true;
+  if (allowAssistantSplit && msg.role === 'assistant') {
+    return !prevMsg || prevMsg.role !== 'user';
+  }
   if (msg.role !== 'user') return false;
   if (msg.kind === 'notice' || msg.kind === 'checkpoint') return false;
   if (msg.isSystemFeedback === true || msg._isCompactedCheckpoint === true) return false;
@@ -41,17 +43,22 @@ export function computeMessagesSerializedBytes(messages) {
   return total;
 }
 
-// Partition a contiguous message array into measurable DOM chunks on safe user/assistant step boundaries
+// Partition a contiguous message array into measurable DOM chunks without splitting normal user+assistant turns
 export function partitionMessagesIntoWindowChunks(messages, targetChunkSize) {
   if (!Array.isArray(messages) || messages.length === 0) return [];
   var sizeGoal = (typeof targetChunkSize === 'number' && targetChunkSize >= 4) ? Math.floor(targetChunkSize) : DEFAULT_SLIDING_CHUNK_SIZE;
+  var assistantFallbackLimit = sizeGoal + 2;
   var chunks = [];
   var startIdx = 0;
 
   while (startIdx < messages.length) {
     var endExclusive = Math.min(messages.length, startIdx + sizeGoal);
     if (endExclusive < messages.length) {
-      while (endExclusive < messages.length && messages[endExclusive] && !isSafeStepSliceStart(messages[endExclusive])) {
+      while (endExclusive < messages.length && messages[endExclusive]) {
+        var allowAssistantSplit = (endExclusive - startIdx) >= assistantFallbackLimit;
+        if (isSafeStepSliceStart(messages[endExclusive], messages[endExclusive - 1], allowAssistantSplit)) {
+          break;
+        }
         endExclusive++;
       }
     }
@@ -267,7 +274,23 @@ export function handleSlidingWindowScroll(chatCtx) {
   var ws = ensureSlidingWindowState(chatCtx);
   var msgList = chatCtx && chatCtx.msgList;
   var conv = chatCtx && chatCtx.conversation;
-  if (!ws || !msgList || !conv || (!conv.hasMoreOlder && !conv.hasMoreNewer && !conv.isWindowed)) return;
+  if (!ws || !msgList || !conv) return;
+
+  // Never leave stale empty spacer heights visible when that side has no unloaded messages remaining
+  if (ws.topSpacerHeightPx > 0 && !conv.hasMoreOlder) {
+    ws.topSpacers = [];
+    ws.topSpacerHeightPx = 0;
+    var staleTopSpacer = msgList.querySelector('.cr-window-top-spacer');
+    if (staleTopSpacer) staleTopSpacer.style.height = '0px';
+  }
+  if (ws.bottomSpacerHeightPx > 0 && !conv.hasMoreNewer) {
+    ws.bottomSpacers = [];
+    ws.bottomSpacerHeightPx = 0;
+    var staleBotSpacer = msgList.querySelector('.cr-window-bottom-spacer');
+    if (staleBotSpacer) staleBotSpacer.style.height = '0px';
+  }
+
+  if (!conv.hasMoreOlder && !conv.hasMoreNewer && !conv.isWindowed) return;
   if (msgList._programmaticScroll) return;
 
   function runCheck() {

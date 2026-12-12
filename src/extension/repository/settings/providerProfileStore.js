@@ -31,7 +31,7 @@ export function getSavedProviderProfile(context, provider) {
   return all[provider] || null;
 }
 
-// Save one provider's non-secret profile (baseUrl, model, apiType)
+// Save one provider's non-secret profile (baseUrl, model, apiType, reasoningEffort)
 export async function saveProviderProfile(context, provider, profile) {
   if (!context || !context.globalState || typeof context.globalState.update !== 'function' || !provider) {
     return false;
@@ -40,7 +40,8 @@ export async function saveProviderProfile(context, provider, profile) {
   all[provider] = {
     baseUrl: (profile && profile.baseUrl) || '',
     model: (profile && profile.model) || '',
-    apiType: (profile && profile.apiType) || 'openai'
+    apiType: (profile && profile.apiType) || 'openai',
+    reasoningEffort: (profile && profile.reasoningEffort) || ''
   };
   await context.globalState.update(STORAGE_KEYS.PROVIDER_CONFIGS, JSON.stringify(all));
   return true;

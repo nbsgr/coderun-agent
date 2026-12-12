@@ -345,6 +345,39 @@ export async function runPhase4SlidingWindowTests() {
       null,
       'Scroll in middle viewport performs zero network/IPC loads'
     );
+
+    // Multi-turn chunking must keep user prompts paired with their assistant replies (no orphan assistant start under spacer)
+    var multiTurnMsgs = [];
+    for (var mti = 0; mti < 12; mti++) {
+      multiTurnMsgs.push({ role: 'user', seq: (mti * 3) + 1, content: 'User turn #' + mti });
+      multiTurnMsgs.push({ role: 'assistant', seq: (mti * 3) + 2, content: 'Thinking/tool', tool_calls: [{ id: 'tc_' + mti, function: { name: 'list_directory', arguments: '{}' } }] });
+      multiTurnMsgs.push({ role: 'tool', seq: (mti * 3) + 3, tool_call_id: 'tc_' + mti, content: 'ok' });
+    }
+    var multiChunks = sw.partitionMessagesIntoWindowChunks(multiTurnMsgs, 4);
+    at.ok(multiChunks.length >= 2, 'Multi-turn conversation splits across chunks cleanly');
+    for (var mci = 0; mci < multiChunks.length; mci++) {
+      at.strictEqual(multiChunks[mci].messages[0].role, 'user', 'Chunk #' + mci + ' starts cleanly on a user turn');
+    }
+
+    // Stale empty top spacer must reset to 0px when !conv.hasMoreOlder so top viewport never stays blank
+    var staleSpacerEl = { style: { height: '2400px' } };
+    var staleMsgList = {
+      _programmaticScroll: false,
+      scrollTop: 0,
+      scrollHeight: 2600,
+      clientHeight: 600,
+      querySelector: function findSpacer(sel) {
+        return sel === '.cr-window-top-spacer' ? staleSpacerEl : null;
+      }
+    };
+    var staleChatCtx = {
+      msgList: staleMsgList,
+      conversation: { id: 'c_stale', hasMoreOlder: false, hasMoreNewer: false, isWindowed: true },
+      _slidingWin: { topSpacers: [{ count: 10, heightPx: 2400 }], bottomSpacers: [], topSpacerHeightPx: 2400, bottomSpacerHeightPx: 0, pendingOlder: false, pendingNewer: false, scrollRAF: null }
+    };
+    sw.handleSlidingWindowScroll(staleChatCtx);
+    at.strictEqual(staleChatCtx._slidingWin.topSpacerHeightPx, 0, 'Stale topSpacerHeightPx resets to 0 when no older messages remain');
+    at.strictEqual(staleSpacerEl.style.height, '0px', 'Stale .cr-window-top-spacer DOM height resets to 0px');
     console.log('Phase 4 Pure UI Sliding Window Logic Passed.');
 
     // Test 4: Host conversationsService Bidirectional IPC & Budget Attachment

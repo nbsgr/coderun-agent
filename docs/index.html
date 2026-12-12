@@ -1878,7 +1878,7 @@
           <li><a href="#rules-engine" class="sidebar-link">Global & Workspace Rules</a></li>
           <li><a href="#engineering-contract" class="sidebar-link">Engineering Contract</a></li>
           <li><a href="#keyboard-shortcuts" class="sidebar-link">Keyboard Shortcuts UI</a></li>
-          <li><a href="#test-suite" class="sidebar-link">142 Adversarial Tests</a></li>
+          <li><a href="#test-suite" class="sidebar-link">143 Adversarial Tests</a></li>
           <li><a href="#troubleshooting" class="sidebar-link">Troubleshooting & FAQ</a></li>
         </ul>
       </div>
@@ -2020,7 +2020,7 @@
           </div>
           <pre><code>D:\coderun-ollama/
 ├── icons/                            ← Brand, logo, and avatar media assets
-├── test/                             ← 142-group modular test suite across 22 unit suites (+4 integration specs incl. 5-group MCP suite) (runAllTests.js, unit/, integration/, helpers/, mocks/)
+├── test/                             ← 143-group modular test suite across 22 unit suites (+4 integration specs incl. 5-group MCP suite) (runAllTests.js, unit/, integration/, helpers/, mocks/)
 ├── src/
 │   ├── extension/                    ← 100% Backend Extension Host Logic
 │   │   ├── main/                     ← Lifecycle &amp; activation (extension.js, agentview-manager.js, commands-manager.js, html-manager.js)
@@ -2174,7 +2174,7 @@
               <tr>
                 <td><strong>Adversarial &amp; Integration Test Suites</strong></td>
                 <td>Standalone harness (<code>test/runAllTests.js</code>) + 4 integration specs + dry-run dedupe verification with zero external dependencies</td>
-                <td><span class="pill-badge green">✅ 142 Test Groups</span> Comprehensive coverage across 22 unit suites, 4 integration specs (5-group MCP suite), and live chat dry-run</td>
+                <td><span class="pill-badge green">✅ 143 Test Groups</span> Comprehensive coverage across 22 unit suites, 4 integration specs (5-group MCP suite), and live chat dry-run</td>
               </tr>
             </tbody>
           </table>
@@ -4445,9 +4445,9 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
 
       <!-- Adversarial Test Suite -->
       <section id="test-suite">
-        <h2 class="section-heading">🧪 142 Adversarial Regression &amp; Integration Test Suites</h2>
+        <h2 class="section-heading">🧪 143 Adversarial Regression &amp; Integration Test Suites</h2>
         <p>
-          The current regression suite contains <strong>142 adversarial test groups across 22 unit suites</strong> (<code>test/unit/</code>) with mocked VS Code host APIs, plus <strong>4 standalone integration specs</strong> (<code>test/integration/</code>, including the <strong>5-group MCP integration suite</strong>), ESLint AST checks (<code>npm run lint</code>), and live storage dedupe verification (<code>scripts/verifyChatDedupeDryRun.js</code>) with 0 external dependencies. Live Extension Host (<code>F5</code>) Process Explorer memory profiling, real PTY prompts, browser visuals, and multi-turn local/cloud LLM sessions require manual smoke testing.
+          The current regression suite contains <strong>143 adversarial test groups across 22 unit suites</strong> (<code>test/unit/</code>) with mocked VS Code host APIs, plus <strong>4 standalone integration specs</strong> (<code>test/integration/</code>, including the <strong>5-group MCP integration suite</strong>), ESLint AST checks (<code>npm run lint</code>), and live storage dedupe verification (<code>scripts/verifyChatDedupeDryRun.js</code>) with 0 external dependencies. Live Extension Host (<code>F5</code>) Process Explorer memory profiling, real PTY prompts, browser visuals, and multi-turn local/cloud LLM sessions require manual smoke testing.
         </p>
         <div class="code-container">
           <div class="code-header">
@@ -4523,7 +4523,7 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
         <li class="toc-item"><a href="#rules-engine" class="toc-link">Rules Engine</a></li>
         <li class="toc-item"><a href="#engineering-contract" class="toc-link">Engineering Contract</a></li>
         <li class="toc-item"><a href="#keyboard-shortcuts" class="toc-link">Keyboard Shortcuts</a></li>
-        <li class="toc-item"><a href="#test-suite" class="toc-link">142 Test Suite</a></li>
+        <li class="toc-item"><a href="#test-suite" class="toc-link">143 Test Suite</a></li>
         <li class="toc-item"><a href="#troubleshooting" class="toc-link">Troubleshooting &amp; FAQ</a></li>
       </ul>
     </aside>

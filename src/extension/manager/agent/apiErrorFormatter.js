@@ -100,7 +100,16 @@ export function formatAgentApiError(err, config, currentTokens) {
   if (errCode && errCode !== errStatus) parts.push('(Code: ' + errCode + ')');
   if (causeMsg && causeMsg !== rawMsg) parts.push('Cause: ' + causeMsg);
 
-  return parts.join(': ');
+  var combined = parts.join(': ');
+  var lowerCombined = combined.toLowerCase();
+  if (
+    (lowerCombined.indexOf('reasoning_effort') !== -1 && lowerCombined.indexOf('function tools') !== -1) ||
+    lowerCombined.indexOf('/v1/responses') !== -1
+  ) {
+    combined += '\n• Recommendation: Set API Type to "OpenAI Responses (/v1/responses)" for compatible providers, or change "Reasoning Effort" to "none" in Settings if this endpoint only supports /v1/chat/completions.';
+  }
+
+  return combined;
 }
 
 export async function attemptMediaAutoRecovery(errMsg, provider, config, effectivePrompt, sessionId, sendEvent) {

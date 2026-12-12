@@ -4,10 +4,12 @@ All notable changes to **CodeRun AI Agent** are documented in this file.
 
 ## [1.9.8] - 2026-12-12
 
-### Terminal & Browser Fixes
+### Terminal, Provider & Browser Fixes
+- **OpenAI `/v1/responses` Adapter & Reasoning Effort Control**: Added a modular `/v1/responses` streaming + tool-calling provider adapter (`providerResponses.js` & `src/extension/providers/responses/`), automatic HTTP 400 fallback across `providerOpenAI.js` and `providerCompatible.js` with a bounded 64-entry endpoint mode cache, explicit `apiType: 'openai-responses'` and `reasoningEffort` (`Auto`, `none`, `low`, `medium`, `high`, `xhigh`, `max`) controls across VS Code settings, saved provider profiles, and the Settings panel, plus actionable HTTP 400 hints (**Vector 121**).
 - **Literal Path Preservation in `terminal_input`**: Removed global `\n` / `\t` escape expansion in `sendTerminalInput` (`terminalControls.js`) and trimmed only trailing newline markers, preventing corruption of Windows paths such as `C:\new\temp\file.txt` (**Vector 119**).
 
-### Storage & Memory Improvements
+### Storage, Compaction & Memory Improvements
+- **1M Token Working Ceiling & Image Token Calibration**: Raised `coderun.compaction.workingCeiling` / `WORKING_CEILING_DEFAULT` from `200,000` to `1,000,000` tokens across extension host, schema, and `gpt-6` (`1047576`) UI/backend limit tables. Aligned `estimateMessageRawTokens` (`compactionGroupHelpers.js`) with `stripContentImagesForEstimate` so base64 image attachments count ~`1,500` tokens rather than raw base64 byte length, extended Stage 6 to trim oversized tail `tool_calls` arguments + strip tail images before `budget_impossible`, reconciled against assembled wire totals to prevent incremental drift, and added Windows `EPERM`/`EBUSY`/`EACCES` `copyFile` fallback to atomic chat file saves.
 - **Externalized File Checkpoint Snapshots**: Moved pre-mutation file snapshot bodies out of `sql.js` WASM memory (`index.db`) into atomic `.snap` files under `<storageDir>/checkpoints/`, storing compact `'__CP_FILE__:<id>.snap'` references in SQLite (`checkpointStore.js`, `checkpointFacade.js`). Bumped `INDEX_DB_VERSION` to `4` in `knowledgeDbState.js` to spill legacy inline checkpoints during startup migration and unlink `.snap` files on delete or trim (**Vectors 105B, 120**).
 
 ### Documentation & Repository Hygiene

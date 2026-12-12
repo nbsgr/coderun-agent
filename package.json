@@ -293,10 +293,25 @@
           "default": "openai",
           "enum": [
             "openai",
+            "openai-responses",
             "anthropic",
             "gemini"
           ],
-          "description": "API type for compatible provider (openai, anthropic, or gemini)"
+          "description": "API type for OpenAI/compatible providers (openai, openai-responses, anthropic, or gemini)"
+        },
+        "coderun.reasoningEffort": {
+          "type": "string",
+          "default": "",
+          "enum": [
+            "",
+            "none",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "description": "Optional reasoning effort level for reasoning models (empty uses server default; set 'none' if a /v1/chat/completions endpoint rejects function tools with reasoning)"
         },
         "coderun.baseUrl": {
           "type": "string",
@@ -444,9 +459,9 @@
         },
         "coderun.compaction.workingCeiling": {
           "type": "integer",
-          "default": 200000,
+          "default": 1000000,
           "minimum": 8192,
-          "description": "Soft upper token ceiling used by unified non-destructive compaction on large-window models to keep latency and RPM usage bounded."
+          "description": "Soft upper token ceiling (default 1,000,000) used by unified non-destructive compaction on large-window models to keep latency and RPM usage bounded."
         },
         "coderun.compaction.tokenSaver": {
           "type": "boolean",

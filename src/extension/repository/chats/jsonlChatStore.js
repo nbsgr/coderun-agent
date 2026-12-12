@@ -24,7 +24,7 @@ var INDEX_PAGE_SIZE = 512;
 var MAX_INDEX_MANIFEST_BYTES = 4194304;
 var READ_CHUNK_LIMIT_BYTES = 16 * 1024 * 1024;
 var VACUUM_MIN_DEAD_BYTES = 1048576; // 1 MB
-var WINDOWS_RENAME_BACKOFF_MS = [40, 120, 280];
+var WINDOWS_RENAME_BACKOFF_MS = [40, 120, 280, 600];
 var _jsonlTmpCounter = 0;
 var _jsonlOpChains = Object.create(null);
 
@@ -44,7 +44,7 @@ function waitDelayMs(ms) {
   });
 }
 
-async function renameAtomicWithRetry(tmpPath, targetPath) {
+export async function renameAtomicWithRetry(tmpPath, targetPath) {
   var lastErr = null;
   for (var attempt = 0; attempt <= WINDOWS_RENAME_BACKOFF_MS.length; attempt++) {
     try {
@@ -53,9 +53,20 @@ async function renameAtomicWithRetry(tmpPath, targetPath) {
     } catch (err) {
       lastErr = err;
       var code = err && err.code;
-      if ((code === 'EPERM' || code === 'EBUSY') && attempt < WINDOWS_RENAME_BACKOFF_MS.length) {
+      if ((code === 'EPERM' || code === 'EBUSY' || code === 'EACCES') && attempt < WINDOWS_RENAME_BACKOFF_MS.length) {
         await waitDelayMs(WINDOWS_RENAME_BACKOFF_MS[attempt]);
         continue;
+      }
+      // On Windows, copyFile + unlink succeeds even when a transient reader/AV lock blocks atomic rename
+      if (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES') {
+        console.warn('[STORAGE] Windows rename lock (' + code + '); falling back to copyFile for:', path.basename(targetPath));
+        await fs.promises.copyFile(tmpPath, targetPath);
+        try {
+          await fs.promises.unlink(tmpPath);
+        } catch (cleanErr) {
+          console.debug('[STORAGE] Post-copy temp cleanup note:', cleanErr ? cleanErr.message : cleanErr);
+        }
+        return true;
       }
       throw err;
     }

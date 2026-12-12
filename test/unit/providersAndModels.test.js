@@ -1044,5 +1044,202 @@ export async function runProvidersAndModelsTests(ctx) {
   console.log('✓ Vector 115 Passed: Non-blocking activation, legacy key migration & lazy UI verified.');
 
   // ================================================================
+  // VECTOR 121: OPENAI RESPONSES ADAPTER, AUTO-FALLBACK & REASONING EFFORT
+  // ================================================================
+  console.log('\n--- TEST 121: OpenAI Responses API (/v1/responses), 400 Auto-Recovery & reasoningEffort Settings ---');
+  var ri121 = await import('../../src/extension/providers/responses/convertResponsesInput.js');
+  var nt121 = await import('../../src/extension/providers/responses/normalizeResponsesTools.js');
+  var br121 = await import('../../src/extension/providers/responses/buildResponsesRequest.js');
+  var sp121 = await import('../../src/extension/providers/responses/createResponsesStreamParser.js');
+  var ec121 = await import('../../src/extension/providers/responses/responsesEndpointCache.js');
+  var pr121 = await import('../../src/extension/providers/providerResponses.js');
+  var po121 = await import('../../src/extension/providers/providerOpenAI.js');
+  var ae121 = await import('../../src/extension/manager/agent/apiErrorFormatter.js');
+  var dsUi121 = await import('../../src/UI/manager/dashboard/dashboardState.js');
+
+  ec121.clearEndpointModeCache();
+
+  // 1. Request + multi-turn translation + strict: false
+  var wireMsgs121 = [
+    { role: 'system', content: 'Always verify.' },
+    { role: 'user', content: 'Read a.js', images: ['data:image/png;base64,AAA'] },
+    { role: 'assistant', content: 'Checking...', tool_calls: [{ id: 'call_luna_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a.js"}' } }] },
+    { role: 'tool', tool_call_id: 'call_luna_1', content: 'console.log(1);' }
+  ];
+  var rawTools121 = [
+    { type: 'function', function: { name: 'read_file', description: 'Read file', parameters: { type: 'object', properties: { path: { type: 'string' }, opt: { type: 'boolean' } }, required: ['path'] } } }
+  ];
+  var req121 = br121.buildResponsesRequest({ model: 'gpt-6-luna', reasoningEffort: 'high', maxTokens: 2048 }, wireMsgs121, rawTools121);
+  assert.strictEqual(req121.instructions, 'Always verify.', 'System message maps to Responses instructions');
+  assert.strictEqual(req121.max_output_tokens, 2048, 'maxTokens maps to Responses max_output_tokens');
+  assert.deepStrictEqual(req121.reasoning, { effort: 'high', summary: 'auto' }, 'Explicit reasoningEffort includes effort + auto summary');
+  assert.strictEqual(req121.tools[0].name, 'read_file', 'Tool flattened for /v1/responses');
+  assert.strictEqual(req121.tools[0].strict, false, 'Tool passes strict: false for optional parameters');
+  assert.strictEqual(req121.input[0].content[1].type, 'input_image', 'User image converts to input_image part');
+  assert.strictEqual(req121.input[2].type, 'function_call', 'Assistant tool_call converts to function_call item');
+  assert.strictEqual(req121.input[2].call_id, 'call_luna_1', 'Assistant function_call preserves call_id');
+  assert.strictEqual(req121.input[3].type, 'function_call_output', 'Tool message converts to function_call_output item');
+  assert.strictEqual(req121.input[3].call_id, 'call_luna_1', 'Tool function_call_output preserves call_id');
+
+  var reqNone121 = br121.buildResponsesRequest({ model: 'gpt-6-luna', reasoningEffort: 'none' }, wireMsgs121, rawTools121);
+  assert.deepStrictEqual(reqNone121.reasoning, { effort: 'none' }, 'reasoningEffort=none omits reasoning summary');
+  assert.strictEqual(nt121.normalizeResponsesTools([]).length, 0, 'Empty tools normalize to empty array');
+  assert.strictEqual(ri121.convertMessagesToResponsesInput([]).input.length, 0, 'Empty messages convert cleanly');
+
+  // 2. SSE parser + summary 400 retry inside providerResponses.chat
+  var parser121 = sp121.createResponsesStreamParser();
+  var evThink121 = parser121.parseEvent({ type: 'response.reasoning_summary_text.delta', delta: 'Thinking step. ' });
+  var evText121 = parser121.parseEvent({ type: 'response.output_text.delta', delta: 'Done.' });
+  var evAdd121 = parser121.parseEvent({ type: 'response.output_item.added', output_index: 1, item: { type: 'function_call', id: 'fc_99', call_id: 'call_resp_99', name: 'run_terminal' } });
+  var evArg121 = parser121.parseEvent({ type: 'response.function_call_arguments.delta', output_index: 1, delta: '{"command":"ls"}' });
+  var evDone121 = parser121.parseEvent({ type: 'response.output_item.done', output_index: 1, item: { type: 'function_call', id: 'fc_99', call_id: 'call_resp_99', name: 'run_terminal', arguments: '{"command":"ls"}' } });
+  var evUsage121 = parser121.parseEvent({ type: 'response.completed', response: { usage: { input_tokens: 100, output_tokens: 40, total_tokens: 140, output_tokens_details: { reasoning_tokens: 15 } } } });
+  assert.strictEqual(evThink121.thinking, 'Thinking step. ', 'Parser extracts reasoning summary delta');
+  assert.strictEqual(evText121.content, 'Done.', 'Parser extracts output text delta');
+  assert.strictEqual(evAdd121.tool_calls[0].id, 'call_resp_99', 'Parser maps call_id over fc_ id for multi-turn compatibility');
+  assert.strictEqual(evArg121.tool_calls[0].function.arguments, '{"command":"ls"}', 'Parser extracts streamed function_call argument deltas');
+  assert.strictEqual(evDone121, null, 'output_item.done does not duplicate already streamed arguments');
+  assert.strictEqual(evUsage121.usage.prompt_tokens, 100, 'Usage maps input_tokens -> prompt_tokens');
+  assert.strictEqual(evUsage121.usage.reasoning_tokens, 15, 'Usage maps reasoning_tokens');
+
+  var respBodiesSeen121 = [];
+  var mockRespOnlyClient121 = {
+    responses: {
+      create: async function mockRespCreate(body) {
+        respBodiesSeen121.push(body);
+        if (body.reasoning && body.reasoning.summary) {
+          var sumErr = new Error('Unsupported parameter: reasoning.summary');
+          sumErr.status = 400;
+          throw sumErr;
+        }
+        async function* genEv() {
+          yield { type: 'response.output_text.delta', delta: 'Recovered without summary' };
+        }
+        return genEv();
+      }
+    }
+  };
+  var retryChunks121 = [];
+  for await (var rc121 of pr121.chat({ model: 'gpt-6-luna', baseUrl: 'https://proxy.example/v1', reasoningEffort: 'medium' }, [{ role: 'user', content: 'hi' }], rawTools121, { responsesClientOverride: mockRespOnlyClient121 })) {
+    retryChunks121.push(rc121);
+  }
+  assert.strictEqual(respBodiesSeen121.length, 2, 'Retries without reasoning.summary on proxy summary 400');
+  assert.strictEqual(retryChunks121[0].content, 'Recovered without summary', 'Streams content after summary fallback');
+
+  // 3. HTTP 400 auto-recovery (/chat/completions -> /responses) + bounded cache hit on 2nd call
+  var ccCalls121 = 0;
+  var respCalls121 = 0;
+  var mockDualOai121 = {
+    chat: {
+      completions: {
+        create: async function mockCcCreate121(body) {
+          ccCalls121 += 1;
+          var e400 = new Error("Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.");
+          e400.status = 400;
+          throw e400;
+        }
+      }
+    }
+  };
+  var mockDualResp121 = {
+    responses: {
+      create: async function mockRespOk121(body) {
+        respCalls121 += 1;
+        async function* okGen() {
+          yield { type: 'response.reasoning_summary_text.delta', delta: 'reasoned' };
+          yield { type: 'response.output_text.delta', delta: 'ok' };
+        }
+        return okGen();
+      }
+    }
+  };
+  var autoOut121 = [];
+  for await (var c121 of po121.chat({ provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-6-luna', reasoningEffort: 'medium' }, [{ role: 'user', content: 'test' }], rawTools121, { openaiClientOverride: mockDualOai121, responsesClientOverride: mockDualResp121 })) {
+    autoOut121.push(c121);
+  }
+  assert.strictEqual(ccCalls121, 1, 'First call tried /v1/chat/completions once before switching');
+  assert.strictEqual(respCalls121, 1, 'Auto-recovered via /v1/responses keeping reasoning active');
+  assert.strictEqual(autoOut121[0].thinking, 'reasoned', 'Streamed reasoning after auto-switch');
+  assert.strictEqual(ec121.getCachedEndpointMode('https://api.openai.com/v1', 'gpt-6-luna'), 'responses', 'Caches responses endpoint mode per (baseUrl, model)');
+
+  // 2nd call hits cached 'responses' directly without wasting a /chat/completions 400 round-trip
+  for await (var c2_121 of po121.chat({ provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-6-luna', reasoningEffort: 'medium' }, [{ role: 'user', content: 'next turn' }], rawTools121, { openaiClientOverride: mockDualOai121, responsesClientOverride: mockDualResp121 })) {
+    autoOut121.push(c2_121);
+  }
+  assert.strictEqual(ccCalls121, 1, 'Second call skips /v1/chat/completions using cached responses mode');
+  assert.strictEqual(respCalls121, 2, 'Second call goes directly to /v1/responses');
+
+  // Fallback when /responses returns 404: Auto mode falls back to reasoning_effort='none', explicit locked throws
+  var compatEffortsSeen121 = [];
+  var mockProxyNoRespOai = {
+    chat: {
+      completions: {
+        create: async function mockProxyCc(body) {
+          compatEffortsSeen121.push(body.reasoning_effort || '');
+          if (body.reasoning_effort !== 'none') {
+            var e400p = new Error("Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.");
+            e400p.status = 400;
+            throw e400p;
+          }
+          async function* okNoneGen() {
+            yield { choices: [{ delta: { content: 'fallback-none-ok' } }] };
+          }
+          return okNoneGen();
+        }
+      }
+    }
+  };
+  var mock404Resp = {
+    responses: {
+      create: async function mockResp404() {
+        var e404 = new Error('404 Not Found');
+        e404.status = 404;
+        throw e404;
+      }
+    }
+  };
+  var compatChunks121 = [];
+  for await (var c3_121 of providerCompatible.chat({ provider: 'compatible:proxy', baseUrl: 'https://no-resp.example/v1', model: 'gpt-6-luna' }, [{ role: 'user', content: 'hi' }], rawTools121, { openaiClientOverride: mockProxyNoRespOai, responsesClientOverride: mock404Resp })) {
+    compatChunks121.push(c3_121);
+  }
+  assert.strictEqual(compatEffortsSeen121[1], 'none', 'Auto mode falls back to reasoning_effort=none when /responses is 404');
+  assert.strictEqual(compatChunks121[0].content, 'fallback-none-ok', 'Fallback stream yields assistant output');
+  assert.strictEqual(ec121.getCachedEndpointMode('https://no-resp.example/v1', 'gpt-6-luna'), 'chat_no_reasoning', 'Caches chat_no_reasoning mode on 404 responses fallback');
+
+  var lockedFailed121 = false;
+  try {
+    for await (var c4_121 of providerCompatible.chat({ provider: 'compatible:locked', baseUrl: 'https://locked.example/v1', model: 'gpt-6-luna', reasoningEffort: 'high' }, [{ role: 'user', content: 'hi' }], rawTools121, { openaiClientOverride: mockProxyNoRespOai, responsesClientOverride: mock404Resp })) {
+      compatChunks121.push(c4_121);
+    }
+  } catch (lockedErr121) {
+    lockedFailed121 = lockedErr121.message.indexOf('reasoningEffort="high"') !== -1;
+  }
+  assert.strictEqual(lockedFailed121, true, 'Explicit non-none reasoningEffort rejects instead of silently downgrading when /responses is 404');
+  ec121.clearEndpointModeCache();
+
+  // 4. providerManager routing, profile store round-trip, UI label helper, and API error hint
+  var respProvider121 = providerManager.createProvider({ provider: 'compatible:exp', apiType: 'openai-responses', baseUrl: 'https://api.openai.com/v1' });
+  assert.strictEqual(typeof respProvider121.chat, 'function', 'providerManager exposes chat for openai-responses');
+  assert.strictEqual(dsUi121.formatProviderDisplayLabel('compatible:exp', { apiType: 'openai-responses' }), 'exp (Responses)', 'formatProviderDisplayLabel formats openai-responses cleanly');
+
+  var profStore121 = await import('../../src/extension/repository/settings/providerProfileStore.js');
+  var profGs121 = {};
+  var profCtx121 = {
+    globalState: {
+      get: function getProf121(k, d) { return Object.prototype.hasOwnProperty.call(profGs121, k) ? profGs121[k] : d; },
+      update: async function setProf121(k, v) { profGs121[k] = v; }
+    }
+  };
+  await profStore121.saveProviderProfile(profCtx121, 'openai', { baseUrl: 'https://api.openai.com/v1', model: 'gpt-6-luna', apiType: 'openai-responses', reasoningEffort: 'high' });
+  var savedProf121 = profStore121.getSavedProviderProfile(profCtx121, 'openai');
+  assert.strictEqual(savedProf121.apiType, 'openai-responses', 'Profile store persists openai-responses apiType');
+  assert.strictEqual(savedProf121.reasoningEffort, 'high', 'Profile store persists reasoningEffort');
+
+  var errHint121 = ae121.formatAgentApiError({ status: 400, message: "Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'." }, { model: 'gpt-6-luna' }, 0);
+  assert.ok(errHint121.indexOf('Reasoning Effort') !== -1 && errHint121.indexOf('/v1/responses') !== -1, 'formatAgentApiError appends actionable Responses & Reasoning Effort hint');
+
+  console.log('✓ Vector 121 Passed: OpenAI /v1/responses adapter, HTTP 400 auto-recovery, cache, and reasoningEffort settings verified.');
+
+  // ================================================================
   // VECTOR 102: BATCH 3 TOOLS, TERMINAL, DIFFS, PERMISSIONS & MCP
 }

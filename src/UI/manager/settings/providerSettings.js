@@ -61,6 +61,7 @@ export function applyVscodeSettings(vscodeSettings) {
   if (vscodeSettings.subagentMaxIterations !== undefined) ds.state.settings.subagentMaxIterations = vscodeSettings.subagentMaxIterations;
   if (vscodeSettings.subagentMaxDepth !== undefined) ds.state.settings.subagentMaxDepth = vscodeSettings.subagentMaxDepth;
   if (vscodeSettings.apiType !== undefined) ds.state.settings.apiType = vscodeSettings.apiType;
+  if (vscodeSettings.reasoningEffort !== undefined) ds.state.settings.reasoningEffort = vscodeSettings.reasoningEffort || '';
 
   updateSettingsUI();
   ms.updateModelBadge();
@@ -104,30 +105,25 @@ export function updateSettingsUI() {
     for (var i = 0; i < keys.length; i++) {
       var key = keys[i];
       if (key.startsWith('compatible:')) {
-        var name = key.substring(11);
         var cfg = configs[key] || {};
-        var type = cfg.apiType || 'openai';
-        var typeLabel = type === 'anthropic' ? 'Anthropic' : (type === 'gemini' ? 'Gemini' : 'Compatible');
-        html += '<option value="' + ds.esc(key) + '">' + ds.esc(name) + ' (' + typeLabel + ')</option>';
+        html += '<option value="' + ds.esc(key) + '">' + ds.esc(ds.formatProviderDisplayLabel(key, cfg)) + '</option>';
         if (key === currentProvider) {
           hasCurrentAsCustom = true;
         }
       }
     }
-    
+
     // If the current provider is compatible:XYZ but not saved yet
     if (currentProvider && currentProvider.startsWith('compatible:') && !hasCurrentAsCustom) {
-      var name = currentProvider.substring(11);
-      var type = ds.state.settings.apiType || 'openai';
-      var typeLabel = type === 'anthropic' ? 'Anthropic' : (type === 'gemini' ? 'Gemini' : 'Compatible');
-      html += '<option value="' + ds.esc(currentProvider) + '">' + ds.esc(name) + ' (' + typeLabel + ')</option>';
+      html += '<option value="' + ds.esc(currentProvider) + '">' + ds.esc(ds.formatProviderDisplayLabel(currentProvider, ds.state.settings)) + '</option>';
     }
-    
+
     html += '<option value="compatible">OpenAI/Anthropic/Gemini Compatible (New...)</option>';
     providerEl.innerHTML = html;
     providerEl.value = currentProvider;
   }
 
+  var showApiTypeSelector = isCompatible || currentProvider === 'openai';
   if (compNameGroup && compNameEl && compApiTypeGroup && compApiTypeEl) {
     if (isCompatible) {
       compNameGroup.style.display = 'flex';
@@ -140,6 +136,12 @@ export function updateSettingsUI() {
         compNameEl.value = '';
         compApiTypeEl.value = ds.state.settings.apiType || 'openai';
       }
+    } else if (showApiTypeSelector) {
+      compNameGroup.style.display = 'none';
+      compApiTypeGroup.style.display = 'flex';
+      compNameEl.value = '';
+      var openAiApiType = ds.state.settings.apiType === 'openai-responses' ? 'openai-responses' : 'openai';
+      compApiTypeEl.value = openAiApiType;
     } else {
       compNameGroup.style.display = 'none';
       compApiTypeGroup.style.display = 'none';
@@ -178,6 +180,8 @@ export function updateSettingsUI() {
     modelVal = ds.state.selectedModel;
   }
   if (modelEl) modelEl.value = modelVal;
+  var reasoningEffortEl = document.getElementById("cfgReasoningEffort");
+  if (reasoningEffortEl) reasoningEffortEl.value = ds.state.settings.reasoningEffort || '';
   if (maxIterEl) maxIterEl.value = ds.state.settings.maxIterations || 20;
   if (streamingEl) streamingEl.checked = ds.state.settings.streaming !== false;
   if (showThinkingEl) showThinkingEl.checked = ds.state.settings.showThinking !== false;
@@ -238,15 +242,7 @@ export function renderSavedProviders() {
   for (var i = 0; i < keys.length; i++) {
     var prov = keys[i];
     var cfg = configs[prov] || {};
-    var label = prov;
-    if (prov.startsWith('compatible:')) {
-      var name = prov.substring(11);
-      var type = cfg.apiType || 'openai';
-      var typeLabel = type === 'anthropic' ? 'Anthropic' : (type === 'gemini' ? 'Gemini' : 'Compatible');
-      label = name + ' (' + typeLabel + ')';
-    } else {
-      label = prov.charAt(0).toUpperCase() + prov.slice(1);
-    }
+    var label = ds.formatProviderDisplayLabel(prov, cfg);
     var keyMap = ds.state.providerHasKeyMap || {};
     var hasKey = keyMap[prov] ? '🔑' : '○';
     var defaultUrl = ds.PROVIDER_DEFAULT_URLS[prov] || '';
@@ -288,6 +284,7 @@ function loadProviderToForm(provider, cfg) {
   ds.state.hasApiKey = !!keyMap[provider];
   ds.state.settings.model = cfg.model || '';
   ds.state.settings.apiType = cfg.apiType || 'openai';
+  ds.state.settings.reasoningEffort = cfg.reasoningEffort || '';
 
   if (cfg.model) {
     ds.state.selectedModel = cfg.model;
@@ -363,6 +360,7 @@ export function handleCfgProviderChange() {
     ds.state.settings.apiKey = '';
     ds.state.settings.model = saved.model || '';
     ds.state.settings.apiType = saved.apiType || 'openai';
+    ds.state.settings.reasoningEffort = saved.reasoningEffort || '';
     var keyMap = ds.state.providerHasKeyMap || {};
     ds.state.hasApiKey = !!keyMap[provider];
   } else {
@@ -370,6 +368,7 @@ export function handleCfgProviderChange() {
     ds.state.settings.apiKey = '';
     ds.state.settings.model = '';
     ds.state.settings.apiType = 'openai';
+    ds.state.settings.reasoningEffort = '';
     ds.state.hasApiKey = false;
   }
 
@@ -426,6 +425,8 @@ export function handleSaveSettingsClick() {
     } else {
       newProvider = 'compatible';
     }
+  } else if (newProvider === 'openai' && compApiTypeEl && compApiTypeEl.value === 'openai-responses') {
+    customApiType = 'openai-responses';
   }
 
   var defaultUrl = ds.PROVIDER_DEFAULT_URLS[newProvider] !== undefined
@@ -434,6 +435,8 @@ export function handleSaveSettingsClick() {
   var newBaseUrl = document.getElementById("cfgBaseUrl").value.trim();
   var newApiKey = document.getElementById("cfgApiKey").value.trim();
   var newModel = document.getElementById("cfgModel").value.trim();
+  var reasoningEffortEl = document.getElementById("cfgReasoningEffort");
+  var newReasoningEffort = reasoningEffortEl ? String(reasoningEffortEl.value || '').trim() : '';
   var parsedMaxIter = parseInt(document.getElementById("cfgMaxIterations").value, 10);
   var newMaxIter = !isNaN(parsedMaxIter) ? parsedMaxIter : 20;
   if (newMaxIter < 1) newMaxIter = 1;
@@ -469,6 +472,7 @@ export function handleSaveSettingsClick() {
   ds.state.settings.ttsRate = newTtsRate;
   ds.state.settings.ttsVoice = newTtsVoice;
   ds.state.settings.apiType = customApiType;
+  ds.state.settings.reasoningEffort = newReasoningEffort;
   if (typeof window.setDictationEnabled === "function") {
     window.setDictationEnabled(newEnableStt);
   }
@@ -508,7 +512,8 @@ export function handleSaveSettingsClick() {
         enableTts: newEnableTts,
         ttsRate: newTtsRate,
         ttsVoice: newTtsVoice,
-        apiType: customApiType
+        apiType: customApiType,
+        reasoningEffort: newReasoningEffort
       },
       apiKey: apiKeyToSend
     });
