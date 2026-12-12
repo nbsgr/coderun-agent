@@ -28,7 +28,7 @@ export async function commitLockedFileWrite(opts) {
     var currentExisted = existsSync(target);
     if (currentExisted) {
       try {
-        currentDiskContent = await fs.readFile(target, 'utf-8');
+        currentDiskContent = await th.readBoundedUtf8File(target, th.MAX_MUTABLE_TEXT_BYTES, 'lockedFileWrite');
       } catch (readErr) {
         return { success: false, message: 'Failed to read file under lock: ' + readErr.message };
       }

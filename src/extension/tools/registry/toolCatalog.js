@@ -64,7 +64,7 @@ export function getBuiltinToolDescriptors() {
       aliases: ['read'],
       category: 'filesystem',
       readOnly: true,
-      description: 'Read the full contents of a file at the given relative workspace path or ~/.coderun/sandbox/ path.',
+      description: 'Read the full contents of a file at the given relative workspace path or ~/.coderun/sandbox/ path (max 256 KB). For files over 256 KB, use read_file_lines with start_line and end_line instead.',
       parameters: { file_path: { type: 'string', description: "Workspace relative path e.g. 'src/main.py' or sandbox path '~/.coderun/sandbox/demo.js'" } },
       required: ['file_path'],
       dangerous: true

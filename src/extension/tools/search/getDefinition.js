@@ -2,7 +2,6 @@
 // GET DEFINITION (LSP) TOOL
 // ==========================================
 
-import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import * as path from 'path';
 import { parseSymbols } from '../../context/knowledge/symbolParser.js';
@@ -52,7 +51,7 @@ export async function* getDefinitionTool(args, context) {
           var preview = '';
           try {
             if (existsSync(defFsPath)) {
-              var defContent = await fs.readFile(defFsPath, 'utf-8');
+              var defContent = await th.readBoundedUtf8File(defFsPath, th.MAX_INSPECT_FILE_BYTES, 'get_definition');
               preview = lh.getLineSnippet(defContent.split('\n'), defLine);
             }
           } catch (readErr) {
@@ -70,7 +69,7 @@ export async function* getDefinitionTool(args, context) {
     }
 
     if (definitions.length === 0) {
-      var sourceContent = await fs.readFile(target, 'utf-8');
+      var sourceContent = await th.readBoundedUtf8File(target, th.MAX_INSPECT_FILE_BYTES, 'get_definition');
       var sourceLines = sourceContent.split('\n');
       var lineIdx = lineNum - 1;
       var curLine = (lineIdx >= 0 && lineIdx < sourceLines.length) ? sourceLines[lineIdx] : '';

@@ -10,7 +10,10 @@ var activeTracesBySession = {};
 var completedTracesBySession = {};
 var defaultStoragePath = null;
 var completedRunSnapshotCache = {};
+var flushedSessionTouchOrder = [];
 var MAX_COMPLETED_RUN_CACHE = 40;
+export var MAX_COMPLETED_TRACES_PER_SESSION = 5;
+export var MAX_COMPLETED_TRACE_SESSIONS = 12;
 
 export function getStateRefs() {
   return {
@@ -83,13 +86,58 @@ export function getSubagentTraces(parentSessionId) {
   return result;
 }
 
+function touchFlushedSessionOrder(sessionId) {
+  var idx = flushedSessionTouchOrder.indexOf(sessionId);
+  if (idx !== -1) {
+    flushedSessionTouchOrder.splice(idx, 1);
+  }
+  flushedSessionTouchOrder.push(sessionId);
+}
+
+// Evict excess completed runs ONLY when disk persistence succeeded for those run IDs
+export function evictFlushedCompletedTraces(sessionId, persistedIds) {
+  if (!sessionId || !persistedIds) return 0;
+  var evicted = 0;
+  var list = completedTracesBySession[sessionId];
+  if (Array.isArray(list) && list.length > MAX_COMPLETED_TRACES_PER_SESSION) {
+    var excess = list.length - MAX_COMPLETED_TRACES_PER_SESSION;
+    var kept = [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (evicted < excess && item && item.id && persistedIds[item.id] && item.completedAt) {
+        evicted += 1;
+        continue;
+      }
+      kept.push(item);
+    }
+    completedTracesBySession[sessionId] = kept;
+  }
+
+  touchFlushedSessionOrder(sessionId);
+  while (flushedSessionTouchOrder.length > MAX_COMPLETED_TRACE_SESSIONS) {
+    var candidateSid = flushedSessionTouchOrder[0];
+    if (candidateSid === sessionId || activeTracesBySession[candidateSid]) {
+      break;
+    }
+    flushedSessionTouchOrder.shift();
+    if (Array.isArray(completedTracesBySession[candidateSid])) {
+      evicted += completedTracesBySession[candidateSid].length;
+      delete completedTracesBySession[candidateSid];
+    }
+  }
+  return evicted;
+}
+
 export function clearTraces(sessionId) {
   if (sessionId) {
     delete activeTracesBySession[sessionId];
     delete completedTracesBySession[sessionId];
+    var touchIdx = flushedSessionTouchOrder.indexOf(sessionId);
+    if (touchIdx !== -1) flushedSessionTouchOrder.splice(touchIdx, 1);
   } else {
     activeTracesBySession = {};
     completedTracesBySession = {};
     completedRunSnapshotCache = {};
+    flushedSessionTouchOrder = [];
   }
 }

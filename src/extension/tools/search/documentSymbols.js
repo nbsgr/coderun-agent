@@ -2,7 +2,6 @@
 // DOCUMENT SYMBOLS (LSP) TOOL
 // ==========================================
 
-import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import { parseSymbols } from '../../context/knowledge/symbolParser.js';
 import * as th from '../shared/toolHelpers.js';
@@ -38,7 +37,7 @@ export async function* documentSymbolsTool(args, context) {
     }
 
     if (symbols.length === 0) {
-      var content = await fs.readFile(target, 'utf-8');
+      var content = await th.readBoundedUtf8File(target, th.MAX_INSPECT_FILE_BYTES, 'document_symbols');
       var parsed = parseSymbols(content, filePath);
       for (var i = 0; i < parsed.length; i++) {
         symbols.push({

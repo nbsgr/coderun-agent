@@ -2,7 +2,6 @@
 // WRITE FILE TOOL
 // ==========================================
 
-import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import * as th from '../shared/toolHelpers.js';
 import * as lw from '../shared/lockedFileWrite.js';
@@ -18,7 +17,7 @@ export async function* writeFileTool(args, context) {
   try {
     var target = th.resolveToolPath(workspace, filePath);
     var existed = existsSync(target);
-    var originalContent = existed ? await fs.readFile(target, 'utf-8') : '';
+    var originalContent = existed ? await th.readBoundedUtf8File(target, th.MAX_MUTABLE_TEXT_BYTES, 'write_file') : '';
     var originalHash = th.computeSha256(originalContent);
 
     // Pause for unified diff approval before mutating disk

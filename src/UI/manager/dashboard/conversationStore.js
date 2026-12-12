@@ -23,8 +23,8 @@ export function saveStateToVscode() {
         selectedProvider: ds.state.selectedProvider,
         workspaceFolder: ds.state.workspaceFolder
       });
-    } catch (e) {
-      // Intentionally ignore if VS Code state storage is restricted or errors
+    } catch (stateErr) {
+      console.debug('[UI:STATE] setState skipped:', stateErr ? stateErr.message : stateErr);
     }
   }
 }
@@ -61,8 +61,8 @@ export function loadConversations() {
   try {
     ds.state.conversations = JSON.parse(localStorage.getItem(ds.STORAGE_KEY) || "[]");
     sortConversationsByRecentActivity(ds.state.conversations);
-  } catch (_) {
-    // Intentionally fall back to empty list if localStorage access is disabled or parsing fails
+  } catch (loadErr) {
+    console.debug('[UI:STORAGE] localStorage load fallback:', loadErr ? loadErr.message : loadErr);
     ds.state.conversations = [];
   }
 }

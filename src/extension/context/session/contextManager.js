@@ -17,6 +17,7 @@
 
 import * as vscode from 'vscode';
 import * as projectKnowledge from '../knowledge/projectKnowledge.js';
+import * as searchManager from '../knowledge/searchManager.js';
 import * as planningManager from '../planning/planningManager.js';
 import * as learningManager from '../workspace/learningManager.js';
 import * as timelineManager from '../../execution/timelineManager.js';
@@ -28,10 +29,7 @@ import * as bcp from '../workspace/browserContextProvider.js';
 // PUBLIC API
 // ========================================================
 
-/**
- * Gather context for a user prompt.
- * This is the ONLY function callers need.
- */
+// Gather structured workspace, editor, and session context for a user prompt
 export async function gatherContext(userPrompt, workspace, sessionId) {
   var intent = analyzeIntent(userPrompt);
   var editor = getEditorContext();
@@ -64,11 +62,7 @@ export async function gatherContext(userPrompt, workspace, sessionId) {
 // INTENT ANALYSIS
 // ========================================================
 
-/**
- * Detect user intent from the prompt text.
- * Uses keyword matching — can be upgraded to LLM-based classification.
- * Returns { type, description, needsFiles, needsContent }.
- */
+// Detect user intent from prompt keywords and return { type, description, needsFiles, needsContent }
 function analyzeIntent(prompt) {
   var lower = String(prompt || '').toLowerCase();
 
@@ -210,8 +204,8 @@ function getEditorContext() {
         }
       }
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (editorErr) {
+    console.debug('[CONTEXT] Editor context fallback:', editorErr ? editorErr.message : editorErr);
   }
 
   return result;
@@ -238,63 +232,76 @@ function getProjectMetadata() {
 // RELEVANT FILE SEARCH
 // ========================================================
 
-/**
- * Find files that are likely relevant to the user's query.
- * Extracts keywords from the prompt and searches the index.
- */
-async function searchRelevantFiles(prompt, workspace) {
+// Extract keywords from the prompt and search index filenames/symbols first, falling back to bounded grep only if <3 matches
+export async function searchRelevantFiles(prompt, workspace) {
   var relevant = [];
-
-  // Extract important keywords (skip common words)
   var keywords = extractKeywords(prompt);
   if (!keywords.length) return [];
 
-  // Search for each keyword, collect results
   var seen = {};
   var maxResults = 10;
+  var indexStatus = projectKnowledge.getIndexStatus ? projectKnowledge.getIndexStatus() : { ready: false, indexed: false };
 
-  for (var k = 0; k < keywords.length && relevant.length < maxResults; k++) {
-    try {
-      var results = projectKnowledge.searchByGlob('%' + keywords[k] + '%', '');
-      if (results && results.length) {
-        for (var r = 0; r < results.length; r++) {
-          if (!seen[results[r]]) {
-            seen[results[r]] = true;
-            relevant.push(results[r]);
-            if (relevant.length >= maxResults) break;
-          }
-        }
-      }
-    } catch (_) {
-      // Intentionally ignored to allow safe execution fallback
-    }
-
-    // Also try content search if we need more files
-    if (relevant.length < 3) {
+  if (indexStatus && indexStatus.ready) {
+    for (var k = 0; k < keywords.length && relevant.length < maxResults; k++) {
       try {
-        var contentResults = projectKnowledge.searchChunks(keywords[k]);
-        if (contentResults && contentResults.length) {
-          for (var cr = 0; cr < contentResults.length; cr++) {
-            if (!seen[contentResults[cr].path]) {
-              seen[contentResults[cr].path] = true;
-              relevant.push(contentResults[cr].path);
+        var globResults = projectKnowledge.searchByGlob('%' + keywords[k] + '%', '');
+        if (globResults && globResults.length) {
+          for (var r = 0; r < globResults.length; r++) {
+            if (!seen[globResults[r]]) {
+              seen[globResults[r]] = true;
+              relevant.push(globResults[r]);
               if (relevant.length >= maxResults) break;
             }
           }
         }
-      } catch (_) {
-        // Intentionally ignored to allow safe execution fallback
+      } catch (globErr) {
+        console.debug('[CONTEXT] Glob relevance lookup skipped:', globErr ? globErr.message : globErr);
       }
+
+      if (relevant.length < maxResults && typeof projectKnowledge.searchSymbols === 'function') {
+        try {
+          var symbolResults = projectKnowledge.searchSymbols(keywords[k]);
+          if (symbolResults && symbolResults.length) {
+            for (var sr = 0; sr < symbolResults.length; sr++) {
+              var symPath = symbolResults[sr] && symbolResults[sr].path;
+              if (symPath && !seen[symPath]) {
+                seen[symPath] = true;
+                relevant.push(symPath);
+                if (relevant.length >= maxResults) break;
+              }
+            }
+          }
+        } catch (symErr) {
+          console.debug('[CONTEXT] Symbol relevance lookup skipped:', symErr ? symErr.message : symErr);
+        }
+      }
+    }
+  }
+
+  // Only fall back to bounded grep (once for top keyword) when cheap index lookups found fewer than 3 files
+  if (relevant.length < 3 && workspace) {
+    try {
+      var grepResults = await searchManager.searchContent(keywords[0], workspace);
+      if (grepResults && grepResults.length) {
+        for (var gr = 0; gr < grepResults.length; gr++) {
+          var grepPath = grepResults[gr] && grepResults[gr].path;
+          if (grepPath && !seen[grepPath]) {
+            seen[grepPath] = true;
+            relevant.push(grepPath);
+            if (relevant.length >= maxResults) break;
+          }
+        }
+      }
+    } catch (grepErr) {
+      console.debug('[CONTEXT] Bounded grep relevance fallback skipped:', grepErr ? grepErr.message : grepErr);
     }
   }
 
   return relevant.slice(0, maxResults);
 }
 
-/**
- * Extract meaningful keywords from a prompt.
- * Filters out stop words and short tokens.
- */
+// Extract meaningful keywords from a prompt after removing stop words and short tokens
 function extractKeywords(text) {
   var words = String(text || '').toLowerCase().split(/[^a-zA-Z0-9_]+/).filter(Boolean);
   var STOP_WORDS = {
@@ -376,10 +383,7 @@ function suggestTools(intent, isIndexed) {
 // KNOWLEDGE OBJECT BUILDER
 // ========================================================
 
-/**
- * Build the knowledge object consumed by promptBuilder.
- * This ensures backward compatibility with the existing promptBuilder API.
- */
+// Build the backward-compatible knowledge object consumed by promptBuilder
 function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
   var knowledge = {};
 
@@ -448,8 +452,8 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
     if (planContext) {
       knowledge.activePlans = planContext;
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (planErr) {
+    console.debug('[CONTEXT] Active plans lookup skipped:', planErr ? planErr.message : planErr);
   }
 
   // Active browser tab / stack context
@@ -468,8 +472,8 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
     if (learningContext) {
       knowledge.learningContext = learningContext;
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (learnErr) {
+    console.debug('[CONTEXT] Learning context lookup skipped:', learnErr ? learnErr.message : learnErr);
   }
 
   // Workspace Intelligence (single authoritative source for workspace metadata)
@@ -483,8 +487,8 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
       // Trigger async scan if not yet done (won't block this request)
       workspaceIntelligence.scan(project.path);
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (wiErr) {
+    console.debug('[CONTEXT] Workspace intelligence skipped:', wiErr ? wiErr.message : wiErr);
   }
 
   // Trigger learning initialization in background (idempotent — runs once)
@@ -493,8 +497,8 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
     if (meta && meta.path) {
       learningManager.initialize(meta.path);
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (metaErr) {
+    console.debug('[CONTEXT] Learning init skipped:', metaErr ? metaErr.message : metaErr);
   }
 
   // Timeline context (from Timeline Engine)
@@ -503,8 +507,8 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
     if (timelineCtx) {
       knowledge.timeline = timelineCtx;
     }
-  } catch (_) {
-    // Intentionally fall back to empty timeline context if retrieval fails
+  } catch (tlErr) {
+    console.debug('[CONTEXT] Timeline context fallback:', tlErr ? tlErr.message : tlErr);
     knowledge.timeline = '';
   }
 
@@ -514,8 +518,8 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
     if (cpCtx) {
       knowledge.checkpointContext = cpCtx;
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (cpErr) {
+    console.debug('[CONTEXT] Checkpoint context skipped:', cpErr ? cpErr.message : cpErr);
   }
 
   // Stubs for future phases (empty strings — backward compatible)

@@ -4,6 +4,7 @@
 
 import * as fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import * as pa from 'node:path';
 import * as sd from '../../repository/knowledge/sqliteDbRepo.js';
 
 // ==========================================
@@ -11,7 +12,7 @@ import * as sd from '../../repository/knowledge/sqliteDbRepo.js';
 // ==========================================
 
 var REGISTRY_VERSION = 1;
-var INDEX_DB_VERSION = 2;
+var INDEX_DB_VERSION = 3;
 
 var kbState = {
   SQL: null,
@@ -217,8 +218,117 @@ export async function openProjectDb() {
       FOREIGN KEY (file_id) REFERENCES files(id)
     )
   `);
+
+  // Purge any legacy chunks table rows from v<=2 index.db and vacuum to reclaim WASM/disk space
+  var shouldPurgeChunks = false;
+  try {
+    var verRows = kbState.projectDb.exec("SELECT value FROM metadata WHERE key = 'db_version'");
+    var prevVer = (verRows.length && verRows[0].values && verRows[0].values.length) ? Number(verRows[0].values[0][0]) : 0;
+    if (!Number.isFinite(prevVer) || prevVer < INDEX_DB_VERSION) {
+      shouldPurgeChunks = true;
+    } else {
+      var chunkProbe = kbState.projectDb.exec('SELECT 1 FROM chunks LIMIT 1');
+      if (chunkProbe.length && chunkProbe[0].values && chunkProbe[0].values.length) {
+        shouldPurgeChunks = true;
+      }
+    }
+  } catch (probeErr) {
+    console.debug('[PK] Legacy chunk purge probe fallback:', probeErr ? probeErr.message : probeErr);
+    shouldPurgeChunks = true;
+  }
+
+  if (shouldPurgeChunks) {
+    try {
+      kbState.projectDb.run('DELETE FROM chunks');
+      kbState.projectDb.run('VACUUM');
+      console.log('[PK] Purged legacy chunks and vacuumed index.db');
+    } catch (purgeErr) {
+      console.warn('[PK] Legacy chunk purge failed:', purgeErr ? purgeErr.message : purgeErr);
+    }
+  }
+
   kbState.projectDb.run('INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)', ['db_version', String(INDEX_DB_VERSION)]);
-  saveProjectDbNow();
+  await saveProjectDbNow();
+}
+
+// Migrate undo checkpoints from legacy globalStorageUri/projects/<folder>/index.db and delete the old folder
+export async function migrateAndRemoveLegacyProjectDir(legacyProjectDir) {
+  if (!legacyProjectDir || !kbState.projectDb || !kbState.SQL || !existsSync(legacyProjectDir)) {
+    return false;
+  }
+  var legacyDbPath = pa.join(legacyProjectDir, 'index.db');
+  var migratedCount = 0;
+  var legacyDb = null;
+
+  if (existsSync(legacyDbPath)) {
+    try {
+      var buf = await fs.readFile(legacyDbPath);
+      legacyDb = new kbState.SQL.Database(buf);
+      var cpCheck = legacyDb.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='checkpoints'");
+      if (cpCheck.length && cpCheck[0].values && cpCheck[0].values.length) {
+        var stmt = legacyDb.prepare('SELECT id, file_path, content, created_at, session_id, label, existed, is_dir, extra_data, agent_id FROM checkpoints');
+        var rows = [];
+        try {
+          while (stmt.step()) {
+            rows.push(stmt.getAsObject());
+          }
+        } finally {
+          stmt.free();
+        }
+        if (rows.length > 0) {
+          kbState.projectDb.exec('BEGIN TRANSACTION;');
+          try {
+            var cpSql = 'INSERT OR IGNORE INTO checkpoints (id, file_path, content, created_at, session_id, label, existed, is_dir, extra_data, agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
+            for (var ri = 0; ri < rows.length; ri++) {
+              var r = rows[ri];
+              kbState.projectDb.run(cpSql, [
+                r.id,
+                r.file_path || '',
+                r.content || '',
+                Number(r.created_at) || 0,
+                r.session_id || '',
+                r.label || '',
+                r.existed === undefined || r.existed === null ? 1 : Number(r.existed),
+                Number(r.is_dir) || 0,
+                r.extra_data || '',
+                r.agent_id !== undefined ? r.agent_id : null
+              ]);
+              migratedCount += 1;
+            }
+            kbState.projectDb.exec('COMMIT;');
+          } catch (txErr) {
+            try {
+              kbState.projectDb.exec('ROLLBACK;');
+            } catch (rbErr) {
+              console.debug('[PK] Legacy checkpoint rollback note:', rbErr ? rbErr.message : rbErr);
+            }
+            throw txErr;
+          }
+          await saveProjectDbNow();
+        }
+      }
+    } catch (migErr) {
+      console.warn('[PK] Legacy index.db checkpoint migration failed:', migErr ? migErr.message : migErr);
+      return false;
+    } finally {
+      if (legacyDb) {
+        try {
+          legacyDb.close();
+        } catch (closeErr) {
+          console.debug('[PK] Legacy DB close note:', closeErr ? closeErr.message : closeErr);
+        }
+      }
+    }
+  }
+
+  try {
+    await fs.rm(legacyProjectDir, { recursive: true, force: true });
+    console.log('[PK] Removed legacy project index folder (' + migratedCount + ' checkpoint(s) preserved):', legacyProjectDir);
+    return true;
+  } catch (rmErr) {
+    console.warn('[PK] Failed to delete legacy project index folder:', rmErr ? rmErr.message : rmErr);
+    return false;
+  }
 }
 
 export async function closeKnowledgeStores() {

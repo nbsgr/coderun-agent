@@ -40,9 +40,43 @@ var EXT_LANG_MAP = {
   '.env': 'dotenv', '.gitignore': 'ignore', '.eslintrc': 'json'
 };
 
-function isBinaryExtension(filename) {
-  if (filename.endsWith('.min.js') || filename.endsWith('.min.css')) return true;
-  return Boolean(BINARY_EXTS[path.extname(filename).toLowerCase()]);
+var IGNORED_INDEX_DIRS = {
+  node_modules: 1,
+  '.git': 1,
+  venv: 1,
+  '.venv': 1,
+  __pycache__: 1,
+  dist: 1,
+  build: 1,
+  out: 1,
+  coverage: 1,
+  scratch: 1
+};
+
+var IGNORED_INDEX_BASENAMES = {
+  'package-lock.json': 1,
+  'yarn.lock': 1,
+  'pnpm-lock.yaml': 1,
+  'composer.lock': 1,
+  'cargo.lock': 1,
+  'poetry.lock': 1
+};
+
+function isExcludedIndexPath(relPath) {
+  var norm = String(relPath || '').replace(/\\/g, '/');
+  if (!norm) return true;
+  var segments = norm.split('/');
+  for (var si = 0; si < segments.length - 1; si++) {
+    var seg = segments[si];
+    if (!seg || seg.startsWith('.') || IGNORED_INDEX_DIRS[seg]) {
+      return true;
+    }
+  }
+  var base = segments[segments.length - 1].toLowerCase();
+  if (IGNORED_INDEX_BASENAMES[base] || base.endsWith('.vsix') || base.endsWith('.min.js') || base.endsWith('.min.css')) {
+    return true;
+  }
+  return Boolean(BINARY_EXTS[path.extname(base)]);
 }
 
 function langFromExt(ext) {
@@ -51,7 +85,7 @@ function langFromExt(ext) {
 
 async function indexSingleFile(relPath) {
   var st = kd.getKnowledgeState();
-  if (!st.workspace || !st.projectDb) return false;
+  if (!st.workspace || !st.projectDb || isExcludedIndexPath(relPath)) return false;
   var fullPath = path.join(st.workspace, relPath);
   try {
     var stat = await fs.stat(fullPath);
@@ -63,9 +97,9 @@ async function indexSingleFile(relPath) {
     var content = '';
     try {
       fd = await fs.open(fullPath, 'r');
-      var maxIndexBytes = Math.min(size, 1048576);
-      var buffer = Buffer.alloc(maxIndexBytes);
-      var readRes = await fd.read(buffer, 0, maxIndexBytes, 0);
+      var maxSymbolBytes = Math.min(size, 524288);
+      var buffer = Buffer.alloc(maxSymbolBytes);
+      var readRes = await fd.read(buffer, 0, maxSymbolBytes, 0);
       var bytesRead = typeof readRes === 'object' && readRes.bytesRead != null ? readRes.bytesRead : readRes;
       content = buffer.subarray(0, bytesRead).toString('utf-8');
     } finally {
@@ -107,16 +141,8 @@ async function indexSingleFile(relPath) {
         if (idStmt.step()) fileId = Number(idStmt.getAsObject().id);
         idStmt.free();
 
+        // Keep chunks table empty (metadata + symbols only) to minimize WASM RAM usage
         st.projectDb.run('DELETE FROM chunks WHERE file_id = ?', [fileId]);
-        if (content.length > 0) {
-          var insertChunk = st.projectDb.prepare('INSERT INTO chunks (file_id, chunk_index, content) VALUES (?, ?, ?)');
-          for (var ci = 0; ci < content.length; ci += 1000) {
-            insertChunk.bind([fileId, Math.floor(ci / 1000), content.substring(ci, ci + 1000)]);
-            insertChunk.step();
-            insertChunk.reset();
-          }
-          insertChunk.free();
-        }
 
         st.projectDb.run('DELETE FROM symbols WHERE file_id = ?', [fileId]);
         try {
@@ -163,7 +189,7 @@ async function walkAndIndex(rootDir, dirPath) {
     var entries = await fs.readdir(dirPath, { withFileTypes: true });
     for (var i = 0; i < entries.length; i++) {
       var entry = entries[i];
-      if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'venv' || entry.name === '__pycache__') continue;
+      if (entry.name.startsWith('.') || IGNORED_INDEX_DIRS[entry.name]) continue;
       var fullPath = path.join(dirPath, entry.name);
       if (entry.isSymbolicLink()) {
         try {
@@ -182,9 +208,10 @@ async function walkAndIndex(rootDir, dirPath) {
         errors += sub.errors;
         continue;
       }
-      if (isBinaryExtension(entry.name)) continue;
+      var relEntryPath = path.relative(rootDir, fullPath);
+      if (isExcludedIndexPath(relEntryPath)) continue;
       try {
-        if (await indexSingleFile(path.relative(rootDir, fullPath))) indexed++;
+        if (await indexSingleFile(relEntryPath)) indexed++;
         else unchanged++;
       } catch (fileErr) {
         console.debug('[PK] Index file error:', fileErr ? fileErr.message : fileErr);
@@ -245,6 +272,8 @@ async function indexWorkspace() {
       kd.saveRegistry();
     }
     kd.saveProjectDb();
+    var heapMb = (process.memoryUsage().heapUsed / 1048576).toFixed(2);
+    console.log('[PK] Indexing complete — indexed: ' + result.indexed + ', unchanged: ' + result.unchanged + ', heapUsed: ' + heapMb + ' MB');
   } catch (e) {
     console.error('[PK] Indexing error:', e.message);
     if (st.registryDb) {
@@ -268,7 +297,7 @@ function setupWatcher() {
   function handleWatcherUpsert(uri) {
     if (!st.projectDb || !st.ready) return;
     var relPath = path.relative(st.workspace, uri.fsPath);
-    if (!relPath || relPath.startsWith('..') || isBinaryExtension(relPath)) return;
+    if (!relPath || relPath.startsWith('..') || isExcludedIndexPath(relPath)) return;
     scheduleIndexAndSave(relPath);
   }
   function handleWatcherDelete(uri) {
@@ -314,13 +343,18 @@ export async function initialize(context) {
   }
   st.workspaceHash = crypto.createHash('sha256').update(st.workspace).digest('hex').substring(0, 8).toUpperCase();
   st.projectFolder = st.projectName + '_' + st.workspaceHash;
-  st.projectDir = path.join(st.globalStorage, 'projects', st.projectFolder);
+  var legacyProjectDir = path.join(st.globalStorage, 'projects', st.projectFolder);
+  var workspaceStoragePath = context && context.storageUri && context.storageUri.fsPath ? context.storageUri.fsPath : '';
+  st.projectDir = workspaceStoragePath ? workspaceStoragePath : legacyProjectDir;
   st.projectDbPath = path.join(st.projectDir, 'index.db');
   st.SQL = await initSqlJs();
   st.registryPath = path.join(st.globalStorage, 'registry.db');
   await kd.openRegistry();
   await kd.registerWorkspace();
   await kd.openProjectDb();
+  if (workspaceStoragePath && st.projectDir !== legacyProjectDir) {
+    await kd.migrateAndRemoveLegacyProjectDir(legacyProjectDir);
+  }
   setupWatcher();
   indexWorkspace();
   st.ready = true;

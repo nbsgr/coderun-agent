@@ -31,7 +31,146 @@ function getMessageText(content) {
   return '';
 }
 
-// Compact a single tool result into a one-liner status string
+function formatReadFileCompact(ctx) {
+  return ctx.icon + " Read file '" + (ctx.filePath || 'file') + "' " + ctx.statusWord;
+}
+
+function formatReadFileLinesCompact(ctx) {
+  var rangeLabel = (ctx.result.start_line && ctx.result.end_line)
+    ? (' (lines ' + ctx.result.start_line + '-' + ctx.result.end_line + ')')
+    : '';
+  return ctx.icon + " Read lines" + rangeLabel + " of '" + (ctx.filePath || 'file') + "' " + ctx.statusWord;
+}
+
+function formatWriteFileCompact(ctx) {
+  return ctx.icon + " Wrote file '" + (ctx.filePath || 'file') + "' " + ctx.statusWord;
+}
+
+function formatPatchFileCompact(ctx) {
+  return ctx.icon + " Patched file '" + (ctx.filePath || 'file') + "' " + ctx.statusWord;
+}
+
+function formatDeleteFileCompact(ctx) {
+  return ctx.icon + " Deleted file '" + (ctx.filePath || 'file') + "' " + ctx.statusWord;
+}
+
+function formatCreateFolderCompact(ctx) {
+  return ctx.icon + " Created folder '" + (ctx.filePath || 'folder') + "' " + ctx.statusWord;
+}
+
+function formatDeleteFolderCompact(ctx) {
+  return ctx.icon + " Deleted folder '" + (ctx.filePath || 'folder') + "' " + ctx.statusWord;
+}
+
+function formatListDirectoryCompact(ctx) {
+  return ctx.icon + " Listed directory '" + (ctx.filePath || '.') + "' " + ctx.statusWord;
+}
+
+function formatSearchFilesCompact(ctx) {
+  var pattern = ctx.result.pattern || ctx.result.glob_pattern || '';
+  return ctx.icon + " Searched files for '" + pattern + "' " + ctx.statusWord;
+}
+
+function formatSearchContentCompact(ctx) {
+  var query = ctx.result.query || '';
+  return ctx.icon + " Found matches for '" + query + "' " + ctx.statusWord;
+}
+
+function formatListSymbolsCompact(ctx) {
+  return ctx.icon + " Listed symbols in '" + (ctx.filePath || 'file') + "' " + ctx.statusWord;
+}
+
+function formatGetFileInfoCompact(ctx) {
+  return ctx.icon + " Got file info for '" + (ctx.result.info ? ctx.result.info.file_path : (ctx.filePath || 'file')) + "' " + ctx.statusWord;
+}
+
+function formatTerminalRunCompact(ctx) {
+  var command = ctx.result.command || '';
+  var exitCode = ctx.result.exit_code !== undefined ? ctx.result.exit_code : ctx.result.exitCode;
+  if (ctx.success) {
+    return "✅ Command '" + (command || 'command') + "' executed successfully (exit code " + (exitCode !== undefined ? exitCode : 0) + ")";
+  }
+  var errorOutput = truncateTextMiddle(String(ctx.result.stderr || ctx.result.output || ctx.result.message || ''), 600);
+  return "❌ Command '" + (command || 'command') + "' failed with exit code " + (exitCode !== undefined ? exitCode : '?') + ": " + errorOutput;
+}
+
+function formatTerminalInputCompact(ctx) {
+  return ctx.icon + ' Sent terminal input ' + ctx.statusWord;
+}
+
+function formatStopTerminalCompact(ctx) {
+  return ctx.icon + ' Stopped terminal ' + ctx.statusWord;
+}
+
+function formatCheckTerminalCompact(ctx) {
+  return ctx.icon + ' Checked terminal state ' + ctx.statusWord;
+}
+
+function formatCreatePlanCompact(ctx) {
+  return ctx.icon + (ctx.success ? ' Created plan successfully' : ' Failed to create plan');
+}
+
+function formatUpdatePlanCompact(ctx) {
+  return ctx.icon + (ctx.success ? ' Updated plan successfully' : ' Failed to update plan');
+}
+
+function formatDateTimeCompact(ctx) {
+  return '🕐 ' + (ctx.result.datetime || ctx.content || 'Checked date/time');
+}
+
+function formatWebRequestCompact(ctx) {
+  return ctx.success ? '✅ Fetched webpage content successfully' : '❌ Failed to fetch webpage content';
+}
+
+function formatQueryDbCompact(ctx) {
+  return ctx.icon + ' Queried project database ' + ctx.statusWord;
+}
+
+function formatAskQuestionCompact(ctx) {
+  var ans = ctx.result.answer || ctx.result.output || '';
+  return '❓ Asked user: ' + (ctx.result.question || 'clarification') + (ans ? ' -> Answered: "' + ans + '"' : '');
+}
+
+function formatSpeakCompact(ctx) {
+  var spokenSample = ctx.result.spokenText || ctx.result.text || '';
+  if (spokenSample.length > 80) spokenSample = spokenSample.substring(0, 80) + '...';
+  return ctx.success ? ('🔊 Spoke aloud: "' + spokenSample + '"') : '🔇 Voice update skipped';
+}
+
+var TOOL_COMPACT_FORMATTERS = {
+  read_file: formatReadFileCompact,
+  read_file_lines: formatReadFileLinesCompact,
+  write_file: formatWriteFileCompact,
+  edit_file: formatPatchFileCompact,
+  patch_file: formatPatchFileCompact,
+  apply_diff: formatPatchFileCompact,
+  delete_file: formatDeleteFileCompact,
+  create_folder: formatCreateFolderCompact,
+  delete_folder: formatDeleteFolderCompact,
+  list_directory: formatListDirectoryCompact,
+  search_files: formatSearchFilesCompact,
+  find_by_name: formatSearchFilesCompact,
+  find_in_files: formatSearchContentCompact,
+  grep_search: formatSearchContentCompact,
+  list_symbols: formatListSymbolsCompact,
+  get_file_info: formatGetFileInfoCompact,
+  run_terminal: formatTerminalRunCompact,
+  bash: formatTerminalRunCompact,
+  execute_command: formatTerminalRunCompact,
+  terminal_input: formatTerminalInputCompact,
+  stop_terminal: formatStopTerminalCompact,
+  check_terminal_state: formatCheckTerminalCompact,
+  get_terminal_state: formatCheckTerminalCompact,
+  create_plan: formatCreatePlanCompact,
+  update_plan: formatUpdatePlanCompact,
+  get_current_datetime: formatDateTimeCompact,
+  web_request: formatWebRequestCompact,
+  query_project_db: formatQueryDbCompact,
+  ask_question: formatAskQuestionCompact,
+  speak: formatSpeakCompact
+};
+
+// Compact a single tool result into a one-liner status string via Open/Closed formatter lookup
 function compactToolResult(toolName, toolMsg) {
   var result = (toolMsg && toolMsg.result) || {};
   var content = (toolMsg && toolMsg.content) || '';
@@ -42,101 +181,25 @@ function compactToolResult(toolName, toolMsg) {
     filePath = result.path || (toolName === 'list_directory' ? '.' : '');
   }
   var statusWord = success ? 'successfully' : 'failed';
+  var icon = success ? '✅' : '❌';
+  var formatter = Object.prototype.hasOwnProperty.call(TOOL_COMPACT_FORMATTERS, toolName)
+    ? TOOL_COMPACT_FORMATTERS[toolName]
+    : null;
 
-  switch (toolName) {
-    case 'read_file':
-      return (success ? '✅' : '❌') + " Read file '" + (filePath || 'file') + "' " + statusWord;
-
-    case 'read_file_lines':
-      var rangeLabel = (result.start_line && result.end_line) ? (' (lines ' + result.start_line + '-' + result.end_line + ')') : '';
-      return (success ? '✅' : '❌') + " Read lines" + rangeLabel + " of '" + (filePath || 'file') + "' " + statusWord;
-
-    case 'write_file':
-      return (success ? '✅' : '❌') + " Wrote file '" + (filePath || 'file') + "' " + statusWord;
-
-    case 'edit_file':
-    case 'patch_file':
-    case 'apply_diff':
-      return (success ? '✅' : '❌') + " Patched file '" + (filePath || 'file') + "' " + statusWord;
-
-    case 'delete_file':
-      return (success ? '✅' : '❌') + " Deleted file '" + (filePath || 'file') + "' " + statusWord;
-
-    case 'create_folder':
-      return (success ? '✅' : '❌') + " Created folder '" + (filePath || 'folder') + "' " + statusWord;
-
-    case 'delete_folder':
-      return (success ? '✅' : '❌') + " Deleted folder '" + (filePath || 'folder') + "' " + statusWord;
-
-    case 'list_directory':
-      return (success ? '✅' : '❌') + " Listed directory '" + (filePath || '.') + "' " + statusWord;
-
-    case 'search_files':
-    case 'find_by_name':
-      var pattern = result.pattern || result.glob_pattern || '';
-      return (success ? '✅' : '❌') + " Searched files for '" + pattern + "' " + statusWord;
-
-    case 'find_in_files':
-    case 'grep_search':
-      var query = result.query || '';
-      return (success ? '✅' : '❌') + " Found matches for '" + query + "' " + statusWord;
-
-    case 'list_symbols':
-      return (success ? '✅' : '❌') + " Listed symbols in '" + (filePath || 'file') + "' " + statusWord;
-
-    case 'get_file_info':
-      return (success ? '✅' : '❌') + " Got file info for '" + (result.info ? result.info.file_path : (filePath || 'file')) + "' " + statusWord;
-
-    case 'run_terminal':
-    case 'bash':
-    case 'execute_command':
-      var command = result.command || '';
-      var exitCode = result.exit_code !== undefined ? result.exit_code : result.exitCode;
-      if (success) {
-        return "✅ Command '" + (command || 'command') + "' executed successfully (exit code " + (exitCode !== undefined ? exitCode : 0) + ")";
-      }
-      var errorOutput = truncateTextMiddle(String(result.stderr || result.output || result.message || ''), 600);
-      return "❌ Command '" + (command || 'command') + "' failed with exit code " + (exitCode !== undefined ? exitCode : '?') + ": " + errorOutput;
-
-    case 'terminal_input':
-      return (success ? '✅' : '❌') + ' Sent terminal input ' + statusWord;
-
-    case 'stop_terminal':
-      return (success ? '✅' : '❌') + ' Stopped terminal ' + statusWord;
-
-    case 'check_terminal_state':
-    case 'get_terminal_state':
-      return (success ? '✅' : '❌') + ' Checked terminal state ' + statusWord;
-
-    case 'create_plan':
-      return (success ? '✅' : '❌') + (success ? ' Created plan successfully' : ' Failed to create plan');
-
-    case 'update_plan':
-      return (success ? '✅' : '❌') + (success ? ' Updated plan successfully' : ' Failed to update plan');
-
-    case 'get_current_datetime':
-      return '🕐 ' + (result.datetime || content || 'Checked date/time');
-
-    case 'web_request':
-      return success ? '✅ Fetched webpage content successfully' : '❌ Failed to fetch webpage content';
-
-    case 'query_project_db':
-      return (success ? '✅' : '❌') + ' Queried project database ' + statusWord;
-
-    case 'ask_question':
-      var ans = result.answer || result.output || '';
-      return '❓ Asked user: ' + (result.question || 'clarification') + (ans ? ' -> Answered: "' + ans + '"' : '');
-
-    case 'speak':
-      var spokenSample = result.spokenText || result.text || '';
-      if (spokenSample.length > 80) spokenSample = spokenSample.substring(0, 80) + '...';
-      return success ? ('🔊 Spoke aloud: "' + spokenSample + '"') : '🔇 Voice update skipped';
-
-    default:
-      var actionTarget = filePath || result.command || result.query || result.pattern || '';
-      var label = toolName ? toolName : (actionTarget ? actionTarget : 'action');
-      return (success ? '✅' : '❌') + ' ' + label + (actionTarget && toolName ? " '" + actionTarget + "'" : '') + ' ' + statusWord;
+  if (formatter) {
+    return formatter({
+      result: result,
+      content: content,
+      success: success,
+      filePath: filePath,
+      statusWord: statusWord,
+      icon: icon
+    });
   }
+
+  var actionTarget = filePath || result.command || result.query || result.pattern || '';
+  var label = toolName ? toolName : (actionTarget ? actionTarget : 'action');
+  return icon + ' ' + label + (actionTarget && toolName ? " '" + actionTarget + "'" : '') + ' ' + statusWord;
 }
 
 function isSyntheticFeedbackMessage(msg) {

@@ -161,7 +161,7 @@ async function writeTraceDirectorySafe(targetDir, filename, sharedSnapshot) {
   return await enqueueTraceFileWrite(filePath, performSerializedWrite);
 }
 
-export async function saveTraceToDisk(globalStoragePath, sessionId) {
+export async function saveTraceToDisk(globalStoragePath, sessionId, opts) {
   var traces = ts.getTraces(sessionId);
   if (!traces.length) {
     var active = ts.getActiveTrace(sessionId);
@@ -171,11 +171,17 @@ export async function saveTraceToDisk(globalStoragePath, sessionId) {
 
   var sharedSnapshot = buildTraceSnapshot(traces);
   var defStorage = ts.getDefaultStoragePath();
+  var disableFallbackDirs = Boolean(opts && opts.disableFallbackDirs === true);
   var targetDirs = [];
   if (globalStoragePath) targetDirs.push(path.join(globalStoragePath, 'traces'));
-  if (defStorage && defStorage !== globalStoragePath) targetDirs.push(path.join(defStorage, 'traces'));
-  var fallbackHome = path.join(os.homedir(), '.coderun', 'traces');
-  if (targetDirs.indexOf(fallbackHome) === -1) targetDirs.push(fallbackHome);
+  if (!disableFallbackDirs && defStorage && defStorage !== globalStoragePath) {
+    targetDirs.push(path.join(defStorage, 'traces'));
+  }
+  if (!disableFallbackDirs) {
+    var fallbackHome = path.join(os.homedir(), '.coderun', 'traces');
+    if (targetDirs.indexOf(fallbackHome) === -1) targetDirs.push(fallbackHome);
+  }
+  if (!targetDirs.length) return '';
 
   var filename = getSafeTraceFilename(sessionId);
   var writePromises = [];
@@ -184,14 +190,21 @@ export async function saveTraceToDisk(globalStoragePath, sessionId) {
   }
 
   var results = await Promise.allSettled(writePromises);
+  var savedPath = '';
   for (var j = 0; j < results.length; j++) {
-    if (results[j].status === 'fulfilled' && results[j].value) return results[j].value;
+    if (results[j].status === 'fulfilled' && results[j].value && !savedPath) {
+      savedPath = results[j].value;
+    }
     if (results[j].status === 'rejected') {
       var errMsg = results[j].reason && results[j].reason.message ? results[j].reason.message : String(results[j].reason);
       console.warn('[EXECUTION TRACE] Failed to save trace to disk at ' + targetDirs[j] + ':', errMsg);
     }
   }
-  return '';
+  if (savedPath) {
+    // Evict older completed runs from RAM only after disk flush is confirmed
+    ts.evictFlushedCompletedTraces(sessionId, sharedSnapshot.memCompletedIds);
+  }
+  return savedPath;
 }
 
 export async function loadTracesFromDisk(globalStoragePath, sessionId) {
@@ -211,7 +224,7 @@ export async function loadTracesFromDisk(globalStoragePath, sessionId) {
         var content = await fs.readFile(filePath, 'utf-8');
         var parsed = JSON.parse(content);
         if (Array.isArray(parsed)) {
-          refs.completedTracesBySession[sessionId] = parsed;
+          refs.completedTracesBySession[sessionId] = parsed.slice(-ts.MAX_COMPLETED_TRACES_PER_SESSION);
           return parsed;
         }
       }

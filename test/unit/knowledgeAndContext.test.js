@@ -627,4 +627,159 @@ export async function runKnowledgeAndContextTests(ctx) {
 
   console.log('✓ Vector 105 Passed: Context estimation, compaction safety, checkpoint preservation & VS Code shortcuts verified.');
 
+  // --- TEST 105B: Atomic SQLite Saves, Metadata-Only Knowledge & Bounded searchManager ---
+  console.log('\n--- TEST 105B: Atomic SQLite Saves, Metadata-Only Index & Bounded Search ---');
+  var sqliteRepo105b = await import('../../src/extension/repository/knowledge/sqliteDbRepo.js');
+  var initSqlJs105b = (await import('sql.js')).default;
+  var SQL105b = await initSqlJs105b();
+  var db105b = new SQL105b.Database();
+  db105b.run('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)');
+  db105b.run('INSERT INTO items (id, name) VALUES (1, "ok")');
+  var dbDir105b = path.join(testDir, 'sqlite_atomic_105b');
+  var dbPath105b = path.join(dbDir105b, 'index.db');
+  await sqliteRepo105b.enqueueDbFileWrite(db105b, dbPath105b);
+  db105b.close();
+
+  assert.strictEqual(fs.existsSync(dbPath105b), true, 'Atomic SQLite DB file created');
+  var dbFiles105b = fs.readdirSync(dbDir105b);
+  var tmpLeftovers105b = dbFiles105b.filter(function isTmpDb105b(n) { return n.indexOf('.tmp.') !== -1; });
+  assert.strictEqual(tmpLeftovers105b.length, 0, 'No .tmp.* files remain after atomic SQLite export');
+  var reopened105b = new SQL105b.Database(fs.readFileSync(dbPath105b));
+  var checkRows105b = reopened105b.exec('SELECT name FROM items WHERE id = 1');
+  assert.strictEqual(checkRows105b[0].values[0][0], 'ok', 'Re-opened SQLite DB preserves written data');
+  reopened105b.close();
+
+  var searchDir105b = path.join(testDir, 'bounded_search_105b');
+  fs.mkdirSync(path.join(searchDir105b, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(searchDir105b, 'dist'), { recursive: true });
+  fs.mkdirSync(path.join(searchDir105b, 'scratch'), { recursive: true });
+  var token105b = 'UNIQUE_GREP_TOKEN_P2_105B';
+  fs.writeFileSync(path.join(searchDir105b, 'src', 'keep.js'), 'var a = "' + token105b + '";\n', 'utf-8');
+  fs.writeFileSync(path.join(searchDir105b, 'dist', 'bundle.js'), 'var b = "' + token105b + '";\n', 'utf-8');
+  fs.writeFileSync(path.join(searchDir105b, 'scratch', 'temp.js'), 'var c = "' + token105b + '";\n', 'utf-8');
+  fs.writeFileSync(path.join(searchDir105b, 'package-lock.json'), '{"name":"' + token105b + '"}\n', 'utf-8');
+  fs.writeFileSync(path.join(searchDir105b, 'src', 'oversized.txt'), token105b + '\n' + 'X'.repeat(530000), 'utf-8');
+
+  var boundedHits105b = await searchManager.searchContent(token105b, searchDir105b);
+  assert.strictEqual(boundedHits105b.length, 1, 'Bounded search returns only non-ignored <= 512 KB file');
+  assert.ok(boundedHits105b[0].path.replace(/\\/g, '/').endsWith('src/keep.js'), 'Bounded search matches src/keep.js');
+  assert.deepStrictEqual(projectKnowledge.searchChunks(token105b), [], 'searchChunks returns [] cleanly with metadata/symbols-only index');
+
+  var wiSrc105b = readContractSource('src/extension/manager/knowledge/workspaceIndexer.js');
+  assert.strictEqual(wiSrc105b.includes('INSERT INTO chunks'), false, 'workspaceIndexer no longer populates chunks table');
+  assert.ok(wiSrc105b.includes('context.storageUri'), 'workspaceIndexer uses context.storageUri when available');
+  assert.ok(wiSrc105b.includes('process.memoryUsage().heapUsed'), 'workspaceIndexer logs heapUsed telemetry after indexing');
+
+  // Legacy v2 index.db chunk purge, checkpoint preservation, and legacy directory cleanup
+  var kd105b = await import('../../src/extension/manager/knowledge/knowledgeDbState.js');
+  var st105b = kd105b.getKnowledgeState();
+  var prevDb105b = st105b.projectDb;
+  var prevDbPath105b = st105b.projectDbPath;
+  var prevDir105b = st105b.projectDir;
+  var prevSql105b = st105b.SQL;
+  var legacyDir105b = path.join(testDir, 'legacy_global_105b');
+  var newStorageDir105b = path.join(testDir, 'new_storage_105b');
+  fs.mkdirSync(legacyDir105b, { recursive: true });
+  fs.mkdirSync(newStorageDir105b, { recursive: true });
+  try {
+    var legacyDb105b = new SQL105b.Database();
+    legacyDb105b.run('CREATE TABLE files (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, language TEXT, size INTEGER, hash TEXT, last_modified TEXT, last_indexed INTEGER)');
+    legacyDb105b.run('CREATE TABLE chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL, chunk_index INTEGER NOT NULL DEFAULT 0, content TEXT NOT NULL DEFAULT "", embedding BLOB DEFAULT NULL)');
+    legacyDb105b.run('CREATE TABLE checkpoints (id TEXT PRIMARY KEY, file_path TEXT, content TEXT, created_at INTEGER, session_id TEXT, label TEXT, existed INTEGER, is_dir INTEGER, extra_data TEXT, agent_id TEXT)');
+    legacyDb105b.run('CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT)');
+    legacyDb105b.run("INSERT INTO metadata (key, value) VALUES ('db_version', '2')");
+    legacyDb105b.run("INSERT INTO chunks (file_id, chunk_index, content) VALUES (1, 0, 'heavy_legacy_chunk_text')");
+    legacyDb105b.run("INSERT INTO checkpoints (id, file_path, content, created_at, session_id, label, existed, is_dir, extra_data, agent_id) VALUES ('cp_legacy_1', 'a.js', 'old_code', 123, 's1', 'Edit', 1, 0, '', NULL)");
+    var legacyDbPath105b = path.join(legacyDir105b, 'index.db');
+    fs.writeFileSync(legacyDbPath105b, Buffer.from(legacyDb105b.export()));
+    legacyDb105b.close();
+
+    // Case 1: Opening an existing v2 DB directly purges chunks and upgrades db_version to 3
+    st105b.SQL = SQL105b;
+    st105b.projectDir = legacyDir105b;
+    st105b.projectDbPath = legacyDbPath105b;
+    await kd105b.openProjectDb();
+    var purgedChunksRes = st105b.projectDb.exec('SELECT COUNT(*) FROM chunks');
+    assert.strictEqual(purgedChunksRes[0].values[0][0], 0, 'openProjectDb purges legacy chunks rows on v2->v3 upgrade');
+    var keptCpRes = st105b.projectDb.exec("SELECT content FROM checkpoints WHERE id = 'cp_legacy_1'");
+    assert.strictEqual(keptCpRes[0].values[0][0], 'old_code', 'openProjectDb preserves undo checkpoints during purge');
+    st105b.projectDb.close();
+
+    // Re-seed legacy DB and test Case 2: storageUri migration preserves checkpoints and deletes legacy folder
+    var legacyDb2 = new SQL105b.Database();
+    legacyDb2.run('CREATE TABLE checkpoints (id TEXT PRIMARY KEY, file_path TEXT, content TEXT, created_at INTEGER, session_id TEXT, label TEXT, existed INTEGER, is_dir INTEGER, extra_data TEXT, agent_id TEXT)');
+    legacyDb2.run("INSERT INTO checkpoints (id, file_path, content, created_at, session_id, label, existed, is_dir, extra_data, agent_id) VALUES ('cp_mig_keep', 'b.js', 'kept_on_move', 456, 's2', 'Write', 1, 0, '', NULL)");
+    fs.writeFileSync(legacyDbPath105b, Buffer.from(legacyDb2.export()));
+    legacyDb2.close();
+
+    st105b.projectDir = newStorageDir105b;
+    st105b.projectDbPath = path.join(newStorageDir105b, 'index.db');
+    await kd105b.openProjectDb();
+    var migratedOk = await kd105b.migrateAndRemoveLegacyProjectDir(legacyDir105b);
+    assert.strictEqual(migratedOk, true, 'Legacy folder migration succeeds');
+    assert.strictEqual(fs.existsSync(legacyDir105b), false, 'Legacy globalStorageUri project folder deleted after migration');
+    var movedCpRes = st105b.projectDb.exec("SELECT content FROM checkpoints WHERE id = 'cp_mig_keep'");
+    assert.strictEqual(movedCpRes[0].values[0][0], 'kept_on_move', 'Legacy checkpoint preserved in new storageUri index.db');
+    st105b.projectDb.close();
+  } finally {
+    st105b.projectDb = prevDb105b;
+    st105b.projectDbPath = prevDbPath105b;
+    st105b.projectDir = prevDir105b;
+    st105b.SQL = prevSql105b;
+  }
+
+  // Search early-stop match cap (> 100 matching files caps cleanly and returns top 20)
+  var capSearchDir105b = path.join(testDir, 'cap_search_105b');
+  fs.mkdirSync(capSearchDir105b, { recursive: true });
+  for (var mfi = 0; mfi < 120; mfi++) {
+    fs.writeFileSync(path.join(capSearchDir105b, 'f_' + mfi + '.txt'), 'CAP_TOKEN_105B match ' + mfi, 'utf-8');
+  }
+  var capSearchHits = await searchManager.searchContent('CAP_TOKEN_105B', capSearchDir105b);
+  assert.strictEqual(capSearchHits.length, 20, 'Bounded search caps returned results at 20 cleanly');
+
+  // Bug 6: contextManager searchRelevantFiles prefers filename/symbol lookup, falls back to bounded grep if <3, and handles no-workspace/unready index
+  var cm105b = await import('../../src/extension/context/session/contextManager.js');
+  var noWsCtx105b = await cm105b.gatherContext('find computeWidget', '', 'sess_no_ws_105b');
+  assert.deepStrictEqual(noWsCtx105b.relevantFiles, [], 'gatherContext with no workspace safely returns empty relevantFiles');
+
+  var prevReady105b = st105b.ready;
+  var prevReg105b = st105b.registryDb;
+  var prevWs105b = st105b.workspace;
+  try {
+    st105b.ready = false;
+    var unreadyFiles105b = await cm105b.searchRelevantFiles('find alphaToken', '');
+    assert.deepStrictEqual(unreadyFiles105b, [], 'searchRelevantFiles returns [] without throwing when index unready and no workspace');
+
+    // Seed indexed file + symbol (without content chunks) and verify symbol lookup resolves file cleanly
+    var symDb105b = new SQL105b.Database();
+    symDb105b.run('CREATE TABLE files (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, language TEXT, size INTEGER, hash TEXT, last_modified TEXT, last_indexed INTEGER)');
+    symDb105b.run('CREATE TABLE symbols (id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL, line INTEGER NOT NULL)');
+    symDb105b.run("INSERT INTO files (id, path, language, size, hash, last_modified, last_indexed) VALUES (1, 'src/symOne.js', 'javascript', 100, 'h1', 't1', 1)");
+    symDb105b.run("INSERT INTO files (id, path, language, size, hash, last_modified, last_indexed) VALUES (2, 'src/symTwo.js', 'javascript', 100, 'h2', 't2', 1)");
+    symDb105b.run("INSERT INTO files (id, path, language, size, hash, last_modified, last_indexed) VALUES (3, 'src/symThree.js', 'javascript', 100, 'h3', 't3', 1)");
+    symDb105b.run("INSERT INTO symbols (file_id, name, type, line) VALUES (1, 'reconcileBudgetAlpha', 'function', 5)");
+    symDb105b.run("INSERT INTO symbols (file_id, name, type, line) VALUES (2, 'reconcileBudgetAlphaHelper', 'function', 10)");
+    symDb105b.run("INSERT INTO symbols (file_id, name, type, line) VALUES (3, 'reconcileBudgetAlphaExtra', 'function', 15)");
+    st105b.projectDb = symDb105b;
+    st105b.ready = true;
+    var symFiles105b = await cm105b.searchRelevantFiles('inspect reconcileBudgetAlpha', '');
+    assert.strictEqual(symFiles105b.length, 3, 'Symbol lookup finds all 3 matching files from index.db without grep');
+    symDb105b.close();
+
+    // When index has <3 hits, falls back to bounded grep for top keyword
+    var grepFallbackWs = path.join(testDir, 'cm_grep_fb_105b');
+    fs.mkdirSync(grepFallbackWs, { recursive: true });
+    fs.writeFileSync(path.join(grepFallbackWs, 'fallback_hit.js'), 'var z = "needleFallbackSymbol99";\n', 'utf-8');
+    st105b.ready = false;
+    var fbFiles105b = await cm105b.searchRelevantFiles('needleFallbackSymbol99', grepFallbackWs);
+    assert.ok(fbFiles105b.some(function hasFb(p) { return p.indexOf('fallback_hit.js') !== -1; }), 'searchRelevantFiles falls back to bounded grep when index has <3 hits');
+  } finally {
+    st105b.ready = prevReady105b;
+    st105b.projectDb = prevDb105b;
+    st105b.registryDb = prevReg105b;
+    st105b.workspace = prevWs105b;
+  }
+
+  console.log('✓ Vector 105B Passed: Atomic SQLite saves, legacy DB purge/migration & bounded searchManager verified.');
+
 }

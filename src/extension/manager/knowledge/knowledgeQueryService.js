@@ -169,35 +169,33 @@ export function searchByGlob(likePattern, subDir) {
   }
 }
 
-export function searchChunks(query) {
+// Search indexed symbols by name prefix/substring and return matching file paths
+export function searchSymbols(query) {
   var st = kd.getKnowledgeState();
   if (!st.projectDb || !st.ready || !query) return [];
   try {
-    var like = '%' + query + '%';
-    var stmt = st.projectDb.prepare('SELECT DISTINCT f.path, c.content FROM chunks c JOIN files f ON f.id = c.file_id WHERE c.content LIKE ? LIMIT 30');
+    var like = '%' + String(query) + '%';
+    var stmt = st.projectDb.prepare('SELECT DISTINCT f.path, s.name, s.type, s.line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.name LIKE ? LIMIT 30');
     stmt.bind([like]);
     var results = [];
     try {
       while (stmt.step()) {
-        var row = stmt.getAsObject();
-        var content = row.content || '';
-        var idx = content.toLowerCase().indexOf(query.toLowerCase());
-        var snippet = '';
-        if (idx !== -1) {
-          var start = Math.max(0, idx - 40);
-          var end = Math.min(content.length, idx + query.length + 40);
-          snippet = '...' + content.substring(start, end).replace(/\n/g, ' ') + '...';
-        }
-        results.push({ path: row.path, matches: 1, snippet: snippet });
+        results.push(stmt.getAsObject());
       }
     } finally {
       stmt.free();
     }
     return results;
   } catch (e) {
-    console.error('[PK] searchChunks error:', e.message);
+    console.debug('[PK] searchSymbols skipped:', e ? e.message : e);
     return [];
   }
+}
+
+// Content chunks are no longer persisted in index.db; preserve API and return empty array
+export function searchChunks(query) {
+  if (!query) return [];
+  return [];
 }
 
 export function getAllPaths() {

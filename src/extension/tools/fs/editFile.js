@@ -2,7 +2,6 @@
 // EDIT FILE TOOL
 // ==========================================
 
-import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import * as th from '../shared/toolHelpers.js';
 import * as fm from '../shared/fuzzyMatch.js';
@@ -23,7 +22,7 @@ export async function* editFileTool(args, context) {
       yield { type: 'tool_result', tool: 'edit_file', success: false, message: 'File not found: ' + filePath };
       return;
     }
-    var content = await fs.readFile(target, 'utf-8');
+    var content = await th.readBoundedUtf8File(target, th.MAX_MUTABLE_TEXT_BYTES, 'edit_file');
     var originalHash = th.computeSha256(content);
     var replaced = fm.replaceUniqueBlock(content, oldString, newString, content.indexOf('\r\n') !== -1);
     if (!replaced.ok) {

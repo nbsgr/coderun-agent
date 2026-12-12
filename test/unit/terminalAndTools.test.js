@@ -736,6 +736,70 @@ export async function runTerminalAndToolsTests(ctx) {
 
   console.log('✓ Vector 92 Passed: read_file_lines line slicing, caps, safety guards, engine integration & UI formatting verified.');
 
+  // --- TEST 92B: read_file 256 KB cap & streaming read_file_lines parity (LF/trailing-NL/CRLF/BOM/50k lines) ---
+  console.log('\n--- TEST 92B: read_file Byte Cap & Streaming read_file_lines Parity ---');
+  var parityDir92b = path.join(testDir, 'read_lines_parity_92b');
+  fs.mkdirSync(parityDir92b, { recursive: true });
+  var ctx92b = { workspace: parityDir92b, sessionId: 'sess_read_lines_92b' };
+
+  var hugeReadFile = path.join(parityDir92b, 'oversized.txt');
+  fs.writeFileSync(hugeReadFile, 'A'.repeat(270000), 'utf-8');
+  var resOversizedRead = await execReadLines92('read_file', { file_path: 'oversized.txt' }, ctx92b);
+  assert.strictEqual(resOversizedRead.success, false, 'read_file rejects files > 256 KB');
+  assert.ok(String(resOversizedRead.message || '').includes('read_file_lines'), 'Oversized read_file error points to read_file_lines');
+
+  var parityCases = [
+    { name: 'lf-trailing.txt', text: 'a\nb\nc\n', expectedTotal: 4 },
+    { name: 'lf-no-trailing.txt', text: 'a\nb\nc', expectedTotal: 3 },
+    { name: 'crlf.txt', text: 'a\r\nb\r\nc\r\n', expectedTotal: 4 },
+    { name: 'bom.txt', text: '\uFEFFfirst\nsecond\n', expectedTotal: 3 },
+    { name: 'lone-cr.txt', text: 'alpha\rbeta\ngamma', expectedTotal: 2 }
+  ];
+  for (var pci = 0; pci < parityCases.length; pci++) {
+    var pCase = parityCases[pci];
+    fs.writeFileSync(path.join(parityDir92b, pCase.name), pCase.text, 'utf8');
+    var pRes = await execReadLines92('read_file_lines', { file_path: pCase.name, start_line: 1, end_line: 2, include_line_numbers: false }, ctx92b);
+    assert.strictEqual(pRes.success, true, pCase.name + ' succeeds');
+    assert.strictEqual(pRes.total_lines, pCase.expectedTotal, pCase.name + ' total_lines matches split parity');
+    assert.strictEqual(pRes.content.indexOf('\uFEFF'), -1, pCase.name + ' strips UTF-8 BOM');
+    assert.strictEqual(pRes.content.split('\n').length, 2, pCase.name + ' returns exact 2-line slice');
+  }
+  var crlfRes = await execReadLines92('read_file_lines', { file_path: 'crlf.txt', start_line: 1, end_line: 2, include_line_numbers: false }, ctx92b);
+  assert.strictEqual(crlfRes.content, 'a\nb', 'CRLF normalized cleanly');
+
+  // 50,000-line streaming file slice & boundary check (> 64 KB chunk boundary)
+  var bigLines92b = [];
+  for (var bli = 1; bli <= 50000; bli++) {
+    bigLines92b.push('line_' + bli + '_padding_for_chunk_boundary');
+  }
+  fs.writeFileSync(path.join(parityDir92b, 'big50k.txt'), bigLines92b.join('\n'), 'utf8');
+  var bigSliceRes = await execReadLines92('read_file_lines', { file_path: 'big50k.txt', start_line: 49990, end_line: 50010, include_line_numbers: false }, ctx92b);
+  assert.strictEqual(bigSliceRes.success, true, '50k-line slice succeeds');
+  assert.strictEqual(bigSliceRes.total_lines, 50000, '50k-line total_lines exact');
+  assert.strictEqual(bigSliceRes.end_line, 50000, '50k-line end_line clamped to EOF');
+  assert.strictEqual(bigSliceRes.content.split('\n')[0], 'line_49990_padding_for_chunk_boundary', '50k-line first sliced line exact');
+  var beyondRes = await execReadLines92('read_file_lines', { file_path: 'big50k.txt', start_line: 60000, end_line: 60010 }, ctx92b);
+  assert.strictEqual(beyondRes.success, false, 'start_line beyond 50k EOF fails cleanly');
+
+  // Verify read_file tool descriptor advertises 256 KB limit and read_file_lines
+  var catalogMod92b = await import('../../src/extension/tools/registry/toolCatalog.js');
+  var readFileDesc92b = catalogMod92b.getBuiltinToolDescriptors().find(function isRf92b(d) { return d.name === 'read_file'; });
+  assert.ok(readFileDesc92b && readFileDesc92b.description.includes('256 KB') && readFileDesc92b.description.includes('read_file_lines'), 'read_file descriptor warns about 256 KB limit and directs to read_file_lines');
+
+  // Verify edit_file (> 5 MB) and symbol inspection (> 512 KB) reject oversized files before loading
+  var hugeEditFile = path.join(parityDir92b, 'huge_edit.txt');
+  fs.writeFileSync(hugeEditFile, 'B'.repeat(5300000), 'utf-8');
+  var hugeEditRes = await execReadLines92('edit_file', { file_path: 'huge_edit.txt', old_string: 'B', new_string: 'C' }, ctx92b);
+  assert.strictEqual(hugeEditRes.success, false, 'edit_file rejects > 5 MB file');
+  assert.ok(String(hugeEditRes.message || '').includes('exceeds'), 'edit_file reports byte limit error');
+
+  var hugeSymFile = path.join(parityDir92b, 'huge_sym.js');
+  fs.writeFileSync(hugeSymFile, 'function f() {}\n' + 'x'.repeat(530000), 'utf-8');
+  var hugeSymRes = await execReadLines92('list_symbols', { file_path: 'huge_sym.js' }, ctx92b);
+  assert.strictEqual(hugeSymRes.success, false, 'list_symbols regex fallback rejects > 512 KB file');
+
+  console.log('✓ Vector 92B Passed: read_file byte cap, descriptor hint, bounded readers & streaming read_file_lines parity verified.');
+
 
   // ================================================================
   console.log('\n--- Running Vector 102: Batch 3 Tools, Terminal, Diffs, Permissions & MCP ---');

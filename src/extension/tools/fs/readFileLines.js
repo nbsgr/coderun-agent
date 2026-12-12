@@ -2,10 +2,14 @@
 // READ FILE LINES TOOL
 // ==========================================
 
-import * as fs from 'fs/promises';
-import { existsSync } from 'fs';
+import * as fs from 'fs';
+import * as fsp from 'fs/promises';
 import * as th from '../shared/toolHelpers.js';
-import * as fm from '../shared/fuzzyMatch.js';
+
+var STREAM_CHUNK_BYTES = 65536;
+var DEFAULT_LINE_WINDOW = 199;
+var MAX_LINE_WINDOW = 499;
+var BOM_CHAR_CODE = 0xFEFF;
 
 function parseLineIntegerArg(val) {
   if (typeof val === 'number') {
@@ -18,19 +22,107 @@ function parseLineIntegerArg(val) {
   return null;
 }
 
-function formatLineRangeSlice(lines, startLine, endLine, includeNumbers) {
-  var selected = lines.slice(startLine - 1, endLine);
+function formatLineRangeSlice(selectedLines, startLine, includeNumbers) {
   if (!includeNumbers) {
-    return selected.join('\n');
+    return selectedLines.join('\n');
   }
   var numbered = [];
-  for (var i = 0; i < selected.length; i++) {
-    numbered.push((startLine + i) + ': ' + selected[i]);
+  for (var i = 0; i < selectedLines.length; i++) {
+    numbered.push((startLine + i) + ': ' + selectedLines[i]);
   }
   return numbered.join('\n');
 }
 
-// Read a 1-based inclusive line slice from a workspace file (capped at 500 lines)
+// Stream UTF-8 chunks with exact normalizeLineBreaks().split('\n') parity while keeping only [startLine, maxWantedEnd]
+async function collectLineSliceStream(target, startLine, maxWantedEnd) {
+  var stream = fs.createReadStream(target, { encoding: 'utf8', highWaterMark: STREAM_CHUNK_BYTES });
+  var sliceLines = [];
+  var lineNumber = 1;
+  var currentLine = '';
+  var isFirstChunk = true;
+  var pendingCR = false;
+  var sawAnyChar = false;
+
+  try {
+    for await (var rawChunk of stream) {
+      var chunk = rawChunk;
+      if (isFirstChunk) {
+        isFirstChunk = false;
+        if (chunk.length > 0 && chunk.charCodeAt(0) === BOM_CHAR_CODE) {
+          chunk = chunk.slice(1);
+        }
+      }
+      if (chunk.length === 0) {
+        continue;
+      }
+      sawAnyChar = true;
+
+      var pos = 0;
+      if (pendingCR) {
+        pendingCR = false;
+        if (chunk.charCodeAt(0) === 10) {
+          if (lineNumber >= startLine && lineNumber <= maxWantedEnd) {
+            sliceLines.push(currentLine);
+          }
+          currentLine = '';
+          lineNumber += 1;
+          pos = 1;
+        } else if (lineNumber >= startLine && lineNumber <= maxWantedEnd) {
+          currentLine += '\r';
+        }
+      }
+
+      while (pos < chunk.length) {
+        if (lineNumber > maxWantedEnd) {
+          var fastNl = chunk.indexOf('\n', pos);
+          while (fastNl !== -1) {
+            lineNumber += 1;
+            pos = fastNl + 1;
+            fastNl = chunk.indexOf('\n', pos);
+          }
+          break;
+        }
+
+        var nlIdx = chunk.indexOf('\n', pos);
+        if (nlIdx === -1) {
+          if (chunk.charCodeAt(chunk.length - 1) === 13) {
+            pendingCR = true;
+            if (lineNumber >= startLine) {
+              currentLine += chunk.slice(pos, chunk.length - 1);
+            }
+          } else if (lineNumber >= startLine) {
+            currentLine += chunk.slice(pos);
+          }
+          break;
+        }
+
+        var endPos = (nlIdx > pos && chunk.charCodeAt(nlIdx - 1) === 13) ? nlIdx - 1 : nlIdx;
+        if (lineNumber >= startLine) {
+          currentLine += chunk.slice(pos, endPos);
+          sliceLines.push(currentLine);
+          currentLine = '';
+        }
+        lineNumber += 1;
+        pos = nlIdx + 1;
+      }
+    }
+
+    if (!sawAnyChar) {
+      return { isEmpty: true, totalLines: 0, sliceLines: [] };
+    }
+    if (pendingCR && lineNumber >= startLine && lineNumber <= maxWantedEnd) {
+      currentLine += '\r';
+    }
+    if (lineNumber >= startLine && lineNumber <= maxWantedEnd) {
+      sliceLines.push(currentLine);
+    }
+    return { isEmpty: false, totalLines: lineNumber, sliceLines: sliceLines };
+  } finally {
+    stream.destroy();
+  }
+}
+
+// Read a 1-based inclusive line slice from a workspace file via streaming (capped at 500 lines)
 export async function* readFileLinesTool(args, context) {
   var workspace = th.extractWorkspace(context);
   var filePath = (args && args.file_path) || '';
@@ -66,18 +158,16 @@ export async function* readFileLinesTool(args, context) {
 
   try {
     var target = th.resolveToolPath(workspace, filePath);
-    if (!existsSync(target)) {
+    if (!fs.existsSync(target)) {
       yield { type: 'tool_result', tool: 'read_file_lines', success: false, file_path: filePath, message: 'File not found: ' + filePath };
       return;
     }
-    var fileStat = await fs.stat(target);
+    var fileStat = await fsp.stat(target);
     if (!fileStat.isFile()) {
       yield { type: 'tool_result', tool: 'read_file_lines', success: false, file_path: filePath, message: 'Path is not a file: ' + filePath };
       return;
     }
-
-    var rawContent = await fs.readFile(target, 'utf-8');
-    if (rawContent.length === 0) {
+    if (fileStat.size === 0) {
       yield {
         type: 'tool_result',
         tool: 'read_file_lines',
@@ -93,8 +183,28 @@ export async function* readFileLinesTool(args, context) {
       return;
     }
 
-    var lines = fm.normalizeLineBreaks(rawContent).split('\n');
-    var totalLines = lines.length;
+    var requestedEnd = rawEndLine !== null ? rawEndLine : (startLine + DEFAULT_LINE_WINDOW);
+    var maxAllowedEnd = startLine + MAX_LINE_WINDOW;
+    var maxWantedEnd = Math.min(requestedEnd, maxAllowedEnd);
+    var streamRes = await collectLineSliceStream(target, startLine, maxWantedEnd);
+
+    if (streamRes.isEmpty) {
+      yield {
+        type: 'tool_result',
+        tool: 'read_file_lines',
+        success: true,
+        file_path: filePath,
+        start_line: 0,
+        end_line: 0,
+        total_lines: 0,
+        truncated: false,
+        content: '',
+        message: 'File is empty (0 lines): ' + filePath
+      };
+      return;
+    }
+
+    var totalLines = streamRes.totalLines;
     if (startLine > totalLines) {
       yield {
         type: 'tool_result',
@@ -107,11 +217,9 @@ export async function* readFileLinesTool(args, context) {
       return;
     }
 
-    var requestedEnd = rawEndLine !== null ? rawEndLine : (startLine + 199);
-    var maxAllowedEnd = startLine + 499;
     var actualEnd = Math.min(requestedEnd, maxAllowedEnd, totalLines);
     var isTruncated = requestedEnd > maxAllowedEnd && actualEnd < Math.min(requestedEnd, totalLines);
-    var slicedContent = formatLineRangeSlice(lines, startLine, actualEnd, includeNumbers);
+    var slicedContent = formatLineRangeSlice(streamRes.sliceLines, startLine, includeNumbers);
 
     yield {
       type: 'tool_result',
@@ -126,6 +234,7 @@ export async function* readFileLinesTool(args, context) {
       message: 'Showing lines ' + startLine + '-' + actualEnd + ' of ' + totalLines + (isTruncated ? ' (capped at 500 lines)' : '')
     };
   } catch (err) {
+    console.error('[TOOL_EXEC] read_file_lines failed:', err ? err.message : err);
     yield { type: 'tool_result', tool: 'read_file_lines', success: false, file_path: filePath, message: err.message };
   }
 }

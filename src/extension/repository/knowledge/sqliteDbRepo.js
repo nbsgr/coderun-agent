@@ -3,10 +3,38 @@
 // ==========================================
 
 import * as fs from 'fs/promises';
+import * as pa from 'path';
 
 var _saveQueue = Promise.resolve();
+var _sqliteTmpSeq = 0;
+var WINDOWS_RENAME_BACKOFF_MS = [40, 120, 280];
 
-// Serialize SQLite binary exports and disk writes onto one sequential promise queue
+function waitRenameDelayMs(ms) {
+  return new Promise(function onSqliteWait(resolve) {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function renameAtomicWithRetry(tmpPath, targetPath) {
+  var lastErr = null;
+  for (var attempt = 0; attempt <= WINDOWS_RENAME_BACKOFF_MS.length; attempt++) {
+    try {
+      await fs.rename(tmpPath, targetPath);
+      return true;
+    } catch (err) {
+      lastErr = err;
+      var code = err && err.code;
+      if ((code === 'EPERM' || code === 'EBUSY') && attempt < WINDOWS_RENAME_BACKOFF_MS.length) {
+        await waitRenameDelayMs(WINDOWS_RENAME_BACKOFF_MS[attempt]);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
+// Serialize SQLite binary exports and atomic disk writes onto one sequential promise queue
 export function enqueueDbFileWrite(db, dbPath) {
   if (!db || !dbPath) {
     return Promise.resolve();
@@ -16,15 +44,20 @@ export function enqueueDbFileWrite(db, dbPath) {
     if (!db || !dbPath) {
       return;
     }
+    _sqliteTmpSeq += 1;
+    var tmpPath = dbPath + '.tmp.' + process.pid + '.' + _sqliteTmpSeq + '.' + Date.now();
     try {
       var data = db.export();
+      await fs.mkdir(pa.dirname(dbPath), { recursive: true });
+      await fs.writeFile(tmpPath, Buffer.from(data));
+      await renameAtomicWithRetry(tmpPath, dbPath);
+    } catch (exportOrWriteErr) {
+      console.error('[REPO:SQLITE] Failed to persist project DB:', exportOrWriteErr ? exportOrWriteErr.message : exportOrWriteErr);
       try {
-        await fs.writeFile(dbPath, Buffer.from(data));
-      } catch (writeErr) {
-        console.error('[REPO:SQLITE] Failed to save project DB:', writeErr.message);
+        await fs.unlink(tmpPath);
+      } catch (cleanErr) {
+        console.debug('[REPO:SQLITE] Temp DB cleanup note:', cleanErr ? cleanErr.message : cleanErr);
       }
-    } catch (exportErr) {
-      console.error('[REPO:SQLITE] Failed to export project DB:', exportErr.message);
     }
   }
 

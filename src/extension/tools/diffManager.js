@@ -12,6 +12,7 @@ import * as crypto from 'crypto';
 import * as pathSecurity from './pathSecurity.js';
 import * as fileLockManager from './fileLockManager.js';
 import * as ps from '../repository/diffs/pendingPatchStore.js';
+import * as th from './shared/toolHelpers.js';
 
 // ── Internal state ───────────────────────────────────────────
 var _pendingPatches = ps.getPendingPatchMap();    // { [diffId]: DiffPatch }
@@ -130,7 +131,7 @@ export async function applyPatch(diffId, workspace, sessionId) {
     var currentDiskContent = '';
     if (fsSync.existsSync(targetPath)) {
       try {
-        currentDiskContent = await fs.readFile(targetPath, 'utf8');
+        currentDiskContent = await th.readBoundedUtf8File(targetPath, th.MAX_MUTABLE_TEXT_BYTES, 'diffManager');
       } catch (err) {
         patch.status = 'pending';
         return { success: false, message: 'Failed to read current file: ' + err.message };
