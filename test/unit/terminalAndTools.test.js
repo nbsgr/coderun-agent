@@ -959,6 +959,23 @@ export async function runTerminalAndToolsTests(ctx) {
   assert.strictEqual(bobInputRes119.success, true, 'sendTerminalInput delivers Bob to paused interactive command');
   assert.ok(bobInputRes119.stdout.indexOf('Hello, Bob') !== -1, 'Live stream stays alive across pause so response captures "Hello, Bob"');
 
+  // Preserve literal Windows paths with \n / \t segments instead of turning them into newlines/tabs
+  var sidPath119 = 'sess_win_path_119';
+  var sessPath119 = termSess119.getSession(sidPath119);
+  var winSent119 = [];
+  sessPath119.lastSessionActive = true;
+  sessPath119.activeExecId = 'term_path_119';
+  sessPath119.terminal = {
+    name: 'CodeRun(main)',
+    show: function showPath() {},
+    sendText: function sendPath(txt) {
+      winSent119.push(txt);
+    }
+  };
+  await terminalManager.sendTerminalInput('C:\\new\\temp\\file.txt', sidPath119);
+  assert.strictEqual(winSent119[0], 'C:\\new\\temp\\file.txt', 'sendTerminalInput preserves Windows backslashes without expanding \\n or \\t');
+  termSess119.removeSession(sidPath119);
+
   // Guard: refuse to send input into an idle shell prompt right after a timed-out or stopped execution
   var sidTimed119 = 'sess_post_timeout_119';
   var sessTimed119 = termSess119.getSession(sidTimed119);

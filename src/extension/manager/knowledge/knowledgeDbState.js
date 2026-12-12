@@ -6,13 +6,14 @@ import * as fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import * as pa from 'node:path';
 import * as sd from '../../repository/knowledge/sqliteDbRepo.js';
+import * as cs from '../../repository/checkpoints/checkpointStore.js';
 
 // ==========================================
 // KNOWLEDGE BASE SQLITE STATE & PERSISTENCE
 // ==========================================
 
 var REGISTRY_VERSION = 1;
-var INDEX_DB_VERSION = 3;
+var INDEX_DB_VERSION = 4;
 
 var kbState = {
   SQL: null,
@@ -240,6 +241,10 @@ export async function openProjectDb() {
   if (shouldPurgeChunks) {
     try {
       kbState.projectDb.run('DELETE FROM chunks');
+      var cpStorageDir = kbState.projectDir || (kbState.projectDbPath ? pa.dirname(kbState.projectDbPath) : null);
+      if (cpStorageDir) {
+        cs.spillInlineCheckpointsToDisk(kbState.projectDb, cpStorageDir);
+      }
       kbState.projectDb.run('VACUUM');
       console.log('[PK] Purged legacy chunks and vacuumed index.db');
     } catch (purgeErr) {
@@ -276,23 +281,12 @@ export async function migrateAndRemoveLegacyProjectDir(legacyProjectDir) {
           stmt.free();
         }
         if (rows.length > 0) {
+          var migStorageDir = kbState.projectDir || (kbState.projectDbPath ? pa.dirname(kbState.projectDbPath) : null);
           kbState.projectDb.exec('BEGIN TRANSACTION;');
           try {
-            var cpSql = 'INSERT OR IGNORE INTO checkpoints (id, file_path, content, created_at, session_id, label, existed, is_dir, extra_data, agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
             for (var ri = 0; ri < rows.length; ri++) {
               var r = rows[ri];
-              kbState.projectDb.run(cpSql, [
-                r.id,
-                r.file_path || '',
-                r.content || '',
-                Number(r.created_at) || 0,
-                r.session_id || '',
-                r.label || '',
-                r.existed === undefined || r.existed === null ? 1 : Number(r.existed),
-                Number(r.is_dir) || 0,
-                r.extra_data || '',
-                r.agent_id !== undefined ? r.agent_id : null
-              ]);
+              cs.insertCheckpointRecord(kbState.projectDb, true, r, null, migStorageDir);
               migratedCount += 1;
             }
             kbState.projectDb.exec('COMMIT;');

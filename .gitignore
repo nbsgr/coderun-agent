@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Packaged VSIX binaries (attach to GitHub Releases instead)
+*.vsix
+
+# Local scratchpads & test artifacts
+scratch/
+.coderun-tmp/
+.vscode-test/
+
+# Logs, temp files, and OS junk
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

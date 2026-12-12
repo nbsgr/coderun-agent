@@ -701,8 +701,11 @@ export async function runKnowledgeAndContextTests(ctx) {
     await kd105b.openProjectDb();
     var purgedChunksRes = st105b.projectDb.exec('SELECT COUNT(*) FROM chunks');
     assert.strictEqual(purgedChunksRes[0].values[0][0], 0, 'openProjectDb purges legacy chunks rows on v2->v3 upgrade');
+    var cpStore105b = await import('../../src/extension/repository/checkpoints/checkpointStore.js');
     var keptCpRes = st105b.projectDb.exec("SELECT content FROM checkpoints WHERE id = 'cp_legacy_1'");
-    assert.strictEqual(keptCpRes[0].values[0][0], 'old_code', 'openProjectDb preserves undo checkpoints during purge');
+    assert.strictEqual(keptCpRes[0].values[0][0], '__CP_FILE__:cp_legacy_1.snap', 'openProjectDb externalizes legacy inline checkpoint to disk ref during purge');
+    var hydratedLegacyCp = cpStore105b.findCheckpointById(st105b.projectDb, true, 'cp_legacy_1', legacyDir105b);
+    assert.strictEqual(hydratedLegacyCp.content, 'old_code', 'openProjectDb preserves undo checkpoint content cleanly after purge spill');
     st105b.projectDb.close();
 
     // Re-seed legacy DB and test Case 2: storageUri migration preserves checkpoints and deletes legacy folder
@@ -719,7 +722,9 @@ export async function runKnowledgeAndContextTests(ctx) {
     assert.strictEqual(migratedOk, true, 'Legacy folder migration succeeds');
     assert.strictEqual(fs.existsSync(legacyDir105b), false, 'Legacy globalStorageUri project folder deleted after migration');
     var movedCpRes = st105b.projectDb.exec("SELECT content FROM checkpoints WHERE id = 'cp_mig_keep'");
-    assert.strictEqual(movedCpRes[0].values[0][0], 'kept_on_move', 'Legacy checkpoint preserved in new storageUri index.db');
+    assert.strictEqual(movedCpRes[0].values[0][0], '__CP_FILE__:cp_mig_keep.snap', 'Legacy checkpoint externalized to disk ref in new storageUri');
+    var hydratedMovedCp = cpStore105b.findCheckpointById(st105b.projectDb, true, 'cp_mig_keep', newStorageDir105b);
+    assert.strictEqual(hydratedMovedCp.content, 'kept_on_move', 'Legacy checkpoint content preserved cleanly after migration');
     st105b.projectDb.close();
   } finally {
     st105b.projectDb = prevDb105b;
@@ -781,5 +786,64 @@ export async function runKnowledgeAndContextTests(ctx) {
   }
 
   console.log('✓ Vector 105B Passed: Atomic SQLite saves, legacy DB purge/migration & bounded searchManager verified.');
+
+  // --- TEST 120: Externalized Checkpoint Snapshot Files (Outside sql.js WASM RAM) ---
+  console.log('\n--- TEST 120: Externalized Checkpoint Snapshot Storage & Legacy Inline Spill ---');
+  var cpMod120 = await import('../../src/extension/repository/checkpoints/checkpointStore.js');
+  var cpDir120 = path.join(testDir, 'cp_disk_store_120');
+  var cpDbPath120 = path.join(cpDir120, 'index.db');
+  fs.mkdirSync(cpDir120, { recursive: true });
+  var cpDb120 = new SQL105b.Database();
+  cpDb120.run('CREATE TABLE checkpoints (id TEXT PRIMARY KEY, file_path TEXT NOT NULL DEFAULT \'\', content TEXT NOT NULL DEFAULT \'\', created_at INTEGER NOT NULL DEFAULT 0, session_id TEXT NOT NULL DEFAULT \'\', label TEXT NOT NULL DEFAULT \'\', existed INTEGER NOT NULL DEFAULT 1, is_dir INTEGER NOT NULL DEFAULT 0, extra_data TEXT NOT NULL DEFAULT \'\', agent_id TEXT DEFAULT NULL)');
+  var bigSnap120 = 'SNAP_BODY_' + 'Z'.repeat(262144); // 256 KB
+  var cpObj120 = {
+    id: 'cp_ext_120',
+    file_path: 'src/bigFile.js',
+    content: bigSnap120,
+    created_at: Date.now(),
+    session_id: 'sess_cp_120',
+    label: 'Big edit'
+  };
+  cpMod120.insertCheckpointRecord(cpDb120, true, cpObj120, null, cpDir120);
+  var rawSqlRows120 = cpDb120.exec("SELECT id, length(content) as len, content FROM checkpoints WHERE id = 'cp_ext_120'");
+  var storedLen120 = rawSqlRows120[0].values[0][1];
+  assert.ok(storedLen120 < 256, 'SQLite checkpoints row stores compact file reference instead of 256 KB inline body (len=' + storedLen120 + ')');
+
+  var snapFile120 = path.join(cpDir120, 'checkpoints', 'cp_ext_120.snap');
+  assert.strictEqual(fs.existsSync(snapFile120), true, 'Checkpoint snapshot body written to disk under checkpoints/<id>.snap');
+
+  var loadedById120 = cpMod120.findCheckpointById(cpDb120, true, 'cp_ext_120', cpDir120);
+  assert.strictEqual(loadedById120.content, bigSnap120, 'findCheckpointById hydrates exact 256 KB content from disk');
+
+  var loadedByPath120 = cpMod120.findCheckpointsByPath(cpDb120, true, 'src/bigFile.js', 'sess_cp_120', cpDir120);
+  assert.strictEqual(loadedByPath120[0].content, bigSnap120, 'findCheckpointsByPath hydrates exact 256 KB content from disk');
+
+  // Legacy inline checkpoint rows in index.db spill out to disk during openProjectDb migration (v<=3 -> v4)
+  cpDb120.run("INSERT INTO checkpoints (id, file_path, content, created_at, session_id, label) VALUES ('cp_legacy_120', 'src/old.js', ?, 1000, 'sess_cp_120', 'Legacy')", ['LEGACY_' + 'L'.repeat(50000)]);
+  cpDb120.run('CREATE TABLE chunks (id INTEGER PRIMARY KEY, file_id INTEGER, chunk_index INTEGER, content TEXT, embedding TEXT)');
+  cpDb120.run('CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT \'\')');
+  cpDb120.run("INSERT INTO metadata (key, value) VALUES ('db_version', '3')");
+  fs.writeFileSync(cpDbPath120, Buffer.from(cpDb120.export()));
+  cpDb120.close();
+
+  var prevSql120 = st105b.SQL;
+  st105b.SQL = SQL105b;
+  st105b.projectDir = cpDir120;
+  st105b.projectDbPath = cpDbPath120;
+  await kd105b.openProjectDb();
+  var legacySpillLen120 = st105b.projectDb.exec("SELECT length(content) FROM checkpoints WHERE id = 'cp_legacy_120'")[0].values[0][0];
+  assert.ok(legacySpillLen120 < 256, 'Legacy inline checkpoint content spills to disk during migration (len=' + legacySpillLen120 + ')');
+  assert.strictEqual(cpMod120.findCheckpointById(st105b.projectDb, true, 'cp_legacy_120', cpDir120).content.length, 50007, 'Spilled legacy checkpoint still hydrates full content');
+
+  cpMod120.deleteCheckpointRecord(st105b.projectDb, true, 'cp_ext_120', null, cpDir120);
+  assert.strictEqual(fs.existsSync(snapFile120), false, 'deleteCheckpointRecord removes .snap file from disk');
+
+  st105b.projectDb.close();
+  st105b.SQL = prevSql120;
+  st105b.ready = prevReady105b;
+  st105b.projectDb = prevDb105b;
+  st105b.projectDir = prevDir105b;
+  st105b.projectDbPath = null;
+  console.log('✓ Vector 120 Passed: Checkpoint snapshots stored on disk, SQLite rows compact, legacy rows spilled & deletions clean disk files.');
 
 }

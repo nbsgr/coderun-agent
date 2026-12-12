@@ -1878,7 +1878,7 @@
           <li><a href="#rules-engine" class="sidebar-link">Global & Workspace Rules</a></li>
           <li><a href="#engineering-contract" class="sidebar-link">Engineering Contract</a></li>
           <li><a href="#keyboard-shortcuts" class="sidebar-link">Keyboard Shortcuts UI</a></li>
-          <li><a href="#test-suite" class="sidebar-link">137 Adversarial Tests</a></li>
+          <li><a href="#test-suite" class="sidebar-link">142 Adversarial Tests</a></li>
           <li><a href="#troubleshooting" class="sidebar-link">Troubleshooting & FAQ</a></li>
         </ul>
       </div>
@@ -2020,7 +2020,7 @@
           </div>
           <pre><code>D:\coderun-ollama/
 ├── icons/                            ← Brand, logo, and avatar media assets
-├── test/                             ← 137-group modular test suite across 22 unit suites (+4 integration specs incl. 5-group MCP suite) (runAllTests.js, unit/, integration/, helpers/, mocks/)
+├── test/                             ← 142-group modular test suite across 22 unit suites (+4 integration specs incl. 5-group MCP suite) (runAllTests.js, unit/, integration/, helpers/, mocks/)
 ├── src/
 │   ├── extension/                    ← 100% Backend Extension Host Logic
 │   │   ├── main/                     ← Lifecycle &amp; activation (extension.js, agentview-manager.js, commands-manager.js, html-manager.js)
@@ -2064,7 +2064,7 @@
               <tr>
                 <td><strong>Modular Engine Decomposition</strong></td>
                 <td>Decoupled runtime across 7 specialized engines (Context, Delegation, Tool Execution, Media, Decision, ContextBuilder, StateMachine)</td>
-                <td><span class="pill-badge green">✅ High Reliability</span> Failure blast radius containment; agentLoop reduced by 50% to a pure coordinator</td>
+                <td><span class="pill-badge green">✅ High Reliability</span> Isolates loop orchestration (<code>agentLoop.js</code>) across specialized streaming, budget &amp; tool execution helpers</td>
               </tr>
               <tr>
                 <td><strong>Multi-Provider Engine</strong></td>
@@ -2093,8 +2093,8 @@
               </tr>
               <tr>
                 <td><strong>VS Code Integrated Browser ("Sharing with Agent")</strong></td>
-                <td>10 Language Model browser tools (<code>vscodeBrowserTools.js</code>) with <code>activePageId</code> binding &amp; in-chat approvals</td>
-                <td><span class="pill-badge green">✅ 10 LM Tools</span> Authenticated portal sharing, zero session loss, Playwright scripts</td>
+                <td>11 integrated browser tools (<code>tools/browser/</code>) with <code>activePageId</code> binding &amp; in-chat approvals</td>
+                <td><span class="pill-badge green">✅ 11 Browser Tools</span> Authenticated portal sharing, zero session loss, Playwright scripts</td>
               </tr>
               <tr>
                 <td><strong>Persistent Memory Graph MCP</strong></td>
@@ -2112,14 +2112,14 @@
                 <td><span class="pill-badge green">✅ Lossless Audit</span> Denials, stops, cancellations, errors &amp; mutation diffs preserved verbatim with exact on-demand recall</td>
               </tr>
               <tr>
-                <td><strong>Local SQLite Codebase Index</strong></td>
-                <td>Embedded SQL.js database (<code>src/extension/context/knowledge/projectKnowledge.js</code>) with serialized disk writes</td>
-                <td><span class="pill-badge green">✅ Embedded SQL.js</span> Fast symbol &amp; file indexing, 0 cloud leakage</td>
+                <td><strong>Local SQLite &amp; External Checkpoints</strong></td>
+                <td>Embedded SQL.js metadata + symbol index (<code>projectKnowledge.js</code>) under per-workspace <code>storageUri</code> + external <code>.snap</code> checkpoint files (<code>checkpointStore.js</code>)</td>
+                <td><span class="pill-badge green">✅ Metadata Only (0 Chunks)</span> <code>4.99 MB &rarr; 0.26 MB</code> on disk, <code>32.65 MB &rarr; 23.70 MB</code> <code>heapUsed</code>, checkpoints spilled out of WASM RAM</td>
               </tr>
               <tr>
                 <td><strong>Interactive Terminal REPLs</strong></td>
-                <td>VS Code Terminal API bridge with shell integration &amp; prompt detection (<code>terminalManager.js</code>)</td>
-                <td><span class="pill-badge green">✅ Full Lifecycle</span> Interactive stdin keystrokes &amp; prompts, clean Ctrl+C interrupt</td>
+                <td>VS Code Terminal API bridge with shell integration &amp; <code>waiting_for_input</code> detection (<code>terminalControls.js</code>)</td>
+                <td><span class="pill-badge green">✅ Full Lifecycle</span> Literal Windows paths + <code>background</code> routing + post-timeout idle-shell guard &amp; clean Ctrl+C interrupt</td>
               </tr>
               <tr>
                 <td><strong>Dynamic Card Error Containment</strong></td>
@@ -2174,7 +2174,7 @@
               <tr>
                 <td><strong>Adversarial &amp; Integration Test Suites</strong></td>
                 <td>Standalone harness (<code>test/runAllTests.js</code>) + 4 integration specs + dry-run dedupe verification with zero external dependencies</td>
-                <td><span class="pill-badge green">✅ 137 Test Groups</span> Comprehensive coverage across 22 unit suites, 4 integration specs (5-group MCP suite), and live chat dry-run</td>
+                <td><span class="pill-badge green">✅ 142 Test Groups</span> Comprehensive coverage across 22 unit suites, 4 integration specs (5-group MCP suite), and live chat dry-run</td>
               </tr>
             </tbody>
           </table>
@@ -3269,9 +3269,9 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
           </div>
         </div>
 
-        <h3 style="margin-top: 32px; margin-bottom: 12px; font-size: 19px; color: var(--text-primary);">The 10 Integrated Browser Tools Suite</h3>
+        <h3 style="margin-top: 32px; margin-bottom: 12px; font-size: 19px; color: var(--text-primary);">The 11 Integrated Browser Tools Suite</h3>
         <p>
-          CodeRun exposes ten browser tools through its agent tool registry and routes browser actions to VS Code's native browser tools when <code>vscodeLm</code> is selected:
+          CodeRun exposes eleven integrated browser tools through its agent tool registry and routes browser actions to VS Code's native browser tools when <code>vscodeLm</code> is selected:
         </p>
 
         <div class="table-wrap">
@@ -3311,9 +3311,15 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
               </tr>
               <tr>
                 <td><code>navigate_page</code><br><small style="color: var(--text-muted);">(navigatePage)</small></td>
-                <td><code>url</code>, <code>pageId</code></td>
+                <td><code>type</code> ('url' | 'back' | 'forward' | 'reload'), <code>url</code>, <code>pageId</code></td>
                 <td>⚠️ Dangerous</td>
-                <td>Navigates the shared browser tab directly to a target URL or internal application route.</td>
+                <td>Navigates the shared browser tab to a target URL or moves browser history backward, forward, or reloads.</td>
+              </tr>
+              <tr>
+                <td><code>select_option</code><br><small style="color: var(--text-muted);">(selectOption)</small></td>
+                <td><code>ref</code>, <code>element</code>, <code>value</code> / <code>label</code>, <code>pageId</code></td>
+                <td>⚠️ Dangerous</td>
+                <td>Selects an option on a <code>&lt;select&gt;</code> dropdown with Playwright fallback and DOM value/text verification.</td>
               </tr>
               <tr>
                 <td><code>screenshot_page</code><br><small style="color: var(--text-muted);">(screenshotPage)</small></td>
@@ -3335,9 +3341,9 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
               </tr>
               <tr>
                 <td><code>handle_dialog</code><br><small style="color: var(--text-muted);">(handleDialog)</small></td>
-                <td><code>action</code> ('accept' | 'dismiss'), <code>promptText</code>, <code>pageId</code></td>
+                <td><code>action</code> ('accept' | 'dismiss'), <code>acceptModal</code>, <code>promptText</code>, <code>selectFiles</code>, <code>pageId</code></td>
                 <td>⚠️ Dangerous</td>
-                <td>Accepts or dismisses JavaScript <code>alert()</code>, <code>confirm()</code>, and <code>prompt()</code> modal popups.</td>
+                <td>Accepts, dismisses, enters prompt text, or attaches files for browser modal dialogs (<code>alert()</code>, <code>confirm()</code>, <code>prompt()</code>, file pickers).</td>
               </tr>
               <tr>
                 <td><code>run_playwright_code</code><br><small style="color: var(--text-muted);">(runPlaywrightCode)</small></td>
@@ -3648,7 +3654,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
           </div>
           <div class="feature-card">
             <div class="card-title">Checkpoint Attribution by Agent ID</div>
-            <div class="card-text">All file snapshots and SQLite checkpoints are attributed to specific <code>agentId</code>s, enabling clean rollbacks of changes made by specific subagents.</div>
+            <div class="card-text">All external <code>.snap</code> file snapshots and SQLite checkpoint metadata records are attributed to specific <code>agentId</code>s, enabling clean rollbacks of changes made by specific subagents.</div>
           </div>
           <div class="feature-card">
             <div class="card-title">Diff Approval Isolation</div>
@@ -3701,7 +3707,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
             <div class="card-icon">🗄️</div>
             <div class="card-title">Local SQLite Knowledge (query_project_db)</div>
             <div class="card-text">
-              Maintains an embedded <code>sql.js</code> database (<code>index.db</code>) in global storage tracking indexed files, text chunks, and symbols. Allows running read-only <code>SELECT</code> queries over workspace metadata.
+              Maintains a lightweight embedded <code>sql.js</code> database (<code>index.db</code>) under per-workspace <code>storageUri</code> (with <code>globalStorageUri</code> fallback) tracking indexed file metadata, symbols, and externalized <code>.snap</code> checkpoint references (<code>0</code> raw file chunks in RAM). Allows read-only <code>SELECT</code> queries over workspace metadata.
             </div>
           </div>
           <div class="feature-card">
@@ -3735,13 +3741,13 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
               <tr>
                 <td><strong>📁 Filesystem</strong></td>
                 <td><code>read_file</code></td>
-                <td>Reads complete file contents at a relative path or inside sandbox</td>
+                <td>Reads files at a relative path or inside sandbox (<code>256 KB</code> cap; directs larger files to <code>read_file_lines</code>)</td>
                 <td>⚠️ Dangerous</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>read_file_lines</code></td>
-                <td>Reads a 1-based inclusive line range (default 200 lines; max 500 per call)</td>
+                <td>Streaming 1-based inclusive line-range reader (<code>readline</code> + early <code>stream.destroy()</code>, default 200; max 500 per call)</td>
                 <td>⚠️ Dangerous</td>
               </tr>
               <tr>
@@ -3837,7 +3843,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
               <tr>
                 <td></td>
                 <td><code>terminal_input</code></td>
-                <td>Sends keystrokes and answers to active REPL sessions</td>
+                <td>Sends raw keystrokes to active session (<code>background</code> option for <code>CodeRun(BG)</code>, preserves Windows backslashes, idle-shell guard after timeout)</td>
                 <td>⚠️ Dangerous</td>
               </tr>
               <tr>
@@ -3879,7 +3885,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
               <tr>
                 <td></td>
                 <td><code>navigate_page</code></td>
-                <td>Navigates active browser tab directly to a target URL or route</td>
+                <td>Navigates active browser tab (<code>type</code>: <code>url</code> | <code>back</code> | <code>forward</code> | <code>reload</code>, plus <code>url</code>)</td>
                 <td>⚠️ Dangerous</td>
               </tr>
               <tr>
@@ -3909,7 +3915,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
               <tr>
                 <td></td>
                 <td><code>handle_dialog</code></td>
-                <td>Accepts or dismisses JavaScript alert/confirm/prompt dialogs</td>
+                <td>Handles JS alert/confirm/prompt/file dialogs (<code>action</code> / <code>acceptModal</code>, <code>promptText</code>, <code>selectFiles</code>)</td>
                 <td>⚠️ Dangerous</td>
               </tr>
               <tr>
@@ -4047,7 +4053,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
               <tr>
                 <td><strong>🗄️ Database</strong></td>
                 <td><code>query_project_db</code></td>
-                <td>Safe read-only SQL queries on the SQLite knowledge database</td>
+                <td>Safe read-only SQL queries on indexed file metadata, symbols, and checkpoint metadata</td>
                 <td>Safe</td>
               </tr>
               <tr>
@@ -4140,7 +4146,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
             </ul>
           </li>
           <li><strong>Interactive Flag:</strong> When running commands like <code>python -i</code>, <code>node</code>, <code>npm init</code>, or interactive CLI prompts, the agent passes <code>interactive: true</code>.</li>
-          <li><strong>Live Keystroke Delivery:</strong> Using <code>terminal_input</code>, CodeRun sends stdin keystrokes directly into the active pseudo-terminal.</li>
+          <li><strong>Live Keystroke Delivery &amp; <code>waiting_for_input</code>:</strong> Using <code>terminal_input</code>, CodeRun sends literal stdin text directly into active sessions (preserving Windows paths like <code>C:\new\temp</code> intact, supporting <code>background: true</code> for <code>CodeRun(BG)</code>, and blocking idle shells after command timeouts), while <code>waiting_for_input</code> detection highlights interactive prompts cleanly.</li>
           <li><strong>Selective Terminal Interrupts:</strong> <code>stop_terminal</code> sends clean <code>Ctrl+C</code> signals with granular target selection:
             <ul>
               <li><code>foreground</code> (default): Interrupts hanging foreground commands in <code>CodeRun(main)</code> without killing background dev servers.</li>
@@ -4439,9 +4445,9 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
 
       <!-- Adversarial Test Suite -->
       <section id="test-suite">
-        <h2 class="section-heading">🧪 137 Adversarial Regression &amp; Integration Test Suites</h2>
+        <h2 class="section-heading">🧪 142 Adversarial Regression &amp; Integration Test Suites</h2>
         <p>
-          The current regression suite contains <strong>137 adversarial test groups across 22 unit suites</strong> (<code>test/unit/</code>), plus <strong>4 standalone integration specs</strong> (<code>test/integration/</code>, including the <strong>5-group MCP integration suite</strong>), ESLint AST checks (<code>npm run lint</code>), and live storage dedupe verification (<code>scripts/verifyChatDedupeDryRun.js</code>) with 0 external dependencies:
+          The current regression suite contains <strong>142 adversarial test groups across 22 unit suites</strong> (<code>test/unit/</code>) with mocked VS Code host APIs, plus <strong>4 standalone integration specs</strong> (<code>test/integration/</code>, including the <strong>5-group MCP integration suite</strong>), ESLint AST checks (<code>npm run lint</code>), and live storage dedupe verification (<code>scripts/verifyChatDedupeDryRun.js</code>) with 0 external dependencies. Live Extension Host (<code>F5</code>) Process Explorer memory profiling, real PTY prompts, browser visuals, and multi-turn local/cloud LLM sessions require manual smoke testing.
         </p>
         <div class="code-container">
           <div class="code-header">
@@ -4454,7 +4460,7 @@ node test/integration/mcpIntegration.test.js
 node scripts/verifyChatDedupeDryRun.js</code></pre>
         </div>
         <p>
-          Tests verify multi-session isolation, optimistic concurrency SHA-256 locking, SSRF protection filters, secret token redaction, checkpoint rollbacks, binary-safe image and folder restoration, signal cancellation, interactive command detection, MCP dynamic registration, dedicated sandbox tools &amp; terminal CWD synchronization, multi-turn historical tool result optimization, complete response summary preservation, interactive user question lifecycle, subagent identity hierarchy &amp; recursion blocking (Vector 51), subagent lifecycle state machine transitions (Vector 52), subagent manager operations (Vector 53), checkpoint &amp; diff attribution per agentId (Vector 54), execution trace subagent isolation (Vector 55), subagent tools suite execution (Vector 56), subagent UI panel contracts (Vector 57), subagent wait/async execution modes (Vector 58), subagent trace persistence (Vector 59), UI scrollability (Vector 60), parallel non-blocking execution with live dropdown updates (Vector 61), multi-step subagent execution chaining (Vector 62), subagent background polling &amp; wait_for_subagent timeout handling (Vector 63), subagent error boundaries &amp; tool failure containment (Vector 64), model inheritance fallback &amp; dedicated provider resolution (Vector 65), subagent token usage attribution (Vector 66), staged diff isolation across concurrent subagents (Vector 67), multi-agent message bus synchronization (Vector 68), subagent abort signal propagation &amp; process cleanup (Vector 69), subagent UI panel state retention across tab switches (Vector 70), live dropdown synchronization during background agent runs (Vector 71), subagent checkpoint undo reflection across diff cards, tool cards, and chat traces (Vector 72), model modality classification, UI badging, media endpoint routing, and globalStorage persistence (Vector 73), webview media display, dynamic URI rewriting, and chat persistence (Vector 74), Save to Project direct workspace download &amp; stored conversation loading (Vector 75), custom interactive HTML5 video player controls &amp; progress scrubber (Vector 76), universal OpenAI-compatible image &amp; video extraction, polling &amp; adaptive retry (Vector 77), differentiated request timeouts for 10m local LLMs vs minimum 2m (120,000 ms) cloud endpoints (Vector 78), dual terminal sessions (direct &amp; background) per chat with distinct CodeRun(main) / CodeRun(BG) naming, lifecycle isolation, and selective stopping (Vector 79), pure JavaScript Python MCP Manager, environment isolation, unbuffered stdio, and template assets (Vector 80), calling model API animation &amp; unified reasoning tokens contract (Vector 81), universal provider reasoning deduplication, tool fallback &amp; chronological DOM contract (Vector 82), terminal execution integrity, stream tool buffering &amp; redundant thought prevention (Vector 83), model-driven interactivity &amp; background decision contract (Vector 84), terminal pager hang prevention, git pager suppression &amp; model selection sync (Vector 85), check_terminal_state tool contract, main vs background introspection &amp; exit code zero verification (Vector 86), agent loop active input box animation (Copilot blue border flow) contract &amp; state synchronization (Vector 87), prompt builder orphan tool call sanitization, executionTrace path binding &amp; stream watchdog message sequence integrity (Vector 88), VS Code integrated browser tools contract, schemas, alias execution &amp; Puppeteer coexistence (Vector 89), question timeout lifecycle, abort cleanup &amp; msgList tool-call safety (Vector 90), single-layer browser permissions, CDP backend routing &amp; first-install settings setup (Vector 91), <code>read_file_lines</code> line slicing, bounds/window caps, permission parity, compaction &amp; UI card formatting (Vector 92), and customizable keyboard shortcuts manager, conflict detection, DOM dispatch, <code>#rail-shortcuts</code> panel &amp; persistence (Vector 93), and on-device speech recognition first-install check, startup RAM preload, concurrent mic STT &amp; shutdown offload (Vector 94), automatic startup model dropdown preload on <code>webviewReady</code> &amp; active status bar isolation (Vector 95), and selective OS built-in TTS (<code>speak</code> tool), sequential queue, <code>enableTts</code> filtering &amp; top-of-input <code>AGENT SPEAKING</code> Mute/Stop controls (Vector 96), and atomic serialized trace saving, disk history preservation &amp; <code>.corrupt-*</code> backup (Vector 97), and top-level array <code>/models</code> endpoint parsing &amp; saved compatible provider dashboard reflection (Vector 98), and context window limits, accurate token estimation, pre-flight trimming, error token parsing &amp; real API request tracking (Vector 99), and end-to-end security boundaries, shared provider utilities, tool/diff/MCP hardening, agent/compaction/verification lifecycle, extension IPC, webview XSS/state isolation, live <code>executeSingleToolCall</code> &amp; <code>formatPlanContext</code> safety, and clash-free keyboard shortcuts validation (Vectors 100–104), reload state parity, MCP hardening, explicit tool outcome &amp; head/tail formatting, monotonic <code>seq</code> &amp; ID migration, provider capabilities &amp; budget calculation, 4-stage compaction v2 projection, and atomic per-chat offload storage &amp; MRU sorting validation (Vectors 105–114), non-blocking startup hydration, legacy API key migration &amp; two-phase lazy chat loading with <code>isSummaryOnly</code> guards (Vector 115 &amp; PR C), opt-in STT defaults, consent disclosure, hidden mic &amp; immediate RAM unload (Vector 116), responsive overlay sidebar auto-dismiss vs wide-mode persistence (Vector 117), shared tool readers &amp; Step-A strict-equality deduplication with SHA-256 snapshot digest caching (Vector 118), turn-boundary windowing &amp; host-authoritative delta sync with <code>compactedUpToSeq</code> checkpoint immunity (Phase 2), append-only <code>jsonl_v1</code> storage with <code>&gt;64 KB</code> ref-counted blobs &amp; 5,100-message scale validation (Phase 3), Reels-style automatic bidirectional scroll sliding window (<code>4 MB</code>/<code>60</code> direct gate, <code>8 MB</code>/<code>60</code>-step eviction, non-monotonic <code>seq</code> anchor resolution, and <code>2</code>-chat/<code>10 MB</code> inactive LRU cache) (Phase 4), long-running agentic context with snapshot-backed ledgers/step-folds, <code>.idx.json</code> tail hydration &amp; <code>O(1)</code> disk <code>recall_tool_result</code> (Phase 5), plus standalone integration specs (5-group <code>mcpIntegration.test.js</code>, <code>binaryCheckpoint.test.js</code>, <code>qwenCleanup.test.js</code>, and <code>traceConcurrentSave.test.js</code>).
+          Tests verify multi-session isolation, optimistic concurrency SHA-256 locking, SSRF protection filters, secret token redaction, checkpoint rollbacks, binary-safe image and folder restoration, signal cancellation, interactive command detection, MCP dynamic registration, dedicated sandbox tools &amp; terminal CWD synchronization, multi-turn historical tool result optimization, complete response summary preservation, interactive user question lifecycle, subagent identity hierarchy &amp; recursion blocking (Vector 51), subagent lifecycle state machine transitions (Vector 52), subagent manager operations (Vector 53), checkpoint &amp; diff attribution per agentId (Vector 54), execution trace subagent isolation (Vector 55), subagent tools suite execution (Vector 56), subagent UI panel contracts (Vector 57), subagent wait/async execution modes (Vector 58), subagent trace persistence (Vector 59), UI scrollability (Vector 60), parallel non-blocking execution with live dropdown updates (Vector 61), multi-step subagent execution chaining (Vector 62), subagent background polling &amp; wait_for_subagent timeout handling (Vector 63), subagent error boundaries &amp; tool failure containment (Vector 64), model inheritance fallback &amp; dedicated provider resolution (Vector 65), subagent token usage attribution (Vector 66), staged diff isolation across concurrent subagents (Vector 67), multi-agent message bus synchronization (Vector 68), subagent abort signal propagation &amp; process cleanup (Vector 69), subagent UI panel state retention across tab switches (Vector 70), live dropdown synchronization during background agent runs (Vector 71), subagent checkpoint undo reflection across diff cards, tool cards, and chat traces (Vector 72), model modality classification, UI badging, media endpoint routing, and globalStorage persistence (Vector 73), webview media display, dynamic URI rewriting, and chat persistence (Vector 74), Save to Project direct workspace download &amp; stored conversation loading (Vector 75), custom interactive HTML5 video player controls &amp; progress scrubber (Vector 76), universal OpenAI-compatible image &amp; video extraction, polling &amp; adaptive retry (Vector 77), differentiated request timeouts for 10m local LLMs vs minimum 2m (120,000 ms) cloud endpoints (Vector 78), dual terminal sessions (direct &amp; background) per chat with distinct CodeRun(main) / CodeRun(BG) naming, lifecycle isolation, and selective stopping (Vector 79), pure JavaScript Python MCP Manager, environment isolation, unbuffered stdio, and template assets (Vector 80), calling model API animation &amp; unified reasoning tokens contract (Vector 81), universal provider reasoning deduplication, tool fallback &amp; chronological DOM contract (Vector 82), terminal execution integrity, stream tool buffering &amp; redundant thought prevention (Vector 83), model-driven interactivity &amp; background decision contract (Vector 84), terminal pager hang prevention, git pager suppression &amp; model selection sync (Vector 85), check_terminal_state tool contract, main vs background introspection &amp; exit code zero verification (Vector 86), agent loop active input box animation (Copilot blue border flow) contract &amp; state synchronization (Vector 87), prompt builder orphan tool call sanitization, executionTrace path binding &amp; stream watchdog message sequence integrity (Vector 88), VS Code integrated browser tools contract, schemas, alias execution &amp; Puppeteer coexistence (Vector 89), question timeout lifecycle, abort cleanup &amp; msgList tool-call safety (Vector 90), single-layer browser permissions, CDP backend routing &amp; first-install settings setup (Vector 91), <code>read_file_lines</code> line slicing, bounds/window caps, permission parity, compaction &amp; UI card formatting (Vector 92), and customizable keyboard shortcuts manager, conflict detection, DOM dispatch, <code>#rail-shortcuts</code> panel &amp; persistence (Vector 93), and on-device speech recognition first-install check, startup RAM preload, concurrent mic STT &amp; shutdown offload (Vector 94), automatic startup model dropdown preload on <code>webviewReady</code> &amp; active status bar isolation (Vector 95), and selective OS built-in TTS (<code>speak</code> tool), sequential queue, <code>enableTts</code> filtering &amp; top-of-input <code>AGENT SPEAKING</code> Mute/Stop controls (Vector 96), and atomic serialized trace saving, disk history preservation &amp; <code>.corrupt-*</code> backup (Vector 97), and top-level array <code>/models</code> endpoint parsing &amp; saved compatible provider dashboard reflection (Vector 98), and context window limits, accurate token estimation, pre-flight trimming, error token parsing &amp; real API request tracking (Vector 99), and end-to-end security boundaries, shared provider utilities, tool/diff/MCP hardening, agent/compaction/verification lifecycle, extension IPC, webview XSS/state isolation, live <code>executeSingleToolCall</code> &amp; <code>formatPlanContext</code> safety, and clash-free keyboard shortcuts validation (Vectors 100–104), reload state parity, MCP hardening, explicit tool outcome &amp; head/tail formatting, monotonic <code>seq</code> &amp; ID migration, provider capabilities &amp; budget calculation, 4-stage compaction v2 projection, and atomic per-chat offload storage &amp; MRU sorting validation (Vectors 105–114), non-blocking startup hydration, legacy API key migration &amp; two-phase lazy chat loading with <code>isSummaryOnly</code> guards (Vector 115 &amp; PR C), opt-in STT defaults, consent disclosure, hidden mic &amp; immediate RAM unload (Vector 116), responsive overlay sidebar auto-dismiss vs wide-mode persistence (Vector 117), shared tool readers &amp; Step-A strict-equality deduplication with SHA-256 snapshot digest caching (Vector 118), turn-boundary windowing &amp; host-authoritative delta sync with <code>compactedUpToSeq</code> checkpoint immunity (Phase 2), append-only <code>jsonl_v1</code> storage with <code>&gt;64 KB</code> ref-counted blobs &amp; 5,100-message scale validation (Phase 3), Reels-style automatic bidirectional scroll sliding window (<code>4 MB</code>/<code>60</code> direct gate, <code>8 MB</code>/<code>60</code>-step eviction, non-monotonic <code>seq</code> anchor resolution, and <code>2</code>-chat/<code>10 MB</code> inactive LRU cache) (Phase 4), long-running agentic context with snapshot-backed ledgers/step-folds, <code>.idx.json</code> tail hydration &amp; <code>O(1)</code> disk <code>recall_tool_result</code> (Phase 5), alongside metadata-only SQLite indexing + <code>storageUri</code> migration (Vector 105B), externalized disk <code>.snap</code> checkpoint storage &amp; legacy inline spill (Vector 120), interactive terminal Shell Integration / Windows path preservation / post-timeout guard (Vector 119), plus standalone integration specs (5-group <code>mcpIntegration.test.js</code>, <code>binaryCheckpoint.test.js</code>, <code>qwenCleanup.test.js</code>, and <code>traceConcurrentSave.test.js</code>).
         </p>
       </section>
 
@@ -4517,7 +4523,7 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
         <li class="toc-item"><a href="#rules-engine" class="toc-link">Rules Engine</a></li>
         <li class="toc-item"><a href="#engineering-contract" class="toc-link">Engineering Contract</a></li>
         <li class="toc-item"><a href="#keyboard-shortcuts" class="toc-link">Keyboard Shortcuts</a></li>
-        <li class="toc-item"><a href="#test-suite" class="toc-link">137 Test Suite</a></li>
+        <li class="toc-item"><a href="#test-suite" class="toc-link">142 Test Suite</a></li>
         <li class="toc-item"><a href="#troubleshooting" class="toc-link">Troubleshooting &amp; FAQ</a></li>
       </ul>
     </aside>

@@ -62,14 +62,10 @@ export async function sendTerminalInput(text, sessionId, addNewLine, useBackgrou
   term.show(true);
 
   var rawText = String(text != null ? text : '');
-  var cleanText = rawText
-    .replace(/\\r\\n/g, '\r\n')
-    .replace(/\\n/g, '\n')
-    .replace(/\\t/g, '\t');
-
+  // Strip only trailing CR/LF (preserve interior backslashes such as Windows paths like C:\new\temp)
+  var cleanText = rawText.replace(/(?:\\r\\n|\\n|\\r|[\r\n])+$/, '');
   var shouldAddNewline = addNewLine !== false;
-  if (/[\r\n]+$/.test(cleanText)) {
-    cleanText = cleanText.replace(/[\r\n]+$/, '');
+  if (cleanText.length < rawText.length) {
     shouldAddNewline = true;
   }
 
