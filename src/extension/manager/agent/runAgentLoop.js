@@ -363,7 +363,7 @@ export async function runAgentLoop(userPrompt, config, options) {
 
       if (turnOutcome.completedToolCalls.length === 0) {
         var subagentConsumed = await delegationEngine.waitForPendingSubagents(
-          pendingSyncSubagents, sessionId, sendEvent, messages, sendHistoryUpdate, signal
+          pendingSyncSubagents, sessionId, sendEvent, messages, sendHistoryUpdate, signal, sessionCtx
         );
         if (subagentConsumed) {
           fullContent = '';

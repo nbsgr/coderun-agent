@@ -529,11 +529,61 @@ async function verifyBug4EmergencyCompactionAndRecall() {
   assert.ok(activeRecRes.content.indexOf('BIG_ONE_A_AAA') !== -1, 'Active-turn recall_tool_result returns full un-stubbed output from immutableUiMessages');
 }
 
+async function verifyBug7RuntimeNoticesPreserved() {
+  var noticeHist = buildSyntheticTurnWithExchanges(10, 2200, false);
+  var noticeMsg = {
+    role: 'user',
+    kind: 'notice',
+    source: 'runtime_feedback',
+    feedbackType: 'loop_hygiene',
+    isSystemFeedback: true,
+    content: '[SYSTEM RUNTIME NOTICE: EXECUTION GUARD]\nStop repeating read_file on missing.txt.'
+  };
+  var noticeSessCtx = {
+    immutableUiMessages: noticeHist.slice(),
+    config: { provider: 'openai', model: 'gpt-4o', contextLength: 8192 },
+    activeRuntimeNotices: [noticeMsg]
+  };
+  var wireMsgs = [{ role: 'system', content: 'SYS' }].concat(noticeHist.map(function cloneN(m) { return Object.assign({}, m); })).concat([noticeMsg]);
+  var resN = cbg.projectV2WireInLoop(wireMsgs, [], 6500, noticeSessCtx, 'sess_bug7');
+  assert.strictEqual(resN.compacted, true, 'Bug 7 fixture triggers in-loop v2 projection');
+  var serializedAfterProj = JSON.stringify(wireMsgs);
+  assert.ok(serializedAfterProj.indexOf('Stop repeating read_file on missing.txt.') !== -1, 'Runtime notice remains in outgoing wire after v2 re-projection');
+  var lastWireMsg = wireMsgs[wireMsgs.length - 1];
+  assert.strictEqual(lastWireMsg.kind, undefined, 'Internal kind field is stripped from wire notice');
+  assert.strictEqual(lastWireMsg.isSystemFeedback, undefined, 'Internal isSystemFeedback field is stripped from wire notice');
+  var mirrorJson = JSON.stringify(noticeSessCtx.immutableUiMessages);
+  assert.strictEqual(mirrorJson.indexOf('Stop repeating read_file'), -1, 'Runtime notice is never stored in immutableUiMessages');
+
+  // Also verify Anthropic alternation merging preserves CODE REVIEW FEEDBACK notice without consecutive user turns
+  var altHist = noticeHist.concat([{ role: 'user', kind: 'user', seq: 999, content: 'Follow up question' }]);
+  var reviewNotice = {
+    role: 'user',
+    kind: 'notice',
+    source: 'runtime_feedback',
+    feedbackType: 'verification_review',
+    isSystemFeedback: true,
+    content: '[SYSTEM RUNTIME NOTICE: CODE REVIEW FEEDBACK]\nFix lint issue.'
+  };
+  var altSessCtx = {
+    immutableUiMessages: altHist.slice(),
+    config: { provider: 'anthropic', model: 'claude-3-7-sonnet', contextLength: 8192 },
+    activeRuntimeNotices: [reviewNotice]
+  };
+  var altWireMsgs = [{ role: 'system', content: 'SYS' }].concat(altHist.map(function cloneAlt(m) { return Object.assign({}, m); })).concat([reviewNotice]);
+  cbg.projectV2WireInLoop(altWireMsgs, [], 6500, altSessCtx, 'sess_bug7_alt');
+  assert.ok(JSON.stringify(altWireMsgs).indexOf('Fix lint issue.') !== -1, 'Anthropic notice preserved in wire');
+  for (var ai = 1; ai < altWireMsgs.length; ai++) {
+    assert.ok(!(altWireMsgs[ai - 1].role === 'user' && altWireMsgs[ai].role === 'user'), 'No consecutive user messages after merging notice for alternation provider');
+  }
+}
+
 export async function runCompactionV2EngineTests() {
   await verifyCoreProjectionAndHygieneInvariants();
   await verifySixteenListAcceptanceAndPromptBuilder();
   await verifyPerformanceRecallAndGuards();
   await verifyEndToEndWiringAndFollowUps();
   await verifyBug4EmergencyCompactionAndRecall();
+  await verifyBug7RuntimeNoticesPreserved();
   console.log('✓ PR B3/B4 Passed: Pure 4-stage engine, active step-fold, strict9/alternation wire sanitizer, <100ms 1000-msg bench, recall_tool_result, 16-list acceptance, and end-to-end wiring verified.');
 }

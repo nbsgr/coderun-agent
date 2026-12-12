@@ -82,7 +82,7 @@ export async function concludeTurnOrRequestRefinement(ctx) {
 
       if (!limitExceeded) {
         hasReviewIssues = true;
-        messages.push({
+        var reviewNotice = {
           role: 'user',
           kind: 'notice',
           source: 'runtime_feedback',
@@ -91,7 +91,9 @@ export async function concludeTurnOrRequestRefinement(ctx) {
           content: '[SYSTEM RUNTIME NOTICE: CODE REVIEW FEEDBACK]\n## ⚠️ CODE REVIEW WARNING\nThe self-reflection check detected issues in your changes:\n' +
             reviewReport.issues.map(formatReviewIssueItem).join('\n') +
             '\n\nPlease address these issues (such as resolving compiler/diagnostic errors, fixing syntax, removing placeholders, resolving empty catch blocks, or correcting credential leaks) in the next iteration.'
-        });
+        };
+        messages.push(reviewNotice);
+        cb.recordActiveRuntimeNotice(sessionCtx, reviewNotice);
         sendHistoryUpdate();
       } else {
         console.warn('[AGENT LOOP] Fixation protection triggered for files: ' + failedFiles.join(', '));

@@ -19,6 +19,7 @@ import * as co from '../../tools/shared/classifyToolOutcome.js';
 import * as nc from '../../tools/shared/normalizeConversationToolCallId.js';
 import * as csv from '../chats/conversationsService.js';
 import * as cd from '../chats/conversationDeduplicator.js';
+import * as cb from './contextBudgetGuard.js';
 
 // ==========================================
 // TOOL BATCH EXECUTION & HYGIENE GUARDS
@@ -345,6 +346,7 @@ export async function runToolCallBatch(batchCtx) {
   var visualObsMsg = await voh.buildScreenshotObservationMessage(toolResults);
   if (visualObsMsg) {
     messages.push(visualObsMsg);
+    cb.recordActiveRuntimeNotice(sessionCtx, visualObsMsg);
   }
 
   var repeatWarning = null;
@@ -365,14 +367,16 @@ export async function runToolCallBatch(batchCtx) {
   }
 
   if (repeatWarning) {
-    messages.push({
+    var hygieneNotice = {
       role: 'user',
       kind: 'notice',
       source: 'runtime_feedback',
       feedbackType: 'loop_hygiene',
       isSystemFeedback: true,
       content: '[SYSTEM RUNTIME NOTICE: EXECUTION GUARD]\n' + repeatWarning
-    });
+    };
+    messages.push(hygieneNotice);
+    cb.recordActiveRuntimeNotice(sessionCtx, hygieneNotice);
   }
 
   sendHistoryUpdate();

@@ -26,6 +26,112 @@ function trimOversizedMessageContent(msg, limitTokens) {
   return true;
 }
 
+// ==========================================
+// RUNTIME NOTICE PRESERVATION HELPERS
+// ==========================================
+
+function isRuntimeNoticeMsg(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (
+    msg.kind === 'notice' ||
+    msg.isSystemFeedback ||
+    msg.source === 'runtime_feedback' ||
+    msg.source === 'subagent_result' ||
+    msg.source === 'tool_visual_observation'
+  ) {
+    return true;
+  }
+  var text = typeof msg.content === 'string' ? msg.content : '';
+  return text.startsWith('[SYSTEM RUNTIME NOTICE:') || text.startsWith('[SUBAGENT NOTIFICATION:');
+}
+
+export function recordActiveRuntimeNotice(sessionCtx, noticeMsg) {
+  if (!sessionCtx || !noticeMsg || typeof noticeMsg !== 'object') return;
+  if (!Array.isArray(sessionCtx.activeRuntimeNotices)) {
+    sessionCtx.activeRuntimeNotices = [];
+  }
+  var text = String(noticeMsg.content || '');
+  var imgCount = Array.isArray(noticeMsg.images) ? noticeMsg.images.length : 0;
+  for (var i = 0; i < sessionCtx.activeRuntimeNotices.length; i++) {
+    var existing = sessionCtx.activeRuntimeNotices[i];
+    if (!existing) continue;
+    var existingImgCount = Array.isArray(existing.images) ? existing.images.length : 0;
+    if (String(existing.content || '') === text && existingImgCount === imgCount) {
+      return;
+    }
+  }
+  sessionCtx.activeRuntimeNotices.push(noticeMsg);
+}
+
+function collectActiveRuntimeNotices(list, sessionCtx) {
+  var trailingNotices = [];
+  if (Array.isArray(list)) {
+    for (var i = list.length - 1; i >= 1; i--) {
+      if (!isRuntimeNoticeMsg(list[i])) {
+        break;
+      }
+      trailingNotices.unshift(list[i]);
+    }
+  }
+  var collected = [];
+  var seen = Object.create(null);
+  function addIfUnique(item) {
+    if (!item || typeof item !== 'object') return;
+    var imgLen = Array.isArray(item.images) ? item.images.length : 0;
+    var key = String(item.role || 'user') + '|' + String(item.content || '') + '|' + imgLen;
+    if (seen[key]) return;
+    seen[key] = true;
+    collected.push(item);
+  }
+  var sessNotices = (sessionCtx && Array.isArray(sessionCtx.activeRuntimeNotices))
+    ? sessionCtx.activeRuntimeNotices
+    : [];
+  for (var si = 0; si < sessNotices.length; si++) {
+    addIfUnique(sessNotices[si]);
+  }
+  for (var ti = 0; ti < trailingNotices.length; ti++) {
+    addIfUnique(trailingNotices[ti]);
+  }
+  return collected;
+}
+
+function sanitizeNoticeForWire(notice) {
+  var clean = {
+    role: notice && notice.role ? notice.role : 'user',
+    content: notice && notice.content !== undefined ? notice.content : ''
+  };
+  if (notice && Array.isArray(notice.images) && notice.images.length > 0) {
+    clean.images = notice.images.slice();
+  }
+  return clean;
+}
+
+function appendRuntimeNoticesToWire(list, notices, caps) {
+  if (!Array.isArray(list) || !Array.isArray(notices) || notices.length === 0) return;
+  var mergeConsecutiveUsers = Boolean(caps && caps.requiresAlternation);
+  for (var ni = 0; ni < notices.length; ni++) {
+    var cleanNotice = sanitizeNoticeForWire(notices[ni]);
+    var alreadyInTail = false;
+    for (var chk = Math.max(0, list.length - 4); chk < list.length; chk++) {
+      var tailItem = list[chk];
+      if (tailItem && typeof tailItem.content === 'string' && tailItem.content.indexOf(String(cleanNotice.content || '')) !== -1) {
+        alreadyInTail = true;
+        break;
+      }
+    }
+    if (alreadyInTail) continue;
+    var prevMsg = list.length > 0 ? list[list.length - 1] : null;
+    if (mergeConsecutiveUsers && prevMsg && prevMsg.role === 'user' && cleanNotice.role === 'user') {
+      prevMsg.content = String(prevMsg.content || '') + '\n\n' + String(cleanNotice.content || '');
+      if (Array.isArray(cleanNotice.images) && cleanNotice.images.length > 0) {
+        prevMsg.images = (prevMsg.images || []).concat(cleanNotice.images);
+      }
+    } else {
+      list.push(cleanNotice);
+    }
+  }
+}
+
 export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitTokens, sendEvent, sessionCtx, sessionId, triggerOpts) {
   var list = messages || [];
   var effectiveLimit = (typeof limitTokens === 'number' && limitTokens > 0) ? limitTokens : 131072;
@@ -75,6 +181,9 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
     }
     if (proj.status === 'below_trigger') {
       sessionCtx.v2CompactionRecord = proj.nextRecord;
+      if (Array.isArray(sessionCtx.activeRuntimeNotices) && sessionCtx.activeRuntimeNotices.length > 0) {
+        appendRuntimeNoticesToWire(list, sessionCtx.activeRuntimeNotices, caps);
+      }
       return {
         compacted: false,
         checkpoint: proj.nextRecord,
@@ -83,6 +192,7 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
       };
     }
     if (proj.wire && proj.wire.length > 0) {
+      var activeNotices = collectActiveRuntimeNotices(list, sessionCtx);
       if (proj.origByWireId) {
         sessionCtx._wireIdToOrigId = Object.assign(sessionCtx._wireIdToOrigId || {}, proj.origByWireId);
       }
@@ -91,6 +201,10 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
       for (var vi = 0; vi < proj.wire.length; vi++) {
         list.push(proj.wire[vi]);
       }
+      appendRuntimeNoticesToWire(list, activeNotices, caps);
+      var afterProjTokens = activeNotices.length > 0
+        ? te.estimatePromptTokens(list, activeToolDefinitions)
+        : proj.metrics.afterTokens;
       var compactedNow = (proj.status === 'compacted') || Boolean(proj.metrics && proj.metrics.compactionRan && proj.metrics.afterTokens < proj.metrics.beforeTokens);
       var prevF = (prevRecBefore && prevRecBefore.frontiers) || {};
       var nextF = (proj.nextRecord && proj.nextRecord.frontiers) || {};
@@ -133,8 +247,8 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
       return {
         compacted: compactedNow,
         checkpoint: proj.nextRecord,
-        keptTailCount: proj.wire.length,
-        estimatedTokens: proj.metrics.afterTokens
+        keptTailCount: list.length,
+        estimatedTokens: afterProjTokens
       };
     }
   }

@@ -282,6 +282,11 @@ export async function executeStreamingModelTurn(turnCtx) {
       }
     }
 
+    // Clear runtime notices only once the provider stream has consumed them cleanly
+    if (sessionCtx && Array.isArray(sessionCtx.activeRuntimeNotices) && sessionCtx.activeRuntimeNotices.length > 0) {
+      sessionCtx.activeRuntimeNotices = [];
+    }
+
     var pendingInlineText = tp.finishInlineToolMarkup(inlineToolMarkupState);
     if (pendingInlineText) {
       iterationContent += pendingInlineText;
