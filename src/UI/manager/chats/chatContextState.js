@@ -54,7 +54,8 @@ export var hooks = {};
 
 export function md(text) {
   if (!text) return '';
-  if (typeof window.renderMarkdown === 'function') return window.renderMarkdown(text);
+  if (typeof window !== 'undefined' && window && typeof window.renderMarkdown === 'function') return window.renderMarkdown(text);
+  if (typeof globalThis !== 'undefined' && typeof globalThis.renderMarkdown === 'function') return globalThis.renderMarkdown(text);
   return esc(text).replace(/\n/g, '<br>');
 }
 

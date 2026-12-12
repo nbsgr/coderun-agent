@@ -186,6 +186,18 @@ export async function runAgentLoop(userPrompt, config, options) {
   if (config.ttsRate === undefined) config.ttsRate = liveStartupCfg.ttsRate || 1.0;
   if (config.ttsVoice === undefined) config.ttsVoice = liveStartupCfg.ttsVoice || '';
 
+  // Compute initial tool schemas BEFORE buildMessages so startup budget includes toolSchemaTokens (Bug 1)
+  var initialToolDefinitions = (config && config.enableTools === false)
+    ? []
+    : getDefinitions({
+        agentType: (agentIdentity ? agentIdentity.agentType : 'root'),
+        modelModality: extractModelModality(config && config.model),
+        enableTts: Boolean(initialEnableTts)
+      });
+  var initialToolSchemaTokens = initialToolDefinitions.length > 0
+    ? Math.ceil(JSON.stringify(initialToolDefinitions).length / 3.8)
+    : 0;
+
   var initialV2Record = options.v2CompactionRecord || null;
   var activeCompactionEngine = options.compactionEngine || 'unified';
   var compactionSettings = options.compactionSettings || {};
@@ -200,6 +212,7 @@ export async function runAgentLoop(userPrompt, config, options) {
     compactionEngine: activeCompactionEngine,
     workingCeiling: compactionSettings.workingCeiling,
     tokenSaver: compactionSettings.tokenSaver,
+    toolSchemaTokens: initialToolSchemaTokens,
     providerConfig: config,
     knowledge: startupCtx.knowledge,
     images: options.images || [],

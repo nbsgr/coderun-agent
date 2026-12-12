@@ -37,18 +37,46 @@ function formatWireToolCallId(patternMode, ordinalIndex, originalId) {
   return String(originalId || ('call_' + ordinalIndex));
 }
 
-// Strip internal fields, merge consecutive user turns when required (T8), and normalize wire IDs (T3)
+// Resolve fallback string content for tool messages whose direct content field is empty
+function resolveSanitizedToolContent(msg) {
+  if (!msg) return '(empty tool output)';
+  if (typeof msg.content === 'string' && msg.content.length > 0) {
+    return msg.content;
+  }
+  if (msg.content !== undefined && msg.content !== null && msg.content !== '') {
+    return msg.content;
+  }
+  if (msg.result && typeof msg.result === 'object') {
+    var r = msg.result;
+    if (typeof r.content === 'string' && r.content.length > 0) return r.content;
+    if (typeof r.output === 'string' && r.output.length > 0) return r.output;
+    if (typeof r.stdout === 'string' && r.stdout.length > 0) return r.stdout;
+    if (typeof r.message === 'string' && r.message.length > 0) return r.message;
+  }
+  return '(empty tool output)';
+}
+
+// Strip internal fields, reconcile orphan tool_calls, merge consecutive user turns when required (T8), and normalize wire IDs (T3)
 export function sanitizeProviderWireWithMap(messages, providerCaps) {
   var list = Array.isArray(messages) ? messages : [];
   var caps = providerCaps || {};
   var patternMode = caps.toolCallIdPattern || 'alnum40';
   var mergeConsecutiveUsers = Boolean(caps.requiresAlternation);
 
+  // Collect all tool_call_id values answered by a tool response so orphan calls are stripped
+  var answeredIds = Object.create(null);
+  for (var ai = 0; ai < list.length; ai++) {
+    var aMsg = list[ai];
+    if (aMsg && aMsg.role === 'tool' && aMsg.tool_call_id) {
+      answeredIds[String(aMsg.tool_call_id)] = true;
+    }
+  }
+
   var idMap = {};
   var origByWireId = {};
   var nextOrd = 1;
 
-  // Assign consistent wire IDs first across every assistant tool_call entry
+  // Assign consistent wire IDs first across every answered assistant tool_call entry
   for (var si = 0; si < list.length; si++) {
     var src = list[si];
     if (!src || src.role !== 'assistant' || !Array.isArray(src.tool_calls)) continue;
@@ -56,6 +84,7 @@ export function sanitizeProviderWireWithMap(messages, providerCaps) {
       var tc = src.tool_calls[ti];
       if (!tc) continue;
       var origId = tc.id || ('call_' + si + '_' + ti);
+      if (tc.id && !answeredIds[String(tc.id)]) continue;
       if (!Object.prototype.hasOwnProperty.call(idMap, origId)) {
         var mapped = formatWireToolCallId(patternMode, nextOrd++, origId);
         idMap[origId] = mapped;
@@ -70,9 +99,12 @@ export function sanitizeProviderWireWithMap(messages, providerCaps) {
     if (!m || typeof m !== 'object') continue;
     var clean = {};
     clean.role = m.role;
-    clean.content = m.content !== undefined ? m.content : (m.role === 'assistant' ? null : '');
+    clean.content = m.role === 'tool'
+      ? resolveSanitizedToolContent(m)
+      : (m.content !== undefined ? m.content : (m.role === 'assistant' ? null : ''));
     if (m.name && m.role === 'tool') clean.name = m.name;
     else if (m.tool_name && m.role === 'tool') clean.name = m.tool_name;
+    if (m.tool_name && m.role === 'tool') clean.tool_name = m.tool_name;
 
     if (m.reasoning_content) clean.reasoning_content = m.reasoning_content;
     else if (m.thinking) clean.thinking = m.thinking;
@@ -80,12 +112,14 @@ export function sanitizeProviderWireWithMap(messages, providerCaps) {
     if (m.thoughtSignature) clean.thoughtSignature = m.thoughtSignature;
     if (m.thinkingKey) clean.thinkingKey = m.thinkingKey;
     if (Array.isArray(m.images) && m.images.length > 0) clean.images = m.images.slice();
+    if (m.image && !clean.images) clean.images = [m.image];
 
     if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
       var mappedCalls = [];
       for (var c = 0; c < m.tool_calls.length; c++) {
         var origTc = m.tool_calls[c];
         if (!origTc) continue;
+        if (origTc.id && !answeredIds[String(origTc.id)]) continue;
         var origKey = origTc.id || ('call_' + i + '_' + c);
         var wireId = idMap[origKey] || formatWireToolCallId(patternMode, nextOrd++, origKey);
         mappedCalls.push({
@@ -94,7 +128,13 @@ export function sanitizeProviderWireWithMap(messages, providerCaps) {
           function: origTc.function ? Object.assign({}, origTc.function) : { name: 'tool', arguments: '{}' }
         });
       }
-      clean.tool_calls = mappedCalls;
+      if (mappedCalls.length > 0) {
+        clean.tool_calls = mappedCalls;
+      } else if (!clean.content || !String(clean.content).trim()) {
+        clean.content = '(Request stopped before tool execution)';
+      }
+    } else if (m.role === 'assistant' && (!clean.content || !String(clean.content).trim()) && !clean.reasoning_content && !clean.thinking && !clean.thought) {
+      clean.content = '(No response)';
     }
 
     if (m.role === 'tool') {

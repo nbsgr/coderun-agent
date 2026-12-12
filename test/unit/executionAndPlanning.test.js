@@ -17,6 +17,7 @@ import * as ce112 from '../../src/extension/agents/prompt/contextEngine.js';
 import * as bs112 from '../../src/extension/manager/browser/browserState.js';
 import * as pb112 from '../../src/extension/manager/agent/partitionToolBatch.js';
 import * as cs112 from '../../src/extension/tools/registry/compactToolSchema.js';
+import { ensureToolsRegistered } from '../helpers/testEnv.js';
 import { readContractSource } from '../helpers/sourceContract.js';
 
 export async function runExecutionAndPlanningTests(ctx) {
@@ -404,6 +405,7 @@ export async function runExecutionAndPlanningTests(ctx) {
     { function: { name: 'readPage' } },
     { function: { name: 'clickElement' } }
   ];
+  ensureToolsRegistered();
   var partitions112 = pb112.partitionToolCallBatch(batchCalls112);
   assert.strictEqual(partitions112.length, 4, 'Partitions read-read | write | find-readPage | click cleanly');
   assert.strictEqual(partitions112[0].parallel, true, 'First contiguous read pair runs in parallel');

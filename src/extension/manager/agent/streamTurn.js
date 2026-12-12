@@ -128,13 +128,14 @@ export async function executeStreamingModelTurn(turnCtx) {
 
   try {
     var chatSignal = (signal && signal.signal) ? signal.signal : signal;
-    var modelInputLimit = te.getExtensionModelInputLimit(config && config.model, config);
-    var reqBudgetInfo = te.resolveEffectiveRequestConfigAndBudget(config, modelInputLimit, {
-      observedReasoning: Boolean(fullThinking)
-    });
+    var reqBudgetInfo = te.resolveUnifiedCompactionBudget(config, Object.assign({
+      observedReasoning: Boolean(fullThinking),
+      learnedCap: (sessionCtx && sessionCtx.learnedContextCap) || 0
+    }, (sessionCtx && sessionCtx.compactionSettings) || {}));
     config = reqBudgetInfo.configToSend;
-    currentOutputReservation = te.getOutputTokenReservation(config) || reqBudgetInfo.budget.reserve;
-    var availableInputBudget = Math.max(1, modelInputLimit - currentOutputReservation);
+    var modelInputLimit = reqBudgetInfo.modelInputLimit;
+    currentOutputReservation = reqBudgetInfo.outputReservation;
+    var availableInputBudget = Math.min(reqBudgetInfo.availableInputBudget, Math.max(1, modelInputLimit - currentOutputReservation));
 
     // Preserve untrimmed full history in UI mirror BEFORE LLM prompt compaction or eviction mutates messages
     if (sessionCtx && typeof sendHistoryUpdate === 'function') {
@@ -145,7 +146,9 @@ export async function executeStreamingModelTurn(turnCtx) {
     if (iteration === 1) {
       var autoCompactRes = cb.tryAutoCompactInLoop(messages, activeToolDefinitions, availableInputBudget, sendEvent, sessionCtx, sessionId);
       if (autoCompactRes && autoCompactRes.budgetImpossible) {
-        throw new Error(autoCompactRes.error || 'Prompt exceeds model input budget even after emergency compaction.');
+        var budgetErr1 = new Error(autoCompactRes.error || 'Prompt exceeds model input budget even after emergency compaction.');
+        budgetErr1.code = 'BUDGET_IMPOSSIBLE';
+        throw budgetErr1;
       }
       if (autoCompactRes.compacted) {
         sendHistoryUpdate();
@@ -153,7 +156,9 @@ export async function executeStreamingModelTurn(turnCtx) {
     } else if (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages)) {
       var inLoopRes = cb.projectV2WireInLoop(messages, activeToolDefinitions, availableInputBudget, sessionCtx, sessionId);
       if (inLoopRes && inLoopRes.budgetImpossible) {
-        throw new Error(inLoopRes.error || 'Prompt exceeds model input budget even after emergency compaction.');
+        var budgetErr2 = new Error(inLoopRes.error || 'Prompt exceeds model input budget even after emergency compaction.');
+        budgetErr2.code = 'BUDGET_IMPOSSIBLE';
+        throw budgetErr2;
       }
     }
     var preflightTrim = (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages))
@@ -282,11 +287,6 @@ export async function executeStreamingModelTurn(turnCtx) {
       }
     }
 
-    // Clear runtime notices only once the provider stream has consumed them cleanly
-    if (sessionCtx && Array.isArray(sessionCtx.activeRuntimeNotices) && sessionCtx.activeRuntimeNotices.length > 0) {
-      sessionCtx.activeRuntimeNotices = [];
-    }
-
     var pendingInlineText = tp.finishInlineToolMarkup(inlineToolMarkupState);
     if (pendingInlineText) {
       iterationContent += pendingInlineText;
@@ -347,6 +347,11 @@ export async function executeStreamingModelTurn(turnCtx) {
       console.debug('[AGENT LOOP] Read-only error message left untouched:', msgErr ? msgErr.message : msgErr);
     }
     throw err;
+  } finally {
+    // Clear active runtime notices once this turn exits (after any internal overflow/vision retry completes or fails)
+    if (sessionCtx && Array.isArray(sessionCtx.activeRuntimeNotices) && sessionCtx.activeRuntimeNotices.length > 0) {
+      sessionCtx.activeRuntimeNotices = [];
+    }
   }
 
   if (signal && (signal.stopped || signal.aborted)) {

@@ -26,6 +26,13 @@ import { recallToolResultTool } from '../../src/extension/tools/history/recallTo
 import * as ce from '../../src/extension/agents/prompt/contextEngine.js';
 import * as mm from '../../src/extension/context/session/memoryManager.js';
 import * as gt from '../../src/extension/context/session/goalTracker.js';
+import * as te from '../../src/extension/manager/agent/tokenEstimator.js';
+import * as st from '../../src/extension/manager/agent/streamTurn.js';
+import * as aef from '../../src/extension/manager/agent/apiErrorFormatter.js';
+import * as tmState from '../../src/extension/agents/state/tokenManager.js';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import * as fsp from 'node:fs/promises';
 
 // Assert every assistant tool_call in wire has an exact matching tool response and vice versa
 function assertStrictOneToOnePairing(wire, label) {
@@ -639,6 +646,306 @@ async function verifyPinnedGoalAndMemoryRetention() {
   assert.ok(wireJson.indexOf('src/auth.js') !== -1, 'Changed file src/auth.js remains visible in active execution context');
 }
 
+async function verifySinglePipelineBugs1235() {
+  // Bug 3: below_trigger still enforces sanitizeProviderWireWithMap (strict9 IDs, strip internal fields, requiresAlternation)
+  var shortHist = [
+    { role: 'user', kind: 'user', seq: 1, content: 'Start task' },
+    {
+      role: 'assistant', kind: 'assistant', seq: 2, content: 'Checking file',
+      tool_calls: [{ id: 'very_long_noncompliant_tool_call_id_1234567890', type: 'function', function: { name: 'read_file', arguments: '{}' } }]
+    },
+    {
+      role: 'tool', kind: 'tool', seq: 3, tool_call_id: 'very_long_noncompliant_tool_call_id_1234567890',
+      tool_name: 'read_file', content: 'ok', result: { outcomeStatus: 'succeeded' }
+    },
+    { role: 'user', kind: 'user', seq: 4, content: 'Consecutive prior user msg' }
+  ];
+  var belowMistral = await pb.buildMessages('Follow-up prompt', {
+    history: shortHist,
+    provider: 'mistral',
+    model: 'mistral-small'
+  });
+  var mistralAsst = belowMistral.find(function findMAsst(m) { return m.role === 'assistant' && m.tool_calls; });
+  assert.ok(mistralAsst && /^[A-Za-z0-9]{9}$/.test(mistralAsst.tool_calls[0].id), 'Bug 3: below_trigger enforces Mistral strict9 tool_call_id');
+  assert.strictEqual(belowMistral[1].seq, undefined, 'Bug 3: below_trigger strips internal seq field');
+  assert.strictEqual(belowMistral[3].result, undefined, 'Bug 3: below_trigger strips internal result field');
+
+  var belowAnthropic = await pb.buildMessages('Follow-up prompt', {
+    history: shortHist,
+    provider: 'anthropic',
+    model: 'claude-3-7-sonnet'
+  });
+  for (var ai = 1; ai < belowAnthropic.length; ai++) {
+    assert.ok(!(belowAnthropic[ai - 1].role === 'user' && belowAnthropic[ai].role === 'user'), 'Bug 3: below_trigger merges consecutive user messages when requiresAlternation=true');
+  }
+
+  // Bug 2: browserContext is never duplicated between systemContent and liveState
+  var b2Hist = buildSyntheticTurnWithExchanges(8, 2000, false);
+  var b2Built = await pb.buildMessages('Inspect browser', {
+    history: b2Hist,
+    provider: 'openai',
+    model: 'gpt-4o',
+    v2Budget: rmb.resolveModelBudget({ window: 8192, modelName: 'gpt-4o' }),
+    knowledge: {
+      browserContext: '## ACTIVE BROWSER CONTEXT\nURL: http://localhost:3000 (UNIQUE_BROWSER_MARKER_B2)'
+    }
+  });
+  var b2SysText = String(b2Built[0].content || '');
+  var b2Count = b2SysText.split('UNIQUE_BROWSER_MARKER_B2').length - 1;
+  assert.strictEqual(b2Count, 1, 'Bug 2: browserContext appears exactly once in compacted startup prompt (found ' + b2Count + ')');
+
+  // Bug 1 & Bug 5: startup budget includes toolSchemaTokens & shares exact calculation with contextBudgetGuard
+  var sharedCfg = { provider: 'openai', model: 'gpt-4o', contextLength: 16384, maxTokens: 4096 };
+  var unifiedRes = te.resolveUnifiedCompactionBudget(sharedCfg, {});
+  assert.strictEqual(unifiedRes.budget.effectiveInputLimit, 12288, 'Bug 5: unified budget honors explicit maxTokens reserve (16384 - 4096 = 12288)');
+
+  var capturedPbProj = null;
+  var schemaHist = buildSyntheticTurnWithExchanges(5, 2200, false);
+  await pb.buildMessages('Check budget with schema', {
+    history: schemaHist,
+    provider: 'openai',
+    model: 'gpt-4o',
+    providerConfig: sharedCfg,
+    toolSchemaTokens: 6500,
+    onV2Projection: function capB1(p) { capturedPbProj = p; }
+  });
+  assert.ok(capturedPbProj && capturedPbProj.status !== 'below_trigger', 'Bug 1: startup buildMessages accounts for 6500 toolSchemaTokens and compacts cleanly');
+
+  var guardSessCtx = {
+    immutableUiMessages: schemaHist.slice(),
+    config: sharedCfg
+  };
+  var fakeTools = [{ type: 'function', function: { name: 't', parameters: { type: 'object', description: 'T'.repeat(24700) } } }];
+  var guardMsgs = [{ role: 'system', content: 'SYS' }].concat(schemaHist.slice());
+  var guardRes = cbg.tryAutoCompactInLoop(guardMsgs, fakeTools, unifiedRes.availableInputBudget, null, guardSessCtx, 'sess_bug5_parity');
+  assert.strictEqual(guardRes.compacted, true, 'Bug 5: contextBudgetGuard uses identical unified budget with explicit maxTokens');
+}
+
+async function verifyBug8SystemCapsAndModelFallback() {
+  // 1. Oversized optional system sections (MCP, Workspace Intelligence, Memory, Skills, Project Memory) are capped per section without truncating core prompt
+  var hugeMcp = 'MCP_ENTRY_'.repeat(3000); // 30,000 chars
+  var hugeWi = 'WI_NODE_'.repeat(3000);    // 24,000 chars
+  var hugeProjMem = 'PROJ_MEM_'.repeat(2500); // 22,500 chars
+  var hugeRelFiles = [];
+  for (var rfi = 0; rfi < 120; rfi++) {
+    hugeRelFiles.push('src/very_deep_path/file_' + rfi + '.js');
+  }
+  var b8BaseBuilt = await pb.buildMessages('Keep core task CORE_TASK_MARKER_B8', {
+    provider: 'openai',
+    model: 'gpt-4o'
+  });
+  var b8BaseLen = String(b8BaseBuilt[0].content || '').length;
+  var b8Built = await pb.buildMessages('Keep core task CORE_TASK_MARKER_B8', {
+    mcpContext: hugeMcp,
+    skills: ['SKILL_DATA_' + 'S'.repeat(12000)],
+    memory: ['MEM_ITEM_' + 'M'.repeat(10000)],
+    knowledge: {
+      workspaceIntelligence: hugeWi,
+      projectMemory: hugeProjMem,
+      relevantFiles: hugeRelFiles
+    },
+    provider: 'openai',
+    model: 'gpt-4o'
+  });
+  var b8Sys = String(b8Built[0].content || '');
+  var b8AddedChars = b8Sys.length - b8BaseLen;
+  assert.ok(b8Sys.indexOf('MCP_ENTRY_') !== -1, 'Bug 8: capped MCP section retains prefix');
+  assert.ok(b8AddedChars <= 32000 && b8Sys.length < 60000, 'Bug 8: per-section caps prevent unbounded systemContent explosion (added=' + b8AddedChars + ', total=' + b8Sys.length + ')');
+  assert.ok(b8Sys.indexOf('CURRENT DATE') !== -1, 'Bug 8: core sections remain intact despite huge optional sections');
+  assert.strictEqual(b8Sys.indexOf('file_99.js'), -1, 'Bug 8: relevantFiles list is capped to bounded count');
+
+  // 2. Unknown model without contextLength falls back conservatively (<= 32768), while explicit contextLength/num_ctx always overrides
+  var unknownDefault = te.getExtensionModelInputLimit('brand-new-unknown-model-v9', {});
+  assert.ok(unknownDefault <= 32768 && unknownDefault >= 8192, 'Bug 8: unknown model uses conservative fallback (got ' + unknownDefault + ')');
+  assert.strictEqual(te.getExtensionModelInputLimit('brand-new-unknown-model-v9', { contextLength: 262144 }), 262144, 'Bug 8: explicit contextLength overrides fallback');
+  assert.strictEqual(te.getExtensionModelInputLimit('brand-new-unknown-model-v9', { num_ctx: 65536 }), 65536, 'Bug 8: explicit num_ctx overrides fallback');
+}
+
+async function verifyReleaseReadinessAndEdgeGaps() {
+  // 1. USER RULES exempt from truncation (>= 22 KB stays intact), while MCP shows [truncated, N chars omitted
+  var rulesDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'rules-exempt-'));
+  var longRuleBody = 'STRICT_USER_RULE_END_MARKER_Z9 ';
+  var bigRulesText = 'RULE_START_A1 ' + 'X'.repeat(22000) + ' ' + longRuleBody;
+  await fsp.writeFile(path.join(rulesDir, '.coderunrules'), bigRulesText, 'utf8');
+  var rulesBuilt = await pb.buildMessages('Check rules exemption', {
+    workspace: rulesDir,
+    mcpContext: 'M'.repeat(20000),
+    provider: 'openai',
+    model: 'gpt-4o'
+  });
+  await fsp.rm(rulesDir, { recursive: true, force: true });
+  var rulesSys = String(rulesBuilt[0].content || '');
+  assert.ok(rulesSys.indexOf('RULE_START_A1') !== -1 && rulesSys.indexOf(longRuleBody.trim()) !== -1, 'USER RULES >= 22 KB is exempt from truncation');
+  assert.ok(rulesSys.indexOf('[truncated, ') !== -1 && rulesSys.indexOf('chars omitted') !== -1, 'Truncated optional section includes [truncated, N chars omitted] marker');
+
+  // 2. OpenRouter / provider snake_case context_length + context_window metadata overrides 32K fallback
+  assert.strictEqual(te.getExtensionModelInputLimit('openrouter/custom-model', { context_length: 200000 }), 200000, 'Snake_case context_length overrides 32K fallback');
+  assert.strictEqual(te.getExtensionModelInputLimit('compat/custom-model', { context_window: 131072 }), 131072, 'Snake_case context_window overrides 32K fallback');
+
+  // 3. Pinned goal block with 50 verbose follow-ups stays bounded while keeping ORIGINAL GOAL + last 5 verbatim
+  var manyPromptsSess = {
+    immutableUiMessages: [{ role: 'user', kind: 'user', seq: 1, content: 'ORIGINAL_VERBATIM_CONSTRAINT_999' }],
+    originalGoal: 'ORIGINAL_VERBATIM_CONSTRAINT_999',
+    currentUserPrompt: 'FOLLOWUP_50_' + 'F'.repeat(600)
+  };
+  for (var fi = 1; fi <= 50; fi++) {
+    manyPromptsSess.immutableUiMessages.push({
+      role: 'user',
+      kind: 'user',
+      seq: fi * 2,
+      content: 'FOLLOWUP_' + fi + '_' + 'F'.repeat(600)
+    });
+  }
+  var pinned50 = ce.formatPinnedGoalBlock(manyPromptsSess, 'sess_50_followups');
+  assert.ok(pinned50.indexOf('ORIGINAL_VERBATIM_CONSTRAINT_999') !== -1, '50-followup pinned block retains ORIGINAL GOAL verbatim');
+  assert.ok(pinned50.indexOf('FOLLOWUP_50_' + 'F'.repeat(600)) !== -1, '50-followup pinned block retains latest follow-up verbatim');
+  assert.ok(pinned50.indexOf('FOLLOWUP_46_' + 'F'.repeat(600)) !== -1, '50-followup pinned block retains last 5 follow-ups verbatim');
+  assert.ok(pinned50.length < 12000, '50-followup pinned block stays bounded (len=' + pinned50.length + ')');
+
+  // 4. Unrelated second task in same chat when goalTracker holds stale Turn 1 checklist
+  var sidUnrel = 'sess_unrelated_turn2';
+  gt.initGoals('Build login page with CSS grid', sidUnrel);
+  gt.syncWithPlan({ goal: 'Build login page', steps: [{ id: 1, status: 'in_progress', description: 'Style login form' }] }, sidUnrel);
+  var unrelSess = {
+    immutableUiMessages: [
+      { role: 'user', kind: 'user', seq: 1, content: 'Build login page with CSS grid' },
+      { role: 'assistant', kind: 'assistant', seq: 2, content: 'Working on login form.' },
+      { role: 'user', kind: 'user', seq: 3, content: 'Unrelated task: inspect package.json scripts' }
+    ],
+    originalGoal: 'Build login page with CSS grid',
+    currentUserPrompt: 'Unrelated task: inspect package.json scripts'
+  };
+  var unrelMsgs = [{ role: 'system', content: 'SYS' }].concat(unrelSess.immutableUiMessages.slice());
+  await ce.refreshIterationContext(unrelMsgs, 'thinking', unrelSess, sidUnrel, '');
+  var unrelSys = String(unrelMsgs[0].content || '');
+  var idxLatest = unrelSys.indexOf('ACTIVE INSTRUCTION (LATEST TURN): Unrelated task: inspect package.json scripts');
+  var idxChecklist = unrelSys.indexOf('## GOAL PROGRESS REPORT');
+  assert.ok(idxLatest !== -1, 'Latest unrelated instruction highlighted explicitly in ACTIVE EXECUTION CONTEXT');
+  assert.ok(idxChecklist !== -1 && idxLatest < idxChecklist, 'Active unrelated instruction appears before stale Turn 1 checklist');
+
+  // 5. executeStreamingModelTurn preserves notice across overflow retry AND clears in finally on error exit
+  var retryHist = buildSyntheticTurnWithExchanges(8, 1200, false);
+  var retryNotice = { role: 'user', kind: 'notice', source: 'runtime_feedback', isSystemFeedback: true, content: '[SYSTEM RUNTIME NOTICE: EXECUTION GUARD]\nKeep notice during retry' };
+  var retrySess = {
+    immutableUiMessages: retryHist.slice(),
+    config: { provider: 'openai', model: 'gpt-4o', contextLength: 32768 },
+    activeRuntimeNotices: [retryNotice]
+  };
+  var attemptCount = 0;
+  var sawNoticeOnRetry = false;
+  var retryProvider = {
+    chat: function mockChat(cfg, msgs) {
+      attemptCount++;
+      if (JSON.stringify(msgs).indexOf('Keep notice during retry') !== -1 && attemptCount === 2) {
+        sawNoticeOnRetry = true;
+      }
+      async function* gen() {
+        if (attemptCount === 1) {
+          throw new Error('400 maximum context length is 4096 tokens');
+        }
+        yield { content: 'Recovered ok' };
+      }
+      return gen();
+    }
+  };
+  await st.executeStreamingModelTurn({
+    provider: retryProvider,
+    config: retrySess.config,
+    messages: [{ role: 'system', content: 'SYS' }].concat(retryHist.slice()).concat([retryNotice]),
+    activeToolDefinitions: [],
+    signal: null,
+    iteration: 2,
+    sessionId: 'sess_stream_retry',
+    sessionCtx: retrySess,
+    sendEvent: function noopS() {},
+    sendHistoryUpdate: function noopH() {},
+    tokenManager: tmState.createTokenManager(),
+    effectivePrompt: 'Retry',
+    fullThinking: '',
+    fullContent: '',
+    lastActualPromptTokens: 0,
+    lastRawPromptEstimate: 0,
+    sessionUsage: tmState.createTokenManager().getSessionUsage(),
+    handleStopRequest: function noopStop() { return {}; }
+  });
+  assert.strictEqual(attemptCount, 2, 'Overflow retry invoked provider.chat a second time');
+  assert.strictEqual(sawNoticeOnRetry, true, 'Active runtime notice survives internal overflow retry');
+  assert.strictEqual(retrySess.activeRuntimeNotices.length, 0, 'Active runtime notices cleared after successful stream turn');
+
+  var errSess = {
+    immutableUiMessages: [],
+    config: { provider: 'openai', model: 'gpt-4o', contextLength: 32768 },
+    activeRuntimeNotices: [{ role: 'user', kind: 'notice', content: 'stale error notice' }]
+  };
+  var throwingProvider = {
+    chat: function mockFailChat() {
+      async function* failGen() {
+        throw new Error('Fatal socket failure');
+      }
+      return failGen();
+    }
+  };
+  var caughtFatal = false;
+  try {
+    await st.executeStreamingModelTurn({
+      provider: throwingProvider,
+      config: errSess.config,
+      messages: [{ role: 'system', content: 'SYS' }, { role: 'user', content: 'Hi' }],
+      activeToolDefinitions: [],
+      signal: null,
+      iteration: 1,
+      sessionId: 'sess_stream_err',
+      sessionCtx: errSess,
+      sendEvent: function noopS2() {},
+      sendHistoryUpdate: function noopH2() {},
+      tokenManager: tmState.createTokenManager(),
+      effectivePrompt: 'Hi',
+      fullThinking: '',
+      fullContent: '',
+      lastActualPromptTokens: 0,
+      lastRawPromptEstimate: 0,
+      sessionUsage: tmState.createTokenManager().getSessionUsage(),
+      handleStopRequest: function noopStop2() { return {}; }
+    });
+  } catch (e) {
+    caughtFatal = Boolean(e);
+  }
+  assert.strictEqual(caughtFatal, true, 'Fatal stream error rethrows cleanly');
+  assert.strictEqual(errSess.activeRuntimeNotices.length, 0, 'finally clears activeRuntimeNotices even on thrown error');
+
+  // 6. budget_impossible produces clear actionable UI error message via formatAgentApiError
+  var biErr = new Error('Prompt exceeds model input budget (7200 tokens > 6144 limit) even after emergency compaction; cannot fit goal and required context.');
+  biErr.code = 'BUDGET_IMPOSSIBLE';
+  var biFormatted = aef.formatAgentApiError(biErr, { model: 'qwen2.5-coder:7b' }, 7200);
+  assert.ok(biFormatted.indexOf('Cannot fit prompt and required system context') !== -1, 'budget_impossible error names what exceeded the window');
+  assert.ok(biFormatted.indexOf('contextLength') !== -1 || biFormatted.indexOf('num_ctx') !== -1, 'budget_impossible error explains actionable next steps');
+
+  // 7. End-to-end small num_ctx (6144) local-model final wire retains goal constraint + strict 1:1 tool pairs
+  var smallCtxCfg = { provider: 'ollama', model: 'qwen2.5-coder:7b', num_ctx: 6144 };
+  var smallHist = buildSyntheticTurnWithExchanges(8, 1800, false);
+  smallHist[0].content = 'CONSTRAINT_NO_ARROWS_PLAIN_JS build parser module';
+  var smallGiantCall = { id: 'c_small_giant', type: 'function', function: { name: 'read_file', arguments: '{"file_path":"big.js"}' } };
+  smallHist.push({ role: 'assistant', kind: 'assistant', seq: smallHist.length + 1, content: 'Reading large file', tool_calls: [smallGiantCall] });
+  smallHist.push({ role: 'tool', kind: 'tool', seq: smallHist.length + 2, tool_call_id: 'c_small_giant', tool_name: 'read_file', content: 'BIG_LINE\n'.repeat(1600), result: { outcomeStatus: 'succeeded', success: true } });
+
+  var liveWire = await pb.buildMessages('Continue implementing CONSTRAINT_NO_ARROWS_PLAIN_JS', {
+    history: smallHist,
+    provider: 'ollama',
+    model: 'qwen2.5-coder:7b',
+    providerConfig: smallCtxCfg
+  });
+  var smallSessCtx = {
+    immutableUiMessages: smallHist.slice(),
+    config: smallCtxCfg,
+    originalGoal: smallHist[0].content,
+    currentUserPrompt: 'Continue implementing CONSTRAINT_NO_ARROWS_PLAIN_JS'
+  };
+  await ce.refreshIterationContext(liveWire, 'thinking', smallSessCtx, 'sess_small_ctx', '');
+  cbg.projectV2WireInLoop(liveWire, [], 4096, smallSessCtx, 'sess_small_ctx');
+  assertStrictOneToOnePairing(liveWire, 'small_num_ctx_final_wire');
+  assert.ok(JSON.stringify(liveWire).indexOf('CONSTRAINT_NO_ARROWS_PLAIN_JS') !== -1, 'Final outgoing wire under num_ctx=6144 retains constraint verbatim');
+}
+
 export async function runCompactionV2EngineTests() {
   await verifyCoreProjectionAndHygieneInvariants();
   await verifySixteenListAcceptanceAndPromptBuilder();
@@ -647,5 +954,8 @@ export async function runCompactionV2EngineTests() {
   await verifyBug4EmergencyCompactionAndRecall();
   await verifyBug7RuntimeNoticesPreserved();
   await verifyPinnedGoalAndMemoryRetention();
+  await verifySinglePipelineBugs1235();
+  await verifyBug8SystemCapsAndModelFallback();
+  await verifyReleaseReadinessAndEdgeGaps();
   console.log('✓ PR B3/B4 Passed: Pure 4-stage engine, active step-fold, strict9/alternation wire sanitizer, <100ms 1000-msg bench, recall_tool_result, 16-list acceptance, and end-to-end wiring verified.');
 }

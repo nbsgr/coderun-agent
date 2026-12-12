@@ -177,7 +177,9 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
   if (frontiers.reasoningSeq > 0) {
     s1.applyStage1Reasoning(groups.filter(function upToR(g) { return g.endSeq <= frontiers.reasoningSeq || g.isActiveGroup; }), frontiers.reasoningSeq, caps, counter);
   }
-  s2.applyStage2Tools(groups, frontiers.toolSeq, protectedTailStartSeq, effectiveInlineCap, counter);
+  if (frontiers.toolSeq > 0 || hasPriorCompaction || initialCalTokens > budget.triggerTokens) {
+    s2.applyStage2Tools(groups, frontiers.toolSeq, protectedTailStartSeq, effectiveInlineCap, counter);
+  }
   if (frontiers.narrationSeq > 0) {
     s3.applyStage3Narration(groups, frontiers.narrationSeq, protectedTailStartSeq, counter);
   }

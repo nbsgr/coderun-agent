@@ -389,16 +389,23 @@ export async function runChatDedupeAndHydrationTests(ctx) {
   };
   var staleShotText = 'Screenshot captured successfully.\nFile: c:\\gs\\media\\media_cr_shot_1.jpg\nMarkdown: ![Browser Screenshot](https://file%2B.vscode-resource.vscode-cdn.net/c%3A/old/media/media_cr_shot_1.jpg)';
   var origDocMedia = globalThis.document;
+  var origWinMedia = globalThis.window;
+  globalThis.window = Object.assign({}, origWinMedia || {}, {
+    renderMarkdown: mdRenderer.renderMarkdown
+  });
   globalThis.document = {
     createElement: function createElM(tag) { return makeMockElement(tag, ''); },
     createDocumentFragment: function createFragM() { return makeMockElement('div', 'frag'); }
   };
   try {
     um.renderToolResultContent(fakeResContainer, 'screenshotPage', 'success', shotMediaRes, staleShotText);
-    var countHttps = (fakeResContainer.innerHTML.match(/https:\/\/file%2B/g) || []).length;
-    assert.strictEqual(countHttps, 1, 'Rendered screenshot URL must contain exactly ONE webviewUri (no double nesting)');
+    var imgSrcMatch = fakeResContainer.innerHTML.match(/<img[^>]+src="([^"]+)"/);
+    assert.ok(imgSrcMatch, 'Screenshot output renders <img> tag');
+    assert.strictEqual(imgSrcMatch[1], shotMediaRes.media.webviewUri, 'Rendered screenshot URL uses exact webviewUri');
+    assert.strictEqual((imgSrcMatch[1].match(/https:\/\/file%2B/g) || []).length, 1, 'Rendered screenshot URL must contain exactly ONE webviewUri (no double nesting)');
     assert.strictEqual(fakeResContainer.innerHTML.indexOf('onerror='), -1, 'Image HTML must not rely on CSP-blocked inline onerror attribute');
   } finally {
+    globalThis.window = origWinMedia;
     globalThis.document = origDocMedia;
   }
 

@@ -6,34 +6,36 @@ import { loadRules } from '../../context/workspace/rulesLoader.js';
 import * as pathSecurity from '../../tools/pathSecurity.js';
 import * as bw from '../../context/compaction/engine/buildWireMessages.js';
 import * as pct from '../../providers/capabilities/providerCapsTable.js';
-import * as rmb from '../../context/compaction/budget/resolveModelBudget.js';
 import * as te from '../../manager/agent/tokenEstimator.js';
+
+var SYSTEM_SECTION_CAPS = {
+  skills: 6000,
+  memory: 4000,
+  mcpContext: 8000,
+  projectMemory: 5000,
+  dependencyGraph: 5000,
+  timeline: 4000,
+  editorContext: 4000,
+  browserContext: 4000,
+  activePlans: 6000,
+  learningContext: 4000,
+  workspaceIntelligence: 6000,
+  checkpointContext: 3000,
+  intentContext: 2000,
+  suggestedTools: 2000,
+  relevantFilesMaxItems: 25
+};
+
+function capSystemSectionText(rawText, maxChars, label) {
+  var text = rawText === undefined || rawText === null ? '' : String(rawText);
+  if (!maxChars || text.length <= maxChars) return text;
+  var omitted = text.length - maxChars;
+  console.warn('[CONTEXT] Truncated ' + (label || 'section') + ' section ([truncated, ' + omitted + ' chars omitted], limit=' + maxChars + ').');
+  return text.slice(0, maxChars) + '\n[truncated, ' + omitted + ' chars omitted from ' + (label || 'section') + ']';
+}
 
 function formatMemoryItem(m) {
   return '- ' + m;
-}
-
-function resolveToolMessageOutputContent(msg) {
-  if (!msg) return '';
-  if (typeof msg.content === 'string' && msg.content.length > 0) {
-    return msg.content;
-  }
-  if (msg.content !== undefined && msg.content !== null && msg.content !== '') {
-    return msg.content;
-  }
-  if (msg.result && typeof msg.result === 'object') {
-    var r = msg.result;
-    if (typeof r.content === 'string' && r.content.length > 0) return r.content;
-    if (typeof r.output === 'string' && r.output.length > 0) return r.output;
-    if (typeof r.stdout === 'string' && r.stdout.length > 0) return r.stdout;
-    if (typeof r.message === 'string' && r.message.length > 0) return r.message;
-    try {
-      return JSON.stringify(r);
-    } catch (_) {
-      return String(r);
-    }
-  }
-  return '';
 }
 
 function optimizeHistoricalToolMessage(msg) {
@@ -135,8 +137,6 @@ export async function buildMessages(userPrompt, options) {
   var memory = options.memory || [];
   var mcpContext = options.mcpContext || '';
   var knowledge = options.knowledge || {};  // projectKnowledge context
-
-  var messages = [];
 
   // 1. System prompt
   var idObj = options && options.agentIdentity;
@@ -241,13 +241,13 @@ export async function buildMessages(userPrompt, options) {
     '3. As soon as you complete the action(s) for a task, call `update_plan` immediately to mark it `[x]` (completed) and mark the next task `[/]` before proceeding.\n' +
     '4. DO NOT batch all actions together and only update the plan at the end. The user monitors the live Todos checklist in real time as each step executes.';
   if (skills.length) {
-    systemContent += '\n\n## SKILLS\n' + skills.join('\n');
+    systemContent += '\n\n## SKILLS\n' + capSystemSectionText(skills.join('\n'), SYSTEM_SECTION_CAPS.skills, 'skills');
   }
   if (memory.length) {
-    systemContent += '\n\n## MEMORY\n' + memory.map(formatMemoryItem).join('\n');
+    systemContent += '\n\n## MEMORY\n' + capSystemSectionText(memory.map(formatMemoryItem).join('\n'), SYSTEM_SECTION_CAPS.memory, 'memory');
   }
   if (mcpContext) {
-    systemContent += '\n\n## MCP CONTEXT\n' + mcpContext;
+    systemContent += '\n\n## MCP CONTEXT\n' + capSystemSectionText(mcpContext, SYSTEM_SECTION_CAPS.mcpContext, 'MCP context');
   }
 
   // Inject current local date (day-granular for KV-cache stability) and project knowledge context
@@ -258,13 +258,13 @@ export async function buildMessages(userPrompt, options) {
     systemContent += '- Files: ' + (knowledge.projectMetadata.fileCount || 0) + '\n';
   }
   if (knowledge.projectMemory) {
-    systemContent += '\n\n' + knowledge.projectMemory;
+    systemContent += '\n\n' + capSystemSectionText(knowledge.projectMemory, SYSTEM_SECTION_CAPS.projectMemory, 'project memory');
   }
   if (knowledge.dependencyGraph) {
-    systemContent += '\n\n' + knowledge.dependencyGraph;
+    systemContent += '\n\n' + capSystemSectionText(knowledge.dependencyGraph, SYSTEM_SECTION_CAPS.dependencyGraph, 'dependency graph');
   }
   if (knowledge.timeline) {
-    systemContent += '\n\n' + knowledge.timeline;
+    systemContent += '\n\n' + capSystemSectionText(knowledge.timeline, SYSTEM_SECTION_CAPS.timeline, 'timeline');
   }
   if (knowledge.fileContext) {
     systemContent += '\n\n## INDEXED FILE CONTEXT\nUse searchFiles(query) to find relevant files. The index contains ' +
@@ -273,218 +273,127 @@ export async function buildMessages(userPrompt, options) {
 
   // Editor context (from ContextManager)
   if (knowledge.editorContext) {
-    systemContent += '\n\n' + knowledge.editorContext;
+    systemContent += '\n\n' + capSystemSectionText(knowledge.editorContext, SYSTEM_SECTION_CAPS.editorContext, 'editor context');
   }
 
   // Active browser context (VS Code Integrated Browser vs Puppeteer MCP)
   if (knowledge.browserContext) {
-    systemContent += '\n\n' + knowledge.browserContext;
+    systemContent += '\n\n' + capSystemSectionText(knowledge.browserContext, SYSTEM_SECTION_CAPS.browserContext, 'browser context');
   }
 
   // Existing plans (from Planning Engine)
   if (knowledge.activePlans) {
-    systemContent += '\n\n' + knowledge.activePlans;
+    systemContent += '\n\n' + capSystemSectionText(knowledge.activePlans, SYSTEM_SECTION_CAPS.activePlans, 'active plans');
   }
 
   // Project learning (from Learning Engine)
   if (knowledge.learningContext) {
-    systemContent += '\n\n' + knowledge.learningContext;
+    systemContent += '\n\n' + capSystemSectionText(knowledge.learningContext, SYSTEM_SECTION_CAPS.learningContext, 'learning context');
   }
 
   // Workspace Intelligence (from Workspace Intelligence Engine)
   if (knowledge.workspaceIntelligence) {
-    systemContent += '\n\n' + knowledge.workspaceIntelligence;
+    systemContent += '\n\n' + capSystemSectionText(knowledge.workspaceIntelligence, SYSTEM_SECTION_CAPS.workspaceIntelligence, 'workspace intelligence');
   }
 
   // Checkpoint / undo context (from Checkpoint Engine)
   if (knowledge.checkpointContext) {
-    systemContent += '\n\n' + knowledge.checkpointContext;
+    systemContent += '\n\n' + capSystemSectionText(knowledge.checkpointContext, SYSTEM_SECTION_CAPS.checkpointContext, 'checkpoint context');
   }
 
   // Intent context (from ContextManager)
   if (knowledge.intentContext) {
-    systemContent += '\n\n' + knowledge.intentContext;
+    systemContent += '\n\n' + capSystemSectionText(knowledge.intentContext, SYSTEM_SECTION_CAPS.intentContext, 'intent context');
   }
 
   // Suggested tools (from ContextManager)
   if (knowledge.suggestedTools) {
-    systemContent += '\n\n' + knowledge.suggestedTools;
+    systemContent += '\n\n' + capSystemSectionText(knowledge.suggestedTools, SYSTEM_SECTION_CAPS.suggestedTools, 'suggested tools');
   }
 
   // Relevant files (from ContextManager)
   if (knowledge.relevantFiles && knowledge.relevantFiles.length) {
     systemContent += '\n\n## RELEVANT FILES\n';
-    for (var rf = 0; rf < knowledge.relevantFiles.length; rf++) {
+    var maxRelCount = Math.min(knowledge.relevantFiles.length, SYSTEM_SECTION_CAPS.relevantFilesMaxItems);
+    for (var rf = 0; rf < maxRelCount; rf++) {
       systemContent += '- ' + knowledge.relevantFiles[rf] + '\n';
+    }
+    if (knowledge.relevantFiles.length > maxRelCount) {
+      systemContent += '- ... (' + (knowledge.relevantFiles.length - maxRelCount) + ' additional files omitted; use searchFiles to discover more)\n';
     }
     systemContent += '\nThese files may be relevant to the user\'s request. Read them if needed.';
   }
 
-  // 2. Check unified external compaction checkpoint projection (never mutates stored history)
+  // 2. Single unified wire projection pipeline (sanitize + compact via buildWireMessages across all thresholds)
   var v2Record = options.v2CompactionRecord || null;
-  var useUnifiedProjection = !options.legacyTestMode && (!options.compactCheckpoint || Boolean(v2Record));
-  if (useUnifiedProjection) {
-    var immutableSource = history.slice();
-    var nextSeqCounter = immutableSource.length + 1;
-    if (immutableSource.length > 0 && typeof immutableSource[immutableSource.length - 1].seq === 'number') {
-      nextSeqCounter = Math.max(nextSeqCounter, immutableSource[immutableSource.length - 1].seq + 1);
-    }
-    for (var utrIdx = 0; utrIdx < toolResults.length; utrIdx++) {
-      var uTr = toolResults[utrIdx];
-      if (!uTr) continue;
-      var uTrName = uTr.tool_name || uTr.name || '';
-      var uTrMsg = {
-        role: 'tool',
-        kind: 'tool',
-        seq: nextSeqCounter++,
-        tool_call_id: uTr.tool_call_id,
-        content: uTr.formattedResult
-      };
-      if (uTrName) {
-        uTrMsg.tool_name = uTrName;
-        uTrMsg.name = uTrName;
-      }
-      immutableSource.push(uTrMsg);
-    }
-    var lastHMsg = immutableSource.length > 0 ? immutableSource[immutableSource.length - 1] : null;
-    var skipDupPrompt = isSubagent && lastHMsg && lastHMsg.role === 'user';
-    if (userPrompt && !skipDupPrompt) {
-      immutableSource.push({
-        role: 'user',
-        kind: 'user',
-        seq: nextSeqCounter++,
-        content: userPrompt,
-        model: options.model || '',
-        provider: options.provider || '',
-        images: (options.images && options.images.length) ? options.images : undefined
-      });
-    } else if (isContinuationReq && !userPrompt && lastHMsg && lastHMsg.role === 'assistant') {
-      immutableSource.push({
-        role: 'user',
-        kind: 'user',
-        seq: nextSeqCounter++,
-        content: 'Continue from where you stopped without repeating completed work.',
-        model: options.model || '',
-        provider: options.provider || ''
-      });
-    }
-    var hasProvContext = Boolean(options.provider || options.model || (options.providerConfig && options.providerConfig.provider));
-    var provCaps = options.providerCaps || (hasProvContext
-      ? pct.resolveProviderCapabilities(options.provider, options.model, options.providerConfig)
-      : { requiresActiveChainReasoning: false, usageIncludesCachedTokens: false, toolCallIdPattern: 'alnum40', requiresAlternation: false });
-    var v2Budget = options.v2Budget || rmb.resolveModelBudget({
-      window: te.getExtensionModelInputLimit(options.model, options.providerConfig),
-      modelName: options.model || '',
-      workingCeiling: options.workingCeiling,
-      tokenSaver: options.tokenSaver
-    });
-    var fixedSysTokens = Math.ceil((systemContent.length + 12) / 2.6) + (options.toolSchemaTokens || 0);
-    var v2Projection = bw.buildWireMessages(
-      immutableSource,
-      v2Record,
-      v2Budget,
-      { systemPromptText: systemContent, fixedTaxTokens: fixedSysTokens },
-      { currentPageState: knowledge.browserContext || '', planSummary: options.planSummary || '' },
-      provCaps
-    );
-    if (typeof options.onV2Projection === 'function') {
-      options.onV2Projection(v2Projection);
-    }
-    if (v2Projection.status !== 'below_trigger') {
-      return v2Projection.wire;
-    }
+  var immutableSource = history.slice();
+  var nextSeqCounter = immutableSource.length + 1;
+  if (immutableSource.length > 0 && typeof immutableSource[immutableSource.length - 1].seq === 'number') {
+    nextSeqCounter = Math.max(nextSeqCounter, immutableSource[immutableSource.length - 1].seq + 1);
   }
-
-  messages.push({ role: 'system', content: systemContent });
-
-  // Legacy path ignores v2 CompactionRecord cleanly and reads legacy checkpoint only when active (R5)
-  var compactCheckpoint = options.compactCheckpoint || null;
-  var historyStartIndex = 0;
-
-  if (compactCheckpoint && compactCheckpoint.content && (compactCheckpoint.compactedUpTo >= 0 || compactCheckpoint.compactedUpToSeq > 0)) {
-    messages.push({ role: 'user', content: compactCheckpoint.content });
-    historyStartIndex = resolveSafeHistoryStartIndex(history, compactCheckpoint);
-  }
-
-  // 3. History (skip system messages, start after checkpoint boundary, preserve actual tool outputs)
-  for (var i = historyStartIndex; i < history.length; i++) {
-    var msg = history[i];
-    if (msg.role === 'system') continue;
-
-    var targetMsg = msg;
-    if (msg.role === 'tool') {
-      targetMsg = optimizeHistoricalToolMessage(msg);
-    }
-
-    var msgContent = targetMsg.role === 'tool'
-      ? resolveToolMessageOutputContent(targetMsg)
-      : (targetMsg.content !== undefined && targetMsg.content !== null ? targetMsg.content : '');
-
-    var historyMsg = {
-      role: targetMsg.role,
-      content: msgContent,
-      model: targetMsg.model || '',
-      provider: targetMsg.provider || ''
-    };
-    if (targetMsg.thinking) historyMsg.thinking = targetMsg.thinking;
-    if (targetMsg.thinkingKey) historyMsg.thinkingKey = targetMsg.thinkingKey;
-    if (targetMsg.reasoning_content) historyMsg.reasoning_content = targetMsg.reasoning_content;
-    if (targetMsg.reasoning) historyMsg.reasoning = targetMsg.reasoning;
-    if (targetMsg.thought) historyMsg.thought = targetMsg.thought;
-    if (targetMsg.error) historyMsg.error = targetMsg.error;
-    if (targetMsg.tool_calls) historyMsg.tool_calls = targetMsg.tool_calls;
-    if (targetMsg.tool_call_id) historyMsg.tool_call_id = targetMsg.tool_call_id;
-    if (targetMsg.tool_name) historyMsg.tool_name = targetMsg.tool_name;
-    if (targetMsg.name) historyMsg.name = targetMsg.name;
-    if (targetMsg.role === 'tool' && !historyMsg.name && historyMsg.tool_name) {
-      historyMsg.name = historyMsg.tool_name;
-    }
-    if (targetMsg.images) historyMsg.images = targetMsg.images;
-    if (targetMsg.image && !historyMsg.images) historyMsg.images = [targetMsg.image];
-    messages.push(historyMsg);
-  }
-
-  // 4. Tool results (if any from previous iteration)
-  for (var j = 0; j < toolResults.length; j++) {
-    var tr = toolResults[j];
-    var activeToolName = tr.tool_name || tr.name || '';
-    var activeToolMsg = {
+  for (var utrIdx = 0; utrIdx < toolResults.length; utrIdx++) {
+    var uTr = toolResults[utrIdx];
+    if (!uTr) continue;
+    var uTrName = uTr.tool_name || uTr.name || '';
+    var uTrMsg = {
       role: 'tool',
-      tool_call_id: tr.tool_call_id,
-      content: tr.formattedResult
+      kind: 'tool',
+      seq: nextSeqCounter++,
+      tool_call_id: uTr.tool_call_id,
+      content: uTr.formattedResult
     };
-    if (activeToolName) {
-      activeToolMsg.tool_name = activeToolName;
-      activeToolMsg.name = activeToolName;
+    if (uTrName) {
+      uTrMsg.tool_name = uTrName;
+      uTrMsg.name = uTrName;
     }
-    messages.push(activeToolMsg);
+    immutableSource.push(uTrMsg);
   }
-
-  // 5. Current user prompt (skip if subagent history was already seeded cleanly with trailing user task prompt)
-  var lastHistoryMsg = history.length > 0 ? history[history.length - 1] : null;
-  var skipSubagentDuplicatePrompt = isSubagent && lastHistoryMsg && lastHistoryMsg.role === 'user';
-  if (userPrompt && !skipSubagentDuplicatePrompt) {
-    var userMsg = { 
-      role: 'user', 
+  var lastHMsg = immutableSource.length > 0 ? immutableSource[immutableSource.length - 1] : null;
+  var skipDupPrompt = isSubagent && lastHMsg && lastHMsg.role === 'user';
+  if (userPrompt && !skipDupPrompt) {
+    immutableSource.push({
+      role: 'user',
+      kind: 'user',
+      seq: nextSeqCounter++,
       content: userPrompt,
       model: options.model || '',
-      provider: options.provider || ''
-    };
-    var currentImages = options.images || [];
-    if (currentImages && currentImages.length) {
-      userMsg.images = currentImages;
-    }
-    messages.push(userMsg);
-  } else if (isContinuationReq && !userPrompt && lastHistoryMsg && lastHistoryMsg.role === 'assistant') {
-    messages.push({
+      provider: options.provider || '',
+      images: (options.images && options.images.length) ? options.images : undefined
+    });
+  } else if (isContinuationReq && !userPrompt && lastHMsg && lastHMsg.role === 'assistant') {
+    immutableSource.push({
       role: 'user',
+      kind: 'user',
+      seq: nextSeqCounter++,
       content: 'Continue from where you stopped without repeating completed work.',
       model: options.model || '',
       provider: options.provider || ''
     });
   }
-
-  return sanitizeMessageSequence(messages);
+  var hasProvContext = Boolean(options.provider || options.model || (options.providerConfig && options.providerConfig.provider));
+  var provCaps = options.providerCaps || (hasProvContext
+    ? pct.resolveProviderCapabilities(options.provider, options.model, options.providerConfig)
+    : { requiresActiveChainReasoning: false, usageIncludesCachedTokens: false, toolCallIdPattern: 'alnum40', requiresAlternation: false });
+  var budgetCfg = options.providerConfig || { model: options.model, provider: options.provider };
+  var v2Budget = options.v2Budget || te.resolveUnifiedCompactionBudget(budgetCfg, {
+    workingCeiling: options.workingCeiling,
+    tokenSaver: options.tokenSaver,
+    suppressWarning: true
+  }).budget;
+  var fixedSysTokens = Math.ceil((systemContent.length + 12) / 2.6) + (options.toolSchemaTokens || 0);
+  // Avoid duplicating browserContext (already embedded in systemContent above) via liveState.currentPageState
+  var v2Projection = bw.buildWireMessages(
+    immutableSource,
+    v2Record,
+    v2Budget,
+    { systemPromptText: systemContent, fixedTaxTokens: fixedSysTokens },
+    { currentPageState: '', planSummary: options.planSummary || '' },
+    provCaps
+  );
+  if (typeof options.onV2Projection === 'function') {
+    options.onV2Projection(v2Projection);
+  }
+  return v2Projection.wire;
 }
 
 function buildCurrentDateSection(nowInput) {
@@ -518,13 +427,13 @@ export async function buildSystemPromptOnly(workspace, skills, memory, mcpContex
       rulesContent;
   }
   if (skills && skills.length) {
-    content += '\n\n## SKILLS\n' + skills.join('\n');
+    content += '\n\n## SKILLS\n' + capSystemSectionText(skills.join('\n'), SYSTEM_SECTION_CAPS.skills, 'skills');
   }
   if (memory && memory.length) {
-    content += '\n\n## MEMORY\n' + memory.map(formatMemoryItem).join('\n');
+    content += '\n\n## MEMORY\n' + capSystemSectionText(memory.map(formatMemoryItem).join('\n'), SYSTEM_SECTION_CAPS.memory, 'memory');
   }
   if (mcpContext) {
-    content += '\n\n## MCP CONTEXT\n' + mcpContext;
+    content += '\n\n## MCP CONTEXT\n' + capSystemSectionText(mcpContext, SYSTEM_SECTION_CAPS.mcpContext, 'MCP context');
   }
   return { role: 'system', content: content };
 }

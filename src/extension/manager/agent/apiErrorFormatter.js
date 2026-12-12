@@ -36,6 +36,15 @@ export function formatAgentApiError(err, config, currentTokens) {
     tokenInfo = ' (~' + formattedTok + ' tokens in context' + limitSuffix + ')';
   }
 
+  var isBudgetImpossible = errCode === 'BUDGET_IMPOSSIBLE' ||
+    rawMsg.toLowerCase().indexOf('exceeds model input budget') !== -1;
+  if (isBudgetImpossible) {
+    return 'Cannot fit prompt and required system context within ' + modelName + '\'s input budget' + tokenInfo + '.\n\n' +
+      '• Cause: Fixed context (system instructions, user rules, active tool schemas, and pinned goal) already exceeds the model\'s effective input window even after emergency compaction.\n' +
+      (rawMsg ? ('• Details: ' + rawMsg + '\n') : '') +
+      '• What you can do: Disable unused MCP servers/tools, shorten oversized user rules or prompt text, start a new chat, or configure a larger contextLength / num_ctx for this model.';
+  }
+
   var isTerminated = rawMsg.toLowerCase().indexOf('terminated') !== -1 ||
                      causeMsg.toLowerCase().indexOf('terminated') !== -1 ||
                      String(errCode).indexOf('TERMINATED') !== -1 ||

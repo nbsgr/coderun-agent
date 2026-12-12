@@ -101,26 +101,48 @@ export function getOutputTokenReservation(config) {
   return getConfiguredOutputTokenLimit(config).limit;
 }
 
-// Compute effective request budget and clamp configured max_tokens in both reserve and outbound request config
-export function resolveEffectiveRequestConfigAndBudget(config, modelInputLimit, opts) {
+// Single unified budget & reserve computation shared across startup, in-loop guard, and streamTurn (Bug 5)
+export function resolveUnifiedCompactionBudget(config, opts) {
   var cfg = config && typeof config === 'object' ? config : {};
-  var limitArg = (typeof modelInputLimit === 'number' && modelInputLimit > 0)
-    ? modelInputLimit
-    : getExtensionModelInputLimit(cfg.model, cfg);
+  var o = opts && typeof opts === 'object' ? opts : {};
+  var modelName = cfg.model || o.modelName || '';
+  var modelInputLimit = (typeof o.window === 'number' && o.window > 0)
+    ? o.window
+    : getExtensionModelInputLimit(modelName, cfg);
   var configured = getConfiguredOutputTokenLimit(cfg).limit;
-  var budget = rmb.resolveModelBudget(Object.assign({
-    window: limitArg,
-    modelName: cfg.model || '',
+  var budgetOpts = Object.assign({
+    window: modelInputLimit,
+    modelName: modelName,
     configuredMaxTokens: configured
-  }, opts || {}));
+  }, o);
+  budgetOpts.window = modelInputLimit;
+  budgetOpts.modelName = modelName;
+  budgetOpts.configuredMaxTokens = configured;
 
+  var budget = rmb.resolveModelBudget(budgetOpts);
   var configToSend = budget.maxTokensClamped
     ? cloneConfigWithClampedOutputLimit(cfg, budget.clampedMaxTokens)
     : cfg;
-  if (budget.warning) {
+  if (budget.warning && !o.suppressWarning) {
     console.warn(budget.warning);
   }
-  return { configToSend: configToSend, budget: budget };
+  return {
+    configToSend: configToSend,
+    budget: budget,
+    modelInputLimit: modelInputLimit,
+    outputReservation: budget.reserve,
+    availableInputBudget: budget.effectiveInputLimit
+  };
+}
+
+// Compute effective request budget and clamp configured max_tokens in both reserve and outbound request config
+export function resolveEffectiveRequestConfigAndBudget(config, modelInputLimit, opts) {
+  var o = opts && typeof opts === 'object' ? Object.assign({}, opts) : {};
+  if (typeof modelInputLimit === 'number' && modelInputLimit > 0) {
+    o.window = modelInputLimit;
+  }
+  var unified = resolveUnifiedCompactionBudget(config, o);
+  return { configToSend: unified.configToSend, budget: unified.budget };
 }
 
 // Evaluate incoming provider usage against cache-hit guards and plateau truncation detector
@@ -206,14 +228,26 @@ var EXTENSION_MODEL_INPUT_LIMIT_RULES = [
   { tokens: ['llama-3', 'llama3', 'gpt-4'], limit: 8192 }
 ];
 
-// Resolve the model's input context budget from explicit provider metadata or ordered family rules.
+var DEFAULT_UNSPECIFIED_INPUT_LIMIT = 131072;
+var CONSERVATIVE_UNKNOWN_MODEL_LIMIT = 32768;
+var _loggedUnknownModelFallbacks = Object.create(null);
+
+// Resolve the model's input context budget from explicit provider metadata, ordered family rules, or conservative unknown-model fallback.
 export function getExtensionModelInputLimit(modelName, config) {
-  var configured = config && (config.contextLength || config.num_ctx || config.maxInputTokens);
+  var configured = config && (
+    config.contextLength ||
+    config.num_ctx ||
+    config.maxInputTokens ||
+    config.context_length ||
+    config.context_window ||
+    config.input_token_limit ||
+    config.max_input_tokens
+  );
   if (configured && Number(configured) > 0) {
     return Number(configured);
   }
-  var lower = String(modelName || '').toLowerCase();
-  if (!lower) return 131072;
+  var lower = String(modelName || '').toLowerCase().trim();
+  if (!lower) return DEFAULT_UNSPECIFIED_INPUT_LIMIT;
   for (var ri = 0; ri < EXTENSION_MODEL_INPUT_LIMIT_RULES.length; ri++) {
     var rule = EXTENSION_MODEL_INPUT_LIMIT_RULES[ri];
     for (var ti = 0; ti < rule.tokens.length; ti++) {
@@ -222,7 +256,11 @@ export function getExtensionModelInputLimit(modelName, config) {
       }
     }
   }
-  return 131072;
+  if (!_loggedUnknownModelFallbacks[lower]) {
+    _loggedUnknownModelFallbacks[lower] = true;
+    console.warn('[CONTEXT] Model "' + modelName + '" not in context-limit table; using conservative 32K window (32768). Set config.contextLength or num_ctx to override.');
+  }
+  return CONSERVATIVE_UNKNOWN_MODEL_LIMIT;
 }
 
 export function getEffectiveSessionUsage(sessionUsage, activeTrace) {

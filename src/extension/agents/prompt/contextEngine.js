@@ -80,7 +80,22 @@ function collectSessionChangedFiles(sessionCtx, sessionId) {
   return combined;
 }
 
-// Build verbatim pinned goal + chronological follow-up instructions + changed files block
+var RECENT_VERBATIM_FOLLOWUPS = 5;
+var OLDER_FOLLOWUP_CAP_CHARS = 400;
+var MAX_OLDER_FOLLOWUPS_SHOWN = 10;
+
+// Cap older follow-up instructions beyond the recent verbatim window while leaving latest items verbatim
+function formatFollowUpInstructionText(rawText, indexFromStart, totalCount) {
+  var text = String(rawText || '');
+  var isRecent = (totalCount - 1 - indexFromStart) < RECENT_VERBATIM_FOLLOWUPS;
+  if (isRecent || text.length <= OLDER_FOLLOWUP_CAP_CHARS) {
+    return text;
+  }
+  var omitted = text.length - OLDER_FOLLOWUP_CAP_CHARS;
+  return text.slice(0, OLDER_FOLLOWUP_CAP_CHARS) + '... [truncated, ' + omitted + ' chars omitted]';
+}
+
+// Build verbatim pinned goal + bounded follow-up instructions + changed files block
 export function formatPinnedGoalBlock(sessionCtx, sessionId) {
   var prompts = extractUserPromptsFromMessages(sessionCtx && sessionCtx.immutableUiMessages);
   var origGoal = (prompts.length > 0 ? prompts[0] : '') ||
@@ -108,9 +123,15 @@ export function formatPinnedGoalBlock(sessionCtx, sessionId) {
     lines.push('ORIGINAL GOAL: ' + origGoal);
   }
   if (followUps.length > 0) {
+    lines.push('ACTIVE INSTRUCTION (LATEST TURN): ' + followUps[followUps.length - 1]);
+    var maxTotalShown = RECENT_VERBATIM_FOLLOWUPS + MAX_OLDER_FOLLOWUPS_SHOWN;
+    var startIdx = Math.max(0, followUps.length - maxTotalShown);
     lines.push('USER INSTRUCTIONS:');
-    for (var fi = 0; fi < followUps.length; fi++) {
-      lines.push((fi + 1) + '. ' + followUps[fi]);
+    if (startIdx > 0) {
+      lines.push('- [... ' + startIdx + ' earlier follow-up instruction(s) omitted; preserved in full chat history]');
+    }
+    for (var fi = startIdx; fi < followUps.length; fi++) {
+      lines.push((fi + 1) + '. ' + formatFollowUpInstructionText(followUps[fi], fi, followUps.length));
     }
   }
   if (changedFiles.length > 0) {
@@ -228,10 +249,9 @@ export async function gatherStartupContext(
   return { knowledge: knowledge, currentPlan: currentPlan, mcpCtx: mcpCtx, activeTrace: activeTrace };
 }
 
-// Remove stale startup browser summary so live iteration state owns ACTIVE BROWSER CONTEXT
-function stripStaleBrowserContextSection(basePrompt) {
+// Remove stale startup browser sections so live iteration state owns ACTIVE BROWSER CONTEXT
+function stripStaleSectionByHeading(basePrompt, marker) {
   var text = String(basePrompt || '');
-  var marker = '## ACTIVE BROWSER CONTEXT';
   var idx = text.indexOf(marker);
   if (idx === -1) return text;
   var prefixStart = idx >= 2 && text.slice(idx - 2, idx) === '\n\n' ? idx - 2 : idx;
@@ -240,6 +260,11 @@ function stripStaleBrowserContextSection(basePrompt) {
     return text.slice(0, prefixStart);
   }
   return text.slice(0, prefixStart) + text.slice(nextHeadingIdx);
+}
+
+function stripStaleBrowserContextSection(basePrompt) {
+  var stripped = stripStaleSectionByHeading(basePrompt, '## ACTIVE BROWSER CONTEXT');
+  return stripStaleSectionByHeading(stripped, '## CURRENT BROWSER PAGE STATE');
 }
 
 /**

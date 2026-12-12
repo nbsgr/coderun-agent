@@ -7,7 +7,6 @@ import { buildCompactCheckpoint, shouldAutoCompact } from '../../context/session
 import * as te from './tokenEstimator.js';
 import * as bw from '../../context/compaction/engine/buildWireMessages.js';
 import * as pct from '../../providers/capabilities/providerCapsTable.js';
-import * as rmb from '../../context/compaction/budget/resolveModelBudget.js';
 import * as cc from '../../context/compaction/config/compactionConstants.js';
 import * as ccs from '../../repository/chats/compactionCheckpointStore.js';
 import * as uh from './uiHistoryMirrorService.js';
@@ -149,12 +148,12 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
     var triggerPct = (triggerOpts && typeof triggerOpts.triggerPct === 'number')
       ? triggerOpts.triggerPct
       : (isInLoop ? cc.COMPACTION_CONSTANTS.EMERGENCY_IN_LOOP_TRIGGER : cc.COMPACTION_CONSTANTS.TRIGGER);
-    var v2Budget = rmb.resolveModelBudget(Object.assign({
-      window: te.getExtensionModelInputLimit(cfg.model, cfg),
-      modelName: cfg.model || '',
+    var unifiedBudget = te.resolveUnifiedCompactionBudget(cfg, Object.assign({
       learnedCap: sessionCtx.learnedContextCap || 0,
-      triggerPct: triggerPct
+      triggerPct: triggerPct,
+      suppressWarning: true
     }, sessionCtx.compactionSettings || {}));
+    var v2Budget = unifiedBudget.budget;
     var reportedContextTokens = Number(sessionCtx.lastRequestContextTokens || 0);
     if (!isInLoop && reportedContextTokens >= v2Budget.triggerTokens) {
       v2Budget.triggerTokens = 1;
@@ -478,7 +477,10 @@ export function maybeCompactAfterTurnComplete(messages, activeToolDefinitions, s
   }
   var cfg = sessionCtx.config || {};
   var modelWindow = te.getExtensionModelInputLimit(cfg.model, cfg);
-  var reqBudget = te.resolveEffectiveRequestConfigAndBudget(cfg, modelWindow, {}).budget;
+  var reqBudget = te.resolveUnifiedCompactionBudget(cfg, Object.assign({
+    learnedCap: sessionCtx.learnedContextCap || 0,
+    suppressWarning: true
+  }, sessionCtx.compactionSettings || {})).budget;
   var availableBudget = Math.max(1024, reqBudget.effectiveInputLimit || modelWindow);
   var reportedCallTokens = Number(sessionCtx.lastRequestContextTokens || 0);
   var postEstTokens = te.estimatePromptTokens(messages, activeToolDefinitions);

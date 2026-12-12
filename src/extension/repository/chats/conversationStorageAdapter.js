@@ -114,8 +114,8 @@ async function buildLegacyMetaDescriptorFromFile(chatsDir, fileName, convId) {
   var stat = await fs.promises.stat(chatPath);
   var previewConv = await jcs.readLegacyJsonConversationWindow(chatPath, {
     tailUserTurns: 1,
-    directLoadMaxMessages: 1,
-    directLoadMaxBytes: 1
+    directLoadMaxMessages: 60,
+    directLoadMaxBytes: 4194304
   });
   var descriptor = buildMetaDescriptorFromConversation(previewConv, convId, stat.size);
   descriptor.messageCount = Number(previewConv.totalMessageCount) || (Array.isArray(previewConv.messages) ? previewConv.messages.length : 0);
