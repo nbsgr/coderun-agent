@@ -24,7 +24,7 @@ code --install-extension Bala-Siva-Ganesh.ai-agent
 # Or build/test locally from source:
 npm install && npm run lint && npm test
 ```
-Press `F5` in VS Code to launch the Extension Development Host, open CodeRun from the Activity Bar, and configure your provider (local **Ollama** or cloud API keys). Read [CONTRIBUTING.md](CONTRIBUTING.md) for the complete plain-JavaScript style contract (`Controller → Manager → Repository` / UI `Controller → Manager`, no TypeScript/arrows/classes) and all **143** test groups.
+Press `F5` in VS Code to launch the Extension Development Host, open CodeRun from the Activity Bar, and configure your provider (local **Ollama** or cloud API keys). Read [CONTRIBUTING.md](CONTRIBUTING.md) for the complete plain-JavaScript style contract (`Controller → Manager → Repository` / UI `Controller → Manager`, no TypeScript/arrows/classes) and all **144** test groups.
 
 ---
 
@@ -114,6 +114,8 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 *   **Per-File Mutation Serialization:** Atomic file write locking via `fileLockManager.js` ensures sequential safety during concurrent writes.
 *   **Repetitive Failure Circuit Breaker:** Automatically detects repeated tool failures on identical arguments, halting loops and prompting reflection.
 *   **Zero-Latency Reasoning Stream:** Real-time synchronous token extraction and rendering for reasoning models (DeepSeek-R1, Gemma 4, o3-mini) in collapsible **Thought Process** blocks with live auto-scroll.
+*   **OpenAI Responses Stream Recovery:** The `/v1/responses` adapter recovers final text or reasoning from completed output items when a gateway omits delta events, and incorporates tool-call metadata that arrives with the completed item. Persisted chat history retains the provider reasoning key when the stream supplies one.
+*   **Unified Assistant Continuations:** After a stream interruption, **Continue** resumes in the existing assistant bubble without adding a user message. Consecutive assistant segments stay visually joined across sliding-window chunks, while user messages keep response groups separate.
 *   **Persistent User Dropdown Retention:** User-opened dropdowns stay open across multi-step execution loops until manually collapsed by the user, while reloaded conversations start cleanly collapsed.
 *   **Signal Cancellation & Safe Stop:** Abort signals propagate cleanly into active tool invocations, auto-retries, and recovery steps without race conditions.
 
@@ -158,6 +160,7 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
     *   **Direct Load Gate (`<= 4 MB` & `<= 60` messages):** Small chats (`coderun.storage.directLoadMaxBytes`: `4194304`, `coderun.storage.directLoadMaxMessages`: `60`) open directly in one pass.
     *   **Auto-Windowed Trailing Slice:** Chats above `4 MB` or `60` messages open immediately to the trailing **`36` steps** (`<= 4 MB` initial payload) on safe user/assistant step boundaries (handling both multi-turn threads and long single-turn runs cleanly).
     *   **Bidirectional Scroll & Opposite-End Eviction (`<= 8 MB` / `60` Steps Cap):** Scrolling near the top or bottom `340px` edge automatically fetches `18`-step slices from `.idx.json` byte offsets (using exact-position + exact-`seq` anchor matching via `resolveWindowAnchorIndex.js` so interleaved sequences never stall). Whenever mounted DOM chunks exceed **`8 MB` (`8388608` bytes) or `60` steps**, the opposite end is offloaded back to `~5.75 MB` / `42` steps with height-preserving spacers (never evicting while streaming or on uncommitted `seq === 0` entries); clicking scroll-to-bottom or sending a message jumps back to the live tail (`jumpToLatest`).
+    *   **Assistant Continuity Across Chunks:** Adjacent assistant rows without a user turn are rendered as one visual response, including when paging or eviction places them in separate DOM chunks. Continue reuses the latest rendered assistant body when it is still mounted.
     *   **Inactive Webview Cache Cap (`<= 2` Chats / `<= 10 MB`):** `enforceInactiveConversationCacheCap` (`coderun.storage.webviewCacheMaxBytes`: `10485760`) reverts older idle threads to lightweight `isSummaryOnly: true` stubs and skips background prefetch for heavy (`> 40`-message) threads. These limits bound configured chat caches, not total extension or VS Code process RAM.
     *   **`O(Active)` LLM Context Hydration & `recall_tool_result`:** `v2CompactionRecord` persists compact `ledgerSnapshot` and `stepFoldSnapshot` summaries (`buildWireMessages.js`), allowing `hydrateHistoryFromStorageAsync` to `.idx.json`-seek past compacted frontiers. After a safe archive frontier, host marathon mirrors are pruned when they exceed `160` messages or an estimated `8 MB`; `recall_tool_result` still reads stored historical `seq` or `tool_call_id` (including `>= 64 KB` `blobs/`) from disk.
 *   **MRU Sidebar & Resizable Drawer:** Conversations sort by most-recent activity at the top across reloads and support drag-resizing down to a `230px` minimum width (auto-dismissing when clicking chat content in `<= 520px` overlay mode).
@@ -302,7 +305,7 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **Opt-In On-Device STT & Responsive Overlay Sidebar** | Consent-gated STT (`sttControlService.js`, `enableStt: false` default, immediate RAM unload) & capture-phase narrow-drawer dismiss (`sidebarThreads.js`) | ✅ **Zero idle RAM & hidden mic** until opted in; `<= 520px` overlay sidebar closes on chat-area click while wide mode stays pinned |
 | **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
 | **Reels-Style Sliding Window & `jsonl_v1` Storage** | Indexed `jsonl_v1` + `blobs/` (`>= 64 KB`), `4 MB` / `60` direct gate, auto `18`-step scroll paging, `8 MB` / `60`-step eviction (steady `~5.75 MB` / `42` steps), `<= 2` / `<= 10 MB` LRU cache, and snapshot-backed `O(Active)` LLM tail hydration | ✅ **Bounded Chat UI Caches & Streaming Readers** Handles large chats cleanly (`read_file_lines` heap delta `+6.37 MB -> -3.28 MB` on 200 MB slice vs legacy full-read); cache thresholds are not a process-wide RAM cap |
-| **Adversarial & Integration Tests** | Modular unit & integration test harness (`test/runAllTests.js`, `test/unit/`, `test/integration/`) + `scripts/verifyChatDedupeDryRun.js` with 0 external dependencies | ✅ **143 Test Groups across 22 unit suites** (+4 standalone integration specs including the **5-group MCP suite** & live dry-run audit) |
+| **Adversarial & Integration Tests** | Modular unit & integration test harness (`test/runAllTests.js`, `test/unit/`, `test/integration/`) + `scripts/verifyChatDedupeDryRun.js` with 0 external dependencies | ✅ **144 Test Groups across 22 unit suites** (+4 standalone integration specs including the **5-group MCP suite** & live dry-run audit) |
 
 
 ---
@@ -418,7 +421,7 @@ cd coderun-agent
 # Install dependencies
 npm install
 
-# Run lint, complete adversarial suite (143 groups across 22 suites), MCP integration suite, and dry-run audit
+# Run lint, complete adversarial suite (144 groups across 22 suites), MCP integration suite, and dry-run audit
 npm run lint
 npm test
 node test/integration/mcpIntegration.test.js
@@ -440,7 +443,7 @@ node scripts/compareCompactionEngines.js
 
 ## 🧪 Verification, Test Suites & Known Limitations
 
-CodeRun's dependency-free harness (`test/runAllTests.js`) executes **22 unit suites** covering **143 adversarial test groups** with mocked VS Code APIs (`node scripts/ensure-vscode-mock.js`), alongside **4 standalone integration specs** (`test/integration/`). See [CONTRIBUTING.md](CONTRIBUTING.md) for the complete vector-by-vector matrix.
+CodeRun's dependency-free harness (`test/runAllTests.js`) executes **22 unit suites** covering **144 adversarial test groups** with mocked VS Code APIs (`node scripts/ensure-vscode-mock.js`), alongside **4 standalone integration specs** (`test/integration/`). See [CONTRIBUTING.md](CONTRIBUTING.md) for the complete vector-by-vector matrix.
 
 ```bash
 npm run lint
@@ -469,8 +472,8 @@ coderun-ollama/
 │   ├── media-generation.png
 │   └── user-avatar.svg
 │
-├── CONTRIBUTING.md                   ← Plain-JS style contract & complete 143-group test matrix
-├── test/                             ← Modular regression & integration suite (143 adversarial groups across 22 unit suites + 4 integration specs)
+├── CONTRIBUTING.md                   ← Plain-JS style contract & complete 144-group test matrix
+├── test/                             ← Modular regression & integration suite (144 adversarial groups across 22 unit suites + 4 integration specs)
 │   ├── runAllTests.js                ← Unified test orchestrator across 22 unit suites
 │   ├── unit/                         ← Domain suites (securityAndPaths, phase2WindowingAndDeltaSync, phase3JsonlAndBlobs, phase4SlidingWindow, phase5LongRunningContext, etc.)
 │   ├── integration/                  ← 4 standalone specs (mcpIntegration [5 groups], binaryCheckpoint, qwenCleanup, traceConcurrentSave)
