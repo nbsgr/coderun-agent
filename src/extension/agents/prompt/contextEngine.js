@@ -27,9 +27,101 @@ import * as lel from '../../manager/agent/liveExecutionLedger.js';
  *
  * All internal failures are swallowed — partial context is better than none.
  */
+// Extract verbatim chronological non-notice user prompts from a conversation array
+function extractUserPromptsFromMessages(msgs) {
+  var prompts = [];
+  if (!Array.isArray(msgs)) return prompts;
+  for (var i = 0; i < msgs.length; i++) {
+    var m = msgs[i];
+    if (!m || m.role !== 'user') continue;
+    if (m.kind === 'notice' || m.kind === 'checkpoint' || m.isSystemFeedback || m._isPreFlightNotice) continue;
+    var rawText = typeof m._originalUserContent === 'string' ? m._originalUserContent : (typeof m.content === 'string' ? m.content : '');
+    var trimmed = rawText.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith('[SYSTEM RUNTIME NOTICE:') || trimmed.startsWith('[SUBAGENT NOTIFICATION:')) continue;
+    if (trimmed === 'Continue' || trimmed === 'Continue from where you stopped without repeating completed work.') continue;
+    if (prompts.indexOf(trimmed) === -1) {
+      prompts.push(trimmed);
+    }
+  }
+  return prompts;
+}
+
+// Extract unique changed file paths recorded in immutable tool calls or memoryManager
+function collectSessionChangedFiles(sessionCtx, sessionId) {
+  var combined = [];
+  var memFiles = memoryManager.getAllChangedFiles(sessionId);
+  for (var i = 0; i < memFiles.length; i++) {
+    if (memFiles[i] && combined.indexOf(memFiles[i]) === -1) {
+      combined.push(memFiles[i]);
+    }
+  }
+  var uiMsgs = (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages)) ? sessionCtx.immutableUiMessages : [];
+  for (var mi = 0; mi < uiMsgs.length; mi++) {
+    var msg = uiMsgs[mi];
+    if (!msg || msg.role !== 'assistant' || !Array.isArray(msg.tool_calls)) continue;
+    for (var ti = 0; ti < msg.tool_calls.length; ti++) {
+      var tc = msg.tool_calls[ti];
+      var fnName = tc && tc.function ? tc.function.name : '';
+      if (fnName !== 'write_file' && fnName !== 'edit_file' && fnName !== 'patch_file' && fnName !== 'delete_file' && fnName !== 'multi_edit') {
+        continue;
+      }
+      var rawArgs = tc.function ? tc.function.arguments : '';
+      var parsedArgs = rawArgs;
+      if (typeof rawArgs === 'string') {
+        try { parsedArgs = JSON.parse(rawArgs); } catch (argErr) { console.debug('[CONTEXT ENGINE] Skipped unparseable tool args:', argErr ? argErr.message : argErr); parsedArgs = null; }
+      }
+      var fPath = parsedArgs && (parsedArgs.file_path || parsedArgs.path || parsedArgs.target_file);
+      if (fPath && combined.indexOf(String(fPath)) === -1) {
+        combined.push(String(fPath));
+      }
+    }
+  }
+  return combined;
+}
+
+// Build verbatim pinned goal + chronological follow-up instructions + changed files block
+export function formatPinnedGoalBlock(sessionCtx, sessionId) {
+  var prompts = extractUserPromptsFromMessages(sessionCtx && sessionCtx.immutableUiMessages);
+  var origGoal = (prompts.length > 0 ? prompts[0] : '') ||
+    (sessionCtx && sessionCtx.originalGoal ? String(sessionCtx.originalGoal).trim() : '') ||
+    String(memoryManager.getCurrentGoal(sessionId) || '').trim();
+  var followUps = prompts.length > 1 ? prompts.slice(1) : [];
+  var curPrompt = sessionCtx && typeof sessionCtx.currentUserPrompt === 'string'
+    ? sessionCtx.currentUserPrompt.trim()
+    : '';
+  if (
+    curPrompt &&
+    curPrompt !== origGoal &&
+    curPrompt !== 'Continue' &&
+    curPrompt !== 'Continue from where you stopped without repeating completed work.' &&
+    followUps.indexOf(curPrompt) === -1
+  ) {
+    followUps.push(curPrompt);
+  }
+  var changedFiles = collectSessionChangedFiles(sessionCtx, sessionId);
+  if (!origGoal && followUps.length === 0 && changedFiles.length === 0) {
+    return '';
+  }
+  var lines = ['## PINNED GOAL & USER INSTRUCTIONS (VERBATIM)'];
+  if (origGoal) {
+    lines.push('ORIGINAL GOAL: ' + origGoal);
+  }
+  if (followUps.length > 0) {
+    lines.push('USER INSTRUCTIONS:');
+    for (var fi = 0; fi < followUps.length; fi++) {
+      lines.push((fi + 1) + '. ' + followUps[fi]);
+    }
+  }
+  if (changedFiles.length > 0) {
+    lines.push('FILES CHANGED SO FAR: ' + changedFiles.join(', '));
+  }
+  return lines.join('\n');
+}
+
 export async function gatherStartupContext(
   effectivePrompt, userPrompt, workspace, sessionId,
-  isContinuation, config, agentIdentity, images, sendEvent
+  isContinuation, config, agentIdentity, images, sendEvent, extraOpts
 ) {
   // 1. Context manager (project knowledge, open files, memory, etc.)
   var contextResult = null;
@@ -87,13 +179,21 @@ export async function gatherStartupContext(
     );
     sendEvent({ type: 'trace_updated', sessionId: sessionId, trace: activeTrace });
 
-    if (!isContinuation) {
-      goalTracker.initGoals(userPrompt, sessionId);
+    var priorHistory = (extraOpts && Array.isArray(extraOpts.history)) ? extraOpts.history : [];
+    var hasPriorHistory = priorHistory.length > 0;
+    var historyPrompts = extractUserPromptsFromMessages(priorHistory);
+    var firstGoal = (historyPrompts.length > 0 ? historyPrompts[0] : '') || userPrompt || effectivePrompt;
+
+    if (!isContinuation && !hasPriorHistory) {
+      goalTracker.initGoals(userPrompt || effectivePrompt, sessionId);
       memoryManager.clear(sessionId);
-      memoryManager.setCurrentGoal(userPrompt, sessionId);
+      memoryManager.setCurrentGoal(userPrompt || effectivePrompt, sessionId);
     } else {
       if (!goalTracker.hasGoals(sessionId) && !goalTracker.getActiveTask(sessionId)) {
-        goalTracker.initGoals(effectivePrompt, sessionId);
+        goalTracker.initGoals(firstGoal, sessionId);
+      }
+      if (!memoryManager.getCurrentGoal(sessionId) && firstGoal) {
+        memoryManager.setCurrentGoal(firstGoal, sessionId);
       }
     }
   } catch (e) {
@@ -163,11 +263,13 @@ export async function refreshIterationContext(messages, targetState, sessionCtx,
     var browserPrompt = bc.getBrowserContextSummary();
 
     if (messages && messages.length > 0 && messages[0].role === 'system') {
+      var pinnedGoalPrompt = formatPinnedGoalBlock(sessionCtx, sessionId);
       var ledgerPrompt = lel.formatLiveExecutionLedger(sessionCtx);
       var basePrompt = stripStaleBrowserContextSection(messages[0].content.split('\n\n## ACTIVE EXECUTION CONTEXT')[0]);
       messages[0].content = basePrompt +
         '\n\n## ACTIVE EXECUTION CONTEXT\n' +
         rolePrompt + '\n\n' +
+        (pinnedGoalPrompt ? pinnedGoalPrompt + '\n\n' : '') +
         (activePlanCtx ? activePlanCtx + '\n\n' : '') +
         (browserPrompt ? browserPrompt + '\n\n' : '') +
         goalPrompt + '\n\n' +

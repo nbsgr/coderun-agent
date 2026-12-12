@@ -23,6 +23,9 @@ import * as vbDefs from '../../src/extension/tools/vscodeBrowserToolsDefinitions
 import * as tc from '../../src/extension/tools/registry/toolCatalog.js';
 import * as cmpBench from '../../scripts/compareCompactionEngines.js';
 import { recallToolResultTool } from '../../src/extension/tools/history/recallToolResult.js';
+import * as ce from '../../src/extension/agents/prompt/contextEngine.js';
+import * as mm from '../../src/extension/context/session/memoryManager.js';
+import * as gt from '../../src/extension/context/session/goalTracker.js';
 
 // Assert every assistant tool_call in wire has an exact matching tool response and vice versa
 function assertStrictOneToOnePairing(wire, label) {
@@ -578,6 +581,64 @@ async function verifyBug7RuntimeNoticesPreserved() {
   }
 }
 
+async function verifyPinnedGoalAndMemoryRetention() {
+  var sid = 'sess_pinned_goal_1';
+  var turn1Prompt = 'Implement auth module CONSTRAINT_NO_ARROWS';
+  await ce.gatherStartupContext(
+    turn1Prompt, turn1Prompt, '', sid, false, { model: 'gpt-4o', provider: 'openai' },
+    { agentId: 'root', agentType: 'root', role: 'coder', depth: 0 }, [], function noopEvt() {},
+    { history: [] }
+  );
+  mm.recordFileCreated('src/auth.js', sid);
+  mm.recordFileModified('src/index.js', sid);
+
+  // Follow-up Turn 2 (isContinuation=false, non-empty history) must NOT wipe prior goal or changed files
+  var turn1Hist = [
+    { role: 'user', kind: 'user', seq: 1, content: turn1Prompt },
+    { role: 'assistant', kind: 'assistant', seq: 2, content: 'Created auth module.' }
+  ];
+  var turn2Prompt = 'Now update tests';
+  await ce.gatherStartupContext(
+    turn2Prompt, turn2Prompt, '', sid, false, { model: 'gpt-4o', provider: 'openai' },
+    { agentId: 'root', agentType: 'root', role: 'coder', depth: 0 }, [], function noopEvt() {},
+    { history: turn1Hist }
+  );
+
+  assert.ok(mm.getFilesCreated(sid).indexOf('src/auth.js') !== -1, 'Follow-up turn preserves filesCreated in memoryManager');
+  assert.ok(mm.getFilesModified(sid).indexOf('src/index.js') !== -1, 'Follow-up turn preserves filesModified in memoryManager');
+  assert.ok(gt.getStatusReport(sid).indexOf('CONSTRAINT_NO_ARROWS') !== -1, 'goalTracker retains Turn 1 primaryGoal even without open workspace');
+
+  // Heavy tool turns trigger Stage 4 compaction; pinned goal + instructions + files must remain in wire
+  var heavyFollowUp = buildSyntheticTurnWithExchanges(10, 2200, false);
+  heavyFollowUp[0].content = turn1Prompt;
+  var maxSeq = heavyFollowUp[heavyFollowUp.length - 1].seq;
+  heavyFollowUp.push({ role: 'user', kind: 'user', seq: maxSeq + 1, content: turn2Prompt });
+  heavyFollowUp.push({
+    role: 'assistant', kind: 'assistant', seq: maxSeq + 2, content: 'Updating test.',
+    tool_calls: [{ id: 'c_pg_1', type: 'function', function: { name: 'read_file', arguments: '{}' } }]
+  });
+  heavyFollowUp.push({
+    role: 'tool', kind: 'tool', seq: maxSeq + 3, tool_call_id: 'c_pg_1', tool_name: 'read_file',
+    content: 'test file body', result: { outcomeStatus: 'succeeded', success: true }
+  });
+
+  var sessCtx = {
+    immutableUiMessages: heavyFollowUp.slice(),
+    config: { provider: 'openai', model: 'gpt-4o', contextLength: 8192 },
+    originalGoal: turn1Prompt,
+    currentUserPrompt: turn2Prompt
+  };
+  var wireMsgs = [{ role: 'system', content: 'SYS_BASE' }].concat(heavyFollowUp.slice());
+  await ce.refreshIterationContext(wireMsgs, 'thinking', sessCtx, sid, '');
+  var compRes = cbg.projectV2WireInLoop(wireMsgs, [], 6500, sessCtx, sid);
+  assert.strictEqual(compRes.compacted, true, 'Pinned goal fixture triggers compaction');
+
+  var wireJson = JSON.stringify(wireMsgs);
+  assert.ok(wireJson.indexOf('CONSTRAINT_NO_ARROWS') !== -1, 'Original Turn 1 goal constraint remains verbatim in outgoing wire after compaction');
+  assert.ok(wireJson.indexOf('Now update tests') !== -1, 'Follow-up Turn 2 user instruction remains in outgoing wire');
+  assert.ok(wireJson.indexOf('src/auth.js') !== -1, 'Changed file src/auth.js remains visible in active execution context');
+}
+
 export async function runCompactionV2EngineTests() {
   await verifyCoreProjectionAndHygieneInvariants();
   await verifySixteenListAcceptanceAndPromptBuilder();
@@ -585,5 +646,6 @@ export async function runCompactionV2EngineTests() {
   await verifyEndToEndWiringAndFollowUps();
   await verifyBug4EmergencyCompactionAndRecall();
   await verifyBug7RuntimeNoticesPreserved();
+  await verifyPinnedGoalAndMemoryRetention();
   console.log('✓ PR B3/B4 Passed: Pure 4-stage engine, active step-fold, strict9/alternation wire sanitizer, <100ms 1000-msg bench, recall_tool_result, 16-list acceptance, and end-to-end wiring verified.');
 }

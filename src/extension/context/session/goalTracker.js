@@ -6,27 +6,35 @@ import * as runtime from '../../agents/state/runtime.js';
 import * as memoryManager from './memoryManager.js';
 
 var GOALS_KEY = 'mem_goals_';
+var _goalCacheBySession = {};
 
 function loadGoals(sessionId) {
   var sid = sessionId || 'default';
+  if (_goalCacheBySession[sid]) {
+    return _goalCacheBySession[sid];
+  }
   var raw = projectKnowledge.getSetting(GOALS_KEY + sid);
   if (!raw) return { primaryGoal: '', subgoals: [], activeTaskId: '' };
   try {
-    return typeof raw === 'string' ? JSON.parse(raw) : raw;
-  } catch (_) {
+    var parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    _goalCacheBySession[sid] = parsed;
+    return parsed;
+  } catch (parseErr) {
+    console.debug('[CONTEXT] Goal parse fallback:', parseErr ? parseErr.message : parseErr);
     return { primaryGoal: '', subgoals: [], activeTaskId: '' };
   }
 }
 
 function saveGoals(data, sessionId) {
   var sid = sessionId || 'default';
+  _goalCacheBySession[sid] = data;
   projectKnowledge.setSetting(GOALS_KEY + sid, JSON.stringify(data));
   try {
     var pct = calculateCompletionRate(data.subgoals);
     runtime.setMemory('goal_completion_pct', pct, sid);
     runtime.setMemory('active_task_id', data.activeTaskId, sid);
-  } catch (_) {
-    // Intentionally ignored
+  } catch (rtErr) {
+    console.debug('[CONTEXT] Runtime goal telemetry skipped:', rtErr ? rtErr.message : rtErr);
   }
 }
 
@@ -250,5 +258,6 @@ export function getStatusReport(sessionId) {
 
 export function clear(sessionId) {
   var sid = sessionId || 'default';
+  delete _goalCacheBySession[sid];
   projectKnowledge.setSetting(GOALS_KEY + sid, null);
 }

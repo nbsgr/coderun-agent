@@ -148,7 +148,8 @@ export async function runAgentLoop(userPrompt, config, options) {
   };
 
   var isManagedSubagent = Boolean(agentIdentity && agentIdentity.agentType === 'subagent');
-  if (isContinuation || isManagedSubagent) {
+  var hasPriorHistory = Array.isArray(history) && history.length > 0;
+  if (isContinuation || isManagedSubagent || hasPriorHistory) {
     if (!runtime.getGoal(sessionId)) runtime.setGoal(effectivePrompt, sessionId);
   } else {
     runtime.initSession(userPrompt, sessionId);
@@ -176,7 +177,8 @@ export async function runAgentLoop(userPrompt, config, options) {
 
   var startupCtx = await contextEngine.gatherStartupContext(
     effectivePrompt, userPrompt, workspace, sessionId,
-    isContinuation, config, agentIdentity, options.images || [], sendEvent
+    isContinuation, config, agentIdentity, options.images || [], sendEvent,
+    { history: history }
   );
   var liveStartupCfg = appConfig.getConfig();
   var initialEnableTts = config.enableTts !== undefined ? config.enableTts : (liveStartupCfg.enableTts !== false);
@@ -213,8 +215,21 @@ export async function runAgentLoop(userPrompt, config, options) {
   });
 
   var initialLength = messages.length;
+  var initialOriginalGoal = effectivePrompt;
+  for (var ogi = 0; ogi < history.length; ogi++) {
+    var hMsg = history[ogi];
+    if (hMsg && hMsg.role === 'user' && typeof hMsg.content === 'string' && hMsg.content.trim()) {
+      var hText = typeof hMsg._originalUserContent === 'string' ? hMsg._originalUserContent.trim() : hMsg.content.trim();
+      if (hText && !hMsg.isSystemFeedback && hMsg.kind !== 'notice' && hMsg.kind !== 'checkpoint') {
+        initialOriginalGoal = hText;
+        break;
+      }
+    }
+  }
   var sessionCtx = {
     plan: startupCtx.currentPlan,
+    originalGoal: initialOriginalGoal,
+    currentUserPrompt: userPrompt || '',
     compactCheckpoint: options.compactCheckpoint || null,
     compactionEngine: activeCompactionEngine,
     compactionSettings: compactionSettings,
