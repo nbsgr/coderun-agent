@@ -169,35 +169,10 @@ export function searchByGlob(likePattern, subDir) {
   }
 }
 
+// Content chunks are no longer persisted in index.db; preserve API and return empty array
 export function searchChunks(query) {
-  var st = kd.getKnowledgeState();
-  if (!st.projectDb || !st.ready || !query) return [];
-  try {
-    var like = '%' + query + '%';
-    var stmt = st.projectDb.prepare('SELECT DISTINCT f.path, c.content FROM chunks c JOIN files f ON f.id = c.file_id WHERE c.content LIKE ? LIMIT 30');
-    stmt.bind([like]);
-    var results = [];
-    try {
-      while (stmt.step()) {
-        var row = stmt.getAsObject();
-        var content = row.content || '';
-        var idx = content.toLowerCase().indexOf(query.toLowerCase());
-        var snippet = '';
-        if (idx !== -1) {
-          var start = Math.max(0, idx - 40);
-          var end = Math.min(content.length, idx + query.length + 40);
-          snippet = '...' + content.substring(start, end).replace(/\n/g, ' ') + '...';
-        }
-        results.push({ path: row.path, matches: 1, snippet: snippet });
-      }
-    } finally {
-      stmt.free();
-    }
-    return results;
-  } catch (e) {
-    console.error('[PK] searchChunks error:', e.message);
-    return [];
-  }
+  if (!query) return [];
+  return [];
 }
 
 export function getAllPaths() {

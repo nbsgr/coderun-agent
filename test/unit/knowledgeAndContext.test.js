@@ -627,4 +627,47 @@ export async function runKnowledgeAndContextTests(ctx) {
 
   console.log('✓ Vector 105 Passed: Context estimation, compaction safety, checkpoint preservation & VS Code shortcuts verified.');
 
+  // --- TEST 105B: Atomic SQLite Saves, Metadata-Only Knowledge & Bounded searchManager ---
+  console.log('\n--- TEST 105B: Atomic SQLite Saves, Metadata-Only Index & Bounded Search ---');
+  var sqliteRepo105b = await import('../../src/extension/repository/knowledge/sqliteDbRepo.js');
+  var initSqlJs105b = (await import('sql.js')).default;
+  var SQL105b = await initSqlJs105b();
+  var db105b = new SQL105b.Database();
+  db105b.run('CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)');
+  db105b.run('INSERT INTO items (id, name) VALUES (1, "ok")');
+  var dbDir105b = path.join(testDir, 'sqlite_atomic_105b');
+  var dbPath105b = path.join(dbDir105b, 'index.db');
+  await sqliteRepo105b.enqueueDbFileWrite(db105b, dbPath105b);
+  db105b.close();
+
+  assert.strictEqual(fs.existsSync(dbPath105b), true, 'Atomic SQLite DB file created');
+  var dbFiles105b = fs.readdirSync(dbDir105b);
+  var tmpLeftovers105b = dbFiles105b.filter(function isTmpDb105b(n) { return n.indexOf('.tmp.') !== -1; });
+  assert.strictEqual(tmpLeftovers105b.length, 0, 'No .tmp.* files remain after atomic SQLite export');
+  var reopened105b = new SQL105b.Database(fs.readFileSync(dbPath105b));
+  var checkRows105b = reopened105b.exec('SELECT name FROM items WHERE id = 1');
+  assert.strictEqual(checkRows105b[0].values[0][0], 'ok', 'Re-opened SQLite DB preserves written data');
+  reopened105b.close();
+
+  var searchDir105b = path.join(testDir, 'bounded_search_105b');
+  fs.mkdirSync(path.join(searchDir105b, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(searchDir105b, 'dist'), { recursive: true });
+  fs.mkdirSync(path.join(searchDir105b, 'scratch'), { recursive: true });
+  var token105b = 'UNIQUE_GREP_TOKEN_P2_105B';
+  fs.writeFileSync(path.join(searchDir105b, 'src', 'keep.js'), 'var a = "' + token105b + '";\n', 'utf-8');
+  fs.writeFileSync(path.join(searchDir105b, 'dist', 'bundle.js'), 'var b = "' + token105b + '";\n', 'utf-8');
+  fs.writeFileSync(path.join(searchDir105b, 'scratch', 'temp.js'), 'var c = "' + token105b + '";\n', 'utf-8');
+  fs.writeFileSync(path.join(searchDir105b, 'package-lock.json'), '{"name":"' + token105b + '"}\n', 'utf-8');
+  fs.writeFileSync(path.join(searchDir105b, 'src', 'oversized.txt'), token105b + '\n' + 'X'.repeat(530000), 'utf-8');
+
+  var boundedHits105b = await searchManager.searchContent(token105b, searchDir105b);
+  assert.strictEqual(boundedHits105b.length, 1, 'Bounded search returns only non-ignored <= 512 KB file');
+  assert.ok(boundedHits105b[0].path.replace(/\\/g, '/').endsWith('src/keep.js'), 'Bounded search matches src/keep.js');
+  assert.deepStrictEqual(projectKnowledge.searchChunks(token105b), [], 'searchChunks returns [] cleanly with metadata/symbols-only index');
+
+  var wiSrc105b = readContractSource('src/extension/manager/knowledge/workspaceIndexer.js');
+  assert.strictEqual(wiSrc105b.includes('INSERT INTO chunks'), false, 'workspaceIndexer no longer populates chunks table');
+  assert.ok(wiSrc105b.includes('context.storageUri'), 'workspaceIndexer uses context.storageUri when available');
+  console.log('✓ Vector 105B Passed: Atomic SQLite saves, metadata-only index & bounded searchManager verified.');
+
 }

@@ -18,14 +18,41 @@ function normalizePathSlashes(p) {
   return String(p || '').replace(/\\/g, '/');
 }
 
+var MAX_GREP_FILE_BYTES = 524288; // 512 KB cap per file during content grep
+var MAX_TOUCH_BATCH_PER_WALK = 25;
+
+var SEARCH_IGNORED_DIRS = {
+  node_modules: 1,
+  '.git': 1,
+  '.venv': 1,
+  venv: 1,
+  __pycache__: 1,
+  dist: 1,
+  build: 1,
+  out: 1,
+  coverage: 1,
+  scratch: 1
+};
+
+var SEARCH_IGNORED_FILES = {
+  'package-lock.json': 1,
+  'yarn.lock': 1,
+  'pnpm-lock.yaml': 1,
+  'composer.lock': 1,
+  'cargo.lock': 1,
+  'poetry.lock': 1
+};
+
+function isIgnoredSearchFile(filename) {
+  var lower = String(filename || '').toLowerCase();
+  return Boolean(SEARCH_IGNORED_FILES[lower] || lower.endsWith('.vsix') || lower.endsWith('.min.js') || lower.endsWith('.min.css'));
+}
+
 // ========================================================
 // SEARCH FILES — glob-based filename search
 // ========================================================
 
-/**
- * Search for files matching a glob pattern.
- * Uses SQLite index when ready, falls back to filesystem walk.
- */
+// Search for files matching a glob pattern using SQLite index when ready or bounded fs walk fallback
 export async function searchFiles(pattern, rootDir, subDir) {
   var safeRoot = typeof rootDir === 'string' ? rootDir : (rootDir && (rootDir.fsPath || rootDir.workspace || rootDir.path || '')) || '';
   if (!pattern || !safeRoot) return [];
@@ -77,73 +104,23 @@ export async function searchFiles(pattern, rootDir, subDir) {
 }
 
 // ========================================================
-// SEARCH CONTENT — full-text content search
+// SEARCH CONTENT — bounded full-text content search
 // ========================================================
 
-/**
- * Search file contents for a query string.
- * Uses SQLite chunks table when ready, falls back to filesystem grep.
- */
+// Search file contents for a query string via bounded filesystem grep (index.db stores metadata/symbols only)
 export async function searchContent(query, rootDir, opts) {
   var safeRoot = typeof rootDir === 'string' ? rootDir : (rootDir && (rootDir.fsPath || rootDir.workspace || rootDir.path || '')) || '';
   if (!query || !safeRoot) return [];
   opts = opts || {};
 
-  // Scoped folder searches and ~/.coderun/sandbox bypass the workspace SQLite index and grep the target tree directly
-  if (opts.bypassIndex || opts.isSandbox) {
-    return await fallbackGrep(query, safeRoot);
-  }
-
-  var indexedMatches = [];
-  var status = projectKnowledge.getIndexStatus();
-  if (status.ready && status.indexed) {
-    try {
-      var results = projectKnowledge.searchChunks(query);
-      if (results && results.length) {
-        for (var ci = 0; ci < results.length; ci++) {
-          var checkFullChunk = path.resolve(safeRoot, results[ci].path);
-          if (existsSync(checkFullChunk)) {
-            indexedMatches.push(results[ci]);
-          }
-        }
-      }
-    } catch (chunkErr) {
-      console.debug('[SEARCH] Indexed chunk fallback to fs grep:', chunkErr ? chunkErr.message : chunkErr);
-    }
-  }
-
-  // Merge fresh/unindexed filesystem grep results with SQLite hits so newly written files are never shadowed
-  var fsMatches = await fallbackGrep(query, safeRoot);
-  if (indexedMatches.length === 0) {
-    return fsMatches;
-  }
-
-  var seenPaths = {};
-  var merged = [];
-  for (var ii = 0; ii < indexedMatches.length; ii++) {
-    var iPathKey = normalizePathSlashes(indexedMatches[ii].path).toLowerCase();
-    if (!seenPaths[iPathKey]) {
-      seenPaths[iPathKey] = true;
-      merged.push(indexedMatches[ii]);
-    }
-  }
-  for (var fi = 0; fi < fsMatches.length; fi++) {
-    var fPathKey = normalizePathSlashes(fsMatches[fi].path).toLowerCase();
-    if (!seenPaths[fPathKey]) {
-      seenPaths[fPathKey] = true;
-      merged.push(fsMatches[fi]);
-    }
-  }
-  return merged.slice(0, 20);
+  return await fallbackGrep(query, safeRoot);
 }
 
 // ========================================================
 // STATS
 // ========================================================
 
-/**
- * Get search engine status for display/prompt injection.
- */
+// Get search engine status for display/prompt injection
 export function getSearchStatus() {
   var status = projectKnowledge.getIndexStatus();
   var stats = projectKnowledge.getStats();
@@ -229,10 +206,10 @@ async function walkFilesFallback(dir, regex, searchDir, matches, matchFullPath) 
       }
 
       if (item.isDirectory()) {
-        if (item.name === 'node_modules' || item.name === '.git' || item.name === '.venv' || item.name === '__pycache__') continue;
-        if (item.name.startsWith('.')) continue;
+        if (item.name.startsWith('.') || SEARCH_IGNORED_DIRS[item.name]) continue;
         await walkFilesFallback(fullPath, regex, searchDir, matches, matchFullPath);
       } else {
+        if (isIgnoredSearchFile(item.name)) continue;
         var relPath = path.relative(searchDir, fullPath);
         var testTarget = matchFullPath ? normalizePathSlashes(relPath) : item.name;
         if (regex.test(testTarget)) {
@@ -245,11 +222,14 @@ async function walkFilesFallback(dir, regex, searchDir, matches, matchFullPath) 
   }
 }
 
-async function runTouchFile(relPath) {
-  try {
-    await projectKnowledge.touchFile(relPath);
-  } catch (touchErr) {
-    console.debug('[SEARCH] Touch file skipped:', touchErr ? touchErr.message : touchErr);
+async function scheduleBatchTouchFiles(relPaths) {
+  var limit = Math.min(relPaths.length, MAX_TOUCH_BATCH_PER_WALK);
+  for (var ti = 0; ti < limit; ti++) {
+    try {
+      await projectKnowledge.touchFile(relPaths[ti]);
+    } catch (touchErr) {
+      console.debug('[SEARCH] Batch touch skipped:', touchErr ? touchErr.message : touchErr);
+    }
   }
 }
 
@@ -272,8 +252,13 @@ async function fallbackWalk(pattern, rootDir, subDir) {
     if (!seen[normRel]) {
       seen[normRel] = true;
       finalMatches.push(normRel);
-      runTouchFile(normRel);
     }
+  }
+
+  if (finalMatches.length > 0) {
+    scheduleBatchTouchFiles(finalMatches).catch(function onBatchTouchErr(batchErr) {
+      console.debug('[SEARCH] Background touch batch skipped:', batchErr ? batchErr.message : batchErr);
+    });
   }
 
   return finalMatches;
@@ -313,12 +298,15 @@ async function walkGrepFallback(dir, lowerQuery, rootDir, results) {
       }
 
       if (entry.isDirectory()) {
-        if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.venv' || entry.name.startsWith('.')) continue;
+        if (entry.name.startsWith('.') || SEARCH_IGNORED_DIRS[entry.name]) continue;
         await walkGrepFallback(fullPath, lowerQuery, rootDir, results);
       } else {
+        if (isIgnoredSearchFile(entry.name)) continue;
         var ext = path.extname(entry.name).toLowerCase();
         if (GREP_BINARY_EXTS[ext]) continue;
         try {
+          var stat = await fs.stat(fullPath);
+          if (!stat.isFile() || stat.size > MAX_GREP_FILE_BYTES) continue;
           var content = await fs.readFile(fullPath, 'utf-8');
           var lowerContent = content.toLowerCase();
           var idx = lowerContent.indexOf(lowerQuery);
@@ -327,8 +315,13 @@ async function walkGrepFallback(dir, lowerQuery, rootDir, results) {
             var end = Math.min(content.length, idx + lowerQuery.length + 40);
             var snippet = content.substring(start, end).replace(/\n/g, ' ');
             var relPath = path.relative(rootDir, fullPath);
-            var matchesPattern = lowerQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            var matchesCount = (lowerContent.match(new RegExp(matchesPattern, 'g')) || []).length;
+            var matchesCount = 0;
+            var scanPos = idx;
+            var step = Math.max(1, lowerQuery.length);
+            while (scanPos !== -1) {
+              matchesCount += 1;
+              scanPos = lowerContent.indexOf(lowerQuery, scanPos + step);
+            }
             results.push({
               path: relPath,
               matches: matchesCount,
