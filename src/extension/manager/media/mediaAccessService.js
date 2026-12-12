@@ -93,6 +93,15 @@ export async function readMediaAsDataUri(reqPath, extensionContext) {
       error: 'Access denied or media file not found'
     };
   }
+  var mediaStat = await fs.promises.stat(resolvedFile);
+  if (!mediaStat.isFile() || mediaStat.size > 20971520) {
+    return {
+      type: 'mediaDataResult',
+      success: false,
+      path: reqPath,
+      error: 'Media file exceeds 20 MB inline limit (' + mediaStat.size + ' bytes)'
+    };
+  }
   var fileBuf = await fs.promises.readFile(resolvedFile);
   var mimeType = resolveMediaMimeType(resolvedFile);
   var dataUri = 'data:' + mimeType + ';base64,' + fileBuf.toString('base64');

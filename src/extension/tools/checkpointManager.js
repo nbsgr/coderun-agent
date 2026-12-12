@@ -127,15 +127,16 @@ export async function createCheckpoint(arg1, arg2, sessionId, labelOrAgentId, ma
   if (existsSync(fullPath)) {
     existed = true;
     try {
+      var fileStat = await fs.stat(fullPath);
+      if (fileStat.size > MAX_BINARY_SNAPSHOT_BYTES) {
+        console.error('[CHECKPOINT] File too large to snapshot safely:', fullPath, fileStat.size + ' bytes');
+        return null;
+      }
       var rawBytes = await fs.readFile(fullPath);
       var entry = bytesToSnapshotEntry(rawBytes);
       if (typeof entry === 'string') {
         content = entry;
       } else {
-        if (rawBytes.length > MAX_BINARY_SNAPSHOT_BYTES) {
-          console.error('[CHECKPOINT] Binary file too large to snapshot safely:', fullPath, rawBytes.length + ' bytes');
-          return null;
-        }
         extraData = JSON.stringify(entry);
       }
     } catch (readErr) {
@@ -187,11 +188,12 @@ async function snapshotDirectoryTree(dirPath, rootDir) {
         await walk(entryFull);
       } else if (entry.isFile()) {
         var rel = normalizePathSlashes(path.relative(rootDir, entryFull));
+        var entryStat = await fs.stat(entryFull);
+        if (entryStat.size > MAX_BINARY_SNAPSHOT_BYTES) {
+          throw new Error('File too large to snapshot safely: ' + entryFull + ' (' + entryStat.size + ' bytes)');
+        }
         var fileBytes = await fs.readFile(entryFull);
         var fileEntry = bytesToSnapshotEntry(fileBytes);
-        if (typeof fileEntry === 'object' && fileBytes.length > MAX_BINARY_SNAPSHOT_BYTES) {
-          throw new Error('Binary file too large to snapshot safely: ' + entryFull + ' (' + fileBytes.length + ' bytes)');
-        }
         filesMap[rel] = fileEntry;
       }
     }

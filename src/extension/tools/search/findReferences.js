@@ -2,7 +2,6 @@
 // FIND REFERENCES (LSP) TOOL
 // ==========================================
 
-import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import * as path from 'path';
 import * as th from '../shared/toolHelpers.js';
@@ -49,7 +48,7 @@ export async function* findReferencesTool(args, context) {
           var preview = '';
           try {
             if (!fileCache[refFsPath] && existsSync(refFsPath)) {
-              fileCache[refFsPath] = (await fs.readFile(refFsPath, 'utf-8')).split('\n');
+              fileCache[refFsPath] = (await th.readBoundedUtf8File(refFsPath, th.MAX_INSPECT_FILE_BYTES, 'find_references')).split('\n');
             }
             if (fileCache[refFsPath]) {
               preview = lh.getLineSnippet(fileCache[refFsPath], rLine);

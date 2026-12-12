@@ -5,6 +5,8 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
+var MAX_REVIEW_FILE_BYTES = 524288; // 512 KB cap for reviewEngine static text scan
+
 // ═══════════════════════════════════════════════════════════
 // PUBLIC API
 // ═══════════════════════════════════════════════════════════
@@ -49,6 +51,12 @@ export async function reviewChanges(workspaceRoot, modifiedFiles) {
     var relPath = modifiedFiles[i];
     var fullPath = path.isAbsolute(relPath) ? relPath : path.resolve(workspaceRoot || '', relPath);
     try {
+      var stat = await fs.stat(fullPath);
+      if (!stat.isFile()) continue;
+      if (stat.size > MAX_REVIEW_FILE_BYTES) {
+        warnings.push(relPath + ': Skipped deep text scan (' + stat.size + ' bytes exceeds 512 KB review limit).');
+        continue;
+      }
       var content = await fs.readFile(fullPath, 'utf-8');
 
       // 1. Check for Placeholders / TODOs

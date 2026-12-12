@@ -780,7 +780,25 @@ export async function runTerminalAndToolsTests(ctx) {
   assert.strictEqual(bigSliceRes.content.split('\n')[0], 'line_49990_padding_for_chunk_boundary', '50k-line first sliced line exact');
   var beyondRes = await execReadLines92('read_file_lines', { file_path: 'big50k.txt', start_line: 60000, end_line: 60010 }, ctx92b);
   assert.strictEqual(beyondRes.success, false, 'start_line beyond 50k EOF fails cleanly');
-  console.log('✓ Vector 92B Passed: read_file byte cap & streaming read_file_lines parity verified.');
+
+  // Verify read_file tool descriptor advertises 256 KB limit and read_file_lines
+  var catalogMod92b = await import('../../src/extension/tools/registry/toolCatalog.js');
+  var readFileDesc92b = catalogMod92b.getBuiltinToolDescriptors().find(function isRf92b(d) { return d.name === 'read_file'; });
+  assert.ok(readFileDesc92b && readFileDesc92b.description.includes('256 KB') && readFileDesc92b.description.includes('read_file_lines'), 'read_file descriptor warns about 256 KB limit and directs to read_file_lines');
+
+  // Verify edit_file (> 5 MB) and symbol inspection (> 512 KB) reject oversized files before loading
+  var hugeEditFile = path.join(parityDir92b, 'huge_edit.txt');
+  fs.writeFileSync(hugeEditFile, 'B'.repeat(5300000), 'utf-8');
+  var hugeEditRes = await execReadLines92('edit_file', { file_path: 'huge_edit.txt', old_string: 'B', new_string: 'C' }, ctx92b);
+  assert.strictEqual(hugeEditRes.success, false, 'edit_file rejects > 5 MB file');
+  assert.ok(String(hugeEditRes.message || '').includes('exceeds'), 'edit_file reports byte limit error');
+
+  var hugeSymFile = path.join(parityDir92b, 'huge_sym.js');
+  fs.writeFileSync(hugeSymFile, 'function f() {}\n' + 'x'.repeat(530000), 'utf-8');
+  var hugeSymRes = await execReadLines92('list_symbols', { file_path: 'huge_sym.js' }, ctx92b);
+  assert.strictEqual(hugeSymRes.success, false, 'list_symbols regex fallback rejects > 512 KB file');
+
+  console.log('✓ Vector 92B Passed: read_file byte cap, descriptor hint, bounded readers & streaming read_file_lines parity verified.');
 
 
   // ================================================================
