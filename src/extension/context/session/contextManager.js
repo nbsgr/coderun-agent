@@ -17,6 +17,7 @@
 
 import * as vscode from 'vscode';
 import * as projectKnowledge from '../knowledge/projectKnowledge.js';
+import * as searchManager from '../knowledge/searchManager.js';
 import * as planningManager from '../planning/planningManager.js';
 import * as learningManager from '../workspace/learningManager.js';
 import * as timelineManager from '../../execution/timelineManager.js';
@@ -231,50 +232,69 @@ function getProjectMetadata() {
 // RELEVANT FILE SEARCH
 // ========================================================
 
-// Extract keywords from the prompt and search the workspace index for relevant files
-async function searchRelevantFiles(prompt, workspace) {
+// Extract keywords from the prompt and search index filenames/symbols first, falling back to bounded grep only if <3 matches
+export async function searchRelevantFiles(prompt, workspace) {
   var relevant = [];
-
-  // Extract important keywords (skip common words)
   var keywords = extractKeywords(prompt);
   if (!keywords.length) return [];
 
-  // Search for each keyword, collect results
   var seen = {};
   var maxResults = 10;
+  var indexStatus = projectKnowledge.getIndexStatus ? projectKnowledge.getIndexStatus() : { ready: false, indexed: false };
 
-  for (var k = 0; k < keywords.length && relevant.length < maxResults; k++) {
-    try {
-      var results = projectKnowledge.searchByGlob('%' + keywords[k] + '%', '');
-      if (results && results.length) {
-        for (var r = 0; r < results.length; r++) {
-          if (!seen[results[r]]) {
-            seen[results[r]] = true;
-            relevant.push(results[r]);
-            if (relevant.length >= maxResults) break;
-          }
-        }
-      }
-    } catch (globErr) {
-      console.debug('[CONTEXT] Glob relevance lookup skipped:', globErr ? globErr.message : globErr);
-    }
-
-    // Also try content search if we need more files
-    if (relevant.length < 3) {
+  if (indexStatus && indexStatus.ready) {
+    for (var k = 0; k < keywords.length && relevant.length < maxResults; k++) {
       try {
-        var contentResults = projectKnowledge.searchChunks(keywords[k]);
-        if (contentResults && contentResults.length) {
-          for (var cr = 0; cr < contentResults.length; cr++) {
-            if (!seen[contentResults[cr].path]) {
-              seen[contentResults[cr].path] = true;
-              relevant.push(contentResults[cr].path);
+        var globResults = projectKnowledge.searchByGlob('%' + keywords[k] + '%', '');
+        if (globResults && globResults.length) {
+          for (var r = 0; r < globResults.length; r++) {
+            if (!seen[globResults[r]]) {
+              seen[globResults[r]] = true;
+              relevant.push(globResults[r]);
               if (relevant.length >= maxResults) break;
             }
           }
         }
-      } catch (chunkErr) {
-        console.debug('[CONTEXT] Chunk relevance lookup skipped:', chunkErr ? chunkErr.message : chunkErr);
+      } catch (globErr) {
+        console.debug('[CONTEXT] Glob relevance lookup skipped:', globErr ? globErr.message : globErr);
       }
+
+      if (relevant.length < maxResults && typeof projectKnowledge.searchSymbols === 'function') {
+        try {
+          var symbolResults = projectKnowledge.searchSymbols(keywords[k]);
+          if (symbolResults && symbolResults.length) {
+            for (var sr = 0; sr < symbolResults.length; sr++) {
+              var symPath = symbolResults[sr] && symbolResults[sr].path;
+              if (symPath && !seen[symPath]) {
+                seen[symPath] = true;
+                relevant.push(symPath);
+                if (relevant.length >= maxResults) break;
+              }
+            }
+          }
+        } catch (symErr) {
+          console.debug('[CONTEXT] Symbol relevance lookup skipped:', symErr ? symErr.message : symErr);
+        }
+      }
+    }
+  }
+
+  // Only fall back to bounded grep (once for top keyword) when cheap index lookups found fewer than 3 files
+  if (relevant.length < 3 && workspace) {
+    try {
+      var grepResults = await searchManager.searchContent(keywords[0], workspace);
+      if (grepResults && grepResults.length) {
+        for (var gr = 0; gr < grepResults.length; gr++) {
+          var grepPath = grepResults[gr] && grepResults[gr].path;
+          if (grepPath && !seen[grepPath]) {
+            seen[grepPath] = true;
+            relevant.push(grepPath);
+            if (relevant.length >= maxResults) break;
+          }
+        }
+      }
+    } catch (grepErr) {
+      console.debug('[CONTEXT] Bounded grep relevance fallback skipped:', grepErr ? grepErr.message : grepErr);
     }
   }
 

@@ -736,6 +736,50 @@ export async function runKnowledgeAndContextTests(ctx) {
   }
   var capSearchHits = await searchManager.searchContent('CAP_TOKEN_105B', capSearchDir105b);
   assert.strictEqual(capSearchHits.length, 20, 'Bounded search caps returned results at 20 cleanly');
+
+  // Bug 6: contextManager searchRelevantFiles prefers filename/symbol lookup, falls back to bounded grep if <3, and handles no-workspace/unready index
+  var cm105b = await import('../../src/extension/context/session/contextManager.js');
+  var noWsCtx105b = await cm105b.gatherContext('find computeWidget', '', 'sess_no_ws_105b');
+  assert.deepStrictEqual(noWsCtx105b.relevantFiles, [], 'gatherContext with no workspace safely returns empty relevantFiles');
+
+  var prevReady105b = st105b.ready;
+  var prevReg105b = st105b.registryDb;
+  var prevWs105b = st105b.workspace;
+  try {
+    st105b.ready = false;
+    var unreadyFiles105b = await cm105b.searchRelevantFiles('find alphaToken', '');
+    assert.deepStrictEqual(unreadyFiles105b, [], 'searchRelevantFiles returns [] without throwing when index unready and no workspace');
+
+    // Seed indexed file + symbol (without content chunks) and verify symbol lookup resolves file cleanly
+    var symDb105b = new SQL105b.Database();
+    symDb105b.run('CREATE TABLE files (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, language TEXT, size INTEGER, hash TEXT, last_modified TEXT, last_indexed INTEGER)');
+    symDb105b.run('CREATE TABLE symbols (id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL, line INTEGER NOT NULL)');
+    symDb105b.run("INSERT INTO files (id, path, language, size, hash, last_modified, last_indexed) VALUES (1, 'src/symOne.js', 'javascript', 100, 'h1', 't1', 1)");
+    symDb105b.run("INSERT INTO files (id, path, language, size, hash, last_modified, last_indexed) VALUES (2, 'src/symTwo.js', 'javascript', 100, 'h2', 't2', 1)");
+    symDb105b.run("INSERT INTO files (id, path, language, size, hash, last_modified, last_indexed) VALUES (3, 'src/symThree.js', 'javascript', 100, 'h3', 't3', 1)");
+    symDb105b.run("INSERT INTO symbols (file_id, name, type, line) VALUES (1, 'reconcileBudgetAlpha', 'function', 5)");
+    symDb105b.run("INSERT INTO symbols (file_id, name, type, line) VALUES (2, 'reconcileBudgetAlphaHelper', 'function', 10)");
+    symDb105b.run("INSERT INTO symbols (file_id, name, type, line) VALUES (3, 'reconcileBudgetAlphaExtra', 'function', 15)");
+    st105b.projectDb = symDb105b;
+    st105b.ready = true;
+    var symFiles105b = await cm105b.searchRelevantFiles('inspect reconcileBudgetAlpha', '');
+    assert.strictEqual(symFiles105b.length, 3, 'Symbol lookup finds all 3 matching files from index.db without grep');
+    symDb105b.close();
+
+    // When index has <3 hits, falls back to bounded grep for top keyword
+    var grepFallbackWs = path.join(testDir, 'cm_grep_fb_105b');
+    fs.mkdirSync(grepFallbackWs, { recursive: true });
+    fs.writeFileSync(path.join(grepFallbackWs, 'fallback_hit.js'), 'var z = "needleFallbackSymbol99";\n', 'utf-8');
+    st105b.ready = false;
+    var fbFiles105b = await cm105b.searchRelevantFiles('needleFallbackSymbol99', grepFallbackWs);
+    assert.ok(fbFiles105b.some(function hasFb(p) { return p.indexOf('fallback_hit.js') !== -1; }), 'searchRelevantFiles falls back to bounded grep when index has <3 hits');
+  } finally {
+    st105b.ready = prevReady105b;
+    st105b.projectDb = prevDb105b;
+    st105b.registryDb = prevReg105b;
+    st105b.workspace = prevWs105b;
+  }
+
   console.log('✓ Vector 105B Passed: Atomic SQLite saves, legacy DB purge/migration & bounded searchManager verified.');
 
 }

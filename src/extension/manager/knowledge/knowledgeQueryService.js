@@ -169,6 +169,29 @@ export function searchByGlob(likePattern, subDir) {
   }
 }
 
+// Search indexed symbols by name prefix/substring and return matching file paths
+export function searchSymbols(query) {
+  var st = kd.getKnowledgeState();
+  if (!st.projectDb || !st.ready || !query) return [];
+  try {
+    var like = '%' + String(query) + '%';
+    var stmt = st.projectDb.prepare('SELECT DISTINCT f.path, s.name, s.type, s.line FROM symbols s JOIN files f ON f.id = s.file_id WHERE s.name LIKE ? LIMIT 30');
+    stmt.bind([like]);
+    var results = [];
+    try {
+      while (stmt.step()) {
+        results.push(stmt.getAsObject());
+      }
+    } finally {
+      stmt.free();
+    }
+    return results;
+  } catch (e) {
+    console.debug('[PK] searchSymbols skipped:', e ? e.message : e);
+    return [];
+  }
+}
+
 // Content chunks are no longer persisted in index.db; preserve API and return empty array
 export function searchChunks(query) {
   if (!query) return [];

@@ -17,6 +17,7 @@ export {
   getSetting,
   getIndexStatus,
   searchByGlob,
+  searchSymbols,
   searchChunks,
   getAllPaths,
   isIndexed,
