@@ -5,7 +5,7 @@
 
 import * as path from 'path';
 import * as fs from 'fs/promises';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync } from 'fs';
 import * as projectKnowledge from '../knowledge/projectKnowledge.js';
 import * as learningManager from './learningManager.js';
 
@@ -15,11 +15,7 @@ var _scanInProgress = null;
 // PUBLIC API
 // ═══════════════════════════════════════════════════════════
 
-/**
- * Run a full workspace scan: triggers learningManager + additional discovery.
- * All results stored in SQLite via projectKnowledge. Idempotent — subsequent
- * calls within the same session skip if already scanned.
- */
+// Run a full workspace scan (framework, build, structure) stored in SQLite via projectKnowledge
 export async function scan(workspaceRoot) {
   if (!workspaceRoot) return false;
 
@@ -28,7 +24,12 @@ export async function scan(workspaceRoot) {
 
   // Dedup concurrent scans
   if (_scanInProgress) {
-    try { return await _scanInProgress; } catch (_) { return false; }
+    try {
+      return await _scanInProgress;
+    } catch (scanDedupErr) {
+      console.debug('[WI] Concurrent scan await failed:', scanDedupErr ? scanDedupErr.message : scanDedupErr);
+      return false;
+    }
   }
 
   _scanInProgress = doScan(workspaceRoot);
@@ -39,10 +40,7 @@ export async function scan(workspaceRoot) {
   }
 }
 
-/**
- * Get a formatted text summary of the workspace for prompt injection.
- * Reads from SQLite (projectKnowledge.getSetting) — no filesystem access.
- */
+// Format workspace intelligence summary for prompt injection from SQLite metadata
 export function formatForPrompt() {
   var projectType = projectKnowledge.getSetting('wi_project_type') || 'unknown';
   if (projectType === 'unknown') return '';
@@ -103,9 +101,7 @@ export function formatForPrompt() {
   return parts.join('\n');
 }
 
-/**
- * Check if workspace intelligence has been collected.
- */
+// Check if workspace intelligence has been collected
 export function isReady() {
   return !!projectKnowledge.getSetting('wi_detected_at');
 }
@@ -120,8 +116,8 @@ async function doScan(root) {
   // Step 1: Trigger learningManager (framework, build, conventions)
   try {
     await learningManager.initialize(root);
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (learnInitErr) {
+    console.debug('[WI] learningManager init skipped:', learnInitErr ? learnInitErr.message : learnInitErr);
   }
 
   // Step 2: Quick filesystem analysis for WI-specific data
@@ -139,7 +135,7 @@ async function doScan(root) {
 
     storeBasic(root, fileNames, dirNames);
     storeLanguages(fileNames, dirNames);
-    storeEntryPoints(root, fileNames);
+    await storeEntryPoints(root, fileNames);
     storeConfigFiles(fileNames);
     await storeComponents(root, dirNames);
     await storeServices(root, dirNames);
@@ -226,11 +222,11 @@ function storeLanguages(fileNames, dirNames) {
   if (langs.size) projectKnowledge.setSetting('wi_languages', JSON.stringify(Array.from(langs)));
 }
 
-function storeEntryPoints(root, fileNames) {
+async function storeEntryPoints(root, fileNames) {
   var entries = [];
   if (fileNames.indexOf('package.json') !== -1) {
     try {
-      var raw = readFileSync(path.join(root, 'package.json'), 'utf-8');
+      var raw = await fs.readFile(path.join(root, 'package.json'), 'utf-8');
       var pkg = JSON.parse(raw);
       if (pkg.main) entries.push(pkg.main);
       if (pkg.module) entries.push(pkg.module);
@@ -238,8 +234,8 @@ function storeEntryPoints(root, fileNames) {
         if (typeof pkg.bin === 'string') entries.push(pkg.bin);
         else for (var b in pkg.bin) entries.push(pkg.bin[b]);
       }
-    } catch (_) {
-      // Intentionally ignored to allow safe execution fallback
+    } catch (pkgErr) {
+      console.debug('[WI] package.json entry-point parse skipped:', pkgErr ? pkgErr.message : pkgErr);
     }
   }
   var common = ['src/index.js', 'src/index.ts', 'src/main.js', 'src/main.ts',
@@ -288,8 +284,8 @@ async function storeComponents(root, dirNames) {
           comps.push(sub[d].name);
         }
       }
-    } catch (_) {
-      // Intentionally ignored to allow safe execution fallback
+    } catch (compErr) {
+      console.debug('[WI] Component dir scan skipped:', compErr ? compErr.message : compErr);
     }
   }
   if (comps.length) projectKnowledge.setSetting('wi_components', JSON.stringify(comps));
@@ -313,8 +309,8 @@ async function storeServices(root, dirNames) {
           }
         }
       }
-    } catch (_) {
-      // Intentionally ignored to allow safe execution fallback
+    } catch (svcErr) {
+      console.debug('[WI] Services dir scan skipped:', svcErr ? svcErr.message : svcErr);
     }
   }
   if (svcs.length) projectKnowledge.setSetting('wi_services', JSON.stringify(svcs));
@@ -330,8 +326,8 @@ async function storeGitInfo(root) {
       var m = head.match(/ref:\s*refs\/heads\/(.+)/);
       if (m) projectKnowledge.setSetting('wi_git_branch', m[1].trim());
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (headErr) {
+    console.debug('[WI] Git HEAD read skipped:', headErr ? headErr.message : headErr);
   }
   try {
     var cfgPath = path.join(gitDir, 'config');
@@ -340,8 +336,8 @@ async function storeGitInfo(root) {
       var m = cfg.match(/url\s*=\s*(?:https:\/\/[^/]+|git@[^:]+)[:/](.+?)\.git/);
       if (m) projectKnowledge.setSetting('wi_git_repo', m[1]);
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (cfgErr) {
+    console.debug('[WI] Git config read skipped:', cfgErr ? cfgErr.message : cfgErr);
   }
 }
 
@@ -356,8 +352,8 @@ async function storeDependencies(root, fileNames) {
       projectKnowledge.setSetting('wi_dev_dependencies', JSON.stringify(devDeps));
       projectKnowledge.setSetting('wi_total_deps', String(deps.length + devDeps.length));
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (depsErr) {
+    console.debug('[WI] Dependency scan skipped:', depsErr ? depsErr.message : depsErr);
   }
 }
 
@@ -378,8 +374,8 @@ async function storeMonoRepo(root, fileNames, dirNames) {
           subProjects.push(path.join(pkgDirs[i], items[s].name));
         }
       }
-    } catch (_) {
-      // Intentionally ignored to allow safe execution fallback
+    } catch (monoErr) {
+      console.debug('[WI] Monorepo subdir scan skipped:', monoErr ? monoErr.message : monoErr);
     }
   }
   if (subProjects.length) projectKnowledge.setSetting('wi_sub_projects', JSON.stringify(subProjects));
@@ -392,7 +388,12 @@ async function storeMonoRepo(root, fileNames, dirNames) {
 function safeJsonValue(val, fallback) {
   if (val === null || val === undefined) return fallback;
   if (typeof val !== 'string') return val;
-  try { return JSON.parse(val); } catch (_) { return fallback; }
+  try {
+    return JSON.parse(val);
+  } catch (jsonErr) {
+    console.debug('[WI] safeJsonValue fallback:', jsonErr ? jsonErr.message : jsonErr);
+    return fallback;
+  }
 }
 
 function esc(s) {

@@ -28,10 +28,7 @@ import * as bcp from '../workspace/browserContextProvider.js';
 // PUBLIC API
 // ========================================================
 
-/**
- * Gather context for a user prompt.
- * This is the ONLY function callers need.
- */
+// Gather structured workspace, editor, and session context for a user prompt
 export async function gatherContext(userPrompt, workspace, sessionId) {
   var intent = analyzeIntent(userPrompt);
   var editor = getEditorContext();
@@ -64,11 +61,7 @@ export async function gatherContext(userPrompt, workspace, sessionId) {
 // INTENT ANALYSIS
 // ========================================================
 
-/**
- * Detect user intent from the prompt text.
- * Uses keyword matching — can be upgraded to LLM-based classification.
- * Returns { type, description, needsFiles, needsContent }.
- */
+// Detect user intent from prompt keywords and return { type, description, needsFiles, needsContent }
 function analyzeIntent(prompt) {
   var lower = String(prompt || '').toLowerCase();
 
@@ -210,8 +203,8 @@ function getEditorContext() {
         }
       }
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (editorErr) {
+    console.debug('[CONTEXT] Editor context fallback:', editorErr ? editorErr.message : editorErr);
   }
 
   return result;
@@ -238,10 +231,7 @@ function getProjectMetadata() {
 // RELEVANT FILE SEARCH
 // ========================================================
 
-/**
- * Find files that are likely relevant to the user's query.
- * Extracts keywords from the prompt and searches the index.
- */
+// Extract keywords from the prompt and search the workspace index for relevant files
 async function searchRelevantFiles(prompt, workspace) {
   var relevant = [];
 
@@ -265,8 +255,8 @@ async function searchRelevantFiles(prompt, workspace) {
           }
         }
       }
-    } catch (_) {
-      // Intentionally ignored to allow safe execution fallback
+    } catch (globErr) {
+      console.debug('[CONTEXT] Glob relevance lookup skipped:', globErr ? globErr.message : globErr);
     }
 
     // Also try content search if we need more files
@@ -282,8 +272,8 @@ async function searchRelevantFiles(prompt, workspace) {
             }
           }
         }
-      } catch (_) {
-        // Intentionally ignored to allow safe execution fallback
+      } catch (chunkErr) {
+        console.debug('[CONTEXT] Chunk relevance lookup skipped:', chunkErr ? chunkErr.message : chunkErr);
       }
     }
   }
@@ -291,10 +281,7 @@ async function searchRelevantFiles(prompt, workspace) {
   return relevant.slice(0, maxResults);
 }
 
-/**
- * Extract meaningful keywords from a prompt.
- * Filters out stop words and short tokens.
- */
+// Extract meaningful keywords from a prompt after removing stop words and short tokens
 function extractKeywords(text) {
   var words = String(text || '').toLowerCase().split(/[^a-zA-Z0-9_]+/).filter(Boolean);
   var STOP_WORDS = {
@@ -376,10 +363,7 @@ function suggestTools(intent, isIndexed) {
 // KNOWLEDGE OBJECT BUILDER
 // ========================================================
 
-/**
- * Build the knowledge object consumed by promptBuilder.
- * This ensures backward compatibility with the existing promptBuilder API.
- */
+// Build the backward-compatible knowledge object consumed by promptBuilder
 function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
   var knowledge = {};
 
@@ -448,8 +432,8 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
     if (planContext) {
       knowledge.activePlans = planContext;
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (planErr) {
+    console.debug('[CONTEXT] Active plans lookup skipped:', planErr ? planErr.message : planErr);
   }
 
   // Active browser tab / stack context
@@ -468,8 +452,8 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
     if (learningContext) {
       knowledge.learningContext = learningContext;
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (learnErr) {
+    console.debug('[CONTEXT] Learning context lookup skipped:', learnErr ? learnErr.message : learnErr);
   }
 
   // Workspace Intelligence (single authoritative source for workspace metadata)
@@ -483,8 +467,8 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
       // Trigger async scan if not yet done (won't block this request)
       workspaceIntelligence.scan(project.path);
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (wiErr) {
+    console.debug('[CONTEXT] Workspace intelligence skipped:', wiErr ? wiErr.message : wiErr);
   }
 
   // Trigger learning initialization in background (idempotent — runs once)
@@ -493,8 +477,8 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
     if (meta && meta.path) {
       learningManager.initialize(meta.path);
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (metaErr) {
+    console.debug('[CONTEXT] Learning init skipped:', metaErr ? metaErr.message : metaErr);
   }
 
   // Timeline context (from Timeline Engine)
@@ -503,8 +487,8 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
     if (timelineCtx) {
       knowledge.timeline = timelineCtx;
     }
-  } catch (_) {
-    // Intentionally fall back to empty timeline context if retrieval fails
+  } catch (tlErr) {
+    console.debug('[CONTEXT] Timeline context fallback:', tlErr ? tlErr.message : tlErr);
     knowledge.timeline = '';
   }
 
@@ -514,8 +498,8 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
     if (cpCtx) {
       knowledge.checkpointContext = cpCtx;
     }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
+  } catch (cpErr) {
+    console.debug('[CONTEXT] Checkpoint context skipped:', cpErr ? cpErr.message : cpErr);
   }
 
   // Stubs for future phases (empty strings — backward compatible)
