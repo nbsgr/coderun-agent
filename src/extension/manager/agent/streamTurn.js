@@ -144,11 +144,17 @@ export async function executeStreamingModelTurn(turnCtx) {
     // Auto-compact only at turn entry (iteration === 1, >=80%); active loop uses >=92% emergency projection only.
     if (iteration === 1) {
       var autoCompactRes = cb.tryAutoCompactInLoop(messages, activeToolDefinitions, availableInputBudget, sendEvent, sessionCtx, sessionId);
+      if (autoCompactRes && autoCompactRes.budgetImpossible) {
+        throw new Error(autoCompactRes.error || 'Prompt exceeds model input budget even after emergency compaction.');
+      }
       if (autoCompactRes.compacted) {
         sendHistoryUpdate();
       }
     } else if (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages)) {
-      cb.projectV2WireInLoop(messages, activeToolDefinitions, availableInputBudget, sessionCtx, sessionId);
+      var inLoopRes = cb.projectV2WireInLoop(messages, activeToolDefinitions, availableInputBudget, sessionCtx, sessionId);
+      if (inLoopRes && inLoopRes.budgetImpossible) {
+        throw new Error(inLoopRes.error || 'Prompt exceeds model input budget even after emergency compaction.');
+      }
     }
     var preflightTrim = (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages))
       ? { trimmed: false, evicted: false, estimatedTokens: te.estimatePromptTokens(messages, activeToolDefinitions) }

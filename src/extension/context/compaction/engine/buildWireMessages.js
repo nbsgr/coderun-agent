@@ -291,6 +291,28 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
     stageMetrics.compactionRan = (compStartTok > runningCalibrated) || hasPriorCompaction;
   }
 
+  // Stage 6: Emergency tail-shrink when prompt STILL exceeds 100% hard effectiveInputLimit
+  var emergencyStatus = '';
+  var emergencyError = '';
+  if (runningCalibrated > budget.effectiveInputLimit) {
+    var emResult = runEmergencyStage6(
+      activeGroup,
+      protectedTailStartSeq,
+      liveState,
+      budget,
+      fixedTaxTokens,
+      baselineRawHistory,
+      counter,
+      calRatio
+    );
+    runningCalibrated = emResult.runningCalibrated;
+    emergencyStatus = emResult.status;
+    emergencyError = emResult.error || '';
+    if (emResult.condensedPlanSummary !== null && liveState) {
+      liveState = Object.assign({}, liveState, { planSummary: emResult.condensedPlanSummary });
+    }
+  }
+
   // Enforce monotonic frontier ordering invariant (reasoningSeq >= toolSeq >= narrationSeq >= foldSeq)
   frontiers.narrationSeq = Math.max(frontiers.narrationSeq, frontiers.foldSeq);
   frontiers.toolSeq = Math.max(frontiers.toolSeq, frontiers.narrationSeq);
@@ -308,7 +330,7 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
       ? latestStepFoldSnap
       : ((stepFoldUpToSeq > 0 && prevStepSnap && prevStepSnap.upToSeq <= stepFoldUpToSeq) ? prevStepSnap : null),
     lastEffectiveInputLimit: lastCompactionLimit || budget.effectiveInputLimit,
-    targetUnreachableSignature: stillOverTarget ? signature : '',
+    targetUnreachableSignature: (stillOverTarget && !emergencyStatus) ? signature : '',
     lastMetrics: Object.assign({
       beforeTokens: initialCalTokens,
       afterTokens: runningCalibrated
@@ -316,16 +338,123 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
   };
 
   var finalProjected = assembleProjectedMessages(fixedContext, liveState, ledgerMsg, groups, frontiers.foldSeq);
-  var statusLabel = stillOverTarget
-    ? (alreadyUnreachable ? 'target_unreachable_cached' : 'target_unreachable')
-    : 'compacted';
+  var statusLabel = emergencyStatus
+    ? emergencyStatus
+    : (stillOverTarget ? (alreadyUnreachable ? 'target_unreachable_cached' : 'target_unreachable') : 'compacted');
 
   var finalMapped = sw.sanitizeProviderWireWithMap(finalProjected, caps);
-  return {
+  var outResult = {
     wire: finalMapped.wire,
     origByWireId: finalMapped.origByWireId,
     nextRecord: nextRecord,
     metrics: nextRecord.lastMetrics,
     status: statusLabel
+  };
+  if (emergencyError) {
+    outResult.error = emergencyError;
+  }
+  return outResult;
+}
+
+// Condense plan block to only active and next pending line when emergency space is needed
+function condensePlanToCurrentAndNext(planText) {
+  var lines = String(planText || '').split('\n').filter(Boolean);
+  var kept = [];
+  for (var i = 0; i < lines.length; i++) {
+    var l = lines[i].trim();
+    if (l.indexOf('[/]') !== -1 || l.indexOf('[→]') !== -1 || l.indexOf('Active') !== -1) {
+      kept.push(l);
+      if (i + 1 < lines.length) kept.push(lines[i + 1].trim());
+      break;
+    }
+  }
+  if (kept.length === 0) kept = lines.slice(0, 2);
+  return kept.join('\n').slice(0, 240);
+}
+
+// Stage 6 emergency handler: cap protected-tail tool outputs, shrink oldest protected exchange, condense plan, or flag budget_impossible
+function runEmergencyStage6(activeGroup, protectedTailStartSeq, liveState, budget, fixedTaxTokens, baselineRawHistory, counter, calRatio) {
+  var running = Math.round((fixedTaxTokens + baselineRawHistory + counter.deltaTokens) * calRatio);
+  var condensedPlanSummary = null;
+
+  if (activeGroup && Array.isArray(activeGroup.messages)) {
+    var split = gh.splitGroupExchanges(activeGroup);
+    var tailExchanges = [];
+    for (var ei = 0; ei < split.exchanges.length; ei++) {
+      var ex = split.exchanges[ei];
+      if (ex && ex.endSeq >= protectedTailStartSeq) {
+        tailExchanges.push(ex);
+      }
+    }
+
+    // Step 1: Replace oversized tool outputs inside protected tail with recall stubs (never mutating immutableUiMessages)
+    for (var ti = 0; ti < tailExchanges.length && running > budget.effectiveInputLimit; ti++) {
+      var tMsgs = tailExchanges[ti].messages || [];
+      for (var mi = 0; mi < tMsgs.length && running > budget.effectiveInputLimit; mi++) {
+        var m = tMsgs[mi];
+        if (!m || m.role !== 'tool') continue;
+        var rawTxt = typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '');
+        if (rawTxt.length <= 180) continue;
+        var beforeTok = gh.estimateMessageRawTokens(m);
+        var targetSeq = m.seq || tailExchanges[ti].startSeq || 0;
+        var tName = m.tool_name || m.name || 'tool';
+        m.content = '[emergency_capped] ' + tName + ' output (' + rawTxt.length + ' chars omitted; call recall_tool_result(seq=' + targetSeq + ') to view).';
+        var afterTok = gh.estimateMessageRawTokens(m);
+        counter.deltaTokens += (afterTok - beforeTok);
+        running = Math.round((fixedTaxTokens + baselineRawHistory + counter.deltaTokens) * calRatio);
+      }
+    }
+
+    // Step 2: Shrink oldest protected exchanges (tool outputs to minimal stub, then narration/reasoning)
+    for (var oi = 0; oi < tailExchanges.length && running > budget.effectiveInputLimit; oi++) {
+      var oEx = tailExchanges[oi];
+      var oMsgs = oEx.messages || [];
+      for (var omi = 0; omi < oMsgs.length && running > budget.effectiveInputLimit; omi++) {
+        var om = oMsgs[omi];
+        if (!om) continue;
+        var oBefore = gh.estimateMessageRawTokens(om);
+        if (om.role === 'tool') {
+          var oSeq = om.seq || oEx.startSeq || 0;
+          om.content = 'recall_tool_result(seq=' + oSeq + ')';
+        } else if (om.role === 'assistant') {
+          if (om.reasoning_content) delete om.reasoning_content;
+          if (om.thinking) delete om.thinking;
+          if (om.thought) delete om.thought;
+          if (typeof om.content === 'string' && om.content.length > 80) {
+            om.content = om.content.slice(0, 60) + '...';
+          }
+        }
+        var oAfter = gh.estimateMessageRawTokens(om);
+        counter.deltaTokens += (oAfter - oBefore);
+        running = Math.round((fixedTaxTokens + baselineRawHistory + counter.deltaTokens) * calRatio);
+      }
+    }
+  }
+
+  // Step 3: Condense plan summary block to current + next step only
+  if (running > budget.effectiveInputLimit && liveState && liveState.planSummary) {
+    var origPlan = String(liveState.planSummary);
+    var shortPlan = condensePlanToCurrentAndNext(origPlan);
+    if (shortPlan.length < origPlan.length) {
+      condensedPlanSummary = shortPlan;
+      var savedPlanTok = Math.floor((origPlan.length - shortPlan.length) / 2.6);
+      running = Math.max(0, running - Math.round(savedPlanTok * calRatio));
+    }
+  }
+
+  // Step 4: Goal and system constraints are never dropped; fail explicitly if still impossible
+  if (running > budget.effectiveInputLimit) {
+    return {
+      runningCalibrated: running,
+      condensedPlanSummary: condensedPlanSummary,
+      status: 'budget_impossible',
+      error: 'Prompt exceeds model input budget (' + running + ' tokens > ' + budget.effectiveInputLimit + ' limit) even after emergency compaction; cannot fit goal and required context.'
+    };
+  }
+  return {
+    runningCalibrated: running,
+    condensedPlanSummary: condensedPlanSummary,
+    status: 'emergency_compacted',
+    error: ''
   };
 }

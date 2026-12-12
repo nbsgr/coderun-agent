@@ -7,6 +7,7 @@ import * as bw from '../../src/extension/context/compaction/engine/buildWireMess
 import * as gh from '../../src/extension/context/compaction/engine/compactionGroupHelpers.js';
 import * as cc from '../../src/extension/context/compaction/config/compactionConstants.js';
 import * as rmb from '../../src/extension/context/compaction/budget/resolveModelBudget.js';
+import * as pct from '../../src/extension/providers/capabilities/providerCapsTable.js';
 import * as pb from '../../src/extension/agents/prompt/promptBuilder.js';
 import * as cbg from '../../src/extension/manager/agent/contextBudgetGuard.js';
 import * as cmpService from '../../src/extension/manager/chats/chatCompactionService.js';
@@ -461,10 +462,78 @@ async function verifyEndToEndWiringAndFollowUps() {
   }
 }
 
+async function verifyBug4EmergencyCompactionAndRecall() {
+  var tcb = await import('../../src/extension/agents/prompt/toolContextBuilder.js');
+  var b8k = rmb.resolveModelBudget({ window: 8192, modelName: 'gpt-4o' });
+  var caps = pct.resolveProviderCapabilities('openai', 'gpt-4o', null);
+
+  // 1. Two protected exchanges with tool outputs below inlineCapChars (~1276) whose combined tokens still exceed effectiveInputLimit
+  var giantHist = [
+    { role: 'user', kind: 'user', seq: 1, content: 'CONSTRAINT_GOAL_Z99: keep exact formatting' },
+    { role: 'assistant', kind: 'assistant', seq: 2, content: 'Reading batch 1.', tool_calls: [
+      { id: 'call_big_1a', type: 'function', function: { name: 'read_file', arguments: '{"file_path":"big1a.js"}' } },
+      { id: 'call_big_1b', type: 'function', function: { name: 'read_file', arguments: '{"file_path":"big1b.js"}' } },
+      { id: 'call_big_1c', type: 'function', function: { name: 'read_file', arguments: '{"file_path":"big1c.js"}' } },
+      { id: 'call_big_1d', type: 'function', function: { name: 'read_file', arguments: '{"file_path":"big1d.js"}' } }
+    ] },
+    { role: 'tool', kind: 'tool', seq: 3, tool_call_id: 'call_big_1a', tool_name: 'read_file', content: 'BIG_ONE_A_' + 'A'.repeat(1150), result: { outcomeStatus: 'succeeded', success: true } },
+    { role: 'tool', kind: 'tool', seq: 4, tool_call_id: 'call_big_1b', tool_name: 'read_file', content: 'BIG_ONE_B_' + 'B'.repeat(1150), result: { outcomeStatus: 'succeeded', success: true } },
+    { role: 'tool', kind: 'tool', seq: 5, tool_call_id: 'call_big_1c', tool_name: 'read_file', content: 'BIG_ONE_C_' + 'C'.repeat(1150), result: { outcomeStatus: 'succeeded', success: true } },
+    { role: 'tool', kind: 'tool', seq: 6, tool_call_id: 'call_big_1d', tool_name: 'read_file', content: 'BIG_ONE_D_' + 'D'.repeat(1150), result: { outcomeStatus: 'succeeded', success: true } },
+    { role: 'assistant', kind: 'assistant', seq: 7, content: 'Reading batch 2.', tool_calls: [
+      { id: 'call_big_2a', type: 'function', function: { name: 'read_file', arguments: '{"file_path":"big2a.js"}' } },
+      { id: 'call_big_2b', type: 'function', function: { name: 'read_file', arguments: '{"file_path":"big2b.js"}' } },
+      { id: 'call_big_2c', type: 'function', function: { name: 'read_file', arguments: '{"file_path":"big2c.js"}' } },
+      { id: 'call_big_2d', type: 'function', function: { name: 'read_file', arguments: '{"file_path":"big2d.js"}' } }
+    ] },
+    { role: 'tool', kind: 'tool', seq: 8, tool_call_id: 'call_big_2a', tool_name: 'read_file', content: 'BIG_TWO_A_' + 'E'.repeat(1150), result: { outcomeStatus: 'succeeded', success: true } },
+    { role: 'tool', kind: 'tool', seq: 9, tool_call_id: 'call_big_2b', tool_name: 'read_file', content: 'BIG_TWO_B_' + 'F'.repeat(1150), result: { outcomeStatus: 'succeeded', success: true } },
+    { role: 'tool', kind: 'tool', seq: 10, tool_call_id: 'call_big_2c', tool_name: 'read_file', content: 'BIG_TWO_C_' + 'G'.repeat(1150), result: { outcomeStatus: 'succeeded', success: true } },
+    { role: 'tool', kind: 'tool', seq: 11, tool_call_id: 'call_big_2d', tool_name: 'read_file', content: 'BIG_TWO_D_' + 'H'.repeat(1150), result: { outcomeStatus: 'succeeded', success: true } }
+  ];
+  var emRes = bw.buildWireMessages(giantHist, null, b8k, { systemPromptText: 'SYS', fixedTaxTokens: 2800 }, { planSummary: '1. Step A\n2. Step B\n3. Step C' }, caps);
+  assert.strictEqual(emRes.status, 'emergency_compacted', 'Exceeding effectiveInputLimit in protected tail triggers emergency_compacted');
+  assert.ok(emRes.metrics.afterTokens <= b8k.effectiveInputLimit, 'Emergency stage brings afterTokens (' + emRes.metrics.afterTokens + ') <= effectiveInputLimit (' + b8k.effectiveInputLimit + ')');
+  assertStrictOneToOnePairing(emRes.wire, 'bug4_emergency_tail');
+  var emJson = JSON.stringify(emRes.wire);
+  assert.ok(emJson.indexOf('CONSTRAINT_GOAL_Z99') !== -1, 'Pinned goal text remains present after emergency stage');
+  assert.ok(emJson.indexOf('recall_tool_result(') !== -1, 'Capped tail tool output leaves recall_tool_result stub');
+
+  // 2. Impossible budget (fixedTaxTokens alone > effectiveInputLimit) returns budget_impossible instead of doomed wire
+  var impRes = bw.buildWireMessages(giantHist.slice(0, 1), null, b8k, { systemPromptText: 'SYS', fixedTaxTokens: b8k.effectiveInputLimit + 500 }, null, caps);
+  assert.strictEqual(impRes.status, 'budget_impossible', 'Impossible fixed budget returns budget_impossible');
+  assert.ok(typeof impRes.error === 'string' && impRes.error.length > 0, 'budget_impossible provides explicit error message');
+
+  // 3. tryCompactOnOverflow must not stop early when estimatedTokens still exceeds safeLowerWindow
+  var ovTailHist = [
+    { role: 'user', kind: 'user', seq: 1, content: 'Fix huge file' },
+    { role: 'assistant', kind: 'assistant', seq: 2, content: 'Done 1', tool_calls: [{ id: 'c_o1', type: 'function', function: { name: 'read_file', arguments: '{}' } }] },
+    { role: 'tool', kind: 'tool', seq: 3, tool_call_id: 'c_o1', tool_name: 'read_file', content: 'OLD_' + 'x'.repeat(2000), result: { outcomeStatus: 'succeeded', success: true } },
+    { role: 'assistant', kind: 'assistant', seq: 4, content: 'Done 2', tool_calls: [{ id: 'c_o2', type: 'function', function: { name: 'read_file', arguments: '{}' } }] },
+    { role: 'tool', kind: 'tool', seq: 5, tool_call_id: 'c_o2', tool_name: 'read_file', content: 'TAIL_' + 'y'.repeat(18000), result: { outcomeStatus: 'succeeded', success: true } }
+  ];
+  var ovMsgs = [{ role: 'system', content: 'SYS' }].concat(ovTailHist);
+  var ovSessionCtx = { immutableUiMessages: ovTailHist.slice() };
+  var ovCheck = cbg.tryCompactOnOverflow(ovMsgs, [], 8192, 'maximum context length is 2048 tokens', ovSessionCtx, 'sess_bug4_ov');
+  assert.ok(ovCheck.estimatedTokens <= 2048 || ovCheck.budgetImpossible === true, 'tryCompactOnOverflow ensures result fits safeLowerWindow (2048) or marks budgetImpossible');
+
+  // 4. Active-turn recall_tool_result reaches un-flushed immutableUiMessages even via wire-mapped strict9 tool_call_id
+  var activeSessionCtx = {
+    immutableUiMessages: giantHist,
+    _wireIdToOrigId: { C00000001: 'call_big_1a' }
+  };
+  var activeToolCtx = tcb.buildToolContext('', 'sess_active_recall', null, activeSessionCtx, null, null);
+  var activeRecGen = recallToolResultTool({ tool_call_id: 'C00000001', startChar: 0, endChar: 100 }, activeToolCtx);
+  var activeRecRes = (await activeRecGen.next()).value;
+  assert.strictEqual(activeRecRes.success, true, 'Active-turn recall_tool_result succeeds via wire-mapped tool_call_id');
+  assert.ok(activeRecRes.content.indexOf('BIG_ONE_A_AAA') !== -1, 'Active-turn recall_tool_result returns full un-stubbed output from immutableUiMessages');
+}
+
 export async function runCompactionV2EngineTests() {
   await verifyCoreProjectionAndHygieneInvariants();
   await verifySixteenListAcceptanceAndPromptBuilder();
   await verifyPerformanceRecallAndGuards();
   await verifyEndToEndWiringAndFollowUps();
+  await verifyBug4EmergencyCompactionAndRecall();
   console.log('✓ PR B3/B4 Passed: Pure 4-stage engine, active step-fold, strict9/alternation wire sanitizer, <100ms 1000-msg bench, recall_tool_result, 16-list acceptance, and end-to-end wiring verified.');
 }

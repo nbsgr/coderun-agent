@@ -57,6 +57,9 @@ export async function* recallToolResultTool(args, context) {
   var a = args || {};
   var targetSeq = a.seq !== undefined ? Number(a.seq) : undefined;
   var targetCallId = a.tool_call_id ? String(a.tool_call_id) : '';
+  var resolvedCallId = (targetCallId && context && typeof context.resolveOrigToolCallId === 'function')
+    ? context.resolveOrigToolCallId(targetCallId)
+    : targetCallId;
   var startChar = Math.max(0, Math.floor(Number(a.startChar) || 0));
   var requestedEnd = a.endChar !== undefined ? Math.floor(Number(a.endChar)) : (startChar + RECALL_CALL_CHAR_CAP);
   var endChar = Math.min(startChar + RECALL_CALL_CHAR_CAP, Math.max(startChar, requestedEnd));
@@ -65,7 +68,10 @@ export async function* recallToolResultTool(args, context) {
     ? context.getHistoryMessages()
     : [];
 
-  var found = findStoredToolMessage(historyList, targetSeq, targetCallId);
+  var found = findStoredToolMessage(historyList, targetSeq, resolvedCallId);
+  if (!found.message && resolvedCallId !== targetCallId) {
+    found = findStoredToolMessage(historyList, targetSeq, targetCallId);
+  }
 
   // Fallback to offloaded jsonl_v1/.idx.json disk seek first, then legacy globalState
   if (!found.message && context && context.extensionContext && context.conversationId) {
@@ -74,7 +80,7 @@ export async function* recallToolResultTool(args, context) {
         context.extensionContext,
         context.conversationId,
         targetSeq,
-        targetCallId
+        resolvedCallId
       );
       if (offloadedLookup && offloadedLookup.message) {
         found = offloadedLookup;

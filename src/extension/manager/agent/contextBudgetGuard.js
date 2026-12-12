@@ -63,6 +63,16 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
       null,
       caps
     );
+    if (proj.status === 'budget_impossible') {
+      return {
+        compacted: false,
+        budgetImpossible: true,
+        error: proj.error || 'Prompt exceeds model input budget even after emergency compaction.',
+        checkpoint: proj.nextRecord,
+        keptTailCount: 0,
+        estimatedTokens: proj.metrics ? proj.metrics.afterTokens : preEst
+      };
+    }
     if (proj.status === 'below_trigger') {
       sessionCtx.v2CompactionRecord = proj.nextRecord;
       return {
@@ -389,10 +399,14 @@ export function tryCompactOnOverflow(messages, activeToolDefinitions, limitToken
 
   if (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages)) {
     var v2Res = tryAutoCompactInLoop(messages, activeToolDefinitions, safeLowerWindow, null, sessionCtx, sessionId, { inActiveLoop: true, triggerPct: 0.50 });
-    if (v2Res && v2Res.compacted) {
+    if (v2Res && v2Res.compacted && !v2Res.budgetImpossible && v2Res.estimatedTokens <= safeLowerWindow) {
       return v2Res;
     }
   }
   var fallbackTrim = autoTrimMessagesForContextLimit(messages, activeToolDefinitions, Math.floor(safeLowerWindow * 0.85));
-  return { compacted: fallbackTrim.trimmed, estimatedTokens: fallbackTrim.estimatedTokens };
+  return {
+    compacted: fallbackTrim.trimmed && fallbackTrim.estimatedTokens <= safeLowerWindow,
+    budgetImpossible: fallbackTrim.estimatedTokens > safeLowerWindow,
+    estimatedTokens: fallbackTrim.estimatedTokens
+  };
 }

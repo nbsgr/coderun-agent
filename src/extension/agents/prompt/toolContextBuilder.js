@@ -29,6 +29,10 @@ export function buildToolContext(workspace, sessionId, signal, sessionCtx, sendE
     extensionContext: sessionCtx ? sessionCtx.extensionContext : null,
     getHistoryMessages: function getImmutableHistoryForTools() {
       return (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages)) ? sessionCtx.immutableUiMessages : [];
+    },
+    resolveOrigToolCallId: function resolveOrigId(wireCallId) {
+      if (!wireCallId) return '';
+      return (sessionCtx && sessionCtx._wireIdToOrigId && sessionCtx._wireIdToOrigId[wireCallId]) || wireCallId;
     }
   };
 }
