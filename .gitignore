@@ -1,8 +1,7 @@
 # Dependencies
 node_modules/
 
-# Packaged VSIX binaries (attach to GitHub Releases instead)
-*.vsix
+
 
 # Local scratchpads & test artifacts
 scratch/
