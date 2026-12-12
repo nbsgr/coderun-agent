@@ -2,6 +2,13 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [1.9.9] - 2026-12-12
+
+### Chat Streaming & Reliability
+- **Assistant Continuations:** Continue resumes in the existing assistant bubble; adjacent assistant segments remain visually joined across sliding-window chunks.
+- **Responses Stream Recovery:** Recover completed output text and reasoning when gateways omit delta events, merge completed tool-call metadata, and preserve provider reasoning keys in chat history.
+- **Test Stability:** Use an available ephemeral port for the background server test and always stop the process after the test.
+
 ## [1.9.8] - 2026-12-12
 
 ### Terminal, Provider & Browser Fixes
