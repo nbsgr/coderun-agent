@@ -2,6 +2,17 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [1.9.8] - 2026-12-12
+
+### Terminal & Browser Fixes
+- **Literal Path Preservation in `terminal_input`**: Removed global `\n` / `\t` escape expansion in `sendTerminalInput` (`terminalControls.js`) and trimmed only trailing newline markers, preventing corruption of Windows paths such as `C:\new\temp\file.txt` (**Vector 119**).
+
+### Storage & Memory Improvements
+- **Externalized File Checkpoint Snapshots**: Moved pre-mutation file snapshot bodies out of `sql.js` WASM memory (`index.db`) into atomic `.snap` files under `<storageDir>/checkpoints/`, storing compact `'__CP_FILE__:<id>.snap'` references in SQLite (`checkpointStore.js`, `checkpointFacade.js`). Bumped `INDEX_DB_VERSION` to `4` in `knowledgeDbState.js` to spill legacy inline checkpoints during startup migration and unlink `.snap` files on delete or trim (**Vectors 105B, 120**).
+
+### Documentation & Repository Hygiene
+- Extracted coding style rules and the full vector-by-vector test matrix into `CONTRIBUTING.md`, synced `README.md` and `docs/index.html` (`142` adversarial unit test groups across `22` suites, terminal/browser parameters, externalized checkpoints, and `Known Limitations & Verification Scope`), and added `.gitignore` for `node_modules/`, `*.vsix`, `scratch/`, and temp/log artifacts.
+
 ## [1.9.7] - 2026-12-12
 
 ### Storage, Memory & Indexing Performance
