@@ -265,8 +265,12 @@ export function getBuiltinToolDescriptors() {
       name: 'terminal_input',
       handler: terminalInputTool,
       category: 'terminal',
-      description: 'Send text input to the active terminal command.',
-      parameters: { text: { type: 'string', description: 'The text to send' } },
+      description: 'Send text input to the active running terminal command (foreground by default, or background when background=true).',
+      parameters: {
+        text: { type: 'string', description: 'The text to send' },
+        background: { type: 'boolean', description: 'Optional: route stdin text to CodeRun(BG) background terminal when true.' },
+        add_newline: { type: 'boolean', description: 'Optional: append Enter/newline after text (default true).' }
+      },
       required: ['text'],
       dangerous: true,
       needsPermission: true

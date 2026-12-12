@@ -1292,4 +1292,81 @@ export async function runMcpAndBrowserTests(ctx) {
   } finally {
     await mcpManager.removeServer(addedId114).catch(function ignorePostClean114() {});
   }
+
+  // ============================================================================
+  // VECTOR 119B: Integrated Browser selectOption Escaped JSON, handleDialog acceptModal & navigatePage Reload
+  // ============================================================================
+  console.log('\n--- TEST 119B: Browser selectOption Quoted JSON, handleDialog acceptModal & navigatePage Reload ---');
+  var browserTools119 = await import('../../src/extension/tools/vscodeBrowserTools.js');
+  var prevLmTools119 = vscode91.lm.tools;
+  var prevLmInvoke119 = vscode91.lm.invokeTool;
+  var browserCalls119 = [];
+  vscode91.lm.tools = [
+    { name: 'open_browser_page' },
+    { name: 'navigate_page' },
+    { name: 'read_page' },
+    { name: 'handle_dialog' },
+    { name: 'run_playwright_code' }
+  ];
+  vscode91.lm.invokeTool = async function mockBrowser119(name, options) {
+    browserCalls119.push({ name: name, input: options && options.input ? Object.assign({}, options.input) : {} });
+    if (name === 'run_playwright_code') {
+      return 'Result: "{\\"ok\\":true,\\"value\\":\\"b\\",\\"label\\":\\"Option B\\"}"\nPage Title: Tool Demo Page\nSnapshot: - <changed> combobox "Pick:" [ref=e7]: - option "Option B" [selected]';
+    }
+    if (name === 'handle_dialog') {
+      if (!options || !options.input || (typeof options.input.acceptModal !== 'boolean' && !options.input.selectFiles) || Object.prototype.hasOwnProperty.call(options.input, 'action')) {
+        throw new Error("Invalid parameters. Either 'selectFiles' or 'acceptModal' must be provided.");
+      }
+      return 'Handled dialog (acceptModal=' + options.input.acceptModal + ')';
+    }
+    if (name === 'navigate_page') {
+      return 'URL: http://localhost:8899/demo.html\nPage Title: Tool Demo Page';
+    }
+    return 'ok';
+  };
+
+  try {
+    await vscodeBrowserMgr.dispose();
+    var selOut119 = '';
+    var selErr119 = '';
+    for await (var sev119 of browserTools119.selectOption({ selector: '#sel', label: 'Option B', pageId: 'p119' }, {})) {
+      if (sev119.type === 'result') selOut119 = sev119.result;
+      if (sev119.type === 'error') selErr119 = sev119.error;
+    }
+    assert.strictEqual(selErr119, '', 'selectOption handles quoted/escaped JSON Result string cleanly without false-negative failure');
+    assert.ok(selOut119.indexOf('value="b"') !== -1, 'selectOption returns verified selection summary');
+
+    var dlgAcceptOut119 = '';
+    var dlgAcceptErr119 = '';
+    for await (var daev119 of browserTools119.handleDialog({ action: 'accept', pageId: 'p119' }, {})) {
+      if (daev119.type === 'result') dlgAcceptOut119 = daev119.result;
+      if (daev119.type === 'error') dlgAcceptErr119 = daev119.error;
+    }
+    assert.strictEqual(dlgAcceptErr119, '', 'handleDialog converts action=accept into native acceptModal=true without passing action');
+    assert.ok(dlgAcceptOut119.indexOf('acceptModal=true') !== -1, 'Native handleDialog receives acceptModal=true');
+
+    var dlgDismissErr119 = '';
+    for await (var ddev119 of browserTools119.handleDialog({ action: 'dismiss', promptText: 'no', pageId: 'p119' }, {})) {
+      if (ddev119.type === 'error') dlgDismissErr119 = ddev119.error;
+    }
+    assert.strictEqual(dlgDismissErr119, '', 'handleDialog converts action=dismiss into native acceptModal=false');
+    var lastDlgCall119 = browserCalls119[browserCalls119.length - 1];
+    assert.strictEqual(lastDlgCall119.input.acceptModal, false, 'dismiss passes acceptModal=false');
+    assert.strictEqual(lastDlgCall119.input.promptText, 'no', 'promptText is forwarded cleanly');
+    assert.strictEqual(lastDlgCall119.input.action, undefined, 'Unsupported action key is stripped before calling native handleDialog');
+
+    var navReloadOut119 = '';
+    var navReloadErr119 = '';
+    for await (var nrev119 of browserTools119.navigatePage({ type: 'reload', pageId: 'p119' }, {})) {
+      if (nrev119.type === 'result') navReloadOut119 = nrev119.result;
+      if (nrev119.type === 'error') navReloadErr119 = nrev119.error;
+    }
+    assert.strictEqual(navReloadErr119, '', 'navigatePage allows type="reload" when url is omitted');
+    assert.ok(navReloadOut119.indexOf('Tool Demo Page') !== -1 || navReloadOut119.indexOf('http://localhost:8899/demo.html') !== -1, 'navigatePage reload succeeds via native manager');
+  } finally {
+    vscode91.lm.tools = prevLmTools119;
+    vscode91.lm.invokeTool = prevLmInvoke119;
+    await vscodeBrowserMgr.dispose();
+  }
+  console.log('✓ Vector 119B Passed: Integrated browser selectOption escaped JSON, handleDialog acceptModal, and navigatePage reload verified.');
 }

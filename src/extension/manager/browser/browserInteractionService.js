@@ -101,15 +101,25 @@ export async function drag(sourceSelector, targetSelector, pageId, options) {
 }
 
 export async function handleDialogAction(action, promptText, pageId, options) {
-  if (!bs.shouldUseVscodeLmBackend(options)) return await cb.handleDialogAction(action, promptText, pageId);
+  var opts = options && typeof options === 'object' ? options : {};
+  if (!bs.shouldUseVscodeLmBackend(opts)) return await cb.handleDialogAction(action, promptText, pageId);
   var nativeDialog = nl.resolveNativeLmTool('handleDialog');
   if (!nativeDialog) throw nl.createNativeToolUnavailableError('handleDialog');
   var state = bs.getBrowserState();
   var pId = pageId || state.activePageId || (await nl.ensureActivePageId(state.currentUrl));
-  var dialogParams = { action: action || 'accept', promptText: promptText || '' };
+  var acceptModalBool = (typeof opts.acceptModal === 'boolean')
+    ? opts.acceptModal
+    : (String(action || 'accept').trim().toLowerCase() !== 'dismiss');
+  var dialogParams = { acceptModal: acceptModalBool };
+  if (promptText !== undefined && promptText !== null && String(promptText) !== '') {
+    dialogParams.promptText = String(promptText);
+  }
+  if (Array.isArray(opts.selectFiles) && opts.selectFiles.length > 0) {
+    dialogParams.selectFiles = opts.selectFiles;
+  }
   if (pId) dialogParams.pageId = pId;
   var res = await nl.invokeNativeLmTool(nativeDialog, dialogParams);
-  return { status: 200, action: action, message: res };
+  return { status: 200, action: acceptModalBool ? 'accept' : 'dismiss', message: res };
 }
 
 export async function evaluateCode(code, pageId, sessionId, options) {
@@ -224,17 +234,45 @@ function buildSelectOptionScript(targetSelector, targetRef, targetValue, targetL
     '})();';
 }
 
-// Parse JSON confirmation payload from runPlaywrightCode or CDP evaluation text
+// Parse JSON confirmation payload from runPlaywrightCode (handling quoted/escaped wrappers) or CDP evaluation text
 function parseVerifiedSelectResult(rawEval) {
   if (!rawEval) return null;
   if (typeof rawEval === 'object') return rawEval;
   var text = String(rawEval).trim();
   if (!text) return null;
-  var jsonMatch = text.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) return null;
+
+  // Unwrap Playwright JSON-encoded string results such as: Result: "{\"ok\":true,\"value\":\"b\"}"
+  var quotedMatch = text.match(/Result:\s*("(?:\\.|[^"\\])*")/) || text.match(/^("(?:\\.|[^"\\])*")/);
+  if (quotedMatch && quotedMatch[1]) {
+    try {
+      var decoded = JSON.parse(quotedMatch[1]);
+      if (typeof decoded === 'string') {
+        text = decoded.trim();
+      } else if (decoded && typeof decoded === 'object') {
+        return decoded;
+      }
+    } catch (qErr) {
+      console.debug('[CODERUN BROWSER] selectOption quoted unwrap fallback:', qErr ? qErr.message : qErr);
+    }
+  }
+
+  var firstBrace = text.indexOf('{');
+  var lastBrace = text.lastIndexOf('}');
+  if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+    return null;
+  }
+  var slice = text.slice(firstBrace, lastBrace + 1);
   try {
-    return JSON.parse(jsonMatch[0]);
+    return JSON.parse(slice);
   } catch (parseErr) {
+    if (slice.indexOf('\\"') !== -1) {
+      try {
+        var unescaped = slice.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+        return JSON.parse(unescaped);
+      } catch (unescErr) {
+        console.debug('[CODERUN BROWSER] selectOption unescape fallback:', unescErr ? unescErr.message : unescErr);
+      }
+    }
     console.debug('[CODERUN BROWSER] selectOption verify parse fallback:', parseErr ? parseErr.message : parseErr);
     return null;
   }

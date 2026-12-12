@@ -7,18 +7,20 @@ import * as bh from './browserResultHelper.js';
 
 // Navigate active browser page to URL or history direction
 export async function* navigatePageTool(args) {
+  var navType = args && args.type ? String(args.type).trim().toLowerCase() : 'url';
   var url = args && args.url ? String(args.url).trim() : '';
-  if (!url) {
+  if (navType === 'url' && !url) {
     yield { type: 'error', error: 'Missing required parameter: url' };
     return;
   }
 
-  yield { type: 'action', action: 'Navigating browser page to: ' + url };
+  var actionLabel = url ? ('Navigating browser page to: ' + url) : ('Navigating browser page (' + navType + ')');
+  yield { type: 'action', action: actionLabel };
 
   try {
     var result = await bm.navigate(url, {
       pageId: args && args.pageId,
-      type: args && args.type
+      type: navType
     });
     var navMsg = 'Navigated ' + (result.backend === 'cdp' ? 'the separate CDP browser session' : 'the VS Code integrated browser') + ' to ' + result.url;
     if (result.backend === 'cdp' && result.previewOpened === true) {

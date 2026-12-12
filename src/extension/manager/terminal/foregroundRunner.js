@@ -29,15 +29,21 @@ export async function runShellIntegrationCommand(params) {
   var stdout = '';
   var stderr = '';
   var timeoutTimer = null;
+  var promptSilenceTimer = null;
   var isTimedOut = false;
+  var isWaitingForPrompt = false;
+  var settled = false;
+  var streamCancelled = false;
 
   try {
     ss.ensureGlobalShellEndListener();
     sess.activeExecId = execId;
+    sess.lastCheckedPosition = (sess.lastSessionOutput || '').length;
     var execution = shellIntegration.executeCommand(command);
     ss.registerExecutionForExitCode(execution);
     shellExecutionStarted = true;
     var stream = execution.read();
+    sess.pendingInteractiveExecution = execution;
 
     if (sendEvent) {
       sendEvent({
@@ -46,12 +52,12 @@ export async function runShellIntegrationCommand(params) {
         command: command,
         shell: shellName,
         platform: platformName,
-        cwd: cwd
+        cwd: cwd,
+        interactive: effectiveInteractive
       });
     }
 
     var timeoutMs = timeout * 1000;
-    var streamCancelled = false;
 
     function cancelSiStream() {
       if (streamCancelled) return;
@@ -67,10 +73,24 @@ export async function runShellIntegrationCommand(params) {
       }
     }
 
+    function clearTimers() {
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
+      if (promptSilenceTimer) {
+        clearTimeout(promptSilenceTimer);
+        promptSilenceTimer = null;
+      }
+    }
+
     function createStreamTimeoutPromise() {
       function executor(resolve, reject) {
         timeoutTimer = setTimeout(async function onStreamTimeout() {
+          if (settled || isWaitingForPrompt) return;
+          settled = true;
           isTimedOut = true;
+          clearTimers();
           cancelSiStream();
           try {
             await tc.stopTerminal(sess.id, 'foreground');
@@ -83,55 +103,110 @@ export async function runShellIntegrationCommand(params) {
       return new Promise(executor);
     }
 
-    var isWaitingForPrompt = false;
-    var promptSilenceTimer = null;
-
-    function checkPromptSilence(resolveStream) {
+    function armPromptSilence(resolveStream) {
+      if (settled) return;
       if (promptSilenceTimer) {
         clearTimeout(promptSilenceTimer);
+        promptSilenceTimer = null;
       }
       if (!effectiveInteractive) {
         return;
       }
       var pCheck = id.detectPrompt(stdout);
-      if (pCheck.interactive) {
-        promptSilenceTimer = setTimeout(function onPromptDetected() {
-          isWaitingForPrompt = true;
-          sess.lastSessionActive = true;
-          cancelSiStream();
-          resolveStream(0);
-        }, 1500);
+      var shouldArm = Boolean(pCheck.interactive || stdout.length > 0);
+      if (!shouldArm) {
+        return;
       }
+      var waitDelay = pCheck.interactive ? 900 : 1200;
+      promptSilenceTimer = setTimeout(function onPromptDetected() {
+        if (settled) return;
+        settled = true;
+        isWaitingForPrompt = true;
+        sess.lastSessionActive = true;
+        clearTimers();
+        // Keep readLoop() running so terminal_input captures subsequent stdout
+        resolveStream(null);
+      }, waitDelay);
     }
 
     function consumeStream() {
       function streamExecutor(resolve) {
         async function readLoop() {
           try {
+            if (effectiveInteractive && !settled) {
+              promptSilenceTimer = setTimeout(function onSilentInteractiveStart() {
+                if (settled) return;
+                settled = true;
+                isWaitingForPrompt = true;
+                sess.lastSessionActive = true;
+                clearTimers();
+                resolve(null);
+              }, 1500);
+            }
             for await (var chunk of stream) {
               if (streamCancelled) break;
               var cleanChunk = ob.stripAnsi(String(chunk));
               if (cleanChunk) {
                 stdout += cleanChunk;
                 sess.lastSessionOutput = ob.appendCappedOutput(sess.lastSessionOutput, cleanChunk);
+                if (isWaitingForPrompt && sess.lastMainExecution) {
+                  sess.lastMainExecution.stdout = ob.appendCappedOutput(sess.lastMainExecution.stdout, cleanChunk);
+                }
                 if (sendEvent) {
                   sendEvent({ type: 'terminal_output', terminalId: execId, chunk: cleanChunk });
                 }
-                checkPromptSilence(resolve);
+                armPromptSilence(resolve);
               }
             }
             if (promptSilenceTimer) {
               clearTimeout(promptSilenceTimer);
+              promptSilenceTimer = null;
             }
             if (streamCancelled) return;
             var code = await ss.resolveExecutionExitCode(execution);
-            resolve(typeof code === 'number' ? code : 0);
-          } catch (err) {
-            if (promptSilenceTimer) {
-              clearTimeout(promptSilenceTimer);
+            var finalCode = typeof code === 'number' ? code : 0;
+
+            if (isWaitingForPrompt) {
+              sess.lastSessionActive = false;
+              sess.activeExecId = null;
+              sess.pendingInteractiveExecution = null;
+              if (sess.lastMainExecution) {
+                sess.lastMainExecution.exitCode = finalCode;
+                sess.lastMainExecution.success = finalCode === 0;
+                sess.lastMainExecution.status = finalCode === 0 ? 'completed' : 'failed';
+                sess.lastMainExecution.endedAt = Date.now();
+                sess.lastMainExecution.waitingForInput = false;
+              }
+              if (sendEvent) {
+                sendEvent({
+                  type: 'terminal_exit',
+                  terminalId: execId,
+                  exitCode: finalCode,
+                  duration: Date.now() - startedAt,
+                  shell: shellName,
+                  platform: platformName,
+                  cwd: cwd,
+                  command: command
+                });
+              }
+              return;
             }
+
+            if (!settled) {
+              settled = true;
+              clearTimers();
+              resolve(finalCode);
+            }
+          } catch (err) {
+            clearTimers();
             console.warn('[TERMINAL] Shell integration stream read error:', err ? err.message : err);
-            resolve(-1);
+            sess.lastSessionActive = false;
+            sess.activeExecId = null;
+            sess.pendingInteractiveExecution = null;
+            if (!settled) {
+              settled = true;
+              resolve(-1);
+            }
           }
         }
         readLoop();
@@ -143,34 +218,32 @@ export async function runShellIntegrationCommand(params) {
     try {
       exitCode = await Promise.race([consumeStream(), createStreamTimeoutPromise()]);
     } finally {
-      if (timeoutTimer) {
-        clearTimeout(timeoutTimer);
-        timeoutTimer = null;
-      }
-      if (promptSilenceTimer) {
-        clearTimeout(promptSilenceTimer);
-        promptSilenceTimer = null;
-      }
+      clearTimers();
     }
 
     var durationMs = Date.now() - startedAt;
-    sess.activeExecId = null;
-
-    if (sendEvent) {
-      sendEvent({
-        type: 'terminal_exit',
-        terminalId: execId,
-        exitCode: isWaitingForPrompt ? null : exitCode,
-        duration: durationMs,
-        shell: shellName,
-        platform: platformName,
-        cwd: cwd,
-        command: command
-      });
+    if (!isWaitingForPrompt) {
+      sess.activeExecId = null;
+      sess.lastSessionActive = false;
+      sess.pendingInteractiveExecution = null;
+      if (sendEvent) {
+        sendEvent({
+          type: 'terminal_exit',
+          terminalId: execId,
+          exitCode: exitCode,
+          duration: durationMs,
+          shell: shellName,
+          platform: platformName,
+          cwd: cwd,
+          command: command
+        });
+      }
+    } else {
+      sess.lastCheckedPosition = (sess.lastSessionOutput || '').length;
     }
 
     var promptCheck = id.detectPrompt(stdout);
-    var isSuccess = !isTimedOut && (exitCode === 0 || exitCode == null);
+    var isSuccess = !isTimedOut && (isWaitingForPrompt || exitCode === 0 || exitCode == null);
     var finalStatus = isWaitingForPrompt ? 'waiting_for_input' : (isSuccess ? 'completed' : 'failed');
 
     var siResult = {

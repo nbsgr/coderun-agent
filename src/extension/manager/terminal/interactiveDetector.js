@@ -22,7 +22,9 @@ var INTERACTIVE_PATTERNS = [
   /choice\s*:/i,
   /choose\s*\[/i,
   /\? \[.*\]/,
-  /(?:enter|input|type|provide|what|which|how|confirm|specify)\b.*[:?]\s*$/i,
+  /(?:enter|input|type|provide|what|which|how|confirm|specify|your)\b.*[:?]\s*$/i,
+  /^[A-Za-z0-9 _()\/'"-]{1,64}:\s*$/,
+  /^(?:>>>|\.\.\.|sqlite>|mysql>|psql.*>|In \[\d+\]:)\s*$/,
   /\?\s*$/,
   /\$\s*$/,
   /\(END\)\s*$/i,
@@ -70,7 +72,7 @@ export function detectPrompt(output) {
   var lastLines = lines.slice(-3).join('\n');
   for (var i = 0; i < INTERACTIVE_PATTERNS.length; i++) {
     var pat = INTERACTIVE_PATTERNS[i];
-    if (pat.test(lastLines) || pat.test(lastLine)) {
+    if (pat.test(lastLine) || (i < 16 && pat.test(lastLines))) {
       return { interactive: true, promptDetected: true };
     }
   }
@@ -88,13 +90,27 @@ export function isBatchCommand(command) {
   return false;
 }
 
+export function hasExplicitStdinPromptConstruct(command) {
+  var lower = (command || '').trim().toLowerCase();
+  if (!lower) return false;
+  return (
+    lower.includes('read-host') ||
+    lower.includes('set /p ') ||
+    lower.includes('input(') ||
+    lower.includes('getpass(') ||
+    lower.includes('readline.') ||
+    lower.includes('process.stdin') ||
+    lower.includes('inquirer')
+  );
+}
+
 export function checkInteractiveCommand(command) {
   var trimmed = (command || '').trim().toLowerCase();
   if (!trimmed) return false;
-  if (isBatchCommand(trimmed)) return false;
-  if (trimmed.includes('read-host') || trimmed.includes('set /p ') || trimmed.includes('input(')) {
+  if (hasExplicitStdinPromptConstruct(trimmed)) {
     return true;
   }
+  if (isBatchCommand(trimmed)) return false;
   var segments = trimmed.split(/[|;&]+/);
   for (var s = 0; s < segments.length; s++) {
     var seg = segments[s].trim();

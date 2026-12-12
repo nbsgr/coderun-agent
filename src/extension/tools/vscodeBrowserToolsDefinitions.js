@@ -215,22 +215,31 @@ export function getVscodeBrowserToolDefinitions() {
       category: 'browser',
       dangerous: true,
       readOnly: false,
-      description: 'Handle a pending browser dialog popup (alert, confirm, or prompt) in the VS Code integrated browser.',
+      description: 'Handle a pending browser dialog popup (alert, confirm, prompt, or file chooser) in the VS Code integrated browser.',
       parameters: {
         action: {
           type: 'string',
-          description: 'Action to take: "accept" or "dismiss"'
+          description: 'Action to take: "accept" or "dismiss" (mapped to native acceptModal when provided)'
+        },
+        acceptModal: {
+          type: 'boolean',
+          description: 'Whether to accept (true) or dismiss (false) an alert/confirm/prompt dialog'
         },
         promptText: {
           type: 'string',
           description: 'Optional text to enter when responding to a prompt() dialog'
+        },
+        selectFiles: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional file paths when handling a file-upload dialog'
         },
         pageId: {
           type: 'string',
           description: 'Optional browser page ID'
         }
       },
-      required: ['action']
+      required: []
     },
     {
       name: 'runPlaywrightCode',

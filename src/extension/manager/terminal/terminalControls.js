@@ -10,9 +10,55 @@ import * as id from './interactiveDetector.js';
 // INPUT, POLLING, STATE & STOP CONTROLS
 // ==========================================
 
-export async function sendTerminalInput(text, sessionId, addNewLine) {
+export async function sendTerminalInput(text, sessionId, addNewLine, useBackground) {
   var sess = ss.getSession(sessionId);
-  var term = sd.getTerminal(sessionId);
+  var mainActive = Boolean(sess.lastSessionActive || sess.activeExecId || sess.pendingInteractiveExecution);
+  var hasRunningBg = false;
+  for (var bId in sess.backgroundTasks) {
+    var bTask = sess.backgroundTasks[bId];
+    if (bTask && bTask.status === 'running' && bTask.terminal) {
+      hasRunningBg = true;
+      break;
+    }
+  }
+  var bgActive = Boolean(sess.lastBackgroundActive || sess.activeBackgroundExecId || hasRunningBg);
+  var targetBg = (typeof useBackground === 'boolean') ? useBackground : (!mainActive && bgActive);
+  var targetLabel = targetBg ? 'CodeRun(BG)' : 'CodeRun(main)';
+
+  if (targetBg && !bgActive) {
+    return {
+      success: false,
+      status: 'not_running',
+      stdout: '',
+      output: '',
+      interactive: false,
+      message: 'No active background command is running in ' + targetLabel + '.'
+    };
+  }
+
+  var prevMainStatus = sess.lastMainExecution ? sess.lastMainExecution.status : '';
+  if (!targetBg && !mainActive && (prevMainStatus === 'timed_out' || prevMainStatus === 'stopped' || prevMainStatus === 'cancelled' || prevMainStatus === 'failed')) {
+    return {
+      success: false,
+      status: 'not_running',
+      stdout: '',
+      output: '',
+      interactive: false,
+      message: 'Previous command already ended (' + prevMainStatus + '); refusing to type into an idle shell prompt. Re-run the interactive command with run_terminal.'
+    };
+  }
+
+  var term = targetBg ? sd.getBackgroundTerminal(sessionId) : sd.getTerminal(sessionId);
+  if (!term) {
+    return {
+      success: false,
+      status: 'not_running',
+      stdout: '',
+      output: '',
+      interactive: false,
+      message: 'Terminal handle unavailable for ' + targetLabel + '.'
+    };
+  }
   term.show(true);
 
   var rawText = String(text != null ? text : '');
@@ -29,24 +75,35 @@ export async function sendTerminalInput(text, sessionId, addNewLine) {
 
   term.sendText(cleanText, shouldAddNewline);
 
-  function waitTimer(resolve) {
-    setTimeout(resolve, 350);
+  var pollStart = Date.now();
+  var outKey = targetBg ? 'lastBackgroundOutput' : 'lastSessionOutput';
+  var posKey = targetBg ? 'lastBackgroundCheckedPosition' : 'lastCheckedPosition';
+  while (Date.now() - pollStart < 1200) {
+    await new Promise(function waitPollTick(resolve) { setTimeout(resolve, 150); });
+    var curLen = (sess[outKey] || '').length;
+    var stillActive = targetBg ? Boolean(sess.activeBackgroundExecId) : Boolean(sess.activeExecId || sess.lastSessionActive);
+    if (!stillActive && curLen > (sess[posKey] || 0)) {
+      break;
+    }
+    if (curLen > (sess[posKey] || 0) && (Date.now() - pollStart) >= 450) {
+      break;
+    }
   }
-  await new Promise(waitTimer);
 
-  var fullOutput = sess.lastSessionOutput || '';
-  var responseOutput = fullOutput.substring(sess.lastCheckedPosition);
-  sess.lastCheckedPosition = fullOutput.length;
+  var fullOutput = sess[outKey] || '';
+  var responseOutput = fullOutput.substring(sess[posKey] || 0);
+  sess[posKey] = fullOutput.length;
 
   var isExitCommand = /^\s*(\.exit|exit\(\)|quit\(\)|exit|quit)\s*$/i.test(cleanText);
-  if (isExitCommand) {
+  if (isExitCommand && !targetBg) {
     sess.lastSessionActive = false;
     sess.activeExecId = null;
+    sess.pendingInteractiveExecution = null;
   }
 
-  if (sess.lastMainExecution) {
+  if (!targetBg && sess.lastMainExecution) {
     sess.lastMainExecution.lastInput = cleanText;
-    if (responseOutput) {
+    if (responseOutput && sess.lastMainExecution.stdout.indexOf(responseOutput) === -1) {
       sess.lastMainExecution.stdout = (sess.lastMainExecution.stdout ? (sess.lastMainExecution.stdout + '\n') : '') + responseOutput;
     }
     if (isExitCommand) {
@@ -57,13 +114,17 @@ export async function sendTerminalInput(text, sessionId, addNewLine) {
     }
   }
 
+  var stillRunning = targetBg ? Boolean(sess.activeBackgroundExecId) : Boolean(sess.activeExecId || sess.lastSessionActive);
+  var promptCheck = id.detectPrompt(responseOutput);
+
   return {
     success: true,
-    status: isExitCommand ? 'completed' : 'waiting_for_input',
+    status: !stillRunning ? 'completed' : (promptCheck.interactive ? 'waiting_for_input' : 'waiting_for_input'),
     stdout: responseOutput,
     output: responseOutput,
-    interactive: !isExitCommand,
-    message: 'Input sent to terminal: ' + (cleanText || '(empty/newline)') + (responseOutput ? ('\nResponse output:\n' + responseOutput) : '')
+    interactive: stillRunning && !isExitCommand,
+    waitingForInput: Boolean(stillRunning && promptCheck.interactive),
+    message: 'Input sent to ' + targetLabel + ': ' + (cleanText || '(empty/newline)') + (responseOutput ? ('\nResponse output:\n' + responseOutput) : '')
   };
 }
 
@@ -291,7 +352,7 @@ function emitStopTerminalExit(sess, exitPayload) {
 
 export async function stopTerminal(sessionId, target) {
   var sess = ss.getSession(sessionId);
-  var normTarget = String(target || 'all').toLowerCase();
+  var normTarget = String(target || 'foreground').toLowerCase();
   var stopMain = normTarget === 'all' || normTarget === 'foreground' || normTarget === 'main' || normTarget === 'direct';
   var stopBg = normTarget === 'all' || normTarget === 'background' || normTarget === 'bg';
   var hadMainProcess = false;

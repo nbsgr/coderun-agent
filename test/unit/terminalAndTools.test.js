@@ -22,6 +22,10 @@ import { readContractSource } from '../helpers/sourceContract.js';
 import * as approvalSystem from '../../src/extension/tools/approvalSystem.js';
 import { buildMessages } from '../../src/extension/agents/prompt/promptBuilder.js';
 import * as subagentManager from '../../src/extension/agents/subagents/subagentManager.js';
+import * as fgRunner119 from '../../src/extension/manager/terminal/foregroundRunner.js';
+import * as termSess119 from '../../src/extension/manager/terminal/sessionStore.js';
+import * as bgRunner119 from '../../src/extension/manager/terminal/backgroundRunner.js';
+import { terminalInputTool } from '../../src/extension/tools/terminal/terminalInput.js';
 import * as reviewEngine from '../../src/extension/execution/reviewEngine.js';
 import * as toolContextBuilder from '../../src/extension/agents/prompt/toolContextBuilder.js';
 import { DANGEROUS_TOOLS } from '../../src/extension/agents/config/constants.js';
@@ -876,6 +880,153 @@ export async function runTerminalAndToolsTests(ctx) {
   assert.ok(mcpClientSrc102.includes('beginSseInitialize') && mcpClientSrc102.includes('StringDecoder'), 'mcpClient awaits SSE endpoint and flushes UTF-8 StringDecoder');
 
   console.log('✓ Vector 102 Passed: Batch 3 tools, terminal, diffs, permissions & MCP hardened.');
+
+  // ============================================================================
+  // VECTOR 119: Interactive Terminal Prompt Detection, Live Stream Input & BG Safety
+  // ============================================================================
+  console.log('\n--- TEST 119: Interactive Terminal Live Stream Input, Prompt Matching & BG Safety ---');
+  assert.strictEqual(
+    terminalManager.isInteractiveCommand('python -c "name=input(\'Your name: \'); print(name)"'),
+    true,
+    'python -c with input() is detected as interactive despite -c batch flag'
+  );
+  assert.strictEqual(
+    terminalManager.isInteractiveCommand('powershell -Command "$n = Read-Host \'Your name\'; Write-Host $n"'),
+    true,
+    'powershell -Command with Read-Host is detected as interactive'
+  );
+  assert.strictEqual(terminalManager.isPrompt('Your name: '), true, 'detectPrompt recognizes short colon prompt "Your name: "');
+  assert.strictEqual(terminalManager.isPrompt('Name: '), true, 'detectPrompt recognizes short colon prompt "Name: "');
+  assert.strictEqual(terminalManager.isPrompt('PS D:\\c-ruuuuu> '), false, 'detectPrompt never mistakes PowerShell prompt for interactive wait');
+
+  // Simulate VS Code Shell Integration pausing on "Your name: " and completing only after sendTerminalInput("Bob")
+  var sid119 = 'sess_live_interactive_119';
+  var sess119 = termSess119.getSession(sid119);
+  var resolveInputGate119 = null;
+  var sentTexts119 = [];
+  var mockMainTerm119 = {
+    name: 'CodeRun(main) (' + sid119 + ')',
+    show: function show119() {},
+    sendText: function sendText119(txt, nl) {
+      sentTexts119.push({ text: txt, nl: nl });
+      if (resolveInputGate119) {
+        var fn = resolveInputGate119;
+        resolveInputGate119 = null;
+        fn(txt);
+      }
+    }
+  };
+  sess119.terminal = mockMainTerm119;
+
+  var inputGatePromise119 = new Promise(function waitGate(resolve) { resolveInputGate119 = resolve; });
+  var mockSi119 = {
+    executeCommand: function execMock119() {
+      var execObj119 = {
+        exitCode: undefined,
+        read: function readMock119() {
+          async function* siStream119() {
+            yield 'Your name: ';
+            var answer = await inputGatePromise119;
+            yield 'Hello, ' + answer + '\n';
+            execObj119.exitCode = 0;
+          }
+          return siStream119();
+        }
+      };
+      return execObj119;
+    }
+  };
+
+  var fgStart119 = Date.now();
+  var fgWaitRes119 = await fgRunner119.runShellIntegrationCommand({
+    sess: sess119,
+    shellIntegration: mockSi119,
+    command: 'python -c "name=input(\'Your name: \'); print(\'Hello, \' + name)"',
+    timeout: 6,
+    effectiveInteractive: true,
+    shellName: 'powershell',
+    platformName: 'windows',
+    cwd: wsRoot,
+    startedAt: fgStart119,
+    sendEvent: null
+  });
+  var fgElapsed119 = Date.now() - fgStart119;
+  assert.strictEqual(fgWaitRes119.status, 'waiting_for_input', 'Shell integration pauses cleanly on prompt without timing out');
+  assert.strictEqual(fgWaitRes119.waitingForInput, true, 'waitingForInput is true while waiting for user stdin');
+  assert.ok(fgElapsed119 < 4000, 'Prompt pause returns well before timeout (' + fgElapsed119 + 'ms)');
+
+  var bobInputRes119 = await terminalManager.sendTerminalInput('Bob', sid119);
+  assert.strictEqual(bobInputRes119.success, true, 'sendTerminalInput delivers Bob to paused interactive command');
+  assert.ok(bobInputRes119.stdout.indexOf('Hello, Bob') !== -1, 'Live stream stays alive across pause so response captures "Hello, Bob"');
+
+  // Guard: refuse to send input into an idle shell prompt right after a timed-out or stopped execution
+  var sidTimed119 = 'sess_post_timeout_119';
+  var sessTimed119 = termSess119.getSession(sidTimed119);
+  sessTimed119.terminal = { name: 'CodeRun(main)', show: function showT() {}, sendText: function sendT() { throw new Error('Must not type into idle shell after timeout'); } };
+  sessTimed119.lastSessionActive = false;
+  sessTimed119.activeExecId = null;
+  sessTimed119.lastMainExecution = { status: 'timed_out', endedAt: Date.now() };
+  var blockedPostTimeout119 = await terminalManager.sendTerminalInput('Bob', sidTimed119);
+  assert.strictEqual(blockedPostTimeout119.success, false, 'Refuses sendTerminalInput after timed_out execution');
+  assert.strictEqual(blockedPostTimeout119.status, 'not_running', 'Post-timeout sendTerminalInput reports not_running');
+
+  // Background terminal_input routing & stopTerminal default foreground isolation
+  var sidBg119 = 'sess_bg_route_119';
+  var sessBg119 = termSess119.getSession(sidBg119);
+  var bgSent119 = [];
+  sessBg119.terminal = { name: 'CodeRun(main)', show: function showM() {}, sendText: function sendM() { throw new Error('Should target BG terminal'); } };
+  sessBg119.backgroundTerminal = {
+    name: 'CodeRun(BG)',
+    show: function showB() {},
+    sendText: function sendB(txt) {
+      bgSent119.push(txt);
+      sessBg119.lastBackgroundOutput += 'Hi, ' + txt + '\n';
+    }
+  };
+  sessBg119.lastBackgroundActive = true;
+  sessBg119.activeBackgroundExecId = 'term_bg_119';
+  sessBg119.backgroundTasks['term_bg_119'] = { id: 'term_bg_119', status: 'running', command: 'python -u', terminal: sessBg119.backgroundTerminal };
+
+  var bgInputEvs119 = [];
+  for await (var evBg119 of terminalInputTool({ text: 'Alice', background: true }, { sessionId: sidBg119 })) {
+    bgInputEvs119.push(evBg119);
+  }
+  var bgToolDone119 = bgInputEvs119.find(function isTrBg119(e) { return e.type === 'tool_result'; });
+  assert.strictEqual(bgToolDone119.success, true, 'terminal_input supports background:true');
+  assert.strictEqual(bgSent119[0], 'Alice', 'background:true sends text to CodeRun(BG)');
+  assert.ok(bgToolDone119.stdout.indexOf('Hi, Alice') !== -1, 'background:true returns CodeRun(BG) response output');
+
+  // Default stopTerminal (omitted target) stops foreground only, leaving background server running
+  sessBg119.lastSessionActive = true;
+  sessBg119.activeExecId = 'term_fg_119';
+  sessBg119.terminal = { name: 'CodeRun(main)', show: function showM2() {}, sendText: function sendM2() {} };
+  await terminalManager.stopTerminal(sidBg119);
+  assert.strictEqual(sessBg119.backgroundTasks['term_bg_119'].status, 'running', 'stopTerminal with omitted target stops foreground only without killing background server');
+
+  // Starting another background task when CodeRun(BG) is busy must not execute inside busy bgTerminal
+  sessBg119.backgroundTerminal.shellIntegration = {
+    executeCommand: function shouldNotRunInBusyBg() {
+      throw new Error('Busy CodeRun(BG) must not receive second background command');
+    }
+  };
+  var secondBgRes119 = await bgRunner119.runBackgroundExecution({
+    sess: sessBg119,
+    command: 'node -e "console.log(\'bg2\')"',
+    bgTerminal: sessBg119.backgroundTerminal,
+    shellName: 'powershell',
+    platformName: 'windows',
+    cwd: wsRoot,
+    sessionId: sidBg119,
+    startedAt: Date.now(),
+    sendEvent: null
+  });
+  assert.strictEqual(secondBgRes119.success, true, 'Second background command isolates via spawned child instead of colliding in busy CodeRun(BG)');
+  assert.strictEqual(sessBg119.backgroundTasks['term_bg_119'].status, 'running', 'Original CodeRun(BG) server remains undisturbed');
+
+  termSess119.removeSession(sid119);
+  termSess119.removeSession(sidTimed119);
+  termSess119.removeSession(sidBg119);
+  console.log('✓ Vector 119 Passed: Interactive terminal Shell Integration, prompt matching, post-timeout guard, background routing & stop isolation verified.');
 
   // ============================================================================
   // VECTOR 103: Batch 4 Agents, Context, Compaction & Execution Fixes

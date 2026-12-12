@@ -73,7 +73,16 @@ export async function runBackgroundExecution(params) {
     }
   }
 
-  if (bgTerminal && bgShellIntegration) {
+  var bgHasActiveTask = false;
+  for (var chkBgKey in sess.backgroundTasks) {
+    var chkBgTask = sess.backgroundTasks[chkBgKey];
+    if (chkBgTask && (chkBgTask.status === 'running' || chkBgTask.status === 'submitted_to_terminal')) {
+      bgHasActiveTask = true;
+      break;
+    }
+  }
+
+  if (bgTerminal && bgShellIntegration && !bgHasActiveTask) {
     try {
       var bgExecution = bgShellIntegration.executeCommand(command);
       var bgStream = bgExecution.read();
