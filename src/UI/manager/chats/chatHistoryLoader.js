@@ -545,6 +545,7 @@ export function loadHistory(chatCtx, msgList, messages) {
   }
 
   collapseNonRunningDetails(msgList);
+  cb.syncContinuationBotRows(msgList);
   if (!(conv && conv.hasMoreNewer)) {
     cx.scrollBottom(msgList, true);
   }
@@ -637,6 +638,7 @@ export function prependOlderHistoryTurns(conv, uniqueOlder, metaMsg) {
   var curTopSpacer = msgList.querySelector('.cr-window-top-spacer');
   var insertAnchor = curTopSpacer ? curTopSpacer.nextSibling : msgList.firstChild;
   msgList.insertBefore(frag, insertAnchor);
+  cb.syncContinuationBotRows(msgList);
   msgList.scrollTop = Math.max(0, prevTop + ((msgList.scrollHeight || 0) - prevHeight));
 
   // Automatically offload opposite-end tail chunks if mounted messages exceed 8 MB / 60 steps
@@ -721,6 +723,7 @@ export function appendNewerHistoryTurns(conv, uniqueNewer, metaMsg) {
 
   // Automatically offload opposite-end top chunks if mounted messages exceed 8 MB / 60 steps
   sw.applyDomWindowEvictionIfNeeded(chatCtx, 'top');
+  cb.syncContinuationBotRows(msgList);
   msgList._hasMoreNewerWindow = Boolean(conv.hasMoreNewer);
   cx.handleMsgListScroll(msgList);
 }

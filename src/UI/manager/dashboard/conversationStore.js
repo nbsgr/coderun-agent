@@ -11,6 +11,22 @@ import * as pt from './preserveToolHistoryFields.js';
 // DASHBOARD CONVERSATION STORE & SYNC
 // ==========================================
 
+var THINKING_FIELD_ALIASES = {
+  reasoning_content: true,
+  reasoning: true,
+  thought: true,
+  thoughts: true,
+  thinking_content: true,
+  reasoning_text: true,
+  reasoning_summary: true
+};
+
+function preserveThinkingFieldAlias(target, message) {
+  var key = message && message.thinkingKey;
+  if (!target || !THINKING_FIELD_ALIASES[key] || typeof message.thinking !== 'string') return;
+  target[key] = message.thinking;
+}
+
 export function saveStateToVscode() {
   if (ds.state.isVsCode && window.VSCODE_API) {
     try {
@@ -661,6 +677,7 @@ export function saveConversationMessage(convId, role, content, extra) {
   if (extra.tool_name) message.tool_name = extra.tool_name;
   if (extra.result) message.result = extra.result;
   if (extra.error) message.error = extra.error;
+  preserveThinkingFieldAlias(message, message);
 
   var last = conversation.messages[conversation.messages.length - 1];
   var touchedMsg = null;
@@ -678,6 +695,8 @@ export function saveConversationMessage(convId, role, content, extra) {
     if (message.tool_name) last.tool_name = message.tool_name;
     if (message.result) last.result = message.result;
     if (message.error) last.error = message.error;
+    if (message.thinkingKey) last.thinkingKey = message.thinkingKey;
+    preserveThinkingFieldAlias(last, message);
     touchedMsg = last;
   } else {
     ensureUiMsgId(message);

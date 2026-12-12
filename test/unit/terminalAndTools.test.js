@@ -5,6 +5,8 @@
 import * as assert from 'assert';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as nt from 'node:net';
+import * as ev from 'node:events';
 import * as pathSecurity from '../../src/extension/tools/pathSecurity.js';
 import * as fileLockManager from '../../src/extension/tools/fileLockManager.js';
 import * as diffManager from '../../src/extension/tools/diffManager.js';
@@ -30,6 +32,17 @@ import * as reviewEngine from '../../src/extension/execution/reviewEngine.js';
 import * as toolContextBuilder from '../../src/extension/agents/prompt/toolContextBuilder.js';
 import { DANGEROUS_TOOLS } from '../../src/extension/agents/config/constants.js';
 import { noopResolve, resolveAfter10, resolveAfter30, resolveAfter80, ensureToolsRegistered } from '../helpers/testEnv.js';
+
+// Reserve an ephemeral port so repeated test runs do not collide with another server.
+async function findAvailablePort() {
+  var server = nt.createServer();
+  server.listen(0, '127.0.0.1');
+  await ev.once(server, 'listening');
+  var address = server.address();
+  server.close();
+  await ev.once(server, 'close');
+  return address.port;
+}
 
 export async function runTerminalAndToolsTests(ctx) {
   var testDir = ctx.testDir;
@@ -387,21 +400,30 @@ export async function runTerminalAndToolsTests(ctx) {
   // --- TEST 64: Background Dev Server Port Sniffing & Daemon Management ---
   console.log('\n--- TEST 64: Background Dev Server Port Sniffing & Daemon Management ---');
 
-  var bgCmd64 = 'node -e "var s=require(\'http\').createServer(function(q,r){r.end(\'ok\');});s.listen(8921,function(){console.log(\'Server running at http://localhost:8921\');});"';
-  var bgExec64 = await terminalManager.executeCommand(bgCmd64, 5, true, false, 'sess_test_64', testDir);
+  var bgPort64 = await findAvailablePort();
+  var bgUrl64 = 'http://localhost:' + bgPort64;
+  var bgCmd64 = 'node -e "var s=require(\'http\').createServer(function(q,r){r.end(\'ok\');});s.listen(' + bgPort64 + ',function(){console.log(\'Server running at ' + bgUrl64 + '\');});"';
+  var bgExec64 = null;
+  var stopRes64 = null;
+  try {
+    bgExec64 = await terminalManager.executeCommand(bgCmd64, 5, true, false, 'sess_test_64', testDir);
 
-  assert.strictEqual(bgExec64.success, true, 'Background command launched successfully');
-  assert.strictEqual(bgExec64.background, true, 'Execution flagged as background');
-  assert.strictEqual(bgExec64.status, 'running', 'Background process status is running');
-  assert.ok(bgExec64.taskId, 'Background taskId generated');
-  assert.strictEqual(bgExec64.url, 'http://localhost:8921', 'Localhost server URL successfully sniffed from stdout');
+    assert.strictEqual(bgExec64.success, true, 'Background command launched successfully');
+    assert.strictEqual(bgExec64.background, true, 'Execution flagged as background');
+    assert.strictEqual(bgExec64.status, 'running', 'Background process status is running');
+    assert.ok(bgExec64.taskId, 'Background taskId generated');
+    assert.strictEqual(bgExec64.url, bgUrl64, 'Localhost server URL successfully sniffed from stdout');
 
-  var bgTask64 = terminalManager.getBackgroundTaskStatus(bgExec64.taskId, 'sess_test_64');
-  assert.ok(bgTask64, 'Background task registered in terminalManager');
-  assert.strictEqual(bgTask64.url, 'http://localhost:8921', 'Task object retains detected URL');
+    var bgTask64 = terminalManager.getBackgroundTaskStatus(bgExec64.taskId, 'sess_test_64');
+    assert.ok(bgTask64, 'Background task registered in terminalManager');
+    assert.strictEqual(bgTask64.url, bgUrl64, 'Task object retains detected URL');
+  } finally {
+    // Always stop the server so failed assertions cannot leak a child process into later runs.
+    if (bgExec64 && bgExec64.taskId) {
+      stopRes64 = await terminalManager.stopBackgroundTask(bgExec64.taskId, 'sess_test_64');
+    }
+  }
 
-  // Stop the background server
-  var stopRes64 = await terminalManager.stopBackgroundTask(bgExec64.taskId, 'sess_test_64');
   assert.strictEqual(stopRes64.success, true, 'Background task stopped cleanly');
 
   console.log('✓ Vector 64 Passed: Background dev server execution, URL port sniffing, and task lifecycle verified.');

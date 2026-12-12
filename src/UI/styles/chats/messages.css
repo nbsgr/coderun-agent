@@ -333,6 +333,31 @@
   border-color: var(--vscode-widget-border, rgba(128, 128, 128, 0.28)) !important;
 }
 
+/* Consecutive bot chunks/continuations without a user prompt merge into one visual response */
+.cr-row--bot.cr-row--bot-cont {
+  margin-top: -10px;
+  padding-top: 0;
+}
+
+.cr-row--bot.cr-row--bot-cont .cr-bot-avatar {
+  visibility: hidden;
+  height: 0;
+  margin-top: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.cr-row--bot.cr-row--bot-cont .cr-bot-body {
+  border-top: 0 !important;
+  border-radius: 0 !important;
+}
+
+.cr-row--bot.cr-row--bot-cont-next .cr-bot-body {
+  border-bottom: 0 !important;
+  border-bottom-left-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+}
+
 /* ── Icons ─────────────────────────────────────────────── */
 .cr-icon { width: 14px; height: 14px; flex-shrink: 0; vertical-align: middle; }
 .cr-icon--check { color: #4ec9b0; }

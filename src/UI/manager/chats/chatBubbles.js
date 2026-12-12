@@ -251,6 +251,95 @@ export function appendBotCopyButton(body, text, timestamp) {
   return footer;
 }
 
+// Read classes from both real DOM nodes and lightweight test doubles.
+function hasCssClass(el, cls) {
+  if (!el) return false;
+  if (el.classList && typeof el.classList.contains === 'function') {
+    return el.classList.contains(cls);
+  }
+  var raw = typeof el.className === 'string' ? el.className : '';
+  return raw ? raw.split(/\s+/).indexOf(cls) !== -1 : false;
+}
+
+// Toggle a class only when the supplied node supports the DOM classList API.
+function setCssClass(el, cls, enabled) {
+  if (!el || !el.classList) return;
+  if (enabled && typeof el.classList.add === 'function') {
+    el.classList.add(cls);
+  } else if (!enabled && typeof el.classList.remove === 'function') {
+    el.classList.remove(cls);
+  }
+}
+
+// Return the trailing rendered bot bubble body (unwrapping sliding-window chunks) so continuations stay unified
+export function findTrailingBotBody(msgList) {
+  if (!msgList || !msgList.children) return null;
+  var kids = msgList.children;
+  for (var i = kids.length - 1; i >= 0; i--) {
+    var el = kids[i];
+    if (!el) continue;
+    if (hasCssClass(el, 'cr-window-bottom-spacer') || hasCssClass(el, 'cr-window-top-spacer')) {
+      continue;
+    }
+    var targetRow = el;
+    if (hasCssClass(el, 'cr-window-chunk') && el.children) {
+      targetRow = null;
+      for (var ci = el.children.length - 1; ci >= 0; ci--) {
+        if (el.children[ci]) {
+          targetRow = el.children[ci];
+          break;
+        }
+      }
+    }
+    if (!targetRow || !hasCssClass(targetRow, 'cr-row--bot')) {
+      return null;
+    }
+    return typeof targetRow.querySelector === 'function' ? targetRow.querySelector('.cr-bot-body') : null;
+  }
+  return null;
+}
+
+// Mark consecutive .cr-row--bot rows without an intervening user turn so chunk boundaries look like one response
+export function syncContinuationBotRows(msgList) {
+  if (!msgList || !msgList.children) return 0;
+  var markedCount = 0;
+  var prevWasBot = false;
+  var previousBotRow = null;
+
+  // Flatten window chunks while preserving chronological row order.
+  function visitNode(node) {
+    if (!node) return;
+    if (hasCssClass(node, 'cr-window-chunk') && node.children) {
+      for (var ci = 0; ci < node.children.length; ci++) {
+        visitNode(node.children[ci]);
+      }
+      return;
+    }
+    if (hasCssClass(node, 'cr-row--bot')) {
+      setCssClass(node, 'cr-row--bot-cont-next', false);
+      if (prevWasBot) {
+        setCssClass(node, 'cr-row--bot-cont', true);
+        setCssClass(previousBotRow, 'cr-row--bot-cont-next', true);
+        markedCount += 1;
+      } else {
+        setCssClass(node, 'cr-row--bot-cont', false);
+      }
+      prevWasBot = true;
+      previousBotRow = node;
+      return;
+    }
+    if (hasCssClass(node, 'cr-row--user') || hasCssClass(node, 'cr-compact-checkpoint')) {
+      prevWasBot = false;
+      previousBotRow = null;
+    }
+  }
+
+  for (var i = 0; i < msgList.children.length; i++) {
+    visitNode(msgList.children[i]);
+  }
+  return markedCount;
+}
+
 export function appendBotWrapper(msgList) {
   if (!msgList) return null;
   var welcome = msgList.querySelector('.cr-welcome-screen');
@@ -262,6 +351,7 @@ export function appendBotWrapper(msgList) {
   row.appendChild(av);
   row.appendChild(body);
   msgList.appendChild(row);
+  syncContinuationBotRows(msgList);
   return body;
 }
 

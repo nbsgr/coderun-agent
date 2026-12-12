@@ -58,7 +58,7 @@ function clearStreamTurn(chatCtx) {
   S.callingIndicator = null;
   S.media = null;
   S.fullResponse = '';
-  S.thinkingKey = 'reasoning_content';
+  S.thinkingKey = '';
   S.thinkBlock = null; S.iterationThinkBlock = null; S.thinkPre = null; S.thinkText = '';
   S.fullThinking = ''; S.iterationThinking = '';
   S.contentDiv = null; S.contentText = '';
@@ -215,10 +215,9 @@ function saveBotResponse(chatCtx, S) {
     if (S.sources && S.sources.length) extra.sources = S.sources;
     if (S.fullThinking) {
       extra.thinking = S.fullThinking;
-      if (S.thinkingKey) {
-        extra.thinkingKey = S.thinkingKey;
-        extra[S.thinkingKey] = S.fullThinking;
-      }
+      var thinkingKey = S.thinkingKey || 'reasoning_content';
+      extra.thinkingKey = thinkingKey;
+      extra[thinkingKey] = S.fullThinking;
     }
     if (S.media) extra.media = S.media;
     if (S._toolCalls && S._toolCalls.length) extra.tool_calls = S._toolCalls;
@@ -226,13 +225,12 @@ function saveBotResponse(chatCtx, S) {
     if (lastMsg && lastMsg.role === 'assistant' && lastMsg.content === (S.fullResponse || '')) {
       if (S.fullThinking && !lastMsg.thinking) {
         lastMsg.thinking = S.fullThinking;
-        if (S.thinkingKey) {
-          lastMsg.thinkingKey = S.thinkingKey;
-          lastMsg[S.thinkingKey] = S.fullThinking;
-        }
+        var existingThinkingKey = S.thinkingKey || 'reasoning_content';
+        lastMsg.thinkingKey = existingThinkingKey;
+        lastMsg[existingThinkingKey] = S.fullThinking;
       }
       if (S.media && !lastMsg.media) lastMsg.media = S.media;
-      if (S._toolCalls && S._toolCalls.length && !lastMsg.tool_calls) lastMsg.tool_calls = S._toolCalls;
+      if (S._toolCalls && S._toolCalls.length) lastMsg.tool_calls = S._toolCalls;
       return;
     }
     if (window.saveConversationMessage) {
@@ -245,9 +243,9 @@ function saveBotResponse(chatCtx, S) {
         tool_calls: S._toolCalls,
         timestamp: Date.now()
       };
-      if (S.thinkingKey) {
-        newAssistantMsg.thinkingKey = S.thinkingKey;
-        if (S.fullThinking) newAssistantMsg[S.thinkingKey] = S.fullThinking;
+      if (S.fullThinking) {
+        newAssistantMsg.thinkingKey = S.thinkingKey || 'reasoning_content';
+        newAssistantMsg[newAssistantMsg.thinkingKey] = S.fullThinking;
       }
       chatCtx.conversation.messages.push(newAssistantMsg);
     }
@@ -353,7 +351,7 @@ function handleStreamError(chatCtx, err, ev) {
     };
     if (S.fullThinking) {
       partialAssistant.thinking = S.fullThinking;
-      partialAssistant.thinkingKey = S.thinkingKey;
+      partialAssistant.thinkingKey = S.thinkingKey || 'reasoning_content';
     }
     if (S.sources && S.sources.length) partialAssistant.sources = S.sources;
     if (S.media) partialAssistant.media = S.media;
@@ -788,8 +786,9 @@ export function doContinue(chatCtx) {
     clearStreamTurn(chatCtx);
     S.fullResponse = '';
     if (!S.botBody || !S.botBody.parentNode) {
-      S.botBody = cb.appendBotWrapper(msgList);
-    } else if (typeof S.botBody.querySelector === 'function') {
+      S.botBody = cb.findTrailingBotBody(msgList) || cb.appendBotWrapper(msgList);
+    }
+    if (S.botBody && typeof S.botBody.querySelector === 'function') {
       var prevFooter = S.botBody.querySelector('.cr-bot-footer');
       if (prevFooter && prevFooter.parentNode) {
         prevFooter.parentNode.removeChild(prevFooter);
@@ -893,6 +892,61 @@ export function doContinue(chatCtx) {
   }
 }
 
+// Merge cumulative tool-call snapshots so saved partial calls retain their latest IDs and arguments.
+function mergeStreamingToolCallSnapshots(targetCalls, incomingCalls) {
+  if (!Array.isArray(targetCalls) || !Array.isArray(incomingCalls)) return targetCalls;
+  for (var incomingIndex = 0; incomingIndex < incomingCalls.length; incomingIndex++) {
+    var incoming = incomingCalls[incomingIndex];
+    if (!incoming || typeof incoming !== 'object') continue;
+    var match = null;
+    for (var targetIndex = 0; targetIndex < targetCalls.length; targetIndex++) {
+      var candidate = targetCalls[targetIndex];
+      if (!candidate) continue;
+      var sameIndex = typeof incoming.index === 'number' &&
+        typeof candidate.index === 'number' &&
+        incoming.index === candidate.index;
+      var sameId = incoming.id && candidate.id === incoming.id;
+      if (sameIndex || sameId) {
+        match = candidate;
+        break;
+      }
+    }
+
+    var incomingFunction = incoming.function || {};
+    var incomingArgs = incomingFunction.arguments !== undefined
+      ? incomingFunction.arguments
+      : incoming.arguments;
+    if (!match) {
+      var initialArgs = typeof incomingArgs === 'string'
+        ? incomingArgs
+        : (incomingArgs == null ? '' : JSON.stringify(incomingArgs));
+      targetCalls.push({
+        index: incoming.index,
+        id: incoming.id || '',
+        type: incoming.type || 'function',
+        function: {
+          name: incomingFunction.name || incoming.name || '',
+          arguments: initialArgs
+        }
+      });
+      continue;
+    }
+
+    if (typeof incoming.index === 'number') match.index = incoming.index;
+    if (incoming.id) match.id = incoming.id;
+    if (incoming.type) match.type = incoming.type;
+    if (!match.function || typeof match.function !== 'object') match.function = {};
+    var incomingName = incomingFunction.name || incoming.name;
+    if (incomingName) match.function.name = incomingName;
+    if (incomingArgs !== undefined && incomingArgs !== null) {
+      match.function.arguments = typeof incomingArgs === 'string'
+        ? incomingArgs
+        : JSON.stringify(incomingArgs);
+    }
+  }
+  return targetCalls;
+}
+
 export function handleEvent(chatCtx, ev, S) {
   if (!ev) return;
   console.log('[CHATSPACE] CHAT EVENT =', JSON.stringify(ev).substring(0, 500));
@@ -933,28 +987,7 @@ export function handleEvent(chatCtx, ev, S) {
       cb.removeTyping(S.botBody);
       cb.closeThinkBlock(S);
       cx.closeCurrentContentBlock(S);
-      for (var tci = 0; tci < msg.tool_calls.length; tci++) {
-        var tc = msg.tool_calls[tci];
-        var fnName = (tc.function && tc.function.name) || tc.name || '';
-        var fnArgs = (tc.function && tc.function.arguments) || tc.arguments || {};
-        if (fnName) {
-          var existing = null;
-          for (var j = 0; j < S._toolCalls.length; j++) {
-            if (S._toolCalls[j].index === tc.index || S._toolCalls[j].id === tc.id) {
-              existing = S._toolCalls[j];
-              break;
-            }
-          }
-          if (!existing) {
-            S._toolCalls.push({
-              index: tc.index,
-              id: tc.id || fnName + '_' + Date.now(),
-              type: tc.type || 'function',
-              function: { name: fnName, arguments: typeof fnArgs === 'string' ? fnArgs : JSON.stringify(fnArgs) }
-            });
-          }
-        }
-      }
+      mergeStreamingToolCallSnapshots(S._toolCalls, msg.tool_calls);
       for (var tci = 0; tci < msg.tool_calls.length; tci++) {
         var tc = msg.tool_calls[tci];
         var toolName = (tc.function && tc.function.name) || tc.name || '';

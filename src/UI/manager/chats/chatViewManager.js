@@ -517,16 +517,33 @@ export function renderChatSpace(container, conversation, options) {
       if (Array.isArray(prevStreamCtx.permissionQueue) && prevStreamCtx.permissionQueue.length) {
         chatCtx.permissionQueue = prevStreamCtx.permissionQueue.slice();
       }
-      S.botBody = cb.appendBotWrapper(msgList);
-      if (S.thinkText) {
-        cb.ensureThinkBlock(S);
-        if (S.thinkPre) S.thinkPre.textContent = S.thinkText;
+      var reusedActiveBody = cb.findTrailingBotBody(msgList);
+      S.botBody = reusedActiveBody || cb.appendBotWrapper(msgList);
+      if (reusedActiveBody && typeof reusedActiveBody.querySelector === 'function') {
+        var staleFooter = reusedActiveBody.querySelector('.cr-bot-footer');
+        if (staleFooter && staleFooter.parentNode) staleFooter.parentNode.removeChild(staleFooter);
       }
-      if (S.fullResponse) {
-        var restoredContentDiv = cb.appendContentBlock(S.botBody);
-        restoredContentDiv.innerHTML = cx.md(S.fullResponse);
-        restoredContentDiv.dataset.rawContent = S.fullResponse;
-        S.contentDiv = S.contentText ? restoredContentDiv : null;
+      if (S.thinkText) {
+        var existingThinkPres = typeof S.botBody.querySelectorAll === 'function' ? S.botBody.querySelectorAll('.cr-think-pre') : [];
+        var lastThinkPre = existingThinkPres.length > 0 ? existingThinkPres[existingThinkPres.length - 1] : null;
+        if (!lastThinkPre || lastThinkPre.textContent !== S.thinkText) {
+          cb.ensureThinkBlock(S);
+          if (S.thinkPre) S.thinkPre.textContent = S.thinkText;
+        }
+      }
+      var restoreContentText = reusedActiveBody ? (S.contentText || '') : (S.fullResponse || '');
+      if (restoreContentText) {
+        var existingContentBlocks = typeof S.botBody.querySelectorAll === 'function' ? S.botBody.querySelectorAll('.cr-content-block') : [];
+        var lastContentEl = existingContentBlocks.length > 0 ? existingContentBlocks[existingContentBlocks.length - 1] : null;
+        var alreadyShown = Boolean(lastContentEl && lastContentEl.dataset && lastContentEl.dataset.rawContent === restoreContentText);
+        if (!alreadyShown) {
+          var restoredContentDiv = cb.appendContentBlock(S.botBody);
+          restoredContentDiv.innerHTML = cx.md(restoreContentText);
+          restoredContentDiv.dataset.rawContent = restoreContentText;
+          S.contentDiv = S.contentText ? restoredContentDiv : null;
+        } else {
+          S.contentDiv = S.contentText ? lastContentEl : null;
+        }
       }
       cb.showCallingIndicator(S, cb.resolveCurrentModel(chatCtx, {}));
       se.setStreaming(chatCtx, true);

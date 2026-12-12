@@ -35,7 +35,7 @@ function extractResponsesErrorMessage(event) {
   return 'Responses stream failed.';
 }
 
-// Extract fallback reasoning summary/content text when a gateway emits reasoning only on output_item.done
+// Extract fallback reasoning summary/content text when a gateway emits reasoning only on output_item.done.
 function extractCompletedReasoningText(item) {
   if (!item || item.type !== 'reasoning') return '';
   var parts = [];
@@ -56,16 +56,37 @@ function extractCompletedReasoningText(item) {
   return parts.join('\n').trim();
 }
 
-// Create a per-stream parser converting Responses SSE events to CodeRun stream chunks
+// Recover completed output text when a gateway omits output_text.delta events.
+function extractCompletedOutputText(item) {
+  if (!item || item.type !== 'message' || !Array.isArray(item.content)) return '';
+  var parts = [];
+  for (var i = 0; i < item.content.length; i++) {
+    var part = item.content[i];
+    if (part && part.type === 'output_text' && typeof part.text === 'string') {
+      parts.push(part.text);
+    }
+  }
+  return parts.join('');
+}
+
+// Create a per-stream parser converting Responses SSE events to CodeRun stream chunks.
 export function createResponsesStreamParser() {
   var functionCallsByOutputIdx = {};
   var reasoningStreamedByOutIdx = {};
+  var outputTextStreamedByOutIdx = {};
   var nextToolIndex = 0;
 
   // Handle function_call and reasoning item addition/completion without duplicating streamed deltas
   function parseOutputItemEvent(event, isDone) {
     var item = event && event.item;
     var outIdx = (typeof event.output_index === 'number') ? event.output_index : 0;
+    if (isDone && item && item.type === 'message' && !outputTextStreamedByOutIdx[outIdx]) {
+      var completedText = extractCompletedOutputText(item);
+      if (completedText) {
+        outputTextStreamedByOutIdx[outIdx] = true;
+        return { content: completedText };
+      }
+    }
     if (isDone && item && item.type === 'reasoning' && !reasoningStreamedByOutIdx[outIdx]) {
       var doneReasonText = extractCompletedReasoningText(item);
       if (doneReasonText) {
@@ -87,11 +108,12 @@ export function createResponsesStreamParser() {
       };
       nextToolIndex += 1;
       functionCallsByOutputIdx[outIdx] = slot;
-    } else {
-      if (item.call_id) slot.id = item.call_id;
-      else if (item.id && !slot.id) slot.id = item.id;
-      if (item.name && !slot.name) slot.name = item.name;
     }
+    var previousId = slot.id;
+    var previousName = slot.name;
+    if (item.call_id) slot.id = item.call_id;
+    else if (item.id && !slot.id) slot.id = item.id;
+    if (item.name) slot.name = item.name;
 
     var argText = '';
     if (typeof item.arguments === 'string' && item.arguments.length > 0 && !slot.hasStreamedArgs) {
@@ -99,7 +121,8 @@ export function createResponsesStreamParser() {
       slot.hasStreamedArgs = true;
     }
 
-    if (isDone && !argText && slot.hasStreamedArgs) {
+    var metadataChanged = slot.id !== previousId || slot.name !== previousName;
+    if (isDone && !argText && slot.hasStreamedArgs && !metadataChanged) {
       return null;
     }
 
@@ -124,7 +147,9 @@ export function createResponsesStreamParser() {
     var evType = event.type || '';
 
     if (evType === 'response.output_text.delta') {
-      return event.delta ? { content: String(event.delta) } : null;
+      if (!event.delta) return null;
+      outputTextStreamedByOutIdx[typeof event.output_index === 'number' ? event.output_index : 0] = true;
+      return { content: String(event.delta) };
     }
 
     if (evType === 'response.reasoning_summary_text.delta' || evType === 'response.reasoning_text.delta') {

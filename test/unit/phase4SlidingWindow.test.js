@@ -11,6 +11,7 @@ import * as jcs from '../../src/extension/repository/chats/jsonlChatStore.js';
 import * as csa from '../../src/extension/repository/chats/conversationStorageAdapter.js';
 import * as csv from '../../src/extension/manager/chats/conversationsService.js';
 import * as sw from '../../src/UI/manager/chats/slidingWindowController.js';
+import * as cb from '../../src/UI/manager/chats/chatBubbles.js';
 import * as cv from '../../src/UI/manager/dashboard/conversationStore.js';
 import * as ds from '../../src/UI/manager/dashboard/dashboardState.js';
 
@@ -378,6 +379,62 @@ export async function runPhase4SlidingWindowTests() {
     sw.handleSlidingWindowScroll(staleChatCtx);
     at.strictEqual(staleChatCtx._slidingWin.topSpacerHeightPx, 0, 'Stale topSpacerHeightPx resets to 0 when no older messages remain');
     at.strictEqual(staleSpacerEl.style.height, '0px', 'Stale .cr-window-top-spacer DOM height resets to 0px');
+
+    // Consecutive bot chunks merge visually without duplicate avatars, and findTrailingBotBody reuses last chunk's body
+    // Build a minimal classList node so this test exercises chunk traversal without a browser DOM.
+    function makeClassEl(clsList, kids) {
+      var set = new Set(clsList || []);
+      // Check whether the fake node contains a requested CSS class.
+      function hasCls(c) { return set.has(c); }
+      // Add a class to the fake node's private set.
+      function addCls(c) { set.add(c); }
+      // Remove a class from the fake node's private set.
+      function remCls(c) { set.delete(c); }
+      // Locate the fake bot body among the row's direct children.
+      function findChild(sel) {
+        if (sel === '.cr-bot-body') {
+          for (var qi = 0; qi < el.children.length; qi++) {
+            if (el.children[qi] && el.children[qi].classList && el.children[qi].classList.contains('cr-bot-body')) {
+              return el.children[qi];
+            }
+          }
+        }
+        return null;
+      }
+      var el = {
+        children: kids || [],
+        classList: {
+          contains: hasCls,
+          add: addCls,
+          remove: remCls
+        },
+        querySelector: findChild
+      };
+      return el;
+    }
+    var bBody1 = makeClassEl(['cr-bot-body']);
+    var bBody2 = makeClassEl(['cr-bot-body']);
+    var bBody3 = makeClassEl(['cr-bot-body']);
+    var rowUser = makeClassEl(['cr-row', 'cr-row--user']);
+    var rowBot1 = makeClassEl(['cr-row', 'cr-row--bot'], [bBody1]);
+    var rowBot2 = makeClassEl(['cr-row', 'cr-row--bot'], [bBody2]);
+    var rowBot3 = makeClassEl(['cr-row', 'cr-row--bot'], [bBody3]);
+    var mockChunkA = makeClassEl(['cr-window-chunk'], [rowUser, rowBot1]);
+    var mockChunkB = makeClassEl(['cr-window-chunk'], [rowBot2]);
+    var mockChunkC = makeClassEl(['cr-window-chunk'], [rowBot3]);
+    var mockBotSpacer = makeClassEl(['cr-window-bottom-spacer']);
+    var mockList = makeClassEl(['cr-msg-list'], [mockChunkA, mockChunkB, mockChunkC, mockBotSpacer]);
+
+    var contMarked = cb.syncContinuationBotRows(mockList);
+    at.strictEqual(contMarked, 2, 'Two continuation bot chunks marked cr-row--bot-cont');
+    at.strictEqual(rowBot1.classList.contains('cr-row--bot-cont'), false, 'First bot row keeps avatar');
+    at.strictEqual(rowBot2.classList.contains('cr-row--bot-cont'), true, 'Chunk 2 continuation hides duplicate avatar');
+    at.strictEqual(rowBot3.classList.contains('cr-row--bot-cont'), true, 'Chunk 3 continuation hides duplicate avatar');
+    at.strictEqual(rowBot1.classList.contains('cr-row--bot-cont-next'), true, 'First bot body joins to its following chunk');
+    at.strictEqual(rowBot2.classList.contains('cr-row--bot-cont-next'), true, 'Intermediate bot body joins to its following chunk');
+    at.strictEqual(rowBot3.classList.contains('cr-row--bot-cont-next'), false, 'Final bot body keeps its rounded lower edge');
+    at.strictEqual(cb.findTrailingBotBody(mockList), bBody3, 'findTrailingBotBody unwraps trailing chunk past bottom spacer');
+
     console.log('Phase 4 Pure UI Sliding Window Logic Passed.');
 
     // Test 4: Host conversationsService Bidirectional IPC & Budget Attachment
