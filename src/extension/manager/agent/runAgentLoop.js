@@ -266,6 +266,13 @@ export async function runAgentLoop(userPrompt, config, options) {
     });
   }
   uh.seedImmutableUiHistory(sessionCtx, history);
+  if (userPrompt && !isContinuation) {
+    uh.ensureTurnUserPromptInMirror(sessionCtx, userPrompt, {
+      model: config && config.model,
+      provider: config && config.provider,
+      images: options.images || []
+    });
+  }
   function sendHistoryUpdate() {
     hs.forwardHistoryUpdate(messages, initialLength, sendEvent, sessionCtx, config);
   }

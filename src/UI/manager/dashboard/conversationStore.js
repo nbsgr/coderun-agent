@@ -778,11 +778,13 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
       }
       var windowStartSeq = Number(conversation.windowStartSeq) || 0;
       var windowSliceStart = 0;
+      var matchedWindowStart = !convWindowed || windowStartSeq <= 0;
       if (convWindowed && windowStartSeq > 0) {
         for (var ws = 0; ws < newMessages.length; ws++) {
           var wsMsg = newMessages[ws];
           if (wsMsg && typeof wsMsg.seq === 'number' && wsMsg.seq >= windowStartSeq) {
             windowSliceStart = ws;
+            matchedWindowStart = true;
             break;
           }
         }
@@ -853,41 +855,94 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
         mergedAll.push(nMsg);
       }
       if (mergedAll.length > 0) {
-        conversation.messages = mergedAll;
+        // When host only sent a post-checkpoint tail slice on a windowed chat, keep earlier loaded UI window messages intact
+        var firstMergedSeq = (mergedAll[0] && typeof mergedAll[0].seq === 'number') ? mergedAll[0].seq : 0;
+        var hasPreservedOlderPrefix = Boolean(convWindowed && firstOldSeq > 0 && (firstMergedSeq > firstOldSeq || !matchedWindowStart));
+        if (hasPreservedOlderPrefix) {
+          var preservedPrefix = [];
+          var mergedSeqSet = Object.create(null);
+          var mergedMsgIdSet = Object.create(null);
+          for (var mi = 0; mi < mergedAll.length; mi++) {
+            if (typeof mergedAll[mi].seq === 'number' && mergedAll[mi].seq > 0) mergedSeqSet[mergedAll[mi].seq] = true;
+            if (mergedAll[mi].msgId) mergedMsgIdSet[mergedAll[mi].msgId] = true;
+          }
+          for (var pi = 0; pi < (conversation.messages || []).length; pi++) {
+            var pOld = conversation.messages[pi];
+            if (!pOld) continue;
+            if (typeof pOld.seq === 'number' && pOld.seq > 0 && mergedSeqSet[pOld.seq]) continue;
+            if (pOld.msgId && mergedMsgIdSet[pOld.msgId]) continue;
+            if (firstMergedSeq > 0 && typeof pOld.seq === 'number' && pOld.seq >= firstMergedSeq) continue;
+            preservedPrefix.push(pOld);
+          }
+          conversation.messages = preservedPrefix.concat(mergedAll);
+        } else {
+          conversation.messages = mergedAll;
+        }
         if (convWindowed) {
-          conversation.totalMessageCount = (Number(conversation.windowStartIndex) || 0) + mergedAll.length;
+          conversation.totalMessageCount = (Number(conversation.windowStartIndex) || 0) + conversation.messages.length;
           // Send delta only for the active trailing turn so IPC stays compact
-          var tailDeltaStart = mergedAll.length - 1;
-          while (tailDeltaStart > 0 && mergedAll[tailDeltaStart] && mergedAll[tailDeltaStart].role !== 'user') {
+          var tailDeltaStart = conversation.messages.length - 1;
+          while (tailDeltaStart > 0 && conversation.messages[tailDeltaStart] && conversation.messages[tailDeltaStart].role !== 'user') {
             tailDeltaStart--;
           }
-          deltaUpserts = mergedAll.slice(Math.max(0, tailDeltaStart));
+          deltaUpserts = conversation.messages.slice(Math.max(0, tailDeltaStart));
         }
       }
     } else {
       var lastUserIdx = -1;
+      var existingTailBySeq = Object.create(null);
+      var existingTailByMsgId = Object.create(null);
       for (var i = conversation.messages.length - 1; i >= 0; i--) {
-        if (conversation.messages[i].role === 'user') {
+        if (lastUserIdx === -1 && conversation.messages[i] && conversation.messages[i].role === 'user') {
           lastUserIdx = i;
+        }
+        var emItem = conversation.messages[i];
+        if (emItem && typeof emItem.seq === 'number' && emItem.seq > 0) {
+          existingTailBySeq[emItem.seq] = { idx: i, msg: emItem };
+        }
+        if (emItem && emItem.msgId) {
+          existingTailByMsgId[emItem.msgId] = { idx: i, msg: emItem };
+        }
+      }
+
+      // If host sent a larger tail array containing earlier turns too, only consider messages from its latest user prompt onward
+      var candStartIdx = 0;
+      for (var lu = newMessages.length - 1; lu >= 0; lu--) {
+        var luMsg = newMessages[lu];
+        if (luMsg && luMsg.role === 'user' && !luMsg.isSystemFeedback && luMsg.kind !== 'notice' && luMsg.kind !== 'checkpoint') {
+          candStartIdx = lu + 1;
           break;
         }
       }
 
       var msgsToAppend = [];
-      for (var k = 0; k < newMessages.length; k++) {
+      var seenAppendSeq = Object.create(null);
+      for (var k = candStartIdx; k < newMessages.length; k++) {
         var cand = newMessages[k];
         if (!cand) continue;
         if (k === 0 && cand.role === 'user') continue;
         if (cand.kind === 'checkpoint' || cand.kind === 'notice' || cand._isCompactedCheckpoint || cand._isCompactedFoldGroup || cand.isSystemFeedback || cand.source === 'runtime_feedback') continue;
         var candText = typeof cand.content === 'string' ? cand.content.trim() : '';
         if (candText.startsWith('## COMPACTED CONTEXT CHECKPOINT') || candText.startsWith('[SYSTEM RUNTIME NOTICE:') || candText.startsWith('[Earlier steps in this task (')) continue;
+        if (typeof cand.seq === 'number' && cand.seq > 0) {
+          if (seenAppendSeq[cand.seq]) continue;
+          seenAppendSeq[cand.seq] = true;
+          if (existingTailBySeq[cand.seq] && lastUserIdx !== -1 && existingTailBySeq[cand.seq].idx <= lastUserIdx) {
+            continue;
+          }
+        }
+        var prevCand = (typeof cand.seq === 'number' && existingTailBySeq[cand.seq] && existingTailBySeq[cand.seq].msg) ||
+          (cand.msgId && existingTailByMsgId[cand.msgId] && existingTailByMsgId[cand.msgId].msg) ||
+          null;
         var item = Object.assign({}, cand);
         ensureUiMsgId(item);
-        if (!item.model) item.model = ds.state.selectedModel || '';
-        if (!item.provider) item.provider = ds.state.selectedProvider || '';
+        if (!item.model) item.model = (prevCand && prevCand.model) || ds.state.selectedModel || '';
+        if (!item.provider) item.provider = (prevCand && prevCand.provider) || ds.state.selectedProvider || '';
         if (item.thinkingKey && item.thinking && !item[item.thinkingKey]) {
           item[item.thinkingKey] = item.thinking;
         }
+        pt.preserveExistingToolFields(item, prevCand);
+        pt.preserveExistingAssistantFields(item, prevCand);
         msgsToAppend.push(item);
       }
 

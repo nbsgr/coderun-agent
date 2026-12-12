@@ -82,6 +82,44 @@ export function seedImmutableUiHistory(sessionCtx, rawHistory) {
   return seeded;
 }
 
+// Seed the active userPrompt into immutableUiMessages once at turn start when not already present at the tail
+export function ensureTurnUserPromptInMirror(sessionCtx, userPrompt, opts) {
+  if (!sessionCtx || !userPrompt) return null;
+  if (!Array.isArray(sessionCtx.immutableUiMessages)) {
+    sessionCtx.immutableUiMessages = [];
+  }
+  var mirror = sessionCtx.immutableUiMessages;
+  var lastUser = null;
+  for (var i = mirror.length - 1; i >= 0; i--) {
+    var item = mirror[i];
+    if (item && item.role === 'user' && item.kind !== 'notice' && item.kind !== 'checkpoint' && !item.isSystemFeedback) {
+      lastUser = item;
+      break;
+    }
+  }
+  var targetText = String(userPrompt).trim();
+  if (lastUser && typeof lastUser.content === 'string' && lastUser.content.trim() === targetText) {
+    return lastUser;
+  }
+  var o = opts || {};
+  var userEntry = {
+    role: 'user',
+    kind: 'user',
+    content: String(userPrompt),
+    model: o.model || '',
+    provider: o.provider || ''
+  };
+  if (Array.isArray(o.images) && o.images.length > 0) {
+    userEntry.images = o.images.slice();
+  }
+  if (!sessionCtx._hostSeqState || typeof sessionCtx._hostSeqState !== 'object') {
+    sessionCtx._hostSeqState = { _nextSeq: 1 };
+  }
+  var stamped = acs.assignHostMessageSeqAndKind([userEntry], sessionCtx._hostSeqState)[0];
+  mirror.push(stamped);
+  return stamped;
+}
+
 // Estimate the active mirror footprint without allocating a serialized copy of large tool outputs.
 export function estimateImmutableUiHistoryBytes(messages) {
   if (!Array.isArray(messages)) return 0;
@@ -212,26 +250,35 @@ function mergePreservedToolMessage(existingMsg, incomingMsg) {
 }
 
 // Reconcile runtime messages into an immutable append/upsert mirror protected from LLM context eviction
-export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
+export function syncImmutableUiHistory(sessionCtx, cleanMessages, sourceRefs) {
   if (!sessionCtx || !Array.isArray(cleanMessages)) {
     return Array.isArray(cleanMessages) ? cleanMessages : [];
   }
   if (!Array.isArray(sessionCtx.immutableUiMessages)) {
     sessionCtx.immutableUiMessages = [];
   }
+  if (!sessionCtx._mirrorSeqBySourceRef || typeof sessionCtx._mirrorSeqBySourceRef.get !== 'function') {
+    sessionCtx._mirrorSeqBySourceRef = new WeakMap();
+  }
+  var seqBySourceRef = sessionCtx._mirrorSeqBySourceRef;
   var mirror = sessionCtx.immutableUiMessages;
 
-  // Build quick lookup maps by seq, tool_call_id, and assistant tool_call IDs already persisted
+  // Build quick lookup maps by seq, tool_call_id, assistant tool_call IDs, and ordered real user prompts
   var toolIndexById = {};
   var asstIndexByCallId = {};
   var seqIndexBySeq = {};
+  var mirrorUsers = [];
+  var lastMirrorUserIdx = -1;
   for (var mi = 0; mi < mirror.length; mi++) {
     var mItem = mirror[mi];
     if (!mItem) continue;
     if (typeof mItem.seq === 'number' && Number.isFinite(mItem.seq) && mItem.seq > 0) {
       seqIndexBySeq[mItem.seq] = mi;
     }
-    if (mItem.role === 'tool' && mItem.tool_call_id) {
+    if (mItem.role === 'user' && mItem.kind !== 'notice' && mItem.kind !== 'checkpoint' && !mItem.isSystemFeedback) {
+      mirrorUsers.push({ idx: mi, msg: mItem });
+      lastMirrorUserIdx = mi;
+    } else if (mItem.role === 'tool' && mItem.tool_call_id) {
       toolIndexById[mItem.tool_call_id] = mi;
     } else if (mItem.role === 'assistant' && Array.isArray(mItem.tool_calls)) {
       for (var tci = 0; tci < mItem.tool_calls.length; tci++) {
@@ -246,10 +293,17 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
   // Upsert clean messages into mirror in order so evicted or compacted turns never overwrite full history
   var isCompactedView = Boolean(sessionCtx.contextCompacted || sessionCtx.contextEvicted || sessionCtx._isTailHydratedHistory);
   var wireToOrig = (sessionCtx._wireIdToOrigId && typeof sessionCtx._wireIdToOrigId === 'object') ? sessionCtx._wireIdToOrigId : {};
+  var seenCleanUsers = 0;
   for (var ri = 0; ri < cleanMessages.length; ri++) {
     var msg = cleanMessages[ri];
     if (!msg) continue;
-    var msgSeq = (typeof msg.seq === 'number' && Number.isFinite(msg.seq) && msg.seq > 0) ? msg.seq : 0;
+    var rawSrcRef = (Array.isArray(sourceRefs) && sourceRefs[ri] && typeof sourceRefs[ri] === 'object')
+      ? sourceRefs[ri]
+      : null;
+    var trackedSeq = (rawSrcRef && seqBySourceRef.get(rawSrcRef)) || 0;
+    var msgSeq = (typeof msg.seq === 'number' && Number.isFinite(msg.seq) && msg.seq > 0)
+      ? msg.seq
+      : trackedSeq;
     if (msg._isCompactedFoldGroup || (typeof msg.content === 'string' && msg.content.trim().indexOf('[Earlier steps in this task (') === 0)) {
       continue;
     }
@@ -266,6 +320,9 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
       }
       if (matchedToolIdx !== -1) {
         mirror[matchedToolIdx] = mergePreservedToolMessage(mirror[matchedToolIdx], msg);
+        if (rawSrcRef && mirror[matchedToolIdx] && typeof mirror[matchedToolIdx].seq === 'number') {
+          seqBySourceRef.set(rawSrcRef, mirror[matchedToolIdx].seq);
+        }
         continue;
       }
       if (isCompactedView && isCompactedOrTrimmedToolStub(msg)) {
@@ -293,40 +350,75 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
         mirror[matchedAsstIdx] = cloneMessageSafely(
           wg.mergePreservedAssistantMessage(mirror[matchedAsstIdx], msg, wireToOrig, isCompactedView)
         );
+        if (rawSrcRef && mirror[matchedAsstIdx] && typeof mirror[matchedAsstIdx].seq === 'number') {
+          seqBySourceRef.set(rawSrcRef, mirror[matchedAsstIdx].seq);
+        }
         continue;
       }
       // Never duplicate or append a Stage 3/6 trimmed assistant artifact from a compacted wire array
       if (wg.isCompactedWireText(msg.content) || wg.hasTrimmedToolCallArgs(msg)) {
         continue;
       }
-      if (isCompactedView && (!Array.isArray(msg.tool_calls) || msg.tool_calls.length === 0)) {
-        var matchedPlainAsst = false;
-        for (var ai = mirror.length - 1; ai >= 0; ai--) {
-          if (mirror[ai] && mirror[ai].role === 'assistant' && mirror[ai].content === msg.content) {
-            matchedPlainAsst = true;
+      if (!Array.isArray(msg.tool_calls) || msg.tool_calls.length === 0) {
+        var searchFloor = isCompactedView ? 0 : Math.max(0, lastMirrorUserIdx + 1);
+        var matchedPlainIdx = -1;
+        for (var ai = mirror.length - 1; ai >= searchFloor; ai--) {
+          if (mirror[ai] && mirror[ai].role === 'assistant' && (!Array.isArray(mirror[ai].tool_calls) || mirror[ai].tool_calls.length === 0) && mirror[ai].content === msg.content) {
+            matchedPlainIdx = ai;
             break;
           }
         }
-        if (matchedPlainAsst) continue;
+        if (matchedPlainIdx !== -1) {
+          if (rawSrcRef && mirror[matchedPlainIdx] && typeof mirror[matchedPlainIdx].seq === 'number') {
+            seqBySourceRef.set(rawSrcRef, mirror[matchedPlainIdx].seq);
+          }
+          continue;
+        }
       }
     }
 
     if (msg.role === 'user') {
+      var userOrdinal = seenCleanUsers;
+      seenCleanUsers += 1;
       if (msgSeq > 0 && Object.prototype.hasOwnProperty.call(seqIndexBySeq, msgSeq) && mirror[seqIndexBySeq[msgSeq]] && mirror[seqIndexBySeq[msgSeq]].role === 'user') {
         continue;
+      }
+      var incomingUserText = typeof msg.content === 'string' ? msg.content : '';
+      // Match positional un-seq'd wire user prompt (including alternation-merged notices) without duplicating across sync calls
+      if (!isCompactedView && userOrdinal < mirrorUsers.length) {
+        var posUser = mirrorUsers[userOrdinal].msg;
+        var posText = (posUser && typeof posUser.content === 'string') ? posUser.content : '';
+        var sameOrMergedPos = Boolean(
+          posText === incomingUserText ||
+          (posText && incomingUserText.indexOf(posText + '\n\n') === 0)
+        );
+        if (sameOrMergedPos) {
+          if (rawSrcRef && posUser && typeof posUser.seq === 'number') {
+            seqBySourceRef.set(rawSrcRef, posUser.seq);
+          }
+          continue;
+        }
       }
       if (!isCompactedView && ri < mirror.length && mirror[ri] && mirror[ri].role === 'user' && mirror[ri].content === msg.content) {
         continue;
       }
       if (isCompactedView) {
-        var matchedUser = false;
+        var matchedExistingUser = null;
         for (var ui = mirror.length - 1; ui >= 0; ui--) {
-          if (mirror[ui] && mirror[ui].role === 'user' && mirror[ui].content === msg.content) {
-            matchedUser = true;
+          var mu = mirror[ui];
+          if (!mu || mu.role !== 'user' || mu.kind === 'notice' || mu.kind === 'checkpoint') continue;
+          var muText = typeof mu.content === 'string' ? mu.content : '';
+          if (muText === incomingUserText || (muText && incomingUserText.indexOf(muText + '\n\n') === 0)) {
+            matchedExistingUser = mu;
             break;
           }
         }
-        if (matchedUser) continue;
+        if (matchedExistingUser) {
+          if (rawSrcRef && typeof matchedExistingUser.seq === 'number') {
+            seqBySourceRef.set(rawSrcRef, matchedExistingUser.seq);
+          }
+          continue;
+        }
       }
     }
 
@@ -338,6 +430,13 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages) {
     clonedEntry = stampedPair[0];
     var pushedIdx = mirror.length;
     mirror.push(clonedEntry);
+    if (clonedEntry.role === 'user' && clonedEntry.kind !== 'notice' && clonedEntry.kind !== 'checkpoint' && !clonedEntry.isSystemFeedback) {
+      mirrorUsers.push({ idx: pushedIdx, msg: clonedEntry });
+      lastMirrorUserIdx = pushedIdx;
+    }
+    if (rawSrcRef && typeof clonedEntry.seq === 'number' && clonedEntry.seq > 0) {
+      seqBySourceRef.set(rawSrcRef, clonedEntry.seq);
+    }
     if (typeof clonedEntry.seq === 'number' && Number.isFinite(clonedEntry.seq) && clonedEntry.seq > 0) {
       seqIndexBySeq[clonedEntry.seq] = pushedIdx;
     }

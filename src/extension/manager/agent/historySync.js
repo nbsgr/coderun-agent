@@ -8,8 +8,9 @@ import * as uh from './uiHistoryMirrorService.js';
 // CONVERSATION HISTORY UI SYNC
 // ==========================================
 
-export function extractCleanUiMessagesForSync(messages, sessionCtx) {
+function extractCleanUiMessagesWithRefs(messages, sessionCtx) {
   var convMsgs = [];
+  var sourceRefs = [];
   var isPartialContext = Boolean(sessionCtx && (sessionCtx.contextCompacted || sessionCtx.contextEvicted));
   for (var i = 0; i < messages.length; i++) {
     var rawMsg = messages[i];
@@ -27,12 +28,14 @@ export function extractCleanUiMessagesForSync(messages, sessionCtx) {
         delete restored._originalUserContent;
         delete restored._isCompactedCheckpoint;
         convMsgs.push(restored);
+        sourceRefs.push(rawMsg);
       } else {
         isPartialContext = true;
       }
       continue;
     }
     convMsgs.push(Object.assign({}, rawMsg));
+    sourceRefs.push(rawMsg);
   }
   if (isPartialContext && convMsgs.length > 0) {
     var lastRealUserIdx = -1;
@@ -44,18 +47,25 @@ export function extractCleanUiMessagesForSync(messages, sessionCtx) {
     }
     if (lastRealUserIdx !== -1) {
       convMsgs = convMsgs.slice(lastRealUserIdx + 1);
+      sourceRefs = sourceRefs.slice(lastRealUserIdx + 1);
     } else if (convMsgs[0] && convMsgs[0].role === 'user') {
       convMsgs = convMsgs.slice(1);
+      sourceRefs = sourceRefs.slice(1);
     }
   }
-  return convMsgs;
+  return { convMsgs: convMsgs, sourceRefs: sourceRefs };
+}
+
+export function extractCleanUiMessagesForSync(messages, sessionCtx) {
+  return extractCleanUiMessagesWithRefs(messages, sessionCtx).convMsgs;
 }
 
 export function forwardHistoryUpdate(messages, initialLength, sendEvent, sessionCtx, config) {
   try {
-    var convMsgs = extractCleanUiMessagesForSync(messages, sessionCtx);
+    var extracted = extractCleanUiMessagesWithRefs(messages, sessionCtx);
+    var convMsgs = extracted.convMsgs;
     if (sessionCtx) {
-      convMsgs = uh.syncImmutableUiHistory(sessionCtx, convMsgs);
+      convMsgs = uh.syncImmutableUiHistory(sessionCtx, convMsgs, extracted.sourceRefs);
     }
     for (var i = 0; i < convMsgs.length; i++) {
       var m = convMsgs[i];

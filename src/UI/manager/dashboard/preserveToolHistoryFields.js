@@ -70,5 +70,10 @@ export function preserveExistingAssistantFields(nextMsg, existingMsg) {
       nextMsg.tool_calls = existingMsg.tool_calls.slice();
     }
   }
+  if (!nextMsg.thinking && existingMsg.thinking) nextMsg.thinking = existingMsg.thinking;
+  if (!nextMsg.reasoning_content && existingMsg.reasoning_content) nextMsg.reasoning_content = existingMsg.reasoning_content;
+  if (!nextMsg.thought && existingMsg.thought) nextMsg.thought = existingMsg.thought;
+  if (!nextMsg.reasoning && existingMsg.reasoning) nextMsg.reasoning = existingMsg.reasoning;
+  if (!nextMsg.thinkingKey && existingMsg.thinkingKey) nextMsg.thinkingKey = existingMsg.thinkingKey;
   return nextMsg;
 }

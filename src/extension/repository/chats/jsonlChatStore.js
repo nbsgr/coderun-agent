@@ -977,87 +977,120 @@ export async function writeFullJsonlConversation(chatsDir, conv, opts) {
   return await writeJsonlConversationStream(chatsDir, conv, iterateConversationMessages(), opts);
 }
 
+// Write a full jsonl_v1 conversation stream while caller already holds enqueueJsonlOperation(conv.id)
+async function writeJsonlConversationStreamUnlocked(chatsDir, conv, messageStream, opts) {
+  await tb.beginBlobStorageWrite();
+  try {
+    await fs.promises.mkdir(chatsDir, { recursive: true });
+    var p = resolveJsonlPaths(chatsDir, conv.id);
+    var tmpJsonlPath = buildTempPath(p.jsonlPath);
+    var headObj = extractHeaderFromConversation(conv, conv.id);
+    var indexBuilder = createPagedIndexBuilder(chatsDir, conv.id);
+    var offset = 0;
+    var expectedPayloadHash = cr.createHash('sha256');
+    var maxSeq = Math.max(0, (Number(headObj._nextSeq) || 1) - 1);
+    var previewMessages = [];
+
+    var fh = await fs.promises.open(tmpJsonlPath, 'w');
+    try {
+      var chunkLines = [];
+      var chunkBytes = 0;
+      for await (var sourceMessage of messageStream) {
+        var extRes = await tb.externalizeToolMessageBlobs(chatsDir, sourceMessage, opts);
+        var storedMsg = extRes.message;
+        if (storedMsg && typeof storedMsg.seq === 'number' && storedMsg.seq > maxSeq) {
+          maxSeq = Math.floor(storedMsg.seq);
+        }
+        var lineStr = JSON.stringify(storedMsg) + '\n';
+        var lineLen = Buffer.byteLength(lineStr, 'utf8');
+        expectedPayloadHash.update(lineStr, 'utf8');
+        await appendPagedIndexEntry(indexBuilder, buildIndexEntry(storedMsg, offset, lineLen, extRes.blobHashes));
+        offset += lineLen;
+        previewMessages.push(storedMsg);
+        if (previewMessages.length > 25) previewMessages.shift();
+        chunkLines.push(lineStr);
+        chunkBytes += lineLen;
+        if (chunkBytes >= 4194304) {
+          await fh.write(chunkLines.join(''), null, 'utf8');
+          chunkLines = [];
+          chunkBytes = 0;
+        }
+      }
+      if (chunkLines.length > 0) {
+        await fh.write(chunkLines.join(''), null, 'utf8');
+      }
+    } finally {
+      await fh.close();
+    }
+
+    headObj = Object.assign(headObj, extractHeaderFromConversation(conv, conv.id));
+    var expectedPayloadDigest = expectedPayloadHash.digest('hex');
+    var actualPayloadDigest = await computeFileSha256(tmpJsonlPath);
+    if (actualPayloadDigest !== expectedPayloadDigest) {
+      await fs.promises.unlink(tmpJsonlPath);
+      throw new Error('JSONL payload integrity verification failed for conversation ' + conv.id);
+    }
+
+    headObj._nextSeq = Math.max(Number(headObj._nextSeq) || 1, maxSeq + 1);
+    await renameAtomicWithRetry(tmpJsonlPath, p.jsonlPath);
+
+    var idxObj = await finalizePagedIndexBuilder(indexBuilder, { fileBytes: offset, deadBytes: 0 });
+    var idxBytes = Buffer.byteLength(JSON.stringify(idxObj), 'utf8');
+    var headBytes = await writeJsonAtomic(p.headPath, headObj);
+    var totalSizeBytes = offset + idxBytes + headBytes;
+    var preview = computePreviewFromMessages(previewMessages, conv.preview);
+    var metaObj = buildMetaFromHeaderAndStats(headObj, indexBuilder.entryCount, totalSizeBytes, preview);
+    await writeJsonAtomic(p.metaPath, metaObj);
+
+    return {
+      ok: true,
+      storageFormat: JSONL_FORMAT_VERSION,
+      messageCount: indexBuilder.entryCount,
+      jsonlBytes: offset,
+      sizeBytes: totalSizeBytes,
+      head: headObj,
+      meta: metaObj
+    };
+  } finally {
+    tb.endBlobStorageWrite();
+  }
+}
+
 // Persist an async message stream without materializing the conversation's full messages array.
 export async function writeJsonlConversationStream(chatsDir, conv, messageStream, opts) {
   if (!chatsDir || !conv || !conv.id || !messageStream || typeof messageStream[Symbol.asyncIterator] !== 'function') {
     return { ok: false, error: 'Missing chatsDir, conv.id, or async message stream' };
   }
   return await enqueueJsonlOperation(conv.id, async function executeFullJsonlWrite() {
-    await tb.beginBlobStorageWrite();
-    try {
-      await fs.promises.mkdir(chatsDir, { recursive: true });
-      var p = resolveJsonlPaths(chatsDir, conv.id);
-      var tmpJsonlPath = buildTempPath(p.jsonlPath);
-      var headObj = extractHeaderFromConversation(conv, conv.id);
-      var indexBuilder = createPagedIndexBuilder(chatsDir, conv.id);
-      var offset = 0;
-      var expectedPayloadHash = cr.createHash('sha256');
-      var maxSeq = Math.max(0, (Number(headObj._nextSeq) || 1) - 1);
-      var previewMessages = [];
+    return await writeJsonlConversationStreamUnlocked(chatsDir, conv, messageStream, opts);
+  });
+}
 
-      var fh = await fs.promises.open(tmpJsonlPath, 'w');
-      try {
-        var chunkLines = [];
-        var chunkBytes = 0;
-        for await (var sourceMessage of messageStream) {
-          var extRes = await tb.externalizeToolMessageBlobs(chatsDir, sourceMessage, opts);
-          var storedMsg = extRes.message;
-          if (storedMsg && typeof storedMsg.seq === 'number' && storedMsg.seq > maxSeq) {
-            maxSeq = Math.floor(storedMsg.seq);
-          }
-          var lineStr = JSON.stringify(storedMsg) + '\n';
-          var lineLen = Buffer.byteLength(lineStr, 'utf8');
-          expectedPayloadHash.update(lineStr, 'utf8');
-          await appendPagedIndexEntry(indexBuilder, buildIndexEntry(storedMsg, offset, lineLen, extRes.blobHashes));
-          offset += lineLen;
-          previewMessages.push(storedMsg);
-          if (previewMessages.length > 25) previewMessages.shift();
-          chunkLines.push(lineStr);
-          chunkBytes += lineLen;
-          if (chunkBytes >= 4194304) {
-            await fh.write(chunkLines.join(''), null, 'utf8');
-            chunkLines = [];
-            chunkBytes = 0;
-          }
-        }
-        if (chunkLines.length > 0) {
-          await fh.write(chunkLines.join(''), null, 'utf8');
-        }
-      } finally {
-        await fh.close();
-      }
-
-      headObj = Object.assign(headObj, extractHeaderFromConversation(conv, conv.id));
-      var expectedPayloadDigest = expectedPayloadHash.digest('hex');
-      var actualPayloadDigest = await computeFileSha256(tmpJsonlPath);
-      if (actualPayloadDigest !== expectedPayloadDigest) {
-        await fs.promises.unlink(tmpJsonlPath);
-        throw new Error('JSONL payload integrity verification failed for conversation ' + conv.id);
-      }
-
-      headObj._nextSeq = Math.max(Number(headObj._nextSeq) || 1, maxSeq + 1);
-      await renameAtomicWithRetry(tmpJsonlPath, p.jsonlPath);
-
-      var idxObj = await finalizePagedIndexBuilder(indexBuilder, { fileBytes: offset, deadBytes: 0 });
-      var idxBytes = Buffer.byteLength(JSON.stringify(idxObj), 'utf8');
-      var headBytes = await writeJsonAtomic(p.headPath, headObj);
-      var totalSizeBytes = offset + idxBytes + headBytes;
-      var preview = computePreviewFromMessages(previewMessages, conv.preview);
-      var metaObj = buildMetaFromHeaderAndStats(headObj, indexBuilder.entryCount, totalSizeBytes, preview);
-      await writeJsonAtomic(p.metaPath, metaObj);
-
-      return {
-        ok: true,
-        storageFormat: JSONL_FORMAT_VERSION,
-        messageCount: indexBuilder.entryCount,
-        jsonlBytes: offset,
-        sizeBytes: totalSizeBytes,
-        head: headObj,
-        meta: metaObj
-      };
-    } finally {
-      tb.endBlobStorageWrite();
+// Atomically read, transform, and rewrite a jsonl_v1 conversation under one enqueueJsonlOperation lock
+export async function transformFullJsonlConversation(chatsDir, convId, transformFn, opts) {
+  if (!chatsDir || !convId || typeof transformFn !== 'function') {
+    return { ok: false, updated: false };
+  }
+  return await enqueueJsonlOperation(convId, async function runLockedJsonlTransform() {
+    if (!(await hasJsonlConversationFiles(chatsDir, convId))) {
+      return { ok: false, updated: false, skippedMissing: true };
     }
+    var existing = await readFullJsonlConversation(chatsDir, convId, opts);
+    if (!existing || !existing.id) {
+      return { ok: false, updated: false, skippedMissing: true };
+    }
+    var nextConv = transformFn(existing);
+    if (!nextConv || nextConv === existing) {
+      return { ok: true, updated: false, conversation: existing };
+    }
+    var nextMessages = Array.isArray(nextConv.messages) ? nextConv.messages : [];
+    async function* iterateTransformedMessages() {
+      for (var i = 0; i < nextMessages.length; i++) {
+        yield nextMessages[i];
+      }
+    }
+    await writeJsonlConversationStreamUnlocked(chatsDir, nextConv, iterateTransformedMessages(), opts);
+    return { ok: true, updated: true, conversation: nextConv };
   });
 }
 

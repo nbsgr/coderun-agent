@@ -147,6 +147,10 @@ function reconstructTracesFromConversation(conv) {
 
 function reconcileTracesWithConversation(existingTraces, conv) {
   if (!conv || !conv.messages || !Array.isArray(conv.messages) || !conv.messages.length) return existingTraces || [];
+  // Do not overwrite recorded live traces (with real steps/tokens) from a partial windowed message tail
+  if (Array.isArray(existingTraces) && existingTraces.length > 0 && conv.isWindowed) {
+    return existingTraces;
+  }
   var reconstructed = reconstructTracesFromConversation(conv);
   if (!reconstructed.length) return existingTraces || [];
 
@@ -173,7 +177,7 @@ function reconcileTracesWithConversation(existingTraces, conv) {
     }
 
     if (matchFound) {
-      if ((!matchFound.steps || !matchFound.steps.length) && rec.steps && rec.steps.length) {
+      if ((!matchFound.steps || !matchFound.steps.length) && matchFound.status !== 'completed' && rec.steps && rec.steps.length) {
         matchFound.steps = rec.steps;
       }
       if (!matchFound.finalResponse || !matchFound.finalResponse.text) {

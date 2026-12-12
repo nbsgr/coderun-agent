@@ -675,6 +675,11 @@ export function doSend(chatCtx) {
         if (m.error) h.error = m.error;
         if (m.tool_calls) h.tool_calls = m.tool_calls;
         if (m.tool_call_id) h.tool_call_id = m.tool_call_id;
+        if (typeof m.seq === 'number') h.seq = m.seq;
+        if (m.msgId) h.msgId = m.msgId;
+        if (m.kind) h.kind = m.kind;
+        if (m.tool_name) h.tool_name = m.tool_name;
+        if (m.result) h.result = m.result;
         if (m.images) h.images = m.images;
         if (m.image && !h.images) h.images = [m.image];
         history.push(h);
@@ -803,7 +808,7 @@ export function doContinue(chatCtx) {
     cx.scrollBottom(msgList, true);
 
     var history = [];
-    if (conversation.messages) {
+    if (conversation.messages && conversation.messages.length && !useHostAuthoritative) {
       for (var hi = 0; hi < conversation.messages.length; hi++) {
         var m = conversation.messages[hi];
         var h = { 
@@ -818,6 +823,11 @@ export function doContinue(chatCtx) {
         if (m.error) h.error = m.error;
         if (m.tool_calls) h.tool_calls = m.tool_calls;
         if (m.tool_call_id) h.tool_call_id = m.tool_call_id;
+        if (typeof m.seq === 'number') h.seq = m.seq;
+        if (m.msgId) h.msgId = m.msgId;
+        if (m.kind) h.kind = m.kind;
+        if (m.tool_name) h.tool_name = m.tool_name;
+        if (m.result) h.result = m.result;
         if (m.images) h.images = m.images;
         if (m.image && !h.images) h.images = [m.image];
         history.push(h);

@@ -185,12 +185,44 @@ export async function migrateSingleOffloadedConversationOnOpen(extensionContext,
       return { migrated: false, aborted: true };
     }
     await pbm.pruneExpiredMigrationBackups(extensionContext.globalStorageUri, 14);
-    var upgraded = migrateSingleConversation(conv);
     if (!fs.existsSync(chatsDir)) {
       return { migrated: false, skippedMissing: true };
     }
-    await csa.saveConversationFileAtomic(chatsDir, upgraded);
-    return { migrated: true, schemaVersion: upgraded.schemaVersion };
+    // Re-read and upgrade the latest on-disk record inside the file lock so concurrent renames or deltas are never overwritten
+    if (await jcs.hasJsonlConversationFiles(chatsDir, conv.id)) {
+      var jsonlUpdate = await jcs.transformFullJsonlConversation(chatsDir, conv.id, function upgradeFreshJsonlConv(freshJsonl) {
+        if (isConversationAlreadyV3Normalized(freshJsonl)) {
+          return freshJsonl;
+        }
+        return migrateSingleConversation(freshJsonl);
+      });
+      if (!jsonlUpdate || !jsonlUpdate.ok) {
+        return { migrated: false, skippedMissing: Boolean(jsonlUpdate && jsonlUpdate.skippedMissing) };
+      }
+      if (!jsonlUpdate.updated) {
+        return { migrated: false, alreadyCurrent: true };
+      }
+      return {
+        migrated: true,
+        schemaVersion: jsonlUpdate.conversation ? jsonlUpdate.conversation.schemaVersion : CURRENT_CHAT_SCHEMA_VERSION
+      };
+    }
+    var legacyUpdate = await csa.updateLegacyJsonConversationAtomic(extensionContext, conv.id, function upgradeFreshLegacyConv(freshConv) {
+      if (isConversationAlreadyV3Normalized(freshConv)) {
+        return freshConv;
+      }
+      return migrateSingleConversation(freshConv);
+    });
+    if (!legacyUpdate || !legacyUpdate.ok) {
+      return { migrated: false, skippedMissing: Boolean(legacyUpdate && legacyUpdate.skippedMissing) };
+    }
+    if (!legacyUpdate.updated) {
+      return { migrated: false, alreadyCurrent: true };
+    }
+    return {
+      migrated: true,
+      schemaVersion: legacyUpdate.conversation ? legacyUpdate.conversation.schemaVersion : CURRENT_CHAT_SCHEMA_VERSION
+    };
   } catch (err) {
     if (!err || err.code !== 'ENOENT') {
       console.warn('[CHAT SCHEMA] Single-chat v4 migration fallback for ' + safeId + ':', err ? err.message : err);

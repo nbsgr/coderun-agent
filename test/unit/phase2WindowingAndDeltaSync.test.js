@@ -328,6 +328,103 @@ async function verifyWindowHydrationAndSeqCheckpoints() {
   }
 }
 
+// Verify UI saveConversationMessageBatch keeps windowed prefix & prevents duplicate appends on tail-hydrated sync
+async function verifyWindowedUiBatchMergeAndLockedJsonReads() {
+  var prevWin = global.window;
+  try {
+    global.window = {
+      CODERUN_IS_VSCODE: true,
+      VSCODE_API: { postMessage: function noopPost() {} },
+      CODERUN_STORAGE_BUDGET: { activeWindowMaxMessages: 60 }
+    };
+    var dsMod = await import('../../src/UI/manager/dashboard/dashboardState.js');
+    var storeMod = await import('../../src/UI/manager/dashboard/conversationStore.js');
+
+    dsMod.state.isVsCode = true;
+    dsMod.state.selectedModel = 'gpt-6-luna';
+    dsMod.state.selectedProvider = 'compatible:aigrants';
+    dsMod.hooks.renderSidebar = function noopSidebar() {};
+
+    var winConv = {
+      id: 'conv_p2_tail_guard',
+      isWindowed: true,
+      hasMoreOlder: true,
+      windowStartIndex: 9,
+      windowStartSeq: 10,
+      messages: [
+        { role: 'user', kind: 'user', seq: 10, msgId: 'm10', content: 'Turn 10 prompt' },
+        { role: 'assistant', kind: 'assistant', seq: 11, msgId: 'm11', content: 'Turn 11 answer' },
+        { role: 'user', kind: 'user', seq: 12, msgId: 'm12', content: 'continue' }
+      ]
+    };
+    dsMod.state.conversations = [winConv];
+
+    // Simulate tail-hydrated host sync returning anchor seq=2 + post-checkpoint seq=12..13
+    storeMod.saveConversationMessageBatch('conv_p2_tail_guard', [
+      { role: 'user', kind: 'user', seq: 2, msgId: 'm2', content: 'Original prompt' },
+      { role: 'user', kind: 'user', seq: 12, msgId: 'm12', content: 'continue' },
+      { role: 'assistant', kind: 'assistant', seq: 13, msgId: 'm13', content: 'New reply after continue' }
+    ]);
+
+    assert.strictEqual(winConv.messages.length, 4, 'Tail-hydrated sync preserves earlier window messages [seq 10..11] and appends seq 13 once');
+    assert.strictEqual(winConv.messages[0].seq, 10, 'Earlier UI window anchor seq=10 stays intact');
+    assert.strictEqual(winConv.messages[3].content, 'New reply after continue', 'New trailing assistant reply merged cleanly');
+
+    // Re-emitting the same compacted/tail slice must be idempotent (never duplicate Turn 11 or Turn 13)
+    storeMod.saveConversationMessageBatch('conv_p2_tail_guard', [
+      { role: 'assistant', kind: 'assistant', seq: 13, msgId: 'm13', content: 'New reply after continue' }
+    ]);
+    assert.strictEqual(winConv.messages.length, 4, 'Synthetic assistant-first slice does not duplicate trailing messages');
+
+    // Concurrent write + read on legacy .json per-chat file must serialize cleanly without JSON parse corruption
+    var lockEnv = createTempStorageEnv('cr-p2-lock-');
+    try {
+      var lockChatsDir = path.join(lockEnv.root, 'chats');
+      fs.mkdirSync(lockChatsDir, { recursive: true });
+      await csa.saveStoredConversationsUnified(lockEnv.ctx, [{
+        id: 'conv_lock_race',
+        title: 'Lock Race',
+        schemaVersion: 4,
+        updatedAt: 1000,
+        messages: [
+          { role: 'user', kind: 'user', seq: 1, content: 'Hi ' + 'x'.repeat(900) },
+          { role: 'assistant', kind: 'assistant', seq: 2, content: 'Reply ' + 'y'.repeat(900) }
+        ]
+      }], { thresholdBytes: 100 });
+
+      // Force legacy .json file alongside and race concurrent atomic write + window read
+      var legacyConv = {
+        id: 'conv_legacy_race',
+        title: 'Legacy',
+        schemaVersion: 4,
+        updatedAt: 1000,
+        messages: [
+          { role: 'user', kind: 'user', seq: 1, content: 'Old ' + 'z'.repeat(900) },
+          { role: 'assistant', kind: 'assistant', seq: 2, content: 'Ans ' + 'w'.repeat(900) }
+        ]
+      };
+      await csa.saveConversationFileAtomic(lockChatsDir, legacyConv);
+      var rwOps = [];
+      for (var rwi = 0; rwi < 6; rwi++) {
+        rwOps.push(csa.saveConversationFileAtomic(lockChatsDir, Object.assign({}, legacyConv, { updatedAt: 2000 + rwi })));
+        rwOps.push(csa.loadSingleOffloadedConversation(lockEnv.ctx, 'conv_legacy_race', { windowOnly: true }));
+      }
+      var rwRes = await Promise.all(rwOps);
+      for (var ri = 0; ri < rwRes.length; ri++) {
+        if (ri % 2 === 1) {
+          assert.ok(rwRes[ri] && rwRes[ri].id === 'conv_legacy_race', 'Concurrent serialized legacy .json read never returns null or parse error');
+        }
+      }
+    } finally {
+      fs.rmSync(lockEnv.root, { recursive: true, force: true });
+    }
+    console.log('  [PASS] Phase 2 windowed UI merge & serialized .json read/write lock verified.');
+  } finally {
+    if (prevWin === undefined) delete global.window;
+    else global.window = prevWin;
+  }
+}
+
 export async function runPhase2WindowingAndDeltaSyncTests() {
   console.log('\n[Running Phase 2 Windowing, Delta Sync & Zero-Data-Loss Tests]');
   await verifyTurnBoundaryWindowingAndPagination();
@@ -335,4 +432,5 @@ export async function runPhase2WindowingAndDeltaSyncTests() {
   await verifyHostDeltaSyncAndTruncate();
   await verifyInlineDeltaSerializationAcrossChats();
   await verifyWindowHydrationAndSeqCheckpoints();
+  await verifyWindowedUiBatchMergeAndLockedJsonReads();
 }

@@ -35,18 +35,48 @@ function extractResponsesErrorMessage(event) {
   return 'Responses stream failed.';
 }
 
+// Extract fallback reasoning summary/content text when a gateway emits reasoning only on output_item.done
+function extractCompletedReasoningText(item) {
+  if (!item || item.type !== 'reasoning') return '';
+  var parts = [];
+  if (Array.isArray(item.summary)) {
+    for (var si = 0; si < item.summary.length; si++) {
+      if (item.summary[si] && item.summary[si].text) {
+        parts.push(String(item.summary[si].text));
+      }
+    }
+  }
+  if (parts.length === 0 && Array.isArray(item.content)) {
+    for (var ci = 0; ci < item.content.length; ci++) {
+      if (item.content[ci] && item.content[ci].text) {
+        parts.push(String(item.content[ci].text));
+      }
+    }
+  }
+  return parts.join('\n').trim();
+}
+
 // Create a per-stream parser converting Responses SSE events to CodeRun stream chunks
 export function createResponsesStreamParser() {
   var functionCallsByOutputIdx = {};
+  var reasoningStreamedByOutIdx = {};
   var nextToolIndex = 0;
 
-  // Handle function_call item addition/completion without duplicating streamed argument deltas
+  // Handle function_call and reasoning item addition/completion without duplicating streamed deltas
   function parseOutputItemEvent(event, isDone) {
     var item = event && event.item;
+    var outIdx = (typeof event.output_index === 'number') ? event.output_index : 0;
+    if (isDone && item && item.type === 'reasoning' && !reasoningStreamedByOutIdx[outIdx]) {
+      var doneReasonText = extractCompletedReasoningText(item);
+      if (doneReasonText) {
+        reasoningStreamedByOutIdx[outIdx] = true;
+        return { thinking: doneReasonText, thinkingKey: 'reasoning' };
+      }
+      return null;
+    }
     if (!item || item.type !== 'function_call') {
       return null;
     }
-    var outIdx = (typeof event.output_index === 'number') ? event.output_index : 0;
     var slot = functionCallsByOutputIdx[outIdx];
     if (!slot) {
       slot = {
@@ -98,7 +128,12 @@ export function createResponsesStreamParser() {
     }
 
     if (evType === 'response.reasoning_summary_text.delta' || evType === 'response.reasoning_text.delta') {
-      return event.delta ? { thinking: String(event.delta), thinkingKey: 'reasoning' } : null;
+      var rIdx = (typeof event.output_index === 'number') ? event.output_index : 0;
+      if (event.delta) {
+        reasoningStreamedByOutIdx[rIdx] = true;
+        return { thinking: String(event.delta), thinkingKey: 'reasoning' };
+      }
+      return null;
     }
 
     if (evType === 'response.output_item.added') {

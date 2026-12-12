@@ -349,7 +349,7 @@ export async function buildMessages(userPrompt, options) {
     immutableSource.push(uTrMsg);
   }
   var lastHMsg = immutableSource.length > 0 ? immutableSource[immutableSource.length - 1] : null;
-  var skipDupPrompt = isSubagent && lastHMsg && lastHMsg.role === 'user';
+  var skipDupPrompt = isDuplicateTrailingUserPrompt(lastHMsg, userPrompt, options.images, isSubagent);
   if (userPrompt && !skipDupPrompt) {
     immutableSource.push({
       role: 'user',
@@ -394,6 +394,32 @@ export async function buildMessages(userPrompt, options) {
     options.onV2Projection(v2Projection);
   }
   return v2Projection.wire;
+}
+
+// Detect when hydrated history already ends with the current userPrompt so wire alternation never doubles it
+function isDuplicateTrailingUserPrompt(lastMsg, nextPrompt, images, isSubagent) {
+  if (!lastMsg || lastMsg.role !== 'user' || !nextPrompt) {
+    return false;
+  }
+  if (isSubagent) {
+    return true;
+  }
+  var prevRaw = typeof lastMsg._originalUserContent === 'string'
+    ? lastMsg._originalUserContent
+    : (typeof lastMsg.content === 'string' ? lastMsg.content : '');
+  if (prevRaw.trim() !== String(nextPrompt).trim()) {
+    return false;
+  }
+  if (Array.isArray(images) && images.length > 0) {
+    var prevHasImages = Boolean(
+      (Array.isArray(lastMsg.images) && lastMsg.images.length >= images.length) ||
+      (images.length === 1 && lastMsg.image)
+    );
+    if (!prevHasImages) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function buildCurrentDateSection(nowInput) {

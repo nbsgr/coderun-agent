@@ -148,6 +148,48 @@ export async function sweepStaleChatTempFiles(globalStorageUri) {
   return { deleted: deleted };
 }
 
+// Write legacy per-chat .json and .meta.json sidecar while caller already holds enqueueSerializedWrite(chatPath)
+async function writeLegacyJsonConversationUnlocked(chatsDir, conv, safeId, chatPath, metaPath) {
+  await fs.promises.mkdir(chatsDir, { recursive: true });
+  var tmpChatPath = buildUniqueTempPath(chatPath);
+  var tmpMetaPath = buildUniqueTempPath(metaPath);
+  var serialized = JSON.stringify(conv);
+  var byteLen = Buffer.byteLength(serialized, 'utf8');
+
+  try {
+    await fs.promises.writeFile(tmpChatPath, serialized, 'utf8');
+    await renameWithWindowsRetry(tmpChatPath, chatPath);
+  } catch (chatWriteErr) {
+    try {
+      await fs.promises.unlink(tmpChatPath);
+    } catch (unlinkErr) {
+      console.debug('[STORAGE] Chat tmp cleanup note:', unlinkErr ? unlinkErr.message : unlinkErr);
+    }
+    throw chatWriteErr;
+  }
+
+  // Verify written chat file before finalizing .meta.json sidecar (S7)
+  var verified = await fs.promises.readFile(chatPath, 'utf8');
+  var parsedVerify = JSON.parse(verified);
+  if (!parsedVerify || parsedVerify.id !== conv.id) {
+    throw new Error('Per-chat file verification mismatch for ' + safeId);
+  }
+
+  var metaObj = buildMetaDescriptorFromConversation(conv, conv.id, byteLen);
+  try {
+    await fs.promises.writeFile(tmpMetaPath, JSON.stringify(metaObj), 'utf8');
+    await renameWithWindowsRetry(tmpMetaPath, metaPath);
+  } catch (metaWriteErr) {
+    try {
+      await fs.promises.unlink(tmpMetaPath);
+    } catch (unlinkErr2) {
+      console.debug('[STORAGE] Meta tmp cleanup note:', unlinkErr2 ? unlinkErr2.message : unlinkErr2);
+    }
+    throw metaWriteErr;
+  }
+  return { ok: true, chatPath: chatPath, metaPath: metaPath, sizeBytes: byteLen };
+}
+
 // Persist one conversation atomically under per-file serialized lock (unique temp -> rename -> verify -> .meta.json last)
 export async function saveConversationFileAtomic(chatsDir, conv, opts) {
   if (!chatsDir || !conv || !conv.id) return { ok: false, error: 'Missing chatsDir or conv.id' };
@@ -163,44 +205,7 @@ export async function saveConversationFileAtomic(chatsDir, conv, opts) {
     if (await jcs.hasJsonlConversationFiles(chatsDir, conv.id)) {
       return await jcs.writeFullJsonlConversation(chatsDir, conv, opts);
     }
-    await fs.promises.mkdir(chatsDir, { recursive: true });
-    var tmpChatPath = buildUniqueTempPath(chatPath);
-    var tmpMetaPath = buildUniqueTempPath(metaPath);
-    var serialized = JSON.stringify(conv);
-    var byteLen = Buffer.byteLength(serialized, 'utf8');
-
-    try {
-      await fs.promises.writeFile(tmpChatPath, serialized, 'utf8');
-      await renameWithWindowsRetry(tmpChatPath, chatPath);
-    } catch (chatWriteErr) {
-      try {
-        await fs.promises.unlink(tmpChatPath);
-      } catch (unlinkErr) {
-        console.debug('[STORAGE] Chat tmp cleanup note:', unlinkErr ? unlinkErr.message : unlinkErr);
-      }
-      throw chatWriteErr;
-    }
-
-    // Verify written chat file before finalizing .meta.json sidecar (S7)
-    var verified = await fs.promises.readFile(chatPath, 'utf8');
-    var parsedVerify = JSON.parse(verified);
-    if (!parsedVerify || parsedVerify.id !== conv.id) {
-      throw new Error('Per-chat file verification mismatch for ' + safeId);
-    }
-
-    var metaObj = buildMetaDescriptorFromConversation(conv, conv.id, byteLen);
-    try {
-      await fs.promises.writeFile(tmpMetaPath, JSON.stringify(metaObj), 'utf8');
-      await renameWithWindowsRetry(tmpMetaPath, metaPath);
-    } catch (metaWriteErr) {
-      try {
-        await fs.promises.unlink(tmpMetaPath);
-      } catch (unlinkErr2) {
-        console.debug('[STORAGE] Meta tmp cleanup note:', unlinkErr2 ? unlinkErr2.message : unlinkErr2);
-      }
-      throw metaWriteErr;
-    }
-    return { ok: true, chatPath: chatPath, metaPath: metaPath, sizeBytes: byteLen };
+    return await writeLegacyJsonConversationUnlocked(chatsDir, conv, safeId, chatPath, metaPath);
   });
 }
 
@@ -382,23 +387,27 @@ export async function loadSingleOffloadedConversation(context, convId, opts) {
   var safeId = sanitizeConvFileId(convId);
   try {
     if (await jcs.hasJsonlConversationFiles(chatsDir, safeId)) {
-      if (opts && opts.windowOnly === true) {
-        var winRes = await jcs.readJsonlWindow(chatsDir, safeId, opts);
-        return winRes ? winRes.conversation : null;
-      }
-      if (opts && (Number(opts.afterSeq) > 0 || (Array.isArray(opts.includeSeqs) && opts.includeSeqs.length > 0))) {
-        return await jcs.readJsonlTailFromSeq(chatsDir, safeId, opts);
-      }
-      return await jcs.readFullJsonlConversation(chatsDir, safeId, opts);
+      return await jcs.enqueueJsonlOperation(safeId, async function readLockedJsonlConversation() {
+        if (opts && opts.windowOnly === true) {
+          var winRes = await jcs.readJsonlWindow(chatsDir, safeId, opts);
+          return winRes ? winRes.conversation : null;
+        }
+        if (opts && (Number(opts.afterSeq) > 0 || (Array.isArray(opts.includeSeqs) && opts.includeSeqs.length > 0))) {
+          return await jcs.readJsonlTailFromSeq(chatsDir, safeId, opts);
+        }
+        return await jcs.readFullJsonlConversation(chatsDir, safeId, opts);
+      });
     }
     var chatPath = path.join(chatsDir, safeId + '.json');
-    if (opts && opts.windowOnly === true) {
-      return await jcs.readLegacyJsonConversationWindow(chatPath, opts);
-    }
-    if (opts && (Number(opts.afterSeq) > 0 || (Array.isArray(opts.includeSeqs) && opts.includeSeqs.length > 0))) {
-      return await jcs.readLegacyJsonConversationTail(chatPath, opts);
-    }
-    return await jcs.readFullLegacyJsonConversation(chatPath);
+    return await enqueueSerializedWrite(chatPath, async function readLockedLegacyJsonConversation() {
+      if (opts && opts.windowOnly === true) {
+        return await jcs.readLegacyJsonConversationWindow(chatPath, opts);
+      }
+      if (opts && (Number(opts.afterSeq) > 0 || (Array.isArray(opts.includeSeqs) && opts.includeSeqs.length > 0))) {
+        return await jcs.readLegacyJsonConversationTail(chatPath, opts);
+      }
+      return await jcs.readFullLegacyJsonConversation(chatPath);
+    });
   } catch (readErr) {
     if (!readErr || readErr.code !== 'ENOENT') {
       console.warn('[STORAGE] Single chat load warning for ' + safeId + ':', readErr ? readErr.message : readErr);
@@ -419,13 +428,17 @@ export async function loadSingleOffloadedMessageBySeqOrCallId(context, convId, t
   var safeId = sanitizeConvFileId(convId);
   try {
     if (await jcs.hasJsonlConversationFiles(chatsDir, safeId)) {
-      return await jcs.readSingleJsonlMessageBySeqOrCallId(chatsDir, safeId, {
-        seq: targetSeq,
-        toolCallId: targetCallId
+      return await jcs.enqueueJsonlOperation(safeId, async function readLockedJsonlSingleMsg() {
+        return await jcs.readSingleJsonlMessageBySeqOrCallId(chatsDir, safeId, {
+          seq: targetSeq,
+          toolCallId: targetCallId
+        });
       });
     }
     var chatPath = path.join(chatsDir, safeId + '.json');
-    return await jcs.readLegacyJsonMessageBySeqOrCallId(chatPath, targetSeq, targetCallId);
+    return await enqueueSerializedWrite(chatPath, async function readLockedLegacySingleMsg() {
+      return await jcs.readLegacyJsonMessageBySeqOrCallId(chatPath, targetSeq, targetCallId);
+    });
   } catch (lookupErr) {
     if (!lookupErr || lookupErr.code !== 'ENOENT') {
       console.debug('[STORAGE] Single message disk lookup skipped for ' + safeId + ':', lookupErr ? lookupErr.message : lookupErr);
@@ -434,26 +447,68 @@ export async function loadSingleOffloadedMessageBySeqOrCallId(context, convId, t
   return { message: null, ambiguous: false, matchCount: 0 };
 }
 
-// Update only title and updatedAt on an offloaded chat and its sidecar without dropping messages
+// Update only title and updatedAt on an offloaded chat and its sidecar atomically without dropping messages
 export async function patchOffloadedConversationTitle(context, convId, newTitle) {
   if (!context || !context.globalStorageUri || !convId || !newTitle) {
     return { ok: false, conversation: null };
   }
   var chatsDir = resolveChatsDir(context.globalStorageUri);
-  if (chatsDir && await jcs.hasJsonlConversationFiles(chatsDir, convId)) {
+  if (!chatsDir) {
+    return { ok: false, conversation: null };
+  }
+  if (await jcs.hasJsonlConversationFiles(chatsDir, convId)) {
     var patchJsonl = await jcs.patchJsonlTitle(chatsDir, convId, newTitle);
     return { ok: Boolean(patchJsonl && patchJsonl.ok), conversation: (patchJsonl && patchJsonl.head) || null };
   }
-  var existing = await loadSingleOffloadedConversation(context, convId);
-  if (!existing || !existing.id) {
-    return { ok: false, conversation: null };
-  }
-  var updated = Object.assign({}, existing, {
-    title: String(newTitle),
-    updatedAt: Math.max(Number(existing.updatedAt) || 0, Date.now())
+  var safeId = sanitizeConvFileId(convId);
+  var chatPath = path.join(chatsDir, safeId + '.json');
+  var metaPath = path.join(chatsDir, safeId + '.meta.json');
+  return await enqueueSerializedWrite(chatPath, async function executeLockedTitlePatch() {
+    // Re-check JSONL migration status after acquiring lock so concurrent conversion is never bypassed
+    if (await jcs.hasJsonlConversationFiles(chatsDir, convId)) {
+      var patchJsonlLocked = await jcs.patchJsonlTitle(chatsDir, convId, newTitle);
+      return { ok: Boolean(patchJsonlLocked && patchJsonlLocked.ok), conversation: (patchJsonlLocked && patchJsonlLocked.head) || null };
+    }
+    var existing = await jcs.readFullLegacyJsonConversation(chatPath);
+    if (!existing || !existing.id) {
+      return { ok: false, conversation: null };
+    }
+    var updated = Object.assign({}, existing, {
+      title: String(newTitle),
+      updatedAt: Math.max(Number(existing.updatedAt) || 0, Date.now())
+    });
+    await writeLegacyJsonConversationUnlocked(chatsDir, updated, safeId, chatPath, metaPath);
+    return { ok: true, conversation: updated };
   });
-  await saveConversationFileAtomic(chatsDir, updated);
-  return { ok: true, conversation: updated };
+}
+
+// Atomically read, transform, and persist a legacy .json chat under one per-file lock so background tasks never overwrite newer disk edits
+export async function updateLegacyJsonConversationAtomic(context, convId, transformFn) {
+  if (!context || !context.globalStorageUri || !convId || typeof transformFn !== 'function') {
+    return { ok: false, updated: false };
+  }
+  var chatsDir = resolveChatsDir(context.globalStorageUri);
+  if (!chatsDir) {
+    return { ok: false, updated: false };
+  }
+  var safeId = sanitizeConvFileId(convId);
+  var chatPath = path.join(chatsDir, safeId + '.json');
+  var metaPath = path.join(chatsDir, safeId + '.meta.json');
+  return await enqueueSerializedWrite(chatPath, async function executeLockedLegacyTransform() {
+    if (await jcs.hasJsonlConversationFiles(chatsDir, convId)) {
+      return { ok: false, updated: false, skippedJsonl: true };
+    }
+    var existing = await jcs.readFullLegacyJsonConversation(chatPath);
+    if (!existing || !existing.id) {
+      return { ok: false, updated: false, skippedMissing: true };
+    }
+    var nextConv = transformFn(existing);
+    if (!nextConv || nextConv === existing) {
+      return { ok: true, updated: false, conversation: existing };
+    }
+    await writeLegacyJsonConversationUnlocked(chatsDir, nextConv, safeId, chatPath, metaPath);
+    return { ok: true, updated: true, conversation: nextConv };
+  });
 }
 
 // Persist conversations either to globalState or atomically offload per-chat files once above threshold (R9, S7, T12)

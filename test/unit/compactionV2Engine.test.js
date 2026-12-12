@@ -16,6 +16,7 @@ import * as ccs from '../../src/extension/repository/chats/compactionCheckpointS
 import * as csa from '../../src/extension/repository/chats/conversationStorageAdapter.js';
 import * as lel from '../../src/extension/manager/agent/liveExecutionLedger.js';
 import * as uh from '../../src/extension/manager/agent/uiHistoryMirrorService.js';
+import * as hs from '../../src/extension/manager/agent/historySync.js';
 import * as s2 from '../../src/extension/context/compaction/engine/compactStageTools.js';
 import * as bcp from '../../src/extension/context/workspace/browserContextProvider.js';
 import * as bState from '../../src/extension/manager/browser/browserState.js';
@@ -1042,6 +1043,73 @@ async function verify1MCeilingImageEstimateAndWindowsRename() {
   }
 }
 
+// Regression check: host-hydrated userPrompt never doubles under alternation caps and forwardHistoryUpdate never duplicates user/final bot messages
+async function verifyNoUserPromptDoublingOrMirrorLoopDupes() {
+  var promptStr = 'Demonstrate all tools without OCR.';
+  var hydratedHist = [{ role: 'user', kind: 'user', seq: 1, content: promptStr }];
+  var builtWire = await pb.buildMessages(promptStr, {
+    history: hydratedHist,
+    provider: 'compatible:aigrants',
+    model: 'gpt-6-luna',
+    providerConfig: { provider: 'compatible:aigrants', model: 'gpt-6-luna', contextLength: 1047576 }
+  });
+  var userItems = builtWire.filter(function onlyUsr(m) { return m && m.role === 'user'; });
+  assert.strictEqual(userItems.length, 1, 'buildMessages keeps exactly 1 user turn when hydrated history already ends with userPrompt');
+  assert.strictEqual(userItems[0].content, promptStr, 'requiresAlternation never merges duplicate userPrompt text');
+
+  // Simulate multi-iteration tool loop calling forwardHistoryUpdate + projectV2WireInLoop + final assistant completion
+  var loopCtx = {
+    config: { provider: 'compatible:aigrants', model: 'gpt-6-luna' },
+    systemPromptMessage: builtWire[0]
+  };
+  uh.seedImmutableUiHistory(loopCtx, hydratedHist);
+  uh.ensureTurnUserPromptInMirror(loopCtx, promptStr, { model: 'gpt-6-luna', provider: 'compatible:aigrants' });
+  assert.strictEqual(loopCtx.immutableUiMessages.length, 1, 'Mirror starts with single user prompt');
+
+  var emittedBatches = [];
+  function captureEvent(ev) {
+    if (ev && ev.type === 'chat_history_update') emittedBatches.push(ev.messages);
+  }
+  for (var iter = 1; iter <= 6; iter++) {
+    hs.forwardHistoryUpdate(builtWire, builtWire.length, captureEvent, loopCtx, loopCtx.config);
+    var asstStep = {
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'tc_demo_' + iter, type: 'function', function: { name: 'list_directory', arguments: '{"path":"."}' } }]
+    };
+    var toolStep = {
+      role: 'tool',
+      tool_call_id: 'tc_demo_' + iter,
+      tool_name: 'list_directory',
+      content: 'ok ' + iter,
+      result: { success: true, content: 'ok ' + iter }
+    };
+    builtWire.push(asstStep);
+    hs.forwardHistoryUpdate(builtWire, builtWire.length, captureEvent, loopCtx, loopCtx.config);
+    builtWire.push(toolStep);
+    builtWire.push({
+      role: 'user',
+      kind: 'notice',
+      source: 'tool_visual_observation',
+      isSystemFeedback: true,
+      content: '[SCREENSHOT CAPTURED] ok'
+    });
+    hs.forwardHistoryUpdate(builtWire, builtWire.length, captureEvent, loopCtx, loopCtx.config);
+  }
+  var finalBot = { role: 'assistant', content: 'Completed a safe tool tour.' };
+  builtWire.push(finalBot);
+  hs.forwardHistoryUpdate(builtWire, builtWire.length, captureEvent, loopCtx, loopCtx.config);
+  // Simulate finally sendHistoryUpdate
+  hs.forwardHistoryUpdate(builtWire, builtWire.length, captureEvent, loopCtx, loopCtx.config);
+
+  var finalMirrorUsers = loopCtx.immutableUiMessages.filter(function fU(m) { return m && m.role === 'user'; });
+  var finalMirrorPlainAssts = loopCtx.immutableUiMessages.filter(function fA(m) {
+    return m && m.role === 'assistant' && (!m.tool_calls || m.tool_calls.length === 0) && m.content === 'Completed a safe tool tour.';
+  });
+  assert.strictEqual(finalMirrorUsers.length, 1, 'Mirror keeps exactly 1 user prompt across 19 forwardHistoryUpdate calls');
+  assert.strictEqual(finalMirrorPlainAssts.length, 1, 'Final plain-text assistant reply never duplicates across review+finally syncs');
+}
+
 export async function runCompactionV2EngineTests() {
   await verifyCoreProjectionAndHygieneInvariants();
   await verifySixteenListAcceptanceAndPromptBuilder();
@@ -1054,5 +1122,6 @@ export async function runCompactionV2EngineTests() {
   await verifyBug8SystemCapsAndModelFallback();
   await verifyReleaseReadinessAndEdgeGaps();
   await verify1MCeilingImageEstimateAndWindowsRename();
+  await verifyNoUserPromptDoublingOrMirrorLoopDupes();
   console.log('✓ PR B3/B4 Passed: Pure 4-stage engine, active step-fold, strict9/alternation wire sanitizer, <100ms 1000-msg bench, recall_tool_result, 16-list acceptance, and end-to-end wiring verified.');
 }
