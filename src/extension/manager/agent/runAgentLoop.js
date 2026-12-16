@@ -111,7 +111,7 @@ export async function runAgentLoop(userPrompt, config, options) {
   var workspace = typeof rawWs === 'string' ? rawWs : (rawWs && (rawWs.fsPath || rawWs.workspace || rawWs.path || '')) || '';
   var history = options.history || [];
   var sessionId = options.sessionId || (history.length > 0 ? String(history[0].session_id || '') : '') || ('session_' + Date.now());
-  var isContinuation = options.isContinuation || !userPrompt || userPrompt === 'Continue';
+  var isContinuation = options.isContinuation || !userPrompt || (!options.promptId && userPrompt === 'Continue');
 
   var effectivePrompt = userPrompt || '';
   if (!effectivePrompt && history && history.length) {
@@ -242,6 +242,7 @@ export async function runAgentLoop(userPrompt, config, options) {
   var sessionCtx = {
     plan: startupCtx.currentPlan,
     originalGoal: initialOriginalGoal,
+    journal: options.journal,
     currentUserPrompt: userPrompt || '',
     compactCheckpoint: options.compactCheckpoint || null,
     compactionEngine: activeCompactionEngine,
@@ -268,6 +269,7 @@ export async function runAgentLoop(userPrompt, config, options) {
   uh.seedImmutableUiHistory(sessionCtx, history);
   if (userPrompt && !isContinuation) {
     uh.ensureTurnUserPromptInMirror(sessionCtx, userPrompt, {
+      msgId: options.promptId,
       model: config && config.model,
       provider: config && config.provider,
       images: options.images || []
@@ -333,6 +335,7 @@ export async function runAgentLoop(userPrompt, config, options) {
       }
 
       iteration++;
+      sessionCtx.iteration = iteration;
       sendEvent({ type: EVENT_TYPES.AGENT_ITERATION, iteration: iteration, model: (config && config.model) || '' });
       agentState.transitionWithTrace('thinking', sessionId, executionTrace);
       events.emit('state_changed', { state: 'thinking', sessionId: sessionId });

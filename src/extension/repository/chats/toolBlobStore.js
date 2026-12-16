@@ -2,6 +2,7 @@
 // Stores and restores content-addressed >64 KB tool text outputs cleanly under chats/blobs/.
 // Pure functions, traditional function declarations only.
 
+import * as mf from './blobs/messageFields.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as rl from 'node:readline';
@@ -117,7 +118,8 @@ export async function writeToolTextBlob(chatsDir, rawText) {
   _tmpBlobCounter += 1;
   var tmpPath = blobPath + '.tmp.' + process.pid + '.' + _tmpBlobCounter;
   try {
-    await fs.promises.writeFile(tmpPath, text, 'utf8');
+    await fs.promises.writeFile(tmpPath, text, { encoding: 'utf8', flush: true });
+    if (await computeFileSha256(tmpPath) !== hash) throw new Error('Blob verification failed before publication');
     await fs.promises.rename(tmpPath, blobPath);
     return { ok: true, hash: hash, byteLength: byteLength, deduplicated: false };
   } catch (writeErr) {
@@ -165,6 +167,9 @@ export async function readToolTextBlob(chatsDir, hash) {
 export function collectMessageBlobHashes(msg) {
   var hashes = [];
   if (!msg || typeof msg !== 'object') return hashes;
+  for (var ref of Object.values(msg.fieldRefs || {})) {
+    if (ref && isValidBlobHash(ref.hash)) hashes.push(ref.hash.toLowerCase());
+  }
   if (msg.contentBlobRef && isValidBlobHash(msg.contentBlobRef.hash)) {
     hashes.push(msg.contentBlobRef.hash.toLowerCase());
   }
@@ -179,6 +184,7 @@ export function collectMessageBlobHashes(msg) {
 
 // Externalize oversized (>64 KB) raw tool text payloads onto disk while keeping prompts, thinking, diffs, and images inline
 export async function externalizeToolMessageBlobs(chatsDir, msg, opts) {
+  if (chatsDir && msg && typeof msg === 'object') msg = await mf.externalizeFields(chatsDir, msg, writeToolTextBlob);
   if (!chatsDir || !msg || typeof msg !== 'object' || msg.role !== 'tool') {
     return { message: msg, blobHashes: collectMessageBlobHashes(msg) };
   }
@@ -246,6 +252,7 @@ export async function externalizeToolMessageBlobs(chatsDir, msg, opts) {
 
 // Restore externalized tool text blobs into a cloned message copy cleanly (graceful fallback if missing)
 export async function hydrateToolMessageBlobs(chatsDir, msg) {
+  if (chatsDir && msg?.fieldRefs) msg = await mf.hydrateFields(chatsDir, msg, readToolTextBlob);
   if (!chatsDir || !msg || typeof msg !== 'object' || msg.role !== 'tool') {
     return msg;
   }

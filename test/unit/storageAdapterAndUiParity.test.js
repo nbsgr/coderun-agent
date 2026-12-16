@@ -300,8 +300,13 @@ async function verifySlimDiffsRelativeMediaAndNoTripleWrite() {
       assert.strictEqual(uiDs.state.conversations[1].id, 'c_newest', 'Previously newest chat moves cleanly to second position');
       assert.strictEqual(localStorageCalls, 0, 'loadConversationsFromExtension and saveConversationMessage never dump conversations to localStorage in VS Code mode');
       var lastPostMsg = capturedPostMsgs[capturedPostMsgs.length - 1];
-      assert.ok(lastPostMsg && lastPostMsg.partialConversations && !lastPostMsg.conversations, 'saveConversationMessage posts only partialConversations for the changed chat');
-      assert.deepStrictEqual(lastPostMsg.changedIds, ['c_old'], 'saveConversationMessage targets only the changed chat ID');
+      assert.strictEqual(lastPostMsg.type, 'saveConversationDelta');
+      assert.strictEqual(lastPostMsg.conversationId, 'c_old');
+      assert.ok(!lastPostMsg.conversations && !lastPostMsg.partialConversations);
+      assert.strictEqual(lastPostMsg.delta.upsertMessages.length, 1);
+      assert.strictEqual(lastPostMsg.delta.upsertMessages[0].content, 'Follow up on old thread');
+      assert.ok(lastPostMsg.delta.upsertMessages[0].msgId);
+      assert.strictEqual(uiDs.state.conversations[0].messages[0].content, 'old', 'Consecutive prompts do not overwrite each other');
     } finally {
       Object.assign(uiDs.hooks, origHooks);
       globalThis.document = prevDoc;

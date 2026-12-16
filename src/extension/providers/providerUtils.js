@@ -47,6 +47,7 @@ export async function* withStreamTimeout(stream, initialTimeoutMs, idleTimeoutMs
   }
   var iterator = stream[Symbol.asyncIterator]();
   var isFirst = true;
+  var interrupted = false;
 
   function isCancelled() {
     return Boolean(signal && (signal.aborted || signal.stopped));
@@ -114,6 +115,7 @@ export async function* withStreamTimeout(stream, initialTimeoutMs, idleTimeoutMs
         isFirst = false;
         yield nextResult.value;
       } catch (raceErr) {
+        interrupted = true;
         if (timerId) clearTimeout(timerId);
         if (stopPollId) clearInterval(stopPollId);
         if (signal && abortHandler && typeof signal.removeEventListener === 'function') {
@@ -128,7 +130,14 @@ export async function* withStreamTimeout(stream, initialTimeoutMs, idleTimeoutMs
   } finally {
     if (typeof iterator.return === 'function') {
       try {
-        await iterator.return();
+        // Async generators queue return behind an outstanding read. Do not block timeout delivery.
+        if (interrupted && stream.controller && typeof stream.controller.abort === 'function') stream.controller.abort();
+        var cleanup = Promise.resolve(iterator.return());
+        function reportCleanup(error) {
+          console.debug('[PROVIDER] Deferred iterator cleanup:', error.message);
+        }
+        if (interrupted) cleanup.catch(reportCleanup);
+        else await cleanup;
       } catch (retErr) {
         console.debug('[PROVIDER] Stream iterator return cleanup:', retErr ? retErr.message : retErr);
       }

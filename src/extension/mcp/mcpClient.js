@@ -11,8 +11,11 @@ import * as path from 'path';
 import * as os from 'os';
 import { existsSync } from 'fs';
 import { isPythonCommand, preparePythonSpawn, formatPythonMissingModuleTip, resolvePythonVenvExecutable } from './pythonMcpManager.js';
+import * as re from './transport/readRpcEvents.js';
 import * as ps from './transport/parseStreamableHttpResponse.js';
 import * as ev from '../tools/shared/getExtensionVersion.js';
+
+var DEFAULT_MAX_HTTP_BODY_BYTES = 16 * 1024 * 1024;
 
 function noopRequestCallback() {}
 
@@ -313,12 +316,35 @@ export function createMcpClient(serverConfig) {
         httpSessionId = respSessionId;
       }
 
+      if (transport === 'http' && !isNotification && res.statusCode < 400 &&
+          String(res.headers['content-type']).toLowerCase().includes('text/event-stream')) {
+        re.readRpcEvents(res, id, resolve, reject);
+        return;
+      }
       var chunks = [];
+      var bodyBytes = 0;
+      var maxHttpBytes = Number(process.env.CODERUN_MCP_MAX_HTTP_BYTES) || DEFAULT_MAX_HTTP_BODY_BYTES;
+      var bodyLimitExceeded = false;
       res.on('data', function handleChunk(chunk) {
+        if (bodyLimitExceeded) return;
+        var chunkLen = Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk || ''), 'utf8');
+        bodyBytes += chunkLen;
+        if (bodyBytes > maxHttpBytes) {
+          bodyLimitExceeded = true;
+          chunks = [];
+          if (!isNotification && transport === 'sse' && pendingRequests[id]) {
+            clearTimeout(pendingRequests[id].timer);
+            delete pendingRequests[id];
+          }
+          if (typeof res.destroy === 'function') res.destroy();
+          reject(new Error('[MCP] HTTP response body exceeded ' + maxHttpBytes + ' byte limit'));
+          return;
+        }
         chunks.push(chunk);
       });
 
       res.on('error', function handleResError(resErr) {
+        if (bodyLimitExceeded) return;
         if (!isNotification && transport === 'sse' && pendingRequests[id]) {
           clearTimeout(pendingRequests[id].timer);
           delete pendingRequests[id];
@@ -327,6 +353,7 @@ export function createMcpClient(serverConfig) {
       });
 
       res.on('end', function handleEnd() {
+        if (bodyLimitExceeded) return;
         var body = Buffer.concat(chunks).toString('utf8');
         var contentType = (res.headers && res.headers['content-type']) || '';
         var parsed = ps.extractJsonRpcFromHttpResponse(body, contentType, id);
@@ -362,7 +389,7 @@ export function createMcpClient(serverConfig) {
             clearTimeout(pendingRequests[id].timer);
             delete pendingRequests[id];
           }
-          resolve(body);
+          reject(new Error('Missing matching MCP response for request ' + id));
         }
       });
     });

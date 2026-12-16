@@ -20,6 +20,7 @@ import * as km from '../keybindingsManager.js';
 import * as sc from '../dictation/sttControlService.js';
 import * as ts from '../tts/ttsControlService.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
+import * as rj from './recoverTurnJournals.js';
 
 // ==========================================
 // WEBVIEW INITIAL STATE BOOTSTRAP
@@ -31,6 +32,17 @@ function onInitialModelRefreshError(err) {
 
 async function bootstrapConversationsTask(webview, extensionContext, preferredActiveId) {
   try {
+    if (extensionContext && extensionContext.globalStorageUri) {
+      try {
+        await rj.recoverTurnJournals(extensionContext, csv.saveConversationDeltaOnHost);
+      } catch (recoveryErr) {
+        console.error('[RECOVERY] Startup journal recovery failed; retaining journal:', recoveryErr ? recoveryErr.message : recoveryErr);
+        wr.postWebviewMessage(webview, {
+          type: 'historyRecoveryFailed',
+          error: recoveryErr ? recoveryErr.message : String(recoveryErr)
+        }, '[CHAT]');
+      }
+    }
     var idxState = extensionContext && extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
       ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
       : null;

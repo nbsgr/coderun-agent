@@ -81,27 +81,29 @@ export function requestPermission(toolName, args, id, sendEvent, sessionId, pare
   if (chatDecision === 'allow') return Promise.resolve(true);
   if (chatDecision === 'deny') return Promise.resolve(false);
 
+  var key = JSON.stringify([sessionId || 'default', id]);
   function permissionPromise(resolve) {
-    if (pendingPermissions[id]) {
-      clearTimeout(pendingPermissions[id].timer);
+    if (pendingPermissions[key]) {
+      clearTimeout(pendingPermissions[key].timer);
       try {
-        pendingPermissions[id].resolve(false);
+        pendingPermissions[key].resolve(false);
       } catch (dupErr) {
         console.debug('[PERMISSIONS] Cleared duplicate pending permission:', dupErr ? dupErr.message : dupErr);
       }
-      delete pendingPermissions[id];
+      delete pendingPermissions[key];
     }
 
     var timer = setTimeout(function onPermissionTimeout() {
-      if (pendingPermissions[id]) {
+      if (pendingPermissions[key]) {
         console.warn('[PERMISSIONS] Request timed out for tool:', toolName, 'id:', id);
-        ps.recordCallOutcome(id, { decision: 'cancelled', always: false, autoResolved: false, timedOut: true });
-        delete pendingPermissions[id];
+        ps.recordCallOutcome(id, { decision: 'cancelled', always: false, autoResolved: false, timedOut: true }, sessionId || 'default');
+        delete pendingPermissions[key];
         resolve(false);
       }
     }, PERMISSION_TIMEOUT_MS);
 
-    pendingPermissions[id] = {
+    pendingPermissions[key] = {
+      id: id,
       resolve: resolve,
       timer: timer,
       sessionId: sessionId || 'default',
@@ -116,12 +118,28 @@ export function requestPermission(toolName, args, id, sendEvent, sessionId, pare
 // Resolve a pending permission request.
 export function resolvePermission(id, approved, options, sessionId) {
   options = options || {};
-  var entry = pendingPermissions[id];
-  var toolName = canonicalizeToolName(options.toolName || options.tool || (entry && entry.toolName));
+
   var callerSid = (sessionId && sessionId !== 'default')
     ? sessionId
     : ((options.sessionId && options.sessionId !== 'default') ? options.sessionId : null);
 
+  var key = JSON.stringify([callerSid || 'default', id]);
+  var entry = pendingPermissions[key];
+  if (!entry) {
+    // A parent may resolve a single unambiguous child request.
+    var otherSession = false;
+    for (var candidate in pendingPermissions) {
+      var pending = pendingPermissions[candidate];
+      if (pending.id !== id) continue;
+      otherSession = true;
+      if (!callerSid || pending.parentSessionId !== callerSid) continue;
+      if (entry) return false;
+      key = candidate;
+      entry = pending;
+    }
+    if (!entry && otherSession) return false;
+  }
+  var toolName = canonicalizeToolName((entry && entry.toolName) || options.toolName || options.tool);
   if (entry) {
     var entrySid = entry.sessionId || 'default';
     var isMatchingSession = entrySid === (callerSid || 'default')
@@ -132,7 +150,7 @@ export function resolvePermission(id, approved, options, sessionId) {
       return false;
     }
     clearTimeout(entry.timer);
-    delete pendingPermissions[id];
+    delete pendingPermissions[key];
     if (options.always && toolName) {
       // Scope always-decision cleanly to entry's session without escalating to parent or siblings
       setAlwaysDecision(toolName, approved ? 'allow' : 'deny', entry.sessionId || callerSid || 'default');
@@ -141,7 +159,7 @@ export function resolvePermission(id, approved, options, sessionId) {
       decision: approved ? (options.always ? 'always-allow' : 'allow') : (options.always ? 'always-deny' : 'deny'),
       always: Boolean(options.always),
       autoResolved: false
-    });
+    }, entry.sessionId);
     entry.resolve(approved);
     return true;
   }
@@ -162,7 +180,7 @@ export function cancelSessionPending(sessionId) {
     var entry = pendingPermissions[id];
     if (entry.sessionId === sid || entry.parentSessionId === sid) {
       clearTimeout(entry.timer);
-      ps.recordCallOutcome(id, { decision: 'cancelled', always: false, autoResolved: false, cancelled: true });
+      ps.recordCallOutcome(entry.id, { decision: 'cancelled', always: false, autoResolved: false, cancelled: true }, entry.sessionId);
       try {
         entry.resolve(false);
       } catch (cancelErr) {
@@ -177,7 +195,7 @@ export function cancelAllPending() {
   for (var id in pendingPermissions) {
     var entry = pendingPermissions[id];
     clearTimeout(entry.timer);
-    ps.recordCallOutcome(id, { decision: 'cancelled', always: false, autoResolved: false, cancelled: true });
+    ps.recordCallOutcome(entry.id, { decision: 'cancelled', always: false, autoResolved: false, cancelled: true }, entry.sessionId);
     try {
       entry.resolve(false);
     } catch (cancelAllErr) {

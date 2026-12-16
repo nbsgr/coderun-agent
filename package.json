@@ -45,7 +45,9 @@
     "lint": "eslint -c eslint.config.cjs src/ test/ scripts/",
     "lint:fix": "eslint -c eslint.config.cjs src/ test/ scripts/ --fix",
     "pretest": "node scripts/ensure-vscode-mock.js",
-    "test": "node test/runAllTests.js"
+    "test": "node test/runAllTests.js",
+    "test:integration": "node --test --test-concurrency=1 test/integration/*.test.js",
+    "test:all": "npm run lint && npm test && npm run test:integration"
   },
   "main": "./src/extension/main/extension.js",
   "contributes": {

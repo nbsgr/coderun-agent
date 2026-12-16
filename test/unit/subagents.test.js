@@ -23,7 +23,19 @@ var subagentPanel = Object.assign({}, subagentStorage, subagentCards, subagentPa
 import { ensureToolsRegistered } from '../helpers/testEnv.js';
 import { readContractSource } from '../helpers/sourceContract.js';
 
+// Supply the lifecycle fixture explicitly instead of relying on a session name.
+async function lifecycleRunner(task, config, options) {
+  var signal = options.signal.signal || options.signal;
+  function awaitStop(resolve) {
+    if (signal.aborted) resolve();
+    else signal.addEventListener('abort', resolve, { once: true });
+  }
+  await new Promise(awaitStop);
+  return { done: false, stopped: true };
+}
+
 export async function runSubagentTests(ctx) {
+  subagentManager.setAgentRunner(lifecycleRunner);
   var testDir = ctx.testDir;
   ensureToolsRegistered();
   // --- TEST 51: Subagent Identity & Recursion Blocking ---

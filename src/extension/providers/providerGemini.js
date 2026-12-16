@@ -99,6 +99,7 @@ export async function* chat(config, messages, tools, reqOpts) {
   var cleanModel = String(config.model || 'gemini-1.5-flash').trim().replace(/^models\//, '');
   var cleanTools = (tools && tools.length) ? sanitizeGeminiTools(tools) : [];
 
+  var emitted = false;
   if (baseUrl.includes('/openai') || !baseUrl.includes('streamGenerateContent')) {
     try {
       var client = createClient(config);
@@ -120,6 +121,7 @@ export async function* chat(config, messages, tools, reqOpts) {
       for await (var chunk of withStreamTimeout(stream, timeoutMs, idleTimeoutMs, reqOpts && reqOpts.signal)) {
         var parsedOpenAI = parseChunkOpenAI(chunk);
         if (parsedOpenAI.content || parsedOpenAI.thinking || parsedOpenAI.tool_calls || parsedOpenAI.usage) {
+          emitted = true;
           yield parsedOpenAI;
         }
       }
@@ -128,7 +130,7 @@ export async function* chat(config, messages, tools, reqOpts) {
       var isCallerAborted = Boolean(reqOpts && reqOpts.signal && (reqOpts.signal.aborted || reqOpts.signal.stopped));
       var errStatus = e ? (e.status || (e.response && e.response.status)) : undefined;
       var isTerminalStatus = errStatus === 400 || errStatus === 401 || errStatus === 403 || errStatus === 429;
-      if (isCallerAborted || (e && e.name === 'AbortError') || isTerminalStatus) {
+      if (emitted || isCallerAborted || (e && e.name === 'AbortError') || isTerminalStatus) {
         throw e;
       }
       console.warn('[GEMINI] OpenAI endpoint failed, trying native REST endpoint fallback:', e.message);

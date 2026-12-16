@@ -44,7 +44,7 @@ export function assignHostMessageSeqAndKind(messages, convSeqState) {
   var nextSeq = Math.max(1, Number(state._nextSeq) || 1, highestExisting + 1);
 
   var seenSeqs = {};
-  var seenMsgIds = {};
+  var seenMsgIds = Object.create(null);
   var result = [];
   for (var i = 0; i < messages.length; i++) {
     var msg = messages[i];
@@ -79,8 +79,9 @@ export function assignHostMessageSeqAndKind(messages, convSeqState) {
     var curMsgId = typeof cloned.msgId === 'string' ? cloned.msgId.trim() : '';
     if (!curMsgId || Object.prototype.hasOwnProperty.call(seenMsgIds, curMsgId)) {
       curMsgId = 'm_' + cloned.seq;
+      var suffix = i;
       while (Object.prototype.hasOwnProperty.call(seenMsgIds, curMsgId)) {
-        curMsgId = 'm_' + cloned.seq + '_' + i;
+        curMsgId = 'm_' + cloned.seq + '_' + suffix++;
       }
     }
     cloned.msgId = curMsgId;

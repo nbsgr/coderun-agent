@@ -2,6 +2,7 @@
 // Main entry point for VS Code Extension Host.
 // Pure functions, traditional function declarations only.
 
+import * as sd from '../manager/chats/stopAndDrainRuns.js';
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as config from '../agents/config/config.js';
@@ -345,6 +346,7 @@ export async function deactivate() {
     dictationPreloadTimer = null;
   }
   try {
+    await sd.stopAndDrainRuns();
     await csv.flushDirtyConversations(activeExtensionContext);
   } catch (flushErr) {
     console.warn('[CODERUN] Dirty conversation deactivate flush failed:', flushErr ? flushErr.message : flushErr);

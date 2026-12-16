@@ -146,6 +146,7 @@ export async function runToolCallBatch(batchCtx) {
       var pName = (pCall.function && pCall.function.name) || '';
       var pId = pCall.id || ('call_' + traceStepIndex + '_' + pi);
       pendingToolCalls.push({
+        ...pCall,
         id: pId,
         type: pCall.type || 'function',
         function: { name: pName, arguments: pArgsStr }
@@ -168,6 +169,9 @@ export async function runToolCallBatch(batchCtx) {
       role: 'assistant',
       content: iterationContent || null,
       thinking: iterationThinking || undefined,
+      iteration: sessionCtx?.iteration,
+      thinkingKey: iterationThinkingKey || undefined,
+      signatures: sessionCtx && sessionCtx.signatures || undefined,
       tool_calls: pendingToolCalls
     });
     for (var pj = 0; pj < pendingToolPlaceholders.length; pj++) {
@@ -175,6 +179,10 @@ export async function runToolCallBatch(batchCtx) {
     }
     pendingInsertedCount = 1 + pendingToolPlaceholders.length;
     sendHistoryUpdate();
+    if (sessionCtx && sessionCtx.journal) {
+      sessionCtx.journal.record('tool_calls', { sessionId, calls: pendingToolCalls });
+      await sessionCtx.journal.flush();
+    }
   }
 
   var results = new Array(completedToolCalls.length);
@@ -293,6 +301,7 @@ export async function runToolCallBatch(batchCtx) {
     var toolArgs = (tObj.function && tObj.function.arguments) || {};
     var argsString = typeof toolArgs === 'string' ? toolArgs : JSON.stringify(toolArgs);
     assistantToolCalls.push({
+      ...tObj,
       id: tObj.id,
       type: tObj.type || 'function',
       function: {
@@ -318,15 +327,9 @@ export async function runToolCallBatch(batchCtx) {
     }
   }
 
-  if (!iterationContent) {
-    var autoReason = delegationEngine.getDelegationReason(completedToolCalls);
-    if (autoReason) {
-      iterationContent = autoReason;
-      sendEvent({ message: { role: 'assistant', content: autoReason } });
-    }
-  }
-
   var assistantMsg = { role: 'assistant', content: iterationContent || (assistantToolCalls.length ? null : '') };
+  if (sessionCtx?.iteration) assistantMsg.iteration = sessionCtx.iteration;
+  if (sessionCtx && sessionCtx.signatures) assistantMsg.signatures = sessionCtx.signatures;
   if (iterationThinking) assistantMsg.thinking = iterationThinking;
   if (iterationThinkingKey) assistantMsg.thinkingKey = iterationThinkingKey;
   if (assistantToolCalls.length) assistantMsg.tool_calls = assistantToolCalls;

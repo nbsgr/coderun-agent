@@ -51,6 +51,7 @@ export async function* spawnSubagentTool(args, context) {
 
   try {
     var parentCtx = {
+      journal: context?.journal,
       workspace: context ? context.workspace : '',
       sessionId: context ? context.sessionId : 'default',
       config: context ? context.config : {},

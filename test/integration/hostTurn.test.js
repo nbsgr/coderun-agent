@@ -1,0 +1,87 @@
+// ==========================================
+// OFFLINE AGENT RUN WITHOUT WEBVIEW STORAGE
+// ==========================================
+import * as ts from 'node:test';
+import * as at from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
+import * as pa from 'node:path';
+import * as os from 'node:os';
+import * as ad from '../../src/UI/manager/chats/applyTurnDelta.js';
+import * as tl from '../../src/extension/tools/tools.js';
+import * as pm from '../../src/extension/tools/permissions.js';
+import * as ar from '../../src/extension/manager/chats/chatAgentRunner.js';
+import * as cs from '../../src/extension/manager/chats/conversationsService.js';
+
+// Supply deterministic provider chunks and capture only outbound IPC events.
+async function runOfflineTurn() {
+  var root = await fs.mkdtemp(pa.join(os.tmpdir(), 'coderun-offline-'));
+  var previous = globalThis.fetch;
+  var values = {};
+  var events = [];
+  var calls = 0;
+  var rawArgs = '{ "file_path": "fixture.txt" }';
+  tl.registerAllTools();
+  await fs.writeFile(pa.join(root, 'fixture.txt'), 'fixture data');
+  function get(key, fallback) { return values[key] ?? fallback; }
+  async function update(key, value) { values[key] = value; }
+  async function postMessage(message) {
+    if (message.event) events.push(message.event);
+    if (message.event?.type === 'requestPermission') {
+      function acceptFixtureRead() {
+        pm.resolvePermission(message.event.id, true, {}, 'offline');
+      }
+      queueMicrotask(acceptFixtureRead);
+    }
+    return true;
+  }
+  async function provider() {
+    var body = '';
+    var chunks = [{ reasoning_content: 'first ' }, { reasoning_content: 'second' }, { content: 'answer' }];
+    if (!calls++) {
+      chunks = [{ reasoning_content: 'read' }, { tool_calls: [{ index: 0, id: 'read1', type: 'function',
+        thoughtSignature: 'original', function: { name: 'read_file', arguments: rawArgs } }] }];
+    }
+    for (var delta of chunks) {
+      body += 'data: ' + JSON.stringify({ choices: [{ index: 0, delta }] }) + '\n\n';
+    }
+    return new Response(body + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  }
+  var context = { globalStorageUri: { fsPath: root }, globalState: { get, update } };
+  globalThis.fetch = provider;
+  try {
+    await ar.startChatSession({ conversationId: 'offline', promptId: 'prompt-1', provider: 'ollama',
+      workspaceFolder: root, model: 'fixture', contextWindow: 32768, history: [], message: '  hi\n' }, { postMessage }, context);
+    var end = events.at(-1);
+    at.equal(end?.type, 'stream_end', end?.error);
+    at.equal(end.sessionId, 'offline');
+    at.equal(end.committed, true);
+    var records = JSON.parse(values.coderun_conversations)[0].messages;
+    at.equal(records.length, 4);
+    at.equal(records[0].content, '  hi\n');
+    at.equal(records[1].thinking, 'read');
+    at.equal(records[1].tool_calls[0].thoughtSignature, 'original');
+    at.equal(records[1].tool_calls[0].originalArguments, rawArgs);
+    at.equal(records[2].tool_call_id, 'read1');
+    at.equal(records[2].tool_name, 'read_file');
+    at.match(JSON.stringify(records[2]), /fixture data/);
+    at.equal(records[3].content, 'answer');
+    at.equal(records[3].thinking, 'first second');
+    var chat = { conversation: { id: 'offline', messages: [records[0]] } };
+    for (var event of events) {
+      if (event.hostDelta) {
+        ad.applyTurnDelta(chat, event);
+        ad.applyTurnDelta(chat, event);
+      }
+    }
+    at.equal(chat.conversation.messages.length, 4);
+    at.deepEqual(chat.conversation.messages[1].tool_calls, records[1].tool_calls);
+    at.equal(chat.conversation.messages[2].result.content, records[2].result.content);
+    at.equal(chat.conversation.messages[3].content, records[3].content);
+    await cs.deleteConversationOnHost(context, 'offline');
+  } finally {
+    globalThis.fetch = previous;
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
+ts.test('extension manager commits provider text with no UI echo', runOfflineTurn);

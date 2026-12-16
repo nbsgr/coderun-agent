@@ -53,9 +53,9 @@ export function seedImmutableUiHistory(sessionCtx, rawHistory) {
     var rawMsg = rawHistory[i];
     if (!rawMsg || rawMsg.role === 'system' || rawMsg._isPreFlightNotice) continue;
     if (rawMsg.kind === 'notice' || rawMsg.isSystemFeedback || rawMsg.source === 'runtime_feedback') continue;
-    var rawText = typeof rawMsg.content === 'string' ? rawMsg.content : '';
-    if (rawText.startsWith('[SYSTEM RUNTIME NOTICE:')) continue;
-    if (rawMsg.kind === 'checkpoint' || rawMsg._isCompactedCheckpoint || rawText.startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+
+
+    if (rawMsg.kind === 'checkpoint' || rawMsg._isCompactedCheckpoint) {
       if (rawMsg._hasCompactedCheckpointPrefix && typeof rawMsg._originalUserContent === 'string') {
         var restored = cloneMessageSafely(rawMsg);
         restored.content = rawMsg._originalUserContent;
@@ -98,11 +98,12 @@ export function ensureTurnUserPromptInMirror(sessionCtx, userPrompt, opts) {
     }
   }
   var targetText = String(userPrompt).trim();
-  if (lastUser && typeof lastUser.content === 'string' && lastUser.content.trim() === targetText) {
+  if (lastUser && (opts && opts.msgId ? lastUser.msgId === opts.msgId : mirror.at(-1) === lastUser && typeof lastUser.content === 'string' && lastUser.content.trim() === targetText)) {
     return lastUser;
   }
   var o = opts || {};
   var userEntry = {
+    msgId: o.msgId,
     role: 'user',
     kind: 'user',
     content: String(userPrompt),
@@ -241,6 +242,7 @@ function mergePreservedToolMessage(existingMsg, incomingMsg) {
   }
   if (typeof existingMsg.seq === 'number' && Number.isFinite(existingMsg.seq)) {
     next.seq = existingMsg.seq;
+    if (existingMsg.msgId) next.msgId = existingMsg.msgId;
   }
   if (existingMsg.kind) {
     next.kind = existingMsg.kind;

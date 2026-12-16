@@ -2,6 +2,7 @@
 // Subscribes to extension host IPC messages and dispatches dashboard updates to managers.
 // Pure functions, traditional function declarations only.
 
+import * as ad from '../../manager/chats/applyTurnDelta.js';
 import * as cv from '../../manager/dashboard/conversationStore.js';
 import * as ds from '../../manager/dashboard/dashboardState.js';
 import * as sb from '../../manager/dashboard/sidebarThreads.js';
@@ -42,6 +43,22 @@ function scheduleHealthUiFlush() {
 
 export function handleWindowMessage(event) {
   var message = event.data || {};
+  if (message.type === 'recoveredTurn') {
+    var registry = window._chatCtxRegistry || null;
+    var recoveredChat = (registry && registry[message.conversationId]) || null;
+    if (recoveredChat) {
+      ad.applyTurnDelta(recoveredChat, message, {
+        renderDom: ds.state.activeConversationId === message.conversationId
+      });
+    } else {
+      cv.applyHostTurnDeltaToStore(message.conversationId, message, null);
+    }
+    return;
+  }
+  if (message.type === 'historyRecoveryFailed') {
+    if (window.webviewAlert) window.webviewAlert('Some history could not be recovered. The original journal is retained. ' + message.error);
+    return;
+  }
   if (message.type === "loadConversations") {
     var metaExtras = {
       subagentCounts: message.subagentCounts,

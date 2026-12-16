@@ -2,6 +2,8 @@
 // Coordinates saving and loading conversation histories with webview media URI resolution.
 // Pure functions, traditional function declarations only.
 
+import * as lj from '../../repository/chats/journal/listTurnJournals.js';
+import * as rj from './recoverTurnJournals.js';
 import * as cr from 'node:crypto';
 import * as cs from '../../repository/chats/conversationStore.js';
 import * as csa from '../../repository/chats/conversationStorageAdapter.js';
@@ -378,7 +380,19 @@ export function scheduleHostSaveConversations(message, extensionContext, delayMs
 }
 
 // Immediately flush only dirty conversations (called on permission decision, tool batch end, dispose, and deactivate T12)
-export async function flushDirtyConversations(extensionContext, opts) {
+var flushChain = Promise.resolve();
+
+// Serialize snapshots to prevent an older save finishing after a newer turn.
+export function flushDirtyConversations(extensionContext, opts) {
+  function flushQueued() {
+    return flushPendingConversations(extensionContext, opts);
+  }
+  var queued = flushChain.then(flushQueued, flushQueued);
+  flushChain = queued;
+  return queued;
+}
+
+async function flushPendingConversations(extensionContext, opts) {
   if (_debounceTimer) {
     clearTimeout(_debounceTimer);
     _debounceTimer = null;
@@ -678,6 +692,13 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
   return await enqueueConversationDeltaWrite(convId, async function runLockedDeltaSave() {
     try {
       var deltaObj = Object.assign({ conversationId: convId }, (message && message.delta && typeof message.delta === 'object') ? message.delta : message);
+      if (deltaObj.truncateFromSeq > 0) {
+        var existingV2 = ccs.loadCompactionCheckpoint(extensionContext, convId);
+        var existingV2Seq = (existingV2 && Number(existingV2.stepFoldUpToSeq)) || 0;
+        if (!existingV2 || existingV2Seq <= 0 || existingV2Seq >= deltaObj.truncateFromSeq) {
+          await ccs.deleteCompactionCheckpoint(extensionContext, convId);
+        }
+      }
       var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
         ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
         : null;
@@ -1004,10 +1025,32 @@ export async function renameConversationOnHost(extensionContext, conversationId,
 export async function deleteConversationOnHost(extensionContext, conversationId) {
   if (!extensionContext || !conversationId) return { ok: false };
   try {
-    delete _dirtyConversationIds[conversationId];
-    delete _pendingPartialsById[conversationId];
-    var snap = getScopeSnapshotMap(extensionContext);
-    delete snap[conversationId];
+    function keepOtherChats(record) {
+      return record && record.id !== conversationId;
+    }
+    function stripPendingConversationQueue() {
+      if (_pendingRawPayload) {
+        _pendingRawPayload = JSON.stringify(parseConversationArraySafe(_pendingRawPayload).filter(keepOtherChats));
+      }
+      delete _dirtyConversationIds[conversationId];
+      delete _pendingPartialsById[conversationId];
+      var snap = getScopeSnapshotMap(extensionContext);
+      delete snap[conversationId];
+      if (_debounceTimer && Object.keys(_dirtyConversationIds).length === 0 && Object.keys(_pendingPartialsById).length === 0) {
+        clearTimeout(_debounceTimer);
+        _debounceTimer = null;
+      }
+    }
+
+    stripPendingConversationQueue();
+    await flushChain;
+    await awaitPendingDeltaChains();
+    await lj.listTurnJournals(extensionContext, conversationId, true);
+    await ccs.deleteCompactionCheckpoint(extensionContext, conversationId);
+    // Drain again in case a queued debounce fired while cleaning journals.
+    stripPendingConversationQueue();
+    await flushChain;
+    await awaitPendingDeltaChains();
 
     var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
       ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
@@ -1033,14 +1076,32 @@ export async function deleteConversationOnHost(extensionContext, conversationId)
 // Clear all conversations cleanly on host without touching surviving caches
 export async function clearAllConversationsOnHost(extensionContext) {
   if (!extensionContext) return { ok: false };
+  if (_debounceTimer) {
+    clearTimeout(_debounceTimer);
+    _debounceTimer = null;
+  }
   _dirtyConversationIds = {};
   _pendingPartialsById = {};
   _pendingRawPayload = null;
   _knownJsonByScope[resolveStorageScopeKey(extensionContext)] = Object.create(null);
+  await awaitPendingDeltaChains();
+  await flushChain;
+  await lj.listTurnJournals(extensionContext, null, true);
+  if (cs.loadStoredConversations(extensionContext)) {
+    await cs.saveStoredConversations(extensionContext, '[]');
+  }
   return await csa.clearAllOffloadedConversationFiles(extensionContext);
 }
 
-export function requestConversations(webview, extensionContext) {
+export async function requestConversations(webview, extensionContext) {
+  if (extensionContext?.globalStorageUri) {
+    try {
+      await rj.recoverTurnJournals(extensionContext, saveConversationDeltaOnHost);
+    } catch (error) {
+      console.error('[RECOVERY] Pending history retained:', error.message);
+      wr.postWebviewMessage(webview, { type: 'historyRecoveryFailed', error: error.message }, '[CHAT]');
+    }
+  }
   if (!extensionContext) {
     wr.postWebviewMessage(webview, { type: 'loadConversations', conversations: '[]', selectedModel: '', selectedProvider: '' }, '[CHAT]');
     return Promise.resolve();

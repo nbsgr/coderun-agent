@@ -20,10 +20,6 @@ function isSyntheticTransientMessage(msg) {
   if (msg.kind === 'checkpoint' || msg.kind === 'notice' || msg._isCompactedCheckpoint || msg.isSystemFeedback || msg.source === 'runtime_feedback') {
     return true;
   }
-  var txt = typeof msg.content === 'string' ? msg.content.trim() : '';
-  if (txt.indexOf('## COMPACTED CONTEXT CHECKPOINT') === 0 || txt.indexOf('[SYSTEM RUNTIME NOTICE:') === 0) {
-    return true;
-  }
   return false;
 }
 
@@ -71,6 +67,11 @@ function mergeDeltaMessagePreservingHostData(existingMsg, incomingMsg, convId) {
     ? Object.assign({}, protectedArr[0].messages[0])
     : Object.assign({}, existingMsg, incomingMsg);
 
+  // Partial webview patches must preserve provider extensions and original signatures.
+  merged = Object.assign({}, existingMsg, merged);
+  for (var field of ['thinking', 'thinkingKey', 'reasoning_content', 'thoughtSignature', 'signatures', 'content']) {
+    if (existingMsg[field] && (merged[field] == null || merged[field] === '')) merged[field] = existingMsg[field];
+  }
   if (typeof existingMsg.seq === 'number' && Number.isFinite(existingMsg.seq) && existingMsg.seq > 0) {
     merged.seq = Math.floor(existingMsg.seq);
   }
@@ -81,6 +82,24 @@ function mergeDeltaMessagePreservingHostData(existingMsg, incomingMsg, convId) {
   }
   merged.kind = existingMsg.kind || acs.inferMessageKind(merged);
   return merged;
+}
+
+// Check whether compactCheckpoint / v2CompactionCheckpoint must be cleared on truncateFromSeq
+export function clearInvalidatedCheckpoints(convObj, cutoffSeq, keptCount) {
+  if (!convObj || typeof convObj !== 'object' || !(cutoffSeq > 0)) return;
+  if (convObj.compactCheckpoint && typeof convObj.compactCheckpoint === 'object') {
+    var cpSeq = Number(convObj.compactCheckpoint.compactedUpToSeq) || 0;
+    var cpIdx = Number(convObj.compactCheckpoint.compactedUpTo);
+    if ((cpSeq > 0 && cpSeq >= cutoffSeq) || (cpSeq <= 0 && Number.isFinite(cpIdx) && Number.isFinite(keptCount) && cpIdx >= keptCount)) {
+      convObj.compactCheckpoint = null;
+    }
+  }
+  if (convObj.v2CompactionCheckpoint && typeof convObj.v2CompactionCheckpoint === 'object') {
+    var v2Seq = Number(convObj.v2CompactionCheckpoint.stepFoldUpToSeq) || 0;
+    if (v2Seq <= 0 || v2Seq >= cutoffSeq) {
+      convObj.v2CompactionCheckpoint = null;
+    }
+  }
 }
 
 // Apply an explicit truncateFromSeq rewind cleanly without disturbing messages below the cutoff
@@ -94,13 +113,7 @@ function applyExplicitSeqTruncation(messages, convObj, cutoffSeq) {
     }
     kept.push(m);
   }
-  if (convObj.compactCheckpoint && typeof convObj.compactCheckpoint === 'object') {
-    var cpSeq = Number(convObj.compactCheckpoint.compactedUpToSeq) || 0;
-    var cpIdx = Number(convObj.compactCheckpoint.compactedUpTo);
-    if ((cpSeq > 0 && cpSeq >= cutoffSeq) || (Number.isFinite(cpIdx) && cpIdx >= kept.length)) {
-      convObj.compactCheckpoint = null;
-    }
-  }
+  clearInvalidatedCheckpoints(convObj, cutoffSeq, kept.length);
   return kept;
 }
 

@@ -35,7 +35,8 @@ export function hasSessionDecisionMap(sessionId) {
 }
 
 // Store resolved permission outcome keyed by toolCallId for history persistence
-export function recordCallOutcome(toolCallId, outcome) {
+export function recordCallOutcome(toolCallId, outcome, sessionId) {
+  if (sessionId && toolCallId) toolCallId = JSON.stringify([sessionId, toolCallId]);
   if (!toolCallId || !outcome || typeof outcome !== 'object') return;
   var keys = Object.keys(_callOutcomes);
   if (keys.length > 500) {
@@ -47,7 +48,8 @@ export function recordCallOutcome(toolCallId, outcome) {
 }
 
 // Retrieve and clear stored permission outcome for a completed toolCallId
-export function consumeCallOutcome(toolCallId) {
+export function consumeCallOutcome(toolCallId, sessionId) {
+  if (sessionId && toolCallId) toolCallId = JSON.stringify([sessionId, toolCallId]);
   if (!toolCallId || !_callOutcomes[toolCallId]) return null;
   var out = _callOutcomes[toolCallId];
   delete _callOutcomes[toolCallId];

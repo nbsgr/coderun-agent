@@ -5,7 +5,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as cr from 'node:crypto';
+import * as ix from './indexing/pageMembership.js';
 import * as tb from './toolBlobStore.js';
+import * as cds from '../../manager/chats/conversationDeltaSync.js';
 import * as rdm from '../../manager/chats/merge/resolveDeltaMessageMatch.js';
 import { parser as jsonParser } from 'stream-json';
 import { pick as pickJsonValue } from 'stream-json/filters/pick.js';
@@ -79,7 +81,7 @@ async function writeJsonAtomic(filePath, obj) {
   var tmpPath = buildTempPath(filePath);
   var serialized = JSON.stringify(obj);
   try {
-    await fs.promises.writeFile(tmpPath, serialized, 'utf8');
+    await fs.promises.writeFile(tmpPath, serialized, { encoding: 'utf8', flush: true });
     await renameAtomicWithRetry(tmpPath, filePath);
     return Buffer.byteLength(serialized, 'utf8');
   } catch (err) {
@@ -126,6 +128,8 @@ async function writePagedIndexPage(chatsDir, safeId, generation, pageNumber, ent
   }
   await writeJsonAtomic(path.join(chatsDir, fileName), entries);
   return {
+    ...ix.describePage(entries),
+    digest: cr.createHash('sha256').update(JSON.stringify(entries)).digest('hex'),
     file: fileName,
     count: entries.length,
     liveBytes: pageBytes,
@@ -206,6 +210,9 @@ async function listPagedIndexFiles(chatsDir, safeId) {
 }
 
 async function commitPagedIndexManifest(chatsDir, safeId, convId, generation, pages, stats, entryCount, liveBytes) {
+  var described = 0;
+  for (var page of pages) described += page.count;
+  if (described !== entryCount) throw new Error("JSONL page count mismatch before publication");
   var manifest = {
     version: INDEX_FILE_VERSION,
     convId: convId,
@@ -258,7 +265,11 @@ async function readPagedIndexPage(chatsDir, index, pageNumber) {
       page.file.indexOf(sanitizeConvId(index.convId) + '.idxp.') !== 0) {
     throw new Error('Invalid JSONL index page descriptor at page ' + pageNumber);
   }
-  var pageEntries = JSON.parse(await fs.promises.readFile(path.join(chatsDir, page.file), 'utf8'));
+  var rawPage = await fs.promises.readFile(path.join(chatsDir, page.file), 'utf8');
+  if (page.digest && cr.createHash('sha256').update(rawPage).digest('hex') !== page.digest) {
+    throw new Error('Corrupt JSONL index page ' + pageNumber);
+  }
+  var pageEntries = JSON.parse(rawPage);
   if (!Array.isArray(pageEntries) || pageEntries.length !== page.count) {
     throw new Error('JSONL index page length mismatch at page ' + pageNumber);
   }
@@ -325,6 +336,7 @@ function isUserBoundaryMessage(msg) {
   if (!msg || typeof msg !== 'object' || msg.role !== 'user') return false;
   if (msg.kind === 'notice' || msg.kind === 'checkpoint') return false;
   if (msg.isSystemFeedback === true || msg._isCompactedCheckpoint === true) return false;
+  if (msg.kind === 'user') return true;
   var txt = typeof msg.content === 'string' ? msg.content.trim() : '';
   return txt.indexOf('[SYSTEM RUNTIME NOTICE:') !== 0;
 }
@@ -572,7 +584,7 @@ async function readJsonlIndexManifest(chatsDir, convId, jsonlStat) {
   for (var pageIndex = 0; pageIndex < pageCount; pageIndex++) {
     var page = idxObj.pages[pageIndex];
     if (!page || typeof page.file !== 'string' || !Number.isInteger(page.count) ||
-        page.count <= 0 || page.count > INDEX_PAGE_SIZE) {
+        page.count <= 0 || page.count > INDEX_PAGE_SIZE || (pageIndex < pageCount - 1 && page.count !== INDEX_PAGE_SIZE)) {
       return null;
     }
     describedCount += page.count;
@@ -633,6 +645,7 @@ async function readEntriesFromJsonlFile(jsonlPath, entriesSlice) {
         bytesRead += readRes.bytesRead;
       }
 
+      if (bytesRead !== totalSpan) throw new Error("Incomplete JSONL read at byte " + runStartOffset);
       for (var k = i; k <= runEndIdx; k++) {
         var e = entriesSlice[k];
         var localStart = e.o - runStartOffset;
@@ -992,8 +1005,8 @@ export async function writeFullJsonlConversation(chatsDir, conv, opts) {
 }
 
 // Write a full jsonl_v1 conversation stream while caller already holds enqueueJsonlOperation(conv.id)
-async function writeJsonlConversationStreamUnlocked(chatsDir, conv, messageStream, opts) {
-  await tb.beginBlobStorageWrite();
+async function writeJsonlConversationStreamUnlocked(chatsDir, conv, messageStream, opts, writerHeld) {
+  if (!writerHeld) await tb.beginBlobStorageWrite();
   try {
     await fs.promises.mkdir(chatsDir, { recursive: true });
     var p = resolveJsonlPaths(chatsDir, conv.id);
@@ -1033,6 +1046,7 @@ async function writeJsonlConversationStreamUnlocked(chatsDir, conv, messageStrea
       if (chunkLines.length > 0) {
         await fh.write(chunkLines.join(''), null, 'utf8');
       }
+      await fh.sync();
     } finally {
       await fh.close();
     }
@@ -1060,13 +1074,14 @@ async function writeJsonlConversationStreamUnlocked(chatsDir, conv, messageStrea
       ok: true,
       storageFormat: JSONL_FORMAT_VERSION,
       messageCount: indexBuilder.entryCount,
+      index: idxObj,
       jsonlBytes: offset,
       sizeBytes: totalSizeBytes,
       head: headObj,
       meta: metaObj
     };
   } finally {
-    tb.endBlobStorageWrite();
+    if (!writerHeld) tb.endBlobStorageWrite();
   }
 }
 
@@ -1693,6 +1708,9 @@ export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, app
       var index = state.index;
 
       var d = delta && typeof delta === 'object' ? delta : {};
+      if (Number.isInteger(d.baseRevision) && d.baseRevision !== (Number(headObj.revision) || 0)) {
+        throw new Error('Stale conversation revision');
+      }
       var cutoffSeq = (typeof d.truncateFromSeq === 'number' && Number.isFinite(d.truncateFromSeq) && d.truncateFromSeq > 0)
         ? Math.floor(d.truncateFromSeq)
         : 0;
@@ -1721,14 +1739,19 @@ export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, app
       var idxByToolCallId = Object.create(null);
       var highestSeqInIdx = Math.max(0, (Number(headObj._nextSeq) || 1) - 1);
       var didTruncate = false;
+      var retainedBeforeCutoff = 0;
       var deadBytes = Number(index.deadBytes) || 0;
-      var keptCount = 0;
-      var maxKeptSeq = 0;
-      var maxKeptEndByte = 0;
-      var contiguousPrefix = true;
       var globalIndex = 0;
+      var seqs = Object.keys(wantedSeqs);
+      var ids = Object.keys(wantedMsgIds).concat(Object.keys(wantedToolCallIds));
 
       for (var pageNumber = 0; pageNumber < index.pages.length; pageNumber++) {
+        var descriptor = index.pages[pageNumber];
+        if (!cutoffSeq && !ix.mayMatch(descriptor, seqs, ids)) {
+          highestSeqInIdx = Math.max(highestSeqInIdx, descriptor.maxSeq);
+          globalIndex += descriptor.count;
+          continue;
+        }
         var pageEntries = await readPagedIndexPage(chatsDir, index, pageNumber);
         for (var ei = 0; ei < pageEntries.length; ei++) {
           var ent = pageEntries[ei];
@@ -1739,11 +1762,8 @@ export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, app
             globalIndex++;
             continue;
           }
-          keptCount++;
-          if (ent && ent.o !== maxKeptEndByte) contiguousPrefix = false;
           if (ent) {
-            maxKeptEndByte = Math.max(maxKeptEndByte, ent.o + ent.l);
-            if (ent.s > maxKeptSeq) maxKeptSeq = ent.s;
+            if (cutoffSeq > 0) retainedBeforeCutoff++;
             if (ent.s > highestSeqInIdx) highestSeqInIdx = ent.s;
             var candidate = { position: globalIndex, entry: ent };
             if (ent.s > 0 && wantedSeqs[ent.s]) idxBySeq[ent.s] = candidate;
@@ -1788,10 +1808,36 @@ export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, app
 
       var applied = applyDeltaFn(subsetConv, deltaWithoutTruncate);
       var nextHead = extractHeaderFromConversation(applied.conversation, convId);
+      nextHead.revision = (Number(headObj.revision) || 0) + 1;
       var resultingMsgs = Array.isArray(applied.conversation.messages) ? applied.conversation.messages : [];
 
+      // Rewinds publish a verified snapshot. Retired records must never reappear on rebuild.
+      if (didTruncate) {
+        cds.clearInvalidatedCheckpoints(nextHead, cutoffSeq, retainedBeforeCutoff);
+        var replacements = new Map();
+        var additions = [];
+        for (var updated of resultingMsgs) {
+          var hit = rdm.resolveDeltaMessageMatch(idxBundle, updated);
+          if (hit.matched) replacements.set(hit.matched.position, updated);
+          else if (!hit.conflict) additions.push(updated);
+        }
+        // Stream one page at a time into the verified replacement file.
+        async function* retainedMessages() {
+          var position = 0;
+          for (var pn = 0; pn < index.pages.length; pn++) {
+            var entries = await readPagedIndexPage(chatsDir, index, pn);
+            var records = await readEntriesFromJsonlFile(p.jsonlPath, entries);
+            for (var ri = 0; ri < entries.length; ri++, position++) {
+              if (entries[ri].s < cutoffSeq) yield replacements.get(position) || records[ri];
+            }
+          }
+          yield* additions;
+        }
+        var rewritten = await writeJsonlConversationStreamUnlocked(chatsDir, nextHead, retainedMessages(), opts, true);
+        return Object.assign(rewritten, { totalMessageCount: rewritten.messageCount, conflicts: applied.conflicts || [], seqAssigns: applied.seqAssigns });
+      }
       var linesToAppend = [];
-      var appendOffset = (didTruncate && contiguousPrefix) ? maxKeptEndByte : index.fileBytes;
+      var appendOffset = index.fileBytes;
       var replacementEntries = Object.create(null);
       var appendedEntries = [];
       var tailMsgsForPreview = [];
@@ -1822,66 +1868,15 @@ export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, app
         }
       }
 
-      if (didTruncate) {
-        headObj._nextSeq = Math.max(1, maxKeptSeq + 1);
-        if (headObj.compactCheckpoint && typeof headObj.compactCheckpoint === 'object') {
-          var cpSeq = Number(headObj.compactCheckpoint.compactedUpToSeq) || 0;
-          var cpIdx = Number(headObj.compactCheckpoint.compactedUpTo);
-          if ((cpSeq > 0 && cpSeq >= cutoffSeq) || (Number.isFinite(cpIdx) && cpIdx >= keptCount)) {
-            headObj.compactCheckpoint = null;
-          }
-        }
-        if (contiguousPrefix && maxKeptEndByte <= index.fileBytes) {
-          await fs.promises.truncate(p.jsonlPath, maxKeptEndByte);
-          deadBytes = 0;
-        }
-      }
-
       if (linesToAppend.length > 0) {
-        await fs.promises.appendFile(p.jsonlPath, linesToAppend.join(''), 'utf8');
+        await fs.promises.appendFile(p.jsonlPath, linesToAppend.join(''), { encoding: 'utf8', flush: true });
       }
 
       var generation = createPagedIndexBuilder(chatsDir, convId).generation;
       var nextPages = [];
       var nextEntryCount = 0;
       var nextLiveBytes = 0;
-      if (didTruncate) {
-        var rebuildBuilder = {
-          chatsDir: chatsDir,
-          safeId: p.safeId,
-          convId: convId,
-          generation: generation,
-          entries: [],
-          pages: [],
-          entryCount: 0,
-          liveBytes: 0
-        };
-        var sourcePosition = 0;
-        for (var sourcePage = 0; sourcePage < index.pages.length; sourcePage++) {
-          var sourceEntries = await readPagedIndexPage(chatsDir, index, sourcePage);
-          for (var sourceItem = 0; sourceItem < sourceEntries.length; sourceItem++) {
-            var sourceEntry = sourceEntries[sourceItem];
-            var removeEntry = cutoffSeq > 0 && sourceEntry && sourceEntry.s >= cutoffSeq;
-            if (removeEntry) {
-              sourcePosition++;
-              continue;
-            }
-            if (Object.prototype.hasOwnProperty.call(replacementEntries, sourcePosition)) {
-              deadBytes += Number(sourceEntry.l) || 0;
-              sourceEntry = replacementEntries[sourcePosition];
-            }
-            await appendPagedIndexEntry(rebuildBuilder, sourceEntry);
-            sourcePosition++;
-          }
-        }
-        for (var newEntryIndex = 0; newEntryIndex < appendedEntries.length; newEntryIndex++) {
-          await appendPagedIndexEntry(rebuildBuilder, appendedEntries[newEntryIndex]);
-        }
-        await flushPagedIndexBuilderPage(rebuildBuilder);
-        nextPages = rebuildBuilder.pages;
-        nextEntryCount = rebuildBuilder.entryCount;
-        nextLiveBytes = rebuildBuilder.liveBytes;
-      } else {
+      {
         nextPages = index.pages.slice();
         nextEntryCount = index.entryCount;
         nextLiveBytes = Number(index.liveBytes) || 0;
@@ -1913,29 +1908,22 @@ export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, app
           );
         }
 
-        var lastPage = nextPages.length > 0 ? nextPages[nextPages.length - 1] : null;
-        var lastPageEntries = lastPage && lastPage.count < INDEX_PAGE_SIZE
-          ? await readPagedIndexPage(chatsDir, Object.assign({}, index, { pages: nextPages }), nextPages.length - 1)
-          : [];
-        for (var appendIndex = 0; appendIndex < appendedEntries.length; appendIndex++) {
-          var appendEntry = appendedEntries[appendIndex];
-          if (!lastPage || lastPageEntries.length >= INDEX_PAGE_SIZE) {
-            lastPageEntries = [appendEntry];
-            lastPage = await writePagedIndexPage(chatsDir, p.safeId, generation, nextPages.length, [appendEntry]);
-            nextPages.push(lastPage);
-          } else {
-            lastPageEntries.push(appendEntry);
-            lastPage = await writePagedIndexPage(
-              chatsDir,
-              p.safeId,
-              generation,
-              nextPages.length - 1,
-              lastPageEntries
-            );
-            nextPages[nextPages.length - 1] = lastPage;
+        // Write each affected page once, even for a large burst of new messages.
+        var cursor = 0;
+        while (cursor < appendedEntries.length) {
+          var lastPage = nextPages[nextPages.length - 1];
+          var partial = lastPage && lastPage.count < INDEX_PAGE_SIZE;
+          var targetPage = partial ? nextPages.length - 1 : nextPages.length;
+          var pending = partial
+            ? await readPagedIndexPage(chatsDir, Object.assign({}, index, { pages: nextPages }), targetPage)
+            : [];
+          while (cursor < appendedEntries.length && pending.length < INDEX_PAGE_SIZE) {
+            var appended = appendedEntries[cursor++];
+            pending.push(appended);
+            nextEntryCount++;
+            nextLiveBytes += Number(appended.l) || 0;
           }
-          nextEntryCount++;
-          nextLiveBytes += Number(appendEntry.l) || 0;
+          nextPages[targetPage] = await writePagedIndexPage(chatsDir, p.safeId, generation, targetPage, pending);
         }
       }
 

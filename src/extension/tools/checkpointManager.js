@@ -278,6 +278,44 @@ export async function createFolderDeleteCheckpoint(folderPath, workspace, sessio
   return id;
 }
 
+// Restore a checkpointed directory tree and remove files created after the snapshot
+async function restoreDirectorySnapshot(fullPath, cp) {
+  if (!cp.existed && cp.existed !== true && Number(cp.existed) !== 1) {
+    if (existsSync(fullPath)) {
+      await fs.rm(fullPath, { recursive: true, force: true });
+    }
+    return;
+  }
+  await fs.mkdir(fullPath, { recursive: true });
+  var filesObj = cp.extra_data ? JSON.parse(cp.extra_data) : {};
+  for (var subRel in filesObj) {
+    if (!Object.prototype.hasOwnProperty.call(filesObj, subRel)) continue;
+    var subFull = path.join(fullPath, subRel);
+    await fs.mkdir(path.dirname(subFull), { recursive: true });
+    await fs.writeFile(subFull, snapshotEntryToWritable(filesObj[subRel]));
+  }
+  async function pruneExtraEntries(currentDir) {
+    var entries = await fs.readdir(currentDir, { withFileTypes: true });
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i];
+      var entryFull = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        await pruneExtraEntries(entryFull);
+        var remaining = await fs.readdir(entryFull);
+        if (remaining.length === 0) {
+          await fs.rmdir(entryFull);
+        }
+      } else {
+        var rel = normalizePathSlashes(path.relative(fullPath, entryFull));
+        if (!Object.prototype.hasOwnProperty.call(filesObj, rel)) {
+          await fs.unlink(entryFull);
+        }
+      }
+    }
+  }
+  await pruneExtraEntries(fullPath);
+}
+
 // Undo the most recent checkpoint for a specific file or folder.
 // Restores the file/folder content from the checkpoint.
 export async function undoFile(filePath, workspace, sessionId) {
@@ -305,21 +343,7 @@ export async function undoFile(filePath, workspace, sessionId) {
     var fileExistedBefore = cp.existed !== undefined ? (Number(cp.existed) === 1 || cp.existed === true) : !!cp.content;
 
     if (isDir) {
-      if (!fileExistedBefore) {
-        if (existsSync(fullPath)) {
-          await fs.rm(fullPath, { recursive: true, force: true });
-        }
-      } else {
-        await fs.mkdir(fullPath, { recursive: true });
-        if (cp.extra_data) {
-          var filesObj = JSON.parse(cp.extra_data);
-          for (var subRel in filesObj) {
-            var subFull = path.join(fullPath, subRel);
-            await fs.mkdir(path.dirname(subFull), { recursive: true });
-            await fs.writeFile(subFull, snapshotEntryToWritable(filesObj[subRel]));
-          }
-        }
-      }
+      await restoreDirectorySnapshot(fullPath, cp);
     } else {
       if (fileExistedBefore) {
         // Restore original content (even if empty file)
@@ -400,21 +424,7 @@ export async function undoCheckpointById(checkpointId, workspace, sessionId) {
     var fileExistedBefore = cp.existed !== undefined ? (Number(cp.existed) === 1 || cp.existed === true) : !!cp.content;
 
     if (isDir) {
-      if (!fileExistedBefore) {
-        if (existsSync(fullPath)) {
-          await fs.rm(fullPath, { recursive: true, force: true });
-        }
-      } else {
-        await fs.mkdir(fullPath, { recursive: true });
-        if (cp.extra_data) {
-          var filesObj = JSON.parse(cp.extra_data);
-          for (var subRel in filesObj) {
-            var subFull = path.join(fullPath, subRel);
-            await fs.mkdir(path.dirname(subFull), { recursive: true });
-            await fs.writeFile(subFull, snapshotEntryToWritable(filesObj[subRel]));
-          }
-        }
-      }
+      await restoreDirectorySnapshot(fullPath, cp);
     } else {
       if (fileExistedBefore) {
         await fs.mkdir(path.dirname(fullPath), { recursive: true });
@@ -510,16 +520,20 @@ export function getCheckpointsByAgent(agentId, sessionId) {
 
 export async function undoAgentChanges(agentId, workspace, sessionId) {
   var checkpoints = getCheckpointsByAgent(agentId, sessionId);
+  var failures = [];
   var restored = [];
   for (var i = 0; i < checkpoints.length; i++) {
     var cp = checkpoints[i];
     var res = await undoCheckpointById(cp.id, workspace, sessionId);
     if (res && res.success) {
       restored.push(cp.file_path);
+    } else {
+      failures.push({ id: cp.id, file: cp.file_path, message: res && res.message });
     }
   }
   return {
-    success: true,
+    success: failures.length === 0,
+    failures: failures,
     agent_id: agentId,
     agentId: agentId,
     restoredCount: restored.length,

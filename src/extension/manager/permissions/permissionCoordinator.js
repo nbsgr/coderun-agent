@@ -37,7 +37,7 @@ export function handleAskPermission(webview, toolName, args, id, sessionId, pare
       autoResolved: true,
       subagentName: subagentRec && subagentRec.identity ? subagentRec.identity.name : null,
       subagentRole: subagentRec && subagentRec.identity ? subagentRec.identity.role : null
-    });
+    }, sid);
     wr.postWebviewMessage(webview, {
       type: 'agentEvent',
       event: {

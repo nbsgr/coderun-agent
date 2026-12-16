@@ -11,6 +11,7 @@ import * as tor from '../../tools/shared/toolOutputReader.js';
 export function buildToolContext(workspace, sessionId, signal, sessionCtx, sendEvent, askPermission) {
   var identity = sessionCtx && sessionCtx.agentIdentity ? sessionCtx.agentIdentity : {};
   return {
+    journal: sessionCtx?.journal,
     workspace: workspace,
     sessionId: sessionId,
     signal: signal,

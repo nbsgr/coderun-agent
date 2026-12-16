@@ -2,6 +2,7 @@
 // Pure controller routing saveConversations and requestConversations IPC messages to conversationsService.
 // Pure functions, traditional function declarations only.
 
+import * as sd from '../../manager/chats/stopAndDrainRuns.js';
 import * as cs from '../../manager/chats/conversationsService.js';
 
 // ==========================================
@@ -47,11 +48,14 @@ export function handleRenameConversation(message, extensionContext) {
   return cs.renameConversationOnHost(extensionContext, convId, nextTitle);
 }
 
-export function handleDeleteConversation(message, extensionContext) {
+export async function handleDeleteConversation(message, extensionContext) {
   var convId = message && (message.conversationId || message.id);
+  if (!convId) return { ok: false };
+  await sd.stopAndDrainRuns(convId);
   return cs.deleteConversationOnHost(extensionContext, convId);
 }
 
-export function handleClearAllConversations(extensionContext) {
+export async function handleClearAllConversations(extensionContext) {
+  await sd.stopAndDrainRuns();
   return cs.clearAllConversationsOnHost(extensionContext);
 }

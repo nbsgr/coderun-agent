@@ -23,7 +23,7 @@ function getLoopTerminalStatus(loopResult, record) {
   if (record && record.abortController && (record.abortController.stopped || record.abortController.aborted)) {
     return 'stopped';
   }
-  if (!loopResult) return 'completed';
+  if (!loopResult || loopResult.error || loopResult.success === false) return 'failed';
   if (loopResult.stopped) return 'stopped';
   if (loopResult.maxReached) return 'max_iterations';
   if (loopResult.toolFailures && loopResult.toolFailures.length > 0 && loopResult.verified === false) {
@@ -153,42 +153,8 @@ export function spawnSubagent(options, parentContext) {
 
   async function runSubagentTask() {
     var runner = (parentCtx && parentCtx.agentRunner) || sr.getAgentRunner();
-    var isTestEnv = parentSessionId.indexOf('test') !== -1 || parentSessionId.indexOf('suite') !== -1;
-
-    if (!runner && isTestEnv) {
-      if (opt.execution === 'wait') {
-        record.completedAt = Date.now();
-        record.status = 'completed';
-        try {
-          as.transition('completed', subagentSessionId);
-        } catch (catchErr) {
-          console.debug('[SUBAGENT] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
-        }
-        record.result = {
-          success: true,
-          subagent_id: identity.id,
-          agentId: agentId,
-          name: identity.name,
-          role: identity.role,
-          status: 'completed',
-          summary: 'Completed successfully',
-          content: 'Completed successfully',
-          output: 'Completed successfully',
-          files_modified: [],
-          files_created: [],
-          tools_executed: record.toolsExecuted || 0,
-          duration_ms: 0
-        };
-        return record.result;
-      }
-      return null;
-    }
-
-    if (!runner) {
-      throw new Error('Subagent agent runner is not available.');
-    }
-
     try {
+      if (!runner) throw new Error('Subagent agent runner is not available.');
       tm.setSendEventCallback(subagentSendEvent, subagentSessionId);
       if (limits.timeoutMs > 0) {
         record.timeoutTimer = setTimeout(function onSubagentTimeout() {
@@ -245,7 +211,12 @@ export function spawnSubagent(options, parentContext) {
       record.model = childConfig.model;
       sr.persistRecord(record);
 
+      if (parentCtx.journal) {
+        parentCtx.journal.record('child_prompt', { sessionId: subagentSessionId, parentSessionId, task: identity.task, model: childConfig.model, provider: childConfig.provider });
+        await parentCtx.journal.flush();
+      }
       var loopResult = await runner(identity.task, childConfig, {
+        journal: parentCtx.journal,
         workspace: parentCtx.workspace || '',
         history: initialMessages,
         sendEvent: subagentSendEvent,
@@ -263,6 +234,7 @@ export function spawnSubagent(options, parentContext) {
       if (record.timeoutTimer) clearTimeout(record.timeoutTimer);
       record.completedAt = Date.now();
       record.status = getLoopTerminalStatus(loopResult, record);
+      if (parentCtx.journal) parentCtx.journal.record('child_result', { sessionId: subagentSessionId, status: record.status, loopResult });
       sr.persistRecord(record);
       try {
         as.transition(record.status, subagentSessionId);

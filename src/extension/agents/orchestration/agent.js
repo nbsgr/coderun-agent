@@ -18,6 +18,10 @@ export async function runAgent(message, model, workspace, history, config, sendE
 
   return await runAgentLoop(message, providerConfig, {
     workspace: wsStr,
+    journal: options.journal,
+    promptId: options.promptId,
+    historyTailHydrated: options.historyTailHydrated,
+    flushLiveArchiveAndPrune: options.flushLiveArchiveAndPrune,
     history: history,
     compactCheckpoint: options.compactCheckpoint || null,
     sendEvent: sendEvent,

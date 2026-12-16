@@ -206,7 +206,7 @@ export async function migrateSingleChatToJsonl(extensionContext, convOrId, opts)
         if (!sourceConv || !sourceConv.id) return { migrated: false, notFound: true };
         var canonicalArr = cm.migrateConversationsPayload([sourceConv]);
         var canonicalConv = canonicalArr[0] || sourceConv;
-        var objectBackup = await wbf.writeSingleChatBackupFile(extensionContext.globalStorageUri, canonicalConv);
+        var objectBackup = await wbf.writeSingleChatBackupFile(extensionContext.globalStorageUri, sourceConv);
         if (!objectBackup || !objectBackup.ok) {
           console.warn('[JSONL MIGRATE] Skipping jsonl_v1 migration because backup failed for ' + convId);
           return { migrated: false, aborted: true, error: (objectBackup && objectBackup.error) || 'Backup failed' };

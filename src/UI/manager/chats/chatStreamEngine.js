@@ -2,6 +2,9 @@
 // Drives SSE/NDJSON chat streaming, input composer controls, error recovery, and agent event dispatch.
 // Pure functions, traditional function declarations only.
 
+import * as ad from './applyTurnDelta.js';
+import * as sc from './showCommitState.js';
+import * as sp from './scheduleThinkingPaint.js';
 import * as cb from './chatBubbles.js';
 import * as cx from './chatContextState.js';
 import * as ck from '../diffs/checkpointRenderer.js';
@@ -346,7 +349,7 @@ function handleStreamError(chatCtx, err, ev) {
   pm.clearAllPendingControls(chatCtx, '✗ Cancelled');
   setStreaming(chatCtx, false);
 
-  if (typeof window.saveConversationMessage === 'function') {
+  if (!ev?.runId && typeof window.saveConversationMessage === 'function') {
     var partialAssistant = {
       error: errMsg
     };
@@ -380,7 +383,7 @@ function handleStreamError(chatCtx, err, ev) {
       }
     }
   } catch (_) {
-    // Intentionally ignore storage write errors
+    console.debug('[CHAT] Webview state write failed:', _);
   }
 
   cx.scrollBottom(chatCtx.msgList);
@@ -388,6 +391,19 @@ function handleStreamError(chatCtx, err, ev) {
 
 export function handleActiveChatStream(chatCtx, ev) {
   if (!ev) return;
+  if (ev.type === 'run_started') {
+    if (ev.sessionId === chatCtx.convId) {
+      chatCtx.S.runId = ev.runId;
+      chatCtx.S.lastEventSequence = 0;
+      sc.showCommitState(chatCtx, 'Saving...');
+    }
+    return;
+  }
+  if (ev.runId && chatCtx.S.runId && ev.runId !== chatCtx.S.runId) return;
+  if (ev.runId && ev.sequence) {
+    if (ev.sequence <= (chatCtx.S.lastEventSequence || 0)) return;
+    chatCtx.S.lastEventSequence = ev.sequence;
+  }
   var isSubagentLifecycle = ev.type === 'subagent_completed' ||
     ev.type === 'subagent_failed' ||
     ev.type === 'subagent_spawned' ||
@@ -416,13 +432,14 @@ export function handleActiveChatStream(chatCtx, ev) {
   var msgList = chatCtx.msgList;
   if (ev && ev.model) {
     chatCtx.model = ev.model;
-    window.currentModel = ev.model;
+    if (window._activeChatCtx === chatCtx) window.currentModel = ev.model;
     if (chatCtx.conversation) chatCtx.conversation.model = ev.model;
   }
   if (ev && ev.message && ev.message.content) {
     lm.logChatEventMeta({ type: 'content_message', message: ev.message });
   }
   if (ev.type === 'stream_end') {
+    if (ev.runId) sc.showCommitState(chatCtx, ev.committed ? 'Saved' : 'Interrupted');
     var wasStopped = Boolean(ev.stopped || (chatCtx && chatCtx.isUserStopped));
     finishStream(chatCtx, S, wasStopped);
     setStreaming(chatCtx, false);
@@ -447,7 +464,7 @@ export function handleActiveChatStream(chatCtx, ev) {
         }
       }
     } catch (_) {
-      // Intentionally ignore storage write errors
+      console.debug('[CHAT] Webview state write failed:', _);
     }
 
     if (S._currentCheckpoints && S._currentCheckpoints.length) {
@@ -472,6 +489,7 @@ export function handleActiveChatStream(chatCtx, ev) {
     return;
   }
   if (ev.type === 'stream_error' || ev.type === 'agent_error' || ev.type === 'error') {
+    if (ev.runId) sc.showCommitState(chatCtx, 'Interrupted');
     var streamErr = ev.error || ev.message;
     handleStreamError(chatCtx, streamErr, ev);
     chatCtx.onStreamError(streamErr);
@@ -579,8 +597,8 @@ export function doSend(chatCtx) {
   var onStreamError = chatCtx.onStreamError;
 
   try {
-    var text = input.value.trim();
-    if ((!text && !chatCtx.pendingImage) || S.isStreaming) return;
+    var text = input.value;
+    if ((!text.trim() && !chatCtx.pendingImage) || S.isStreaming) return;
 
     var currentModel = (window.getDashboardModel ? window.getDashboardModel() : '') || model;
     var currentProvider = (window.getDashboardProvider ? window.getDashboardProvider() : '') || '';
@@ -671,6 +689,7 @@ export function doSend(chatCtx) {
         var thSend = m.thinking || m.reasoning_content || m.reasoning || m.thought || m.thoughts || m.thinking_content || m.reasoning_text || (m.reasoning_summary && (typeof m.reasoning_summary === 'string' ? m.reasoning_summary : m.reasoning_summary.content)) || null;
         if (thSend) h.thinking = thSend;
         if (m.thinkingKey) h.thinkingKey = m.thinkingKey;
+        if (m.signatures) h.signatures = m.signatures;
         if (m.error) h.error = m.error;
         if (m.tool_calls) h.tool_calls = m.tool_calls;
         if (m.tool_call_id) h.tool_call_id = m.tool_call_id;
@@ -690,9 +709,10 @@ export function doSend(chatCtx) {
       if (!window._chatCtxRegistry) window._chatCtxRegistry = {};
       window._chatCtxRegistry[chatCtx.convId] = chatCtx;
       function routeActiveChatEvent(ev) {
-        var targetId = (ev && (ev.sessionId || ev.conversationId || ev.parentSessionId || ev.rootSessionId)) || '';
+        var targetId = (ev && (ev.rootSessionId || ev.parentSessionId || ev.conversationId || ev.sessionId)) || '';
         var reg = window._chatCtxRegistry || {};
-        var resolvedCtx = (targetId && reg[targetId]) || window._activeChatCtx || chatCtx;
+        if (targetId && !reg[targetId]) return;
+        var resolvedCtx = reg[targetId] || window._activeChatCtx || chatCtx;
         handleActiveChatStream(resolvedCtx, ev);
       }
       window.activeChatStreamCallback = routeActiveChatEvent;
@@ -702,6 +722,7 @@ export function doSend(chatCtx) {
         conversationId: chatCtx.convId,
         sessionId: chatCtx.convId,
         message: text,
+        promptId: conversation.messages.at(-1)?.msgId,
         image: imgB64,
         model: currentModel,
         contextWindow: cx.getModelContextMetadataLimit(currentModel),
@@ -839,9 +860,10 @@ export function doContinue(chatCtx) {
       if (!window._chatCtxRegistry) window._chatCtxRegistry = {};
       window._chatCtxRegistry[chatCtx.convId] = chatCtx;
       function routeActiveChatEvent(ev) {
-        var targetId = (ev && (ev.sessionId || ev.conversationId || ev.parentSessionId || ev.rootSessionId)) || '';
+        var targetId = (ev && (ev.rootSessionId || ev.parentSessionId || ev.conversationId || ev.sessionId)) || '';
         var reg = window._chatCtxRegistry || {};
-        var resolvedCtx = (targetId && reg[targetId]) || window._activeChatCtx || chatCtx;
+        if (targetId && !reg[targetId]) return;
+        var resolvedCtx = reg[targetId] || window._activeChatCtx || chatCtx;
         handleActiveChatStream(resolvedCtx, ev);
       }
       window.activeChatStreamCallback = routeActiveChatEvent;
@@ -969,8 +991,7 @@ export function handleEvent(chatCtx, ev, S) {
       S.iterationThinking += chunk;
       S.fullThinking += chunk;
       if (S.thinkPre) {
-        S.thinkPre.textContent = S.thinkText;
-        S.thinkPre.scrollTop = S.thinkPre.scrollHeight;
+        sp.scheduleThinkingPaint(S.thinkPre, S.thinkText);
       }
     }
     if (msg.content) {
@@ -1039,6 +1060,10 @@ export function handleEvent(chatCtx, ev, S) {
       }
       case 'chat_history_update': {
         lm.logHistoryUpdateMeta(ev.messages);
+        if (ev.hostDelta) {
+          ad.applyTurnDelta(chatCtx, ev);
+          break;
+        }
         if (ev.messages && ev.messages.length) {
           if (window.saveConversationMessageBatch) {
             window.saveConversationMessageBatch(chatCtx.convId, ev.messages, ev.plan);
@@ -1056,8 +1081,7 @@ export function handleEvent(chatCtx, ev, S) {
         S.iterationThinking += chunk;
         S.fullThinking += chunk;
         if (S.thinkPre) {
-          S.thinkPre.textContent = S.thinkText;
-          S.thinkPre.scrollTop = S.thinkPre.scrollHeight;
+          sp.scheduleThinkingPaint(S.thinkPre, S.thinkText);
         }
         break;
       }
@@ -1065,7 +1089,7 @@ export function handleEvent(chatCtx, ev, S) {
         if (S.thinkBlock) {
           var fullThink = ev.thinking || ev.full_thinking || ev.content || ev.full_content || S.thinkText;
           if (fullThink && S.thinkPre) {
-            S.thinkPre.textContent = fullThink;
+            sp.scheduleThinkingPaint(S.thinkPre, fullThink);
           }
           cb.closeThinkBlock(S);
         }

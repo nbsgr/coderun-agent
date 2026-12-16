@@ -399,6 +399,10 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     }
 
     approved = await askPermission(toolName, args, tcId, sendEvent, sessionId);
+    if (sessionCtx?.journal) {
+      sessionCtx.journal.record('permission', { sessionId, tcId, toolName, approved });
+      await sessionCtx.journal.flush();
+    }
     memoryManager.recordUserDecision(toolName, args.command || args.file_path || args.folder_path || '', approved, sessionId);
     executionTrace.recordDecision(sessionId, toolName, approved ? 'allow' : 'deny', 'User prompted approval');
 
@@ -419,6 +423,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       error: 'Permission denied by user.'
     };
     pr.attachPermissionRecord(deniedResult, {
+      sessionId: sessionId,
       toolCallId: tcId,
       toolName: toolName,
       args: args,
@@ -797,6 +802,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
   }
   if (permissionPrompted && lastResult && typeof lastResult === 'object') {
     pr.attachPermissionRecord(lastResult, {
+      sessionId: sessionId,
       toolCallId: tcId,
       toolName: toolName,
       args: args,
@@ -804,6 +810,10 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     });
   }
 
+  if (sessionCtx?.journal) {
+    sessionCtx.journal.record('tool_result', { sessionId, tcId, toolName, args, result: lastResult });
+    await sessionCtx.journal.flush();
+  }
   return {
     tool_name: toolName,
     tool_call_id: tcId,

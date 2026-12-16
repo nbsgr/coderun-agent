@@ -119,6 +119,8 @@ export async function concludeTurnOrRequestRefinement(ctx) {
   if (iterationThinkingKey) {
     assistantMsg.thinkingKey = iterationThinkingKey;
   }
+  if (sessionCtx?.iteration) assistantMsg.iteration = sessionCtx.iteration;
+  if (sessionCtx && sessionCtx.signatures) assistantMsg.signatures = sessionCtx.signatures;
   messages.push(assistantMsg);
   sendHistoryUpdate();
   try {

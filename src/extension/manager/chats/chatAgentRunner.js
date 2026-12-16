@@ -2,6 +2,10 @@
 // Manages active agent runs, abort controllers, streaming agent events, and stop controls.
 // Pure functions, traditional function declarations only.
 
+import * as cr from 'node:crypto';
+import * as oj from '../../repository/chats/journal/openTurnJournal.js';
+import * as rj from './recoverTurnJournals.js';
+import * as th from './trackTurnHistory.js';
 import { runAgent } from '../../agents/orchestration/agent.js';
 import * as cf from '../../agents/config/config.js';
 import { PROVIDER_DEFAULTS } from '../../agents/config/constants.js';
@@ -43,6 +47,12 @@ export async function archiveCompactedHistoryMessages(extensionContext, conversa
     throw new Error('Failed to archive compacted conversation messages for ' + conversationId + ': ' + ((result && result.error) || 'unknown storage error'));
   }
   return result;
+}
+
+// Return a stable snapshot for cancellation barriers.
+export function pendingRuns(id) {
+  if (!id) return Object.values(activeRunPromises);
+  return activeRunPromises[id] ? [activeRunPromises[id]] : [];
 }
 
 export function getAbortControllers() {
@@ -93,6 +103,9 @@ export function handleAgentEvent(webview, event, extensionContext) {
     }
   }
 
+  if (eventForWebview?.type === 'chat_history_update') {
+    eventForWebview = structuredClone(eventForWebview);
+  }
   mu.convertMediaPathsToWebviewUris(webview, eventForWebview);
   wr.postWebviewMessage(webview, { type: 'agentEvent', event: eventForWebview }, '[CHAT]');
 
@@ -114,6 +127,11 @@ export async function startChatSession(message, webview, extensionContext) {
   if (!message || typeof message !== 'object') return;
   var convSessionId = '';
   var abortCtrl = null;
+  var runId = cr.randomUUID();
+  var sequence = 0;
+  var journal;
+  var committed = false;
+  var capture;
   var runPromise = null;
   var resolveRunDone = null;
 
@@ -124,23 +142,17 @@ export async function startChatSession(message, webview, extensionContext) {
     var workspaceFolder = resolveTrustedWorkspace(message.workspaceFolder);
     convSessionId = message.conversationId || message.sessionId || (history && history.length > 0 ? String(history[0].session_id || '') : '') || ('session_' + Date.now());
 
-    // Abort any running execution for the same session before starting a replacement turn
-    if (abortControllers[convSessionId]) {
-      try {
-        abortControllers[convSessionId].abort();
-        abortControllers[convSessionId].stopped = true;
-      } catch (abErr) {
-        console.debug('[CHAT] Abort error on startChat:', abErr ? abErr.message : abErr);
-      }
-    }
-
-    if (activeRunPromises[convSessionId]) {
-      try {
-        await activeRunPromises[convSessionId];
-      } catch (prevErr) {
-        console.debug('[CHAT] Prior run completed with error before replacement:', prevErr ? prevErr.message : prevErr);
-      }
-    }
+    // Reserve before the first await. Replacement requests form an ordered chain.
+    var previous = activeRunPromises[convSessionId];
+    if (previous) stopChatSession({ sessionId: convSessionId });
+    abortCtrl = new AbortController();
+    abortCtrl.stopped = false;
+    abortControllers[convSessionId] = abortCtrl;
+    function reserve(resolve) { resolveRunDone = resolve; }
+    runPromise = new Promise(reserve);
+    activeRunPromises[convSessionId] = runPromise;
+    if (previous) await previous;
+    if (abortCtrl.stopped) return;
 
     if (!history || history.length === 0) {
       tm.resetTerminal(convSessionId);
@@ -170,7 +182,7 @@ export async function startChatSession(message, webview, extensionContext) {
     if (!providerConfig.model) {
       wr.postWebviewMessage(webview, {
         type: 'agentEvent',
-        event: { type: 'stream_error', error: 'No model configured. Please select a model in the CodeRun model dropdown.' }
+        event: { type: 'stream_error', sessionId: convSessionId, runId, error: 'No model configured. Please select a model in the CodeRun model dropdown.' }
       }, '[CHAT]');
       return;
     }
@@ -178,25 +190,41 @@ export async function startChatSession(message, webview, extensionContext) {
     if (cf.needsApiKey(providerConfig.provider) && !providerConfig.apiKey) {
       wr.postWebviewMessage(webview, {
         type: 'agentEvent',
-        event: { type: 'stream_error', error: 'API key required for ' + providerConfig.provider + '. Please set it in CodeRun settings.' }
+        event: { type: 'stream_error', sessionId: convSessionId, runId, error: 'API key required for ' + providerConfig.provider + '. Please set it in CodeRun settings.' }
       }, '[CHAT]');
       return;
     }
 
+    if (abortCtrl.stopped) return;
+    journal = await oj.openTurnJournal(extensionContext, convSessionId, runId);
+    wr.postWebviewMessage(webview, { type: 'agentEvent', event: {
+      type: 'run_started', runId, sessionId: convSessionId, sequence: 0
+    } }, '[CHAT]');
+    capture = { id: convSessionId, journal, hashes: new Map(), messages: new Map() };
+    if (journal && !message.isContinuation) {
+      var prompt = { role: 'user', kind: 'user', msgId: message.promptId || runId + '-prompt', content: userPrompt ?? '',
+        model: message.model, provider: message.provider, runId, timestamp: Date.now() };
+      if (userImage) prompt.image = userImage;
+      journal.record('prompt', prompt);
+      await journal.flush();
+    }
+
     function onSendTerminalEvent(ev) {
+      ev = Object.assign({ sessionId: convSessionId, runId }, ev);
       wr.postWebviewMessage(webview, { type: 'agentEvent', event: ev }, '[CHAT]');
     }
     tm.setSendEventCallback(onSendTerminalEvent, convSessionId);
 
-    abortControllers[convSessionId] = new AbortController();
-    abortCtrl = abortControllers[convSessionId];
-    abortCtrl.stopped = false;
-    runPromise = new Promise(function initRunBarrier(resolve) {
-      resolveRunDone = resolve;
-    });
-    activeRunPromises[convSessionId] = runPromise;
-
     function onAgentEvent(ev) {
+      ev.runId = runId;
+      ev.sequence = ++sequence;
+      ev.eventId = runId + '-' + sequence;
+      ev.conversationId = convSessionId;
+      if (!ev.sessionId) ev.sessionId = convSessionId;
+      if (journal && ev.type === 'chat_history_update' && ev.sessionId === convSessionId) {
+        ev = Object.assign({}, ev);
+        th.trackTurnHistory(capture, ev);
+      }
       handleAgentEvent(webview, ev, extensionContext);
     }
     function onAskPermission(tool, args, tcId, sendEv, sId, pId) {
@@ -212,7 +240,16 @@ export async function startChatSession(message, webview, extensionContext) {
       });
     }
     // Ensure any queued UI delta or dirty conversation write commits before reading authoritative disk history
-    await csv.flushDirtyConversations(extensionContext);
+    var initialSave = await csv.flushDirtyConversations(extensionContext);
+    if (initialSave.result && !initialSave.result.ok) throw new Error('Could not save prompt');
+    if (abortCtrl.stopped) return;
+    // An idempotent prompt upsert covers a lost webview save without duplicating history.
+    if (prompt && message.promptId) {
+      var promptSave = await csv.saveConversationDeltaOnHost({
+        conversationId: convSessionId, delta: { upsertMessages: [prompt] }
+      }, null, extensionContext);
+      if (!promptSave.ok || promptSave.conflicts?.length) throw new Error('Prompt commit failed');
+    }
     var v2CompactionRecord = ccs.loadCompactionCheckpoint(extensionContext, convSessionId);
     var skipBlobsUpToSeq = (v2CompactionRecord && v2CompactionRecord.stepFoldUpToSeq) ||
       (message.compactCheckpoint && message.compactCheckpoint.compactedUpToSeq) ||
@@ -290,7 +327,10 @@ export async function startChatSession(message, webview, extensionContext) {
       }
     }
 
-    await runAgent(userPrompt, providerConfig.model, workspaceFolder, history, providerConfig, onAgentEvent, onAskPermission, {
+    if (abortCtrl.stopped) return;
+    var outcome = await runAgent(userPrompt, providerConfig.model, workspaceFolder, history, providerConfig, onAgentEvent, onAskPermission, {
+      journal,
+      promptId: message.promptId,
       signal: abortCtrl,
       image: userImage,
       sessionId: convSessionId,
@@ -311,14 +351,26 @@ export async function startChatSession(message, webview, extensionContext) {
         console.warn('[CHAT] Trace save error on runAgent complete:', trSaveErr ? trSaveErr.message : trSaveErr);
       }
     }
-    csv.markConversationDirty(convSessionId);
-    csv.flushDirtyConversations(extensionContext).catch(function onAgentDoneFlushErr(flErr) {
-      console.debug('[CHAT] Agent done flush skipped:', flErr ? flErr.message : flErr);
-    });
+    var finalSave = await csv.flushDirtyConversations(extensionContext);
+    if (finalSave.result && !finalSave.result.ok) throw new Error('Failed to commit chat history');
+    if (journal) {
+      await journal.flush();
+      if (capture.messages.size) {
+        var saved = await csv.saveConversationDeltaOnHost({
+          conversationId: convSessionId, delta: { plan: capture.plan, upsertMessages: Array.from(capture.messages.values()) }
+        }, webview, extensionContext);
+        if (!saved.ok || saved.conflicts?.length) throw new Error('Chat commit failed. Recovery journal retained.');
+      }
+      if (outcome && outcome.done && !abortCtrl.stopped) {
+        journal.record('committed', { status: 'completed' });
+        await journal.flush();
+        committed = true;
+      }
+    }
     wr.postWebviewMessage(webview, {
       type: 'agentEvent',
       event: {
-        type: 'stream_end',
+        type: 'stream_end', sessionId: convSessionId, runId, committed,
         stopped: abortCtrl.stopped
       }
     }, '[CHAT]');
@@ -341,7 +393,7 @@ export async function startChatSession(message, webview, extensionContext) {
     wr.postWebviewMessage(webview, {
       type: 'agentEvent',
       event: {
-        type: 'stream_error',
+        type: 'stream_error', sessionId: convSessionId, runId,
         error: errMsg,
         isAuthError: Boolean(err && err.isAuthError),
         isCaptcha: Boolean(err && err.isCaptcha),
@@ -349,6 +401,22 @@ export async function startChatSession(message, webview, extensionContext) {
       }
     }, '[CHAT]');
   } finally {
+    if (journal) {
+      try {
+        await journal.close(committed);
+        if (!committed) {
+          // Preserve interrupted output before a replacement may start in this chat.
+          var restored = await rj.recoverTurnJournals(extensionContext, csv.saveConversationDeltaOnHost, journal.file);
+          if (restored.length) {
+            wr.postWebviewMessage(webview, { type: 'recoveredTurn', conversationId: convSessionId, messages: restored }, '[CHAT]');
+          }
+        }
+      } catch (error) {
+        console.error('[CHAT] Journal close failed:', error.message);
+        wr.postWebviewMessage(webview, { type: 'agentEvent', event: { type: 'stream_error',
+          sessionId: convSessionId, runId, error: 'Chat journal could not be saved: ' + error.message } }, '[CHAT]');
+      }
+    }
     if (convSessionId && abortCtrl && abortControllers[convSessionId] === abortCtrl) {
       delete abortControllers[convSessionId];
     }

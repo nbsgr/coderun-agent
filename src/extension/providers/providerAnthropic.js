@@ -86,7 +86,7 @@ export async function* chat(config, messages, tools, reqOpts) {
         hasStreamedThinking = true;
       }
     }
-    if (parsed.content || parsed.thinking || parsed.tool_calls || parsed.usage) {
+    if (parsed.signature || parsed.content || parsed.thinking || parsed.tool_calls || parsed.usage) {
       yield parsed;
     }
   }
@@ -164,6 +164,22 @@ function mergeAlternatingTurns(items) {
   return merged;
 }
 
+function extractAnthropicThinkingSignature(msg) {
+  if (!msg || msg.role !== 'assistant' || typeof msg.thinking !== 'string' || !msg.thinking.trim()) {
+    return '';
+  }
+  var sigs = msg.signatures;
+  if (!sigs || typeof sigs !== 'object') return '';
+  if (typeof sigs[0] === 'string' && sigs[0]) return sigs[0];
+  if (typeof sigs['0'] === 'string' && sigs['0']) return sigs['0'];
+  var keys = Object.keys(sigs);
+  for (var ki = 0; ki < keys.length; ki++) {
+    var val = sigs[keys[ki]];
+    if (typeof val === 'string' && val) return val;
+  }
+  return '';
+}
+
 function convertMessages(messages) {
   var converted = [];
   for (var i = 0; i < messages.length; i++) {
@@ -184,8 +200,12 @@ function convertMessages(messages) {
     }
 
     var hasToolCalls = m.role === 'assistant' && m.tool_calls && m.tool_calls.length;
-    if ((rawImages && rawImages.length) || hasToolCalls) {
+    var thinkingSig = extractAnthropicThinkingSignature(m);
+    if ((rawImages && rawImages.length) || hasToolCalls || thinkingSig) {
       var blocks = [];
+      if (thinkingSig) {
+        blocks.push({ type: 'thinking', thinking: m.thinking, signature: thinkingSig });
+      }
       if (m.content) {
         blocks.push({ type: 'text', text: m.content });
       }
@@ -264,6 +284,10 @@ function parseChunk(data, toolState) {
     }
   }
   if (data.type === 'content_block_delta' && data.delta) {
+    if (data.delta.type === 'signature_delta') {
+      result.signature = data.delta.signature;
+      result.blockIndex = data.index;
+    }
     if (data.delta.thinking) {
       result.thinking = data.delta.thinking;
       result.thinkingKey = 'thinking';

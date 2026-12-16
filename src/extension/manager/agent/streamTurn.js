@@ -32,6 +32,10 @@ function accumulateChunkToolCalls(chunkToolCalls, toolCalls) {
       };
     }
     var slot = toolCalls[tcIndex];
+    // Retain provider metadata even if it arrives after the argument fragments.
+    for (var field of Object.keys(tc)) {
+      if (field !== 'function' && field !== 'arguments' && tc[field] !== undefined) slot[field] = tc[field];
+    }
     if (tc.id) slot.id = tc.id;
     if (tc.type) slot.type = tc.type;
     if (tc.function) {
@@ -66,6 +70,7 @@ function accumulateChunkToolCalls(chunkToolCalls, toolCalls) {
     var tElement = toolCalls[svIndex];
     if (tElement) {
       streamingView.push({
+        ...tElement,
         index: tElement.index,
         id: tElement.id,
         type: tElement.type,
@@ -219,11 +224,21 @@ export async function executeStreamingModelTurn(turnCtx) {
       console.debug('[AGENT LOOP] Wire snapshot skipped:', wireErr ? wireErr.message : wireErr);
     }
 
+    if (sessionCtx) sessionCtx.signatures = null;
     var stream = provider.chat(config, messages, activeToolDefinitions, { signal: chatSignal });
     async function consumeProviderStream(activeStream) {
       for await (var chunk of activeStream) {
         if (signal && (signal.stopped || signal.aborted)) {
           break;
+        }
+        if (sessionCtx && sessionCtx.journal) {
+          var pendingWrite = sessionCtx.journal.record('chunk', { sessionId, iteration, chunk });
+          if (pendingWrite) await pendingWrite;
+        }
+        if (chunk.signature && sessionCtx) {
+          if (!sessionCtx.signatures) sessionCtx.signatures = {};
+          var block = chunk.blockIndex || 0;
+          sessionCtx.signatures[block] = (sessionCtx.signatures[block] || '') + chunk.signature;
         }
         if (chunk.usage) {
           var usageUpdate = tokenManager.updateUsage(chunk.usage);
@@ -438,6 +453,9 @@ export async function executeStreamingModelTurn(turnCtx) {
     for (var pIdx = 0; pIdx < parsedRes.argsList.length; pIdx++) {
       var callId = (parsedRes.argsList.length > 1) ? ((t.id || ('call_' + iteration + '_' + tcIndex)) + '_' + pIdx) : (t.id || ('call_' + iteration + '_' + tcIndex));
       completedToolCalls.push({
+        ...t,
+        providerCallId: t.id,
+        originalArguments: rawArgs,
         id: callId,
         type: t.type,
         function: {

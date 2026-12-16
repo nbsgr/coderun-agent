@@ -6,6 +6,7 @@ import * as ds from './dashboardState.js';
 import * as sw from '../chats/slidingWindowController.js';
 import * as ms from '../media/mediaUriSanitizer.js';
 import * as pt from './preserveToolHistoryFields.js';
+import * as sc from '../chats/showCommitState.js';
 
 // ==========================================
 // DASHBOARD CONVERSATION STORE & SYNC
@@ -204,6 +205,9 @@ export function enforceInactiveConversationCacheCap(activeConvId) {
       break;
     }
     var target = inactiveHydrated[k];
+    var registry = typeof window !== 'undefined' && window._chatCtxRegistry;
+    if (registry && registry[target.conv.id]?.S?.isStreaming) continue;
+    if (registry) delete registry[target.conv.id];
     collapseConversationToSummaryStub(target.conv);
     remainingCount -= 1;
     remainingBytes -= target.bytes;
@@ -250,7 +254,7 @@ export function saveConversations(changedConvId, opts) {
         if (targetConv.isSummaryOnly === true) {
           return;
         }
-        if (isConversationWindowed(targetConv)) {
+        if (isConversationWindowed(targetConv) || opts?.upsertMessages) {
           sendConversationDeltaToHost(
             targetConv,
             opts && Array.isArray(opts.upsertMessages) ? opts.upsertMessages : null,
@@ -512,20 +516,101 @@ export function handleConversationDeltaAck(msg) {
     conv.totalMessageCount = msg.totalMessageCount;
   }
   var assigns = Array.isArray(msg.seqAssigns) ? msg.seqAssigns : [];
-  if (assigns.length === 0 || !Array.isArray(conv.messages)) return;
-  var assignMap = Object.create(null);
-  for (var ai = 0; ai < assigns.length; ai++) {
-    var a = assigns[ai];
-    if (a && a.msgId && typeof a.seq === 'number') {
-      assignMap[a.msgId] = a.seq;
+  if (assigns.length > 0 && Array.isArray(conv.messages)) {
+    var assignMap = Object.create(null);
+    for (var ai = 0; ai < assigns.length; ai++) {
+      var a = assigns[ai];
+      if (a && a.msgId && typeof a.seq === 'number') {
+        assignMap[a.msgId] = a.seq;
+      }
+    }
+    for (var mi = 0; mi < conv.messages.length; mi++) {
+      var m = conv.messages[mi];
+      if (m && m.msgId && Object.prototype.hasOwnProperty.call(assignMap, m.msgId)) {
+        m.seq = assignMap[m.msgId];
+      }
     }
   }
-  for (var mi = 0; mi < conv.messages.length; mi++) {
-    var m = conv.messages[mi];
-    if (m && m.msgId && Object.prototype.hasOwnProperty.call(assignMap, m.msgId)) {
-      m.seq = assignMap[m.msgId];
+  var activeReg = (typeof window !== 'undefined' && window._chatCtxRegistry) ? window._chatCtxRegistry : null;
+  var ackChatCtx = activeReg ? activeReg[msg.conversationId] : null;
+  if (ackChatCtx && (!ackChatCtx.S || !ackChatCtx.S.isStreaming)) {
+    sc.showCommitState(ackChatCtx, 'Saved');
+  }
+}
+
+// Merge host-acknowledged turn records into store state cleanly without re-posting full snapshots
+export function applyHostTurnDeltaToStore(convId, deltaPayload, fallbackConv) {
+  var delta = deltaPayload && typeof deltaPayload === 'object' ? deltaPayload : null;
+  if (!delta) return { updated: false, appended: 0 };
+  var targetId = convId || delta.conversationId || '';
+  var conversation = findConversationById(ds.state.conversations, targetId) || fallbackConv || null;
+  if (!conversation || conversation.isSummaryOnly === true) {
+    return { updated: false, appended: 0 };
+  }
+  if (!Array.isArray(conversation.messages)) {
+    conversation.messages = [];
+  }
+  var byMsgId = Object.create(null);
+  var bySeq = Object.create(null);
+  for (var i = 0; i < conversation.messages.length; i++) {
+    var existing = conversation.messages[i];
+    if (!existing) continue;
+    if (typeof existing.msgId === 'string' && existing.msgId) {
+      byMsgId[existing.msgId] = i;
+    }
+    if (typeof existing.seq === 'number' && existing.seq > 0) {
+      bySeq[existing.seq] = i;
     }
   }
+
+  var incoming = Array.isArray(delta.messages) ? delta.messages : [];
+  var appended = 0;
+  for (var ri = 0; ri < incoming.length; ri++) {
+    var rec = incoming[ri];
+    if (!rec || typeof rec !== 'object') continue;
+    var recMsgId = (typeof rec.msgId === 'string' && rec.msgId) ? rec.msgId : '';
+    var recSeq = (typeof rec.seq === 'number' && Number.isFinite(rec.seq) && rec.seq > 0) ? rec.seq : 0;
+    var pos = -1;
+    if (recMsgId && Object.prototype.hasOwnProperty.call(byMsgId, recMsgId)) {
+      pos = byMsgId[recMsgId];
+    } else if (recSeq > 0 && Object.prototype.hasOwnProperty.call(bySeq, recSeq)) {
+      pos = bySeq[recSeq];
+    }
+    if (pos !== -1) {
+      var prevMsg = conversation.messages[pos];
+      var merged = Object.assign({}, prevMsg, rec);
+      pt.preserveExistingToolFields(merged, prevMsg);
+      pt.preserveExistingAssistantFields(merged, prevMsg);
+      if (!merged.signatures && prevMsg && prevMsg.signatures) {
+        merged.signatures = prevMsg.signatures;
+      }
+      conversation.messages[pos] = merged;
+      if (merged.msgId) byMsgId[merged.msgId] = pos;
+      if (typeof merged.seq === 'number' && merged.seq > 0) bySeq[merged.seq] = pos;
+    } else {
+      var nextEntry = Object.assign({}, rec);
+      ensureUiMsgId(nextEntry);
+      var newIdx = conversation.messages.length;
+      conversation.messages.push(nextEntry);
+      byMsgId[nextEntry.msgId] = newIdx;
+      if (typeof nextEntry.seq === 'number' && nextEntry.seq > 0) bySeq[nextEntry.seq] = newIdx;
+      if (Number.isFinite(conversation.totalMessageCount)) {
+        conversation.totalMessageCount += 1;
+      }
+      appended += 1;
+    }
+  }
+
+  if (delta.plan !== undefined) {
+    conversation.plan = delta.plan;
+  }
+  conversation.updatedAt = Date.now();
+  sortConversationsByRecentActivity(ds.state.conversations);
+  saveStateToVscode();
+  if (ds.hooks && typeof ds.hooks.renderSidebar === 'function') {
+    ds.hooks.renderSidebar();
+  }
+  return { updated: true, appended: appended };
 }
 
 // Prepend older turns received from the host idempotently without duplicating loaded messages
@@ -663,8 +748,10 @@ export function saveConversationMessage(convId, role, content, extra) {
     model: extra.model || ds.state.selectedModel || '',
     provider: extra.provider || ds.state.selectedProvider || ''
   };
+  if (role === 'user') message.kind = 'user';
   if (extra.thinking) message.thinking = extra.thinking;
   if (extra.thinkingKey) message.thinkingKey = extra.thinkingKey;
+  if (extra.signatures) message.signatures = extra.signatures;
   if (extra.reasoning_content) message.reasoning_content = extra.reasoning_content;
   if (extra.thought) message.thought = extra.thought;
   if (extra.reasoning) message.reasoning = extra.reasoning;
@@ -675,13 +762,13 @@ export function saveConversationMessage(convId, role, content, extra) {
   if (extra.tool_calls) message.tool_calls = extra.tool_calls;
   if (extra.tool_call_id) message.tool_call_id = extra.tool_call_id;
   if (extra.tool_name) message.tool_name = extra.tool_name;
-  if (extra.result) message.result = extra.result;
+  if (Object.hasOwn(extra, 'result')) message.result = extra.result;
   if (extra.error) message.error = extra.error;
   preserveThinkingFieldAlias(message, message);
 
   var last = conversation.messages[conversation.messages.length - 1];
   var touchedMsg = null;
-  if (last && last.role === role) {
+  if (last && last.role === role && role === 'assistant' && !last.tool_calls && !message.tool_calls) {
     ensureUiMsgId(last);
     if (content) last.content = content;
     if (message.thinking) last.thinking = message.thinking;
@@ -695,6 +782,7 @@ export function saveConversationMessage(convId, role, content, extra) {
     if (message.tool_name) last.tool_name = message.tool_name;
     if (message.result) last.result = message.result;
     if (message.error) last.error = message.error;
+    if (message.signatures) last.signatures = message.signatures;
     if (message.thinkingKey) last.thinkingKey = message.thinkingKey;
     preserveThinkingFieldAlias(last, message);
     touchedMsg = last;
@@ -713,7 +801,7 @@ export function saveConversationMessage(convId, role, content, extra) {
 
   conversation.updatedAt = message.timestamp || Date.now();
   sortConversationsByRecentActivity(ds.state.conversations);
-  saveConversations(convId, isConversationWindowed(conversation) ? { upsertMessages: [touchedMsg] } : null);
+  saveConversations(convId, { upsertMessages: [touchedMsg] });
   ds.hooks.renderSidebar();
 }
 
@@ -732,17 +820,6 @@ export function saveConversationMessageBatch(convId, newMessages, plan) {
   if (!conversation.messages) conversation.messages = [];
   if (!conversation.model && ds.state.selectedModel) conversation.model = ds.state.selectedModel;
   if (!conversation.provider && ds.state.selectedProvider) conversation.provider = ds.state.selectedProvider;
-
-  console.log('[SAVE_BATCH] convId:', convId, 'newMessages count:', newMessages ? newMessages.length : 0);
-  if (newMessages) {
-    for (var dbg = 0; dbg < newMessages.length; dbg++) {
-      var m = newMessages[dbg];
-      if (m.role === 'assistant') {
-        console.log('[SAVE_BATCH] assistant msg #' + dbg + ' has thinking:', !!m.thinking, 'content length:', (m.content || '').length, 'tool_calls:', !!(m.tool_calls && m.tool_calls.length));
-        if (m.thinking) console.log('[SAVE_BATCH] thinking preview:', String(m.thinking).substring(0, 100));
-      }
-    }
-  }
 
   var deltaUpserts = [];
   if (newMessages && newMessages.length) {
@@ -1012,9 +1089,23 @@ export function truncateConversationFromSeq(convId, fromSeq) {
       if (!m || (typeof m.seq === 'number' && m.seq >= fromSeq)) continue;
       kept.push(m);
     }
+    var totalKeptCount = (isConversationWindowed(conversation) ? (Number(conversation.windowStartIndex) || 0) : 0) + kept.length;
+    if (conversation.compactCheckpoint && typeof conversation.compactCheckpoint === 'object') {
+      var cpSeq = Number(conversation.compactCheckpoint.compactedUpToSeq) || 0;
+      var cpIdx = Number(conversation.compactCheckpoint.compactedUpTo);
+      if ((cpSeq > 0 && cpSeq >= fromSeq) || (cpSeq <= 0 && Number.isFinite(cpIdx) && cpIdx >= totalKeptCount)) {
+        conversation.compactCheckpoint = null;
+      }
+    }
+    if (conversation.v2CompactionCheckpoint && typeof conversation.v2CompactionCheckpoint === 'object') {
+      var v2Seq = Number(conversation.v2CompactionCheckpoint.stepFoldUpToSeq) || 0;
+      if (v2Seq <= 0 || v2Seq >= fromSeq) {
+        conversation.v2CompactionCheckpoint = null;
+      }
+    }
     conversation.messages = kept;
     if (isConversationWindowed(conversation)) {
-      conversation.totalMessageCount = (Number(conversation.windowStartIndex) || 0) + kept.length;
+      conversation.totalMessageCount = totalKeptCount;
     }
   }
   conversation.updatedAt = Date.now();

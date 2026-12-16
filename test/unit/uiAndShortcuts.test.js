@@ -989,6 +989,9 @@ export async function runUiAndShortcutsTests(ctx) {
   var countsBefore104 = subagentManager.getSubagentCountsByParent();
   assert.strictEqual(typeof countsBefore104, 'object', 'getSubagentCountsByParent returns counts map object');
   var knownSubsTestSid104 = 'test_parent_known_104_' + Date.now();
+  async function lookupRunner() {
+    return { done: true, content: 'Lookup complete' };
+  }
   var spawned104 = subagentManager.spawnSubagent({
     id: 'sub_known_104',
     agentId: 'sub_known_104',
@@ -997,7 +1000,7 @@ export async function runUiAndShortcutsTests(ctx) {
     task: 'Verify known subagent lookup',
     execution: 'async',
     limits: { maxDepth: 1 }
-  }, { sessionId: knownSubsTestSid104, workspace: process.cwd() });
+  }, { sessionId: knownSubsTestSid104, workspace: process.cwd(), agentRunner: lookupRunner });
   assert.strictEqual(subagentManager.getSubagentCountsByParent()[knownSubsTestSid104], 1, 'getSubagentCountsByParent counts spawned subagent by parentSessionId');
   var knownChildIds104 = subagentManager.getKnownSubagentSessionIds(knownSubsTestSid104);
   assert.strictEqual(knownChildIds104.includes(spawned104.sessionId), true, 'getKnownSubagentSessionIds returns spawned subagent sessionId');

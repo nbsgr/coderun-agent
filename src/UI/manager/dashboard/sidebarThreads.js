@@ -586,6 +586,7 @@ function deleteConversation(id) {
 }
 
 export function performDelete(id) {
+  if (window._chatCtxRegistry) delete window._chatCtxRegistry[id];
   var deletingActiveConversation = ds.state.activeConversationId === id;
   var remaining = [];
   for (var i = 0; i < ds.state.conversations.length; i++) {
@@ -598,7 +599,7 @@ export function performDelete(id) {
     if (ds.state.isVsCode && window.VSCODE_API) {
       window.VSCODE_API.postMessage({ type: "stopChat", sessionId: id, conversationId: id });
     }
-    if (window.activeChatStreamCallback) window.activeChatStreamCallback = null;
+    if (!Object.keys(window._chatCtxRegistry || {}).length) window.activeChatStreamCallback = null;
     ds.state.activeConversationId = ds.state.conversations[0] ? ds.state.conversations[0].id : null;
   }
   if (ds.state.isVsCode && window.VSCODE_API) {
@@ -613,6 +614,7 @@ export function performDelete(id) {
 }
 
 export function performClearAll() {
+  window._chatCtxRegistry = {};
   if (ds.state.isVsCode && window.VSCODE_API) {
     window.VSCODE_API.postMessage({ type: "stopChat" });
   }

@@ -21,6 +21,7 @@ function buildShell(title) {
       '<div class="cr-header">' +
         '<span class="cr-header-avatar">' + cx.I.bot + '</span>' +
         '<span class="cr-header-title">' + cx.esc(title) + '</span>' +
+        '<small class="cr-commit-state" role="status" aria-live="polite"></small>' +
       '</div>' +
       '<div class="cr-msg-list-wrap">' +
         '<div class="cr-msg-list"></div>' +
@@ -549,15 +550,20 @@ export function renderChatSpace(container, conversation, options) {
       se.setStreaming(chatCtx, true);
       pm.updateAgentControlsPanel(chatCtx);
       function routeReboundChatEvent(ev) {
-        var targetId = (ev && (ev.sessionId || ev.conversationId || ev.parentSessionId || ev.rootSessionId)) || '';
+        var targetId = (ev && (ev.rootSessionId || ev.parentSessionId || ev.conversationId || ev.sessionId)) || '';
         var reg = window._chatCtxRegistry || {};
-        var resolvedCtx = (targetId && reg[targetId]) || window._activeChatCtx || chatCtx;
+        if (targetId && !reg[targetId]) return;
+        var resolvedCtx = reg[targetId] || window._activeChatCtx || chatCtx;
         se.handleActiveChatStream(resolvedCtx, ev);
       }
       window.activeChatStreamCallback = routeReboundChatEvent;
       cx.scrollBottom(msgList, true);
     }
 
+    // Detached DOM trees are needed only while their chat is streaming.
+    for (var key of Object.keys(window._chatCtxRegistry)) {
+      if (key !== convId && !window._chatCtxRegistry[key]?.S?.isStreaming) delete window._chatCtxRegistry[key];
+    }
     window._chatCtxRegistry[convId] = chatCtx;
     window._activeChatCtx = chatCtx;
     cx.syncShortcutHints(container);

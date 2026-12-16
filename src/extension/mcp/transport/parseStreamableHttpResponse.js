@@ -53,13 +53,11 @@ export function extractJsonRpcFromHttpResponse(body, contentType, expectedReques
   var isEventStream = ct.indexOf('text/event-stream') !== -1 ||
     /(?:^|\n)\s*(?:event|data):/.test(raw);
 
-  if (!isEventStream) {
-    return tryParseJsonObject(raw);
-  }
-
-  var events = extractSseJsonPayloads(raw);
-  if (events.length === 0) {
-    return tryParseJsonObject(raw);
+  var events = isEventStream ? extractSseJsonPayloads(raw) : [];
+  if (!events.length) {
+    var single = tryParseJsonObject(raw);
+    if (!single) return null;
+    events = [single];
   }
 
   if (expectedRequestId !== undefined && expectedRequestId !== null) {
@@ -68,6 +66,7 @@ export function extractJsonRpcFromHttpResponse(body, contentType, expectedReques
         return events[i];
       }
     }
+    return null;
   }
 
   for (var j = events.length - 1; j >= 0; j--) {

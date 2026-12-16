@@ -24,7 +24,7 @@ function createPermissionRecord(opts) {
 // Attach resolved permission decision metadata onto a tool execution result
 export function attachPermissionRecord(toolResultObj, opts) {
   if (!toolResultObj || typeof toolResultObj !== 'object') return toolResultObj;
-  var storedOutcome = opts.toolCallId ? ps.consumeCallOutcome(opts.toolCallId) : null;
+  var storedOutcome = opts.toolCallId ? ps.consumeCallOutcome(opts.toolCallId, opts.sessionId) : null;
   var resolvedDecision = storedOutcome && storedOutcome.decision
     ? storedOutcome.decision
     : (opts.approved ? 'allow' : 'deny');
