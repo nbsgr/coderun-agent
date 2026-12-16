@@ -9,6 +9,15 @@
 export function getVscodeBrowserToolDefinitions() {
   return [
     {
+      name: 'listBrowserPages',
+      category: 'browser',
+      dangerous: false,
+      readOnly: true,
+      description: 'List all currently open and shared tabs in the visible VS Code Integrated Browser ("Sharing with Agent", separate from headless Puppeteer `mcp__puppeteer__*`), returning each page ID, title, URL, and active state. Use this first to check which page is open or to re-acquire a valid pageId before calling readPage.',
+      parameters: {},
+      required: []
+    },
+    {
       name: 'openBrowserPage',
       category: 'browser',
       dangerous: true,
@@ -298,6 +307,9 @@ export function getVscodeBrowserToolDefinitions() {
 
 export function getVscodeBrowserToolAliases() {
   return {
+    'list_browser_pages': 'listBrowserPages',
+    'list_browser': 'listBrowserPages',
+    'list_open_pages': 'listBrowserPages',
     'open_browser_page': 'openBrowserPage',
     'open_browser': 'openBrowserPage',
     'read_page': 'readPage',

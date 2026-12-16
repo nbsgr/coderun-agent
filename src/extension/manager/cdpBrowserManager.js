@@ -15,7 +15,8 @@ export {
   navigate,
   readPageContent,
   captureScreenshot,
-  handleDialogAction
+  handleDialogAction,
+  listPages
 } from './browser/cdpPageManager.js';
 
 export {

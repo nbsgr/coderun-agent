@@ -22,16 +22,18 @@ export async function click(selector, options) {
   if (!nativeClick) throw nl.createNativeToolUnavailableError('clickElement');
 
   var state = bs.getBrowserState();
-  var pId = options.pageId || state.activePageId || (await nl.ensureActivePageId(state.currentUrl));
   var target = bp.resolveNativeTargetOptions(selector, options.ref);
-  var params = { element: options.element || ('Click ' + target.selector), selector: target.selector };
-  if (pId) params.pageId = pId;
-  if (target.ref) params.ref = target.ref;
-  if (options.dblClick) params.dblClick = true;
-  if (options.button) params.button = options.button;
-
-  var res = await nl.invokeNativeLmTool(nativeClick, params);
-  bp.throwOnNativeLocatorFailure(res);
+  async function invokeClick(pId) {
+    var params = { element: options.element || ('Click ' + target.selector), selector: target.selector };
+    if (pId) params.pageId = pId;
+    if (target.ref) params.ref = target.ref;
+    if (options.dblClick) params.dblClick = true;
+    if (options.button) params.button = options.button;
+    var out = await nl.invokeNativeLmTool(nativeClick, params);
+    bp.throwOnNativeLocatorFailure(out);
+    return out;
+  }
+  var res = await nl.invokeWithLivePageId(options.pageId, state.currentUrl, invokeClick);
   return { message: res ? bp.capBrowserSnapshotText(res, bp.MAX_BROWSER_SNAPSHOT_CHARS) : ('Clicked ' + selector) };
 }
 
@@ -43,15 +45,17 @@ export async function typeText(selector, text, options) {
   if (!nativeType) throw nl.createNativeToolUnavailableError('typeInPage');
 
   var state = bs.getBrowserState();
-  var pId = options.pageId || state.activePageId || (await nl.ensureActivePageId(state.currentUrl));
   var target = bp.resolveNativeTargetOptions(selector, options.ref);
-  var params = { selector: target.selector, text: text || '', clearFirst: options.clearFirst !== false };
-  if (pId) params.pageId = pId;
-  if (target.ref) params.ref = target.ref;
-  if (options.submit) params.submit = true;
-
-  var res = await nl.invokeNativeLmTool(nativeType, params);
-  bp.throwOnNativeLocatorFailure(res);
+  async function invokeType(pId) {
+    var params = { selector: target.selector, text: text || '', clearFirst: options.clearFirst !== false };
+    if (pId) params.pageId = pId;
+    if (target.ref) params.ref = target.ref;
+    if (options.submit) params.submit = true;
+    var out = await nl.invokeNativeLmTool(nativeType, params);
+    bp.throwOnNativeLocatorFailure(out);
+    return out;
+  }
+  var res = await nl.invokeWithLivePageId(options.pageId, state.currentUrl, invokeType);
   return { message: res ? bp.capBrowserSnapshotText(res, bp.MAX_BROWSER_SNAPSHOT_CHARS) : ('Typed into ' + selector) };
 }
 
@@ -63,14 +67,16 @@ export async function hover(selector, options) {
   if (!nativeHover) throw nl.createNativeToolUnavailableError('hoverElement');
 
   var state = bs.getBrowserState();
-  var pId = options.pageId || state.activePageId || (await nl.ensureActivePageId(state.currentUrl));
   var target = bp.resolveNativeTargetOptions(selector, options.ref);
-  var params = { element: options.element || ('Hover ' + target.selector), selector: target.selector };
-  if (pId) params.pageId = pId;
-  if (target.ref) params.ref = target.ref;
-
-  var res = await nl.invokeNativeLmTool(nativeHover, params);
-  bp.throwOnNativeLocatorFailure(res);
+  async function invokeHover(pId) {
+    var params = { element: options.element || ('Hover ' + target.selector), selector: target.selector };
+    if (pId) params.pageId = pId;
+    if (target.ref) params.ref = target.ref;
+    var out = await nl.invokeNativeLmTool(nativeHover, params);
+    bp.throwOnNativeLocatorFailure(out);
+    return out;
+  }
+  var res = await nl.invokeWithLivePageId(options.pageId, state.currentUrl, invokeHover);
   return { message: res ? bp.capBrowserSnapshotText(res, bp.MAX_BROWSER_SNAPSHOT_CHARS) : ('Hovered over ' + selector) };
 }
 
@@ -82,21 +88,23 @@ export async function drag(sourceSelector, targetSelector, pageId, options) {
   if (!nativeDrag) throw nl.createNativeToolUnavailableError('dragElement');
 
   var state = bs.getBrowserState();
-  var pId = pageId || state.activePageId || (await nl.ensureActivePageId(state.currentUrl));
   var fromTarget = bp.resolveNativeTargetOptions(sourceSelector, options.fromRef);
   var toTarget = bp.resolveNativeTargetOptions(targetSelector, options.toRef);
-  var dragParams = {
-    fromElement: options.fromElement || ('Drag ' + fromTarget.selector),
-    toElement: options.toElement || ('Drop onto ' + toTarget.selector),
-    fromSelector: fromTarget.selector,
-    toSelector: toTarget.selector
-  };
-  if (pId) dragParams.pageId = pId;
-  if (fromTarget.ref) dragParams.fromRef = fromTarget.ref;
-  if (toTarget.ref) dragParams.toRef = toTarget.ref;
-
-  var res = await nl.invokeNativeLmTool(nativeDrag, dragParams);
-  bp.throwOnNativeLocatorFailure(res);
+  async function invokeDrag(pId) {
+    var dragParams = {
+      fromElement: options.fromElement || ('Drag ' + fromTarget.selector),
+      toElement: options.toElement || ('Drop onto ' + toTarget.selector),
+      fromSelector: fromTarget.selector,
+      toSelector: toTarget.selector
+    };
+    if (pId) dragParams.pageId = pId;
+    if (fromTarget.ref) dragParams.fromRef = fromTarget.ref;
+    if (toTarget.ref) dragParams.toRef = toTarget.ref;
+    var out = await nl.invokeNativeLmTool(nativeDrag, dragParams);
+    bp.throwOnNativeLocatorFailure(out);
+    return out;
+  }
+  var res = await nl.invokeWithLivePageId(pageId, state.currentUrl, invokeDrag);
   return { message: res ? bp.capBrowserSnapshotText(res, bp.MAX_BROWSER_SNAPSHOT_CHARS) : ('Dragged to ' + targetSelector) };
 }
 
@@ -106,19 +114,21 @@ export async function handleDialogAction(action, promptText, pageId, options) {
   var nativeDialog = nl.resolveNativeLmTool('handleDialog');
   if (!nativeDialog) throw nl.createNativeToolUnavailableError('handleDialog');
   var state = bs.getBrowserState();
-  var pId = pageId || state.activePageId || (await nl.ensureActivePageId(state.currentUrl));
   var acceptModalBool = (typeof opts.acceptModal === 'boolean')
     ? opts.acceptModal
     : (String(action || 'accept').trim().toLowerCase() !== 'dismiss');
-  var dialogParams = { acceptModal: acceptModalBool };
-  if (promptText !== undefined && promptText !== null && String(promptText) !== '') {
-    dialogParams.promptText = String(promptText);
+  async function invokeDialog(pId) {
+    var dialogParams = { acceptModal: acceptModalBool };
+    if (promptText !== undefined && promptText !== null && String(promptText) !== '') {
+      dialogParams.promptText = String(promptText);
+    }
+    if (Array.isArray(opts.selectFiles) && opts.selectFiles.length > 0) {
+      dialogParams.selectFiles = opts.selectFiles;
+    }
+    if (pId) dialogParams.pageId = pId;
+    return await nl.invokeNativeLmTool(nativeDialog, dialogParams);
   }
-  if (Array.isArray(opts.selectFiles) && opts.selectFiles.length > 0) {
-    dialogParams.selectFiles = opts.selectFiles;
-  }
-  if (pId) dialogParams.pageId = pId;
-  var res = await nl.invokeNativeLmTool(nativeDialog, dialogParams);
+  var res = await nl.invokeWithLivePageId(pageId, state.currentUrl, invokeDialog);
   return { status: 200, action: acceptModalBool ? 'accept' : 'dismiss', message: res };
 }
 
@@ -128,10 +138,12 @@ export async function evaluateCode(code, pageId, sessionId, options) {
   var nativeEval = nl.resolveNativeLmTool('runPlaywrightCode');
   if (!nativeEval) throw nl.createNativeToolUnavailableError('runPlaywrightCode');
   var state = bs.getBrowserState();
-  var pId = pageId || state.activePageId || (await nl.ensureActivePageId(state.currentUrl));
-  var evalParams = { code: code };
-  if (pId) evalParams.pageId = pId;
-  return { evalResult: await nl.invokeNativeLmTool(nativeEval, evalParams) };
+  async function invokeEval(pId) {
+    var evalParams = { code: code };
+    if (pId) evalParams.pageId = pId;
+    return await nl.invokeNativeLmTool(nativeEval, evalParams);
+  }
+  return { evalResult: await nl.invokeWithLivePageId(pageId, state.currentUrl, invokeEval) };
 }
 
 // Build Playwright/DOM script that selects a dropdown option and reads back the confirmed state
@@ -309,10 +321,12 @@ export async function captureScreenshot(fullPage, pageId, sessionId, options) {
   if (!nativeShot) throw nl.createNativeToolUnavailableError('screenshotPage');
 
   var state = bs.getBrowserState();
-  var pId = pageId || state.activePageId || (await nl.ensureActivePageId(state.currentUrl));
-  var shotParams = { fullPage: Boolean(fullPage) };
-  if (pId) shotParams.pageId = pId;
-  var nativeResult = await nl.invokeNativeLmToolResult(nativeShot, shotParams);
+  async function invokeScreenshot(pId) {
+    var shotParams = { fullPage: Boolean(fullPage) };
+    if (pId) shotParams.pageId = pId;
+    return await nl.invokeNativeLmToolResult(nativeShot, shotParams);
+  }
+  var nativeResult = await nl.invokeWithLivePageId(pageId, state.currentUrl, invokeScreenshot);
   var imageData = bp.getToolResultImageData(nativeResult);
   if (imageData) {
     var savedImage = await mm.saveMediaFromDataOrUrl(null, sessionId || 'browser', imageData.dataUri, imageData.extension);

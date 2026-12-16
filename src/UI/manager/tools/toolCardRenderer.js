@@ -184,6 +184,7 @@ export function getToolIcon(name) {
     'remove_mcp_server': '🗑️',
     'ask_question': '❓',
     'speak': '🔊',
+    'listBrowserPages': '🌐',
     'screenshotPage': '📸',
     'spawn_subagent': '🤖',
     'subagent_response': '🤖',

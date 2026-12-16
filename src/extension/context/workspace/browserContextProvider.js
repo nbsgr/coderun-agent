@@ -26,7 +26,7 @@ export function getBrowserContextSummary() {
     if (state && state.activePageId) {
       lines.push('- Integrated Browser activePageId: ' + state.activePageId);
     }
-    lines.push('- Use `readPage`, `clickElement`, `typeInPage`, `selectOption`, and `screenshotPage` to inspect/interact with this VS Code tab.');
+    lines.push('- Use `listBrowserPages` to check currently open/shared VS Code browser tabs and acquire a live `pageId`, and `readPage`, `clickElement`, `typeInPage`, `selectOption`, and `screenshotPage` to inspect/interact with that tab.');
   }
 
   if (puppeteerConnected) {

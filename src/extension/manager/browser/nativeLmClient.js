@@ -106,21 +106,49 @@ export function findActiveSharedBrowserTab() {
   return null;
 }
 
-export async function discoverActiveSharedBrowserEntry() {
+export async function listSharedBrowserPages() {
   var nativeList = resolveNativeLmTool('listBrowserPages');
-  if (!nativeList) return null;
+  if (!nativeList) {
+    return { supported: false, pages: [], activeEntry: null, rawText: '', hasUnshared: false, noPagesOpen: false };
+  }
   var listOutput = await invokeNativeLmTool(nativeList, {});
-  var entry = bp.parseSharedBrowserListEntry(listOutput);
-  if (entry && entry.id) return entry;
+  var rawText = String(listOutput || '').trim();
+  var pages = bp.parseSharedBrowserListEntries(rawText);
+  var activeEntry = bp.parseSharedBrowserListEntry(rawText);
+  var noPagesOpen = /no browser pages are currently open/i.test(rawText);
+  var hasUnshared = /no browser pages are currently shared|open but not shared/i.test(rawText);
+  return {
+    supported: true,
+    pages: pages,
+    activeEntry: activeEntry,
+    rawText: rawText,
+    hasUnshared: hasUnshared,
+    noPagesOpen: noPagesOpen
+  };
+}
 
-  var trimmed = String(listOutput || '').trim();
-  if (/no browser pages are currently open/i.test(trimmed)) {
+export async function discoverActiveSharedBrowserEntry() {
+  var listing = await listSharedBrowserPages();
+  if (!listing.supported) return null;
+  if (listing.activeEntry && listing.activeEntry.id) return listing.activeEntry;
+  if (listing.noPagesOpen) {
     throw new Error('No VS Code integrated browser tabs are currently open. Provide a URL to openBrowserPage to open one.');
   }
-  if (/no browser pages are currently shared/i.test(trimmed) || /open but not shared/i.test(trimmed)) {
+  if (listing.hasUnshared) {
     throw new Error('No VS Code browser tab is currently shared with the agent. Click "Share with Agent" on the browser tab toolbar (or provide a URL to openBrowserPage).');
   }
   throw new Error('VS Code did not list any shared browser page IDs. Provide a URL to openBrowserPage or share the tab with Agent.');
+}
+
+export function clearActivePageIfStale(failedPageId) {
+  var state = bs.getBrowserState();
+  if (!state.activePageId) return false;
+  if (!failedPageId || state.activePageId === failedPageId) {
+    state.activePageId = null;
+    state.isPageLoaded = false;
+    return true;
+  }
+  return false;
 }
 
 export async function ensureActivePageId(targetUrl) {
@@ -157,5 +185,26 @@ export async function ensureActivePageId(targetUrl) {
     return state.activePageId;
   } catch (err) {
     throw new Error('Could not access the VS Code browser page: ' + bp.normalizeReadPageError(err));
+  }
+}
+
+export async function invokeWithLivePageId(explicitPageId, targetUrl, invokeFn, opts) {
+  var state = bs.getBrowserState();
+  var o = opts || {};
+  var hasList = Boolean(resolveNativeLmTool('listBrowserPages'));
+  var shouldDiscoverUpfront = o.discoverUpfront !== false || hasList;
+  var pId = explicitPageId || state.activePageId || (shouldDiscoverUpfront ? await ensureActivePageId(targetUrl) : '');
+  try {
+    return await invokeFn(pId);
+  } catch (err) {
+    if (!bp.isPageNotFoundError(err) || !hasList) {
+      throw err;
+    }
+    clearActivePageIfStale(pId);
+    var recoveredId = await ensureActivePageId(targetUrl);
+    if (!recoveredId || recoveredId === pId) {
+      throw err;
+    }
+    return await invokeFn(recoveredId);
   }
 }

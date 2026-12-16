@@ -58,6 +58,66 @@ export async function openVscodeBrowserPreview(targetUrl, options) {
   return { previewOpened: false, skipped: false };
 }
 
+export async function listPages(options) {
+  options = options || {};
+  var state = bs.getBrowserState();
+  if (!bs.shouldUseVscodeLmBackend(options)) {
+    return await cb.listPages(options);
+  }
+
+  var nativeList = nl.resolveNativeLmTool('listBrowserPages');
+  if (nativeList) {
+    var listing = await nl.listSharedBrowserPages();
+    var pages = listing.pages || [];
+    if (state.activePageId) {
+      var cachedStillAlive = false;
+      for (var pi = 0; pi < pages.length; pi++) {
+        if (pages[pi] && pages[pi].id === state.activePageId) {
+          cachedStillAlive = true;
+          break;
+        }
+      }
+      if (!cachedStillAlive) nl.clearActivePageIfStale(state.activePageId);
+    }
+    if (listing.activeEntry && listing.activeEntry.id) {
+      if (!state.activePageId) {
+        state.activePageId = listing.activeEntry.id;
+      }
+      state.currentUrl = listing.activeEntry.url || state.currentUrl;
+      state.currentPageTitle = listing.activeEntry.title || state.currentPageTitle;
+      state.isPageLoaded = true;
+    }
+    return {
+      backend: 'vscodeLm',
+      pages: pages,
+      activePageId: state.activePageId || (listing.activeEntry ? listing.activeEntry.id : null),
+      hasUnshared: listing.hasUnshared,
+      noPagesOpen: listing.noPagesOpen,
+      rawText: listing.rawText
+    };
+  }
+
+  var fallbackTab = nl.findActiveSharedBrowserTab();
+  var fallbackPages = [];
+  if (state.activePageId || state.currentUrl) {
+    fallbackPages.push({
+      id: state.activePageId || 'active',
+      title: state.currentPageTitle || (fallbackTab && fallbackTab.label) || 'Integrated Browser',
+      url: state.currentUrl || 'about:blank',
+      isActive: true,
+      isVisible: true
+    });
+  }
+  return {
+    backend: 'vscodeLm',
+    pages: fallbackPages,
+    activePageId: state.activePageId || null,
+    hasUnshared: Boolean(fallbackTab && !fallbackPages.length),
+    noPagesOpen: !fallbackTab && fallbackPages.length === 0,
+    rawText: fallbackTab ? ('Active VS Code browser tab: ' + fallbackTab.label) : ''
+  };
+}
+
 export async function openPage(url, forceNew, options) {
   options = options || {};
   var state = bs.getBrowserState();
@@ -79,14 +139,35 @@ export async function openPage(url, forceNew, options) {
 
   if (!shouldForceNew && state.activePageId &&
       (!requestedUrl || bp.normalizeBrowserUrlForComparison(requestedUrl) === bp.normalizeBrowserUrlForComparison(state.currentUrl))) {
-    return {
-      status: 200,
-      url: state.currentUrl,
-      title: state.currentPageTitle || state.currentUrl,
-      pageId: state.activePageId,
-      backend: 'vscodeLm',
-      message: 'Reusing the active VS Code integrated browser page.'
-    };
+    var canReuseCached = true;
+    if (nl.resolveNativeLmTool('listBrowserPages')) {
+      try {
+        var liveCheck = await nl.listSharedBrowserPages();
+        var liveMatch = false;
+        for (var lci = 0; lci < liveCheck.pages.length; lci++) {
+          if (liveCheck.pages[lci] && liveCheck.pages[lci].id === state.activePageId) {
+            liveMatch = true;
+            break;
+          }
+        }
+        if (!liveMatch) {
+          nl.clearActivePageIfStale(state.activePageId);
+          canReuseCached = false;
+        }
+      } catch (verifyErr) {
+        console.debug('[CODERUN BROWSER] Cached page verification fallback:', bp.normalizeReadPageError(verifyErr));
+      }
+    }
+    if (canReuseCached) {
+      return {
+        status: 200,
+        url: state.currentUrl,
+        title: state.currentPageTitle || state.currentUrl,
+        pageId: state.activePageId,
+        backend: 'vscodeLm',
+        message: 'Reusing the active VS Code integrated browser page.'
+      };
+    }
   }
 
   if (!requestedUrl) {
@@ -166,6 +247,9 @@ export async function openPage(url, forceNew, options) {
 
   try {
     var lmRes = await nl.invokeNativeLmTool(nativeOpen, { url: requestedUrl, forceNew: shouldForceNew });
+    if (bp.isUnsharedPromptDeclinedText(lmRes)) {
+      throw new Error('VS Code declined or skipped sharing the existing browser tab. Click "Share with Agent" in the browser tab toolbar, then retry.');
+    }
     var parsedId = bp.extractPageId(lmRes);
     var listMatch = bp.parseSharedBrowserListEntry(lmRes);
     if (!lmRes || !lmRes.trim() || (!parsedId && !bp.hasPageSummaryContent(lmRes))) {
@@ -222,24 +306,28 @@ export async function navigate(url, options) {
   if (!nativeNav) throw nl.createNativeToolUnavailableError('navigatePage');
 
   try {
-    var pId = options.pageId || state.activePageId;
-    if (!pId && nl.resolveNativeLmTool('listBrowserPages')) {
-      try {
-        pId = await nl.ensureActivePageId(url);
-      } catch (navDiscoverErr) {
-        if ((!options.type || options.type === 'url') && url) return await openPage(url, false, options);
-        throw navDiscoverErr;
-      }
+    var usedPageId = options.pageId || state.activePageId || '';
+    async function invokeNativeNav(pId) {
+      usedPageId = pId || usedPageId;
+      var params = { type: options.type || 'url', url: url };
+      if (pId) params.pageId = pId;
+      return await nl.invokeNativeLmToolResult(nativeNav, params);
     }
-    var params = { type: options.type || 'url', url: url };
-    if (pId) params.pageId = pId;
-
-    var res = await nl.invokeNativeLmToolResult(nativeNav, params);
+    var res;
+    try {
+      res = await nl.invokeWithLivePageId(options.pageId, url, invokeNativeNav, { discoverUpfront: false });
+    } catch (navErr) {
+      if ((!options.type || options.type === 'url') && url &&
+          /Could not access the VS Code browser page/i.test(navErr ? navErr.message : '')) {
+        return await openPage(url, false, options);
+      }
+      throw navErr;
+    }
     var resultText = bp.extractTextFromToolResult(res);
     var resultObject = res && typeof res === 'object' ? res : {};
     var parsedId = bp.extractPageId(resultText) || resultObject.pageId || resultObject.page_id || null;
     if (parsedId) state.activePageId = String(parsedId);
-    else if (pId) state.activePageId = pId;
+    else if (usedPageId) state.activePageId = usedPageId;
 
     state.currentUrl = resultObject.url || bp.extractSummaryField(resultText, 'URL') || url;
     state.currentPageTitle = resultObject.title || resultObject.pageTitle ||
@@ -289,13 +377,14 @@ export async function readPageContent(pageId, includeConsole, maxElements, optio
   if (bs.shouldUseVscodeLmBackend(options)) {
     var nativeRead = nl.resolveNativeLmTool('readPage');
     if (!nativeRead) throw nl.createNativeToolUnavailableError('readPage');
-    var requestedPageId = pageId || state.activePageId || '';
-    if (!requestedPageId && nl.resolveNativeLmTool('listBrowserPages')) {
-      requestedPageId = await nl.ensureActivePageId(state.currentUrl);
-    }
+    var attemptedPageId = pageId || state.activePageId || '';
     var nativeOutput;
     try {
-      nativeOutput = await nl.invokeNativeLmTool(nativeRead, requestedPageId ? { pageId: requestedPageId } : {});
+      async function invokeNativeRead(targetPageId) {
+        attemptedPageId = targetPageId || attemptedPageId;
+        return await nl.invokeNativeLmTool(nativeRead, targetPageId ? { pageId: targetPageId } : {});
+      }
+      nativeOutput = await nl.invokeWithLivePageId(pageId, state.currentUrl, invokeNativeRead, { discoverUpfront: false });
     } catch (readErr) {
       throw new Error('Failed to read VS Code browser page: ' + bp.normalizeReadPageError(readErr));
     }
@@ -304,7 +393,7 @@ export async function readPageContent(pageId, includeConsole, maxElements, optio
     }
     var parsedId = bp.extractPageId(nativeOutput);
     if (parsedId) state.activePageId = parsedId;
-    else if (pageId || state.activePageId) state.activePageId = pageId || state.activePageId;
+    else if (pageId || state.activePageId || attemptedPageId) state.activePageId = pageId || state.activePageId || attemptedPageId;
     state.currentUrl = bp.extractSummaryField(nativeOutput, 'URL') || state.currentUrl;
     state.currentPageTitle = bp.extractSummaryField(nativeOutput, 'Page Title') || state.currentPageTitle || 'Integrated Browser';
     state.isPageLoaded = true;

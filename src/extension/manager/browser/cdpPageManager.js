@@ -206,3 +206,52 @@ export async function handleDialogAction(action, promptText, pageId) {
   pageState.pendingDialog = null;
   return { status: 200, action: accept ? 'accept' : 'dismiss', message: 'Dialog ' + (accept ? 'accepted' : 'dismissed') };
 }
+
+// List open pages tracked or visible in the active CDP browser session
+export async function listPages() {
+  var state = cs.getCdpState();
+  var pages = [];
+  if (state.browserProc && state.debugPort) {
+    try {
+      var targets = await cp.listPageTargets(state.debugPort);
+      for (var i = 0; i < targets.length; i++) {
+        var t = targets[i];
+        pages.push({
+          id: t.id,
+          title: t.title || 'CDP Browser Page',
+          url: t.url || 'about:blank',
+          isActive: Boolean(state.activePageId && state.activePageId === t.id),
+          isVisible: true
+        });
+      }
+      return {
+        backend: 'cdp',
+        pages: pages,
+        activePageId: state.activePageId || (pages[0] ? pages[0].id : null),
+        hasUnshared: false,
+        noPagesOpen: pages.length === 0
+      };
+    } catch (listErr) {
+      console.warn('[CDP BROWSER] Failed listing CDP page targets:', listErr ? listErr.message : listErr);
+    }
+  }
+  var knownIds = Object.keys(state.pages || {});
+  for (var ki = 0; ki < knownIds.length; ki++) {
+    var ps = state.pages[knownIds[ki]];
+    if (!ps) continue;
+    pages.push({
+      id: ps.id,
+      title: ps.title || 'CDP Browser Page',
+      url: ps.url || 'about:blank',
+      isActive: Boolean(state.activePageId === ps.id),
+      isVisible: true
+    });
+  }
+  return {
+    backend: 'cdp',
+    pages: pages,
+    activePageId: state.activePageId || null,
+    hasUnshared: false,
+    noPagesOpen: pages.length === 0
+  };
+}

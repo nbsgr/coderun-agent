@@ -298,7 +298,7 @@ export async function runMcpAndBrowserTests(ctx) {
   assert.ok(Array.isArray(bDefs) && bDefs.length >= 10, 'Expected at least 10 VS Code browser tool definitions');
 
   var expectedTools = [
-    'openBrowserPage', 'navigatePage', 'readPage', 'screenshotPage',
+    'listBrowserPages', 'openBrowserPage', 'navigatePage', 'readPage', 'screenshotPage',
     'clickElement', 'typeInPage', 'hoverElement', 'dragElement',
     'handleDialog', 'runPlaywrightCode'
   ];
@@ -358,7 +358,7 @@ export async function runMcpAndBrowserTests(ctx) {
     assert.strictEqual(approvalSystem.requiresApproval(bTool, {}, { confirmDangerous: true }), true, bTool + ' requires Layer 1 approval when confirmDangerous is true');
     assert.strictEqual(approvalSystem.requiresApproval(bTool, {}, { confirmDangerous: false }), false, bTool + ' skips Layer 1 approval when confirmDangerous is false');
   }
-  var layer1ReadOnly = ['readPage', 'screenshotPage', 'hoverElement'];
+  var layer1ReadOnly = ['listBrowserPages', 'readPage', 'screenshotPage', 'hoverElement'];
   for (var l1r = 0; l1r < layer1ReadOnly.length; l1r++) {
     assert.strictEqual(approvalSystem.requiresApproval(layer1ReadOnly[l1r], {}, { confirmDangerous: true }), false, layer1ReadOnly[l1r] + ' is exempt from Layer 1 prompt');
   }
@@ -679,8 +679,72 @@ export async function runMcpAndBrowserTests(ctx) {
   assert.strictEqual(listCalls91[0].name, 'list_browser_pages', 'readPageContent resolves pageId via list_browser_pages before calling read_page');
   assert.strictEqual(readWithList91.pageId, 'shared-wiki-91', 'readPageContent stores discovered pageId');
 
+  // Exposed listBrowserPages tool lists shared pages and returns unshared hint without throwing
+  var listedToolOut91 = '';
+  for await (var listEv91 of browserTools91.listBrowserPages({})) {
+    if (listEv91.type === 'result') listedToolOut91 = listEv91.result;
+  }
+  assert.ok(listedToolOut91.includes('shared-wiki-91') && listedToolOut91.includes('Artificial intelligence'), 'listBrowserPages tool returns active shared page ID, title, and URL');
+
+  // Stale cached activePageId recovers via list_browser_pages across readPageContent, openPage(""), and click()
+  var savedListInvoke91 = vscode91.lm.invokeTool;
+  var liveBingCalls91 = [];
+  vscode91.lm.tools = [
+    { name: 'list_browser_pages' },
+    { name: 'open_browser_page' },
+    { name: 'read_page' },
+    { name: 'click_element' },
+    { name: 'screenshot_page' }
+  ];
+  vscode91.lm.invokeTool = async function staleRecoveryInvoke91(name, options) {
+    var input = (options && options.input) || {};
+    liveBingCalls91.push({ name: name, input: input });
+    if (name === 'list_browser_pages') {
+      return 'The following browser pages are currently shared with you and can be interacted with using the browser tools:\n- [live-bing-91] India vs Sri Lanka - Search (https://www.bing.com/sportsdetails?q=India) (active)';
+    }
+    if (name === 'read_page') {
+      if (input.pageId === 'stale-page-91') throw new Error('Page "stale-page-91" not found');
+      return 'Page Title: India vs Sri Lanka - Search\nURL: https://www.bing.com/sportsdetails?q=India\nPage ID: ' + input.pageId + '\nSnapshot:\nIND 397/8 - SL 279/6';
+    }
+    if (name === 'click_element') {
+      if (input.pageId === 'stale-page-91') throw new Error('Page "stale-page-91" not found');
+      return 'Clicked button on ' + input.pageId;
+    }
+    if (name === 'open_browser_page') {
+      return 'The user opted not to share an existing page.';
+    }
+    return 'OK';
+  };
+
+  vscodeBrowserMgr.setActivePageId('stale-page-91');
+  var recoveredRead91 = await vscodeBrowserMgr.readPageContent(false, 10);
+  assert.strictEqual(recoveredRead91.pageId, 'live-bing-91', 'readPageContent replaces stale pageId with live shared tab ID');
+  assert.ok(recoveredRead91.bodyText.includes('IND 397/8'), 'readPageContent returns live DOM after stale pageId retry');
+  assert.strictEqual(vscodeBrowserMgr.getActivePageId(), 'live-bing-91', 'Browser state updates activePageId after stale recovery');
+
+  vscodeBrowserMgr.setActivePageId('stale-page-91');
+  var reattachedOpen91 = await vscodeBrowserMgr.openPage('', false);
+  assert.strictEqual(reattachedOpen91.pageId, 'live-bing-91', 'openPage("") invalidates stale cached pageId and attaches to live shared tab');
+  assert.ok(reattachedOpen91.url.includes('bing.com/sportsdetails'), 'openPage("") returns live shared URL rather than stale cache');
+
+  vscodeBrowserMgr.setActivePageId('stale-page-91');
+  var recoveredClick91 = await vscodeBrowserMgr.click('#refresh-score');
+  assert.ok(recoveredClick91.message.includes('live-bing-91'), 'click() automatically recovers live shared pageId on stale Page not found');
+
+  await assert.rejects(
+    function openDeclined91() { return vscodeBrowserMgr.openPage('https://www.bing.com/declined', true); },
+    /Share with Agent/i,
+    'openPage turns VS Code unshared prompt decline text into actionable Share with Agent error'
+  );
+
   await vscodeBrowserMgr.dispose();
   listResponse91 = 'No browser pages are currently shared with you.\n\n1 page is open but not shared.\nUse the open_browser_page tool to open a new page.';
+  vscode91.lm.invokeTool = savedListInvoke91;
+  var unsharedListToolOut91 = '';
+  for await (var unlistEv91 of browserTools91.listBrowserPages({})) {
+    if (unlistEv91.type === 'result') unsharedListToolOut91 = unlistEv91.result;
+  }
+  assert.ok(unsharedListToolOut91.includes('Share with Agent'), 'listBrowserPages tool surfaces Share with Agent guidance when open tabs are unshared');
   await assert.rejects(
     function unsharedList91() { return vscodeBrowserMgr.openPage('', false); },
     /Share with Agent/i,

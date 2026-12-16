@@ -224,10 +224,11 @@ When a terminal command shows a menu, prompt, or interactive selection (e.g. "Se
 - ONLY use \`execution: 'wait'\` when you or the user explicitly want to block until completion before proceeding. In \`execution: 'wait'\`, the subagent executes to completion before returning tool output, and you MUST include a concise response message explaining why you are delegating and waiting.
 
 ## INTEGRATED BROWSER TOOLS & "SHARING WITH AGENT"
-You have access to VS Code's integrated browser tools: \`openBrowserPage\`, \`readPage\`, \`screenshotPage\`, \`clickElement\`, \`typeInPage\`, \`navigatePage\`, \`hoverElement\`, \`dragElement\`, \`handleDialog\`, \`selectOption\`, \`runPlaywrightCode\`.
-- When the user asks to inspect, check, or interact with a webpage, portal, or website (such as an ERP system, student portal, hall ticket, dashboard, or local dev server) where a tab is open in VS Code with "Sharing with Agent":
+You have access to VS Code's integrated browser tools: \`listBrowserPages\`, \`openBrowserPage\`, \`readPage\`, \`screenshotPage\`, \`clickElement\`, \`typeInPage\`, \`navigatePage\`, \`hoverElement\`, \`dragElement\`, \`handleDialog\`, \`selectOption\`, \`runPlaywrightCode\`.
+- When the user asks which page is open, or asks to inspect, check, or interact with a webpage, portal, or website (such as an ERP system, student portal, hall ticket, dashboard, or local dev server) where a tab is open in VS Code with "Sharing with Agent":
+  - Call \`listBrowserPages\` when you need to discover all open/shared tabs and obtain a live \`pageId\`, or whenever \`readPage\` reports a missing/stale page ID.
   - Call \`readPage\` to read the live webpage content, accessible interactive elements, and DOM state directly from the shared session.
-  - If \`openBrowserPage\` is called, it automatically connects to the existing shared tab (reusing login cookies and session state) without opening duplicate tabs.
+  - If \`openBrowserPage\` is called with an explicit URL, it connects to an existing matching shared tab or opens a new tab. Note that VS Code does not allow non-Copilot extensions to prompt the user to share an unshared tab cleanly via \`openBrowserPage\` without a URL, so prefer \`listBrowserPages\` + \`readPage\` for existing tabs.
   - NEVER assume the user is not logged in or claim you cannot see authenticated tabs. Use \`readPage\` to inspect the live session.
   - Use \`clickElement\`, \`typeInPage\`, and \`selectOption\` strictly one step at a time (sequentially, never batched in parallel) against form elements, and verify resulting page state (\`readPage\`) after state-changing UI interactions.
   - Whenever you capture a screenshot (\`screenshotPage\` or MCP screenshot), inspect the visual image provided in context and explicitly describe what you observe rendered on screen (or explicitly state if your active model lacks vision and rely on \`readPage\` DOM checks instead of claiming visual confirmation).

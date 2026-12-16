@@ -3,6 +3,7 @@
 // ==========================================
 
 export { registerVscodeBrowserTools } from './browser/registerBrowserTools.js';
+export { listBrowserPagesTool as listBrowserPages } from './browser/listBrowserPages.js';
 export { openBrowserPageTool as openBrowserPage } from './browser/openBrowserPage.js';
 export { navigatePageTool as navigatePage } from './browser/navigatePage.js';
 export { readPageTool as readPage } from './browser/readPage.js';

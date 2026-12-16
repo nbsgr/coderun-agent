@@ -3,6 +3,7 @@
 // ==========================================
 
 import { getVscodeBrowserToolDefinitions, getVscodeBrowserToolAliases } from '../vscodeBrowserToolsDefinitions.js';
+import { listBrowserPagesTool } from './listBrowserPages.js';
 import { openBrowserPageTool } from './openBrowserPage.js';
 import { navigatePageTool } from './navigatePage.js';
 import { readPageTool } from './readPage.js';
@@ -16,6 +17,7 @@ import { runPlaywrightCodeTool } from './runPlaywrightCode.js';
 import { selectOptionTool } from './selectOption.js';
 
 var BROWSER_HANDLERS = {
+  listBrowserPages: listBrowserPagesTool,
   openBrowserPage: openBrowserPageTool,
   navigatePage: navigatePageTool,
   readPage: readPageTool,

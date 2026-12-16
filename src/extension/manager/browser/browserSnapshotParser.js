@@ -10,8 +10,8 @@ import * as fs from 'node:fs';
 
 export var MAX_BROWSER_SNAPSHOT_CHARS = 32000;
 
-export function parseSharedBrowserListEntry(text) {
-  if (!text || typeof text !== 'string') return null;
+export function parseSharedBrowserListEntries(text) {
+  if (!text || typeof text !== 'string') return [];
   var lines = text.split(/\r?\n/);
   var candidates = [];
   for (var i = 0; i < lines.length; i++) {
@@ -30,6 +30,11 @@ export function parseSharedBrowserListEntry(text) {
       candidates.push({ id: entryId, title: entryTitle, url: entryUrl, isActive: isActive, isVisible: isVisible });
     }
   }
+  return candidates;
+}
+
+export function parseSharedBrowserListEntry(text) {
+  var candidates = parseSharedBrowserListEntries(text);
   if (!candidates.length) return null;
   for (var a = 0; a < candidates.length; a++) {
     if (candidates[a].isActive) return candidates[a];
@@ -76,6 +81,21 @@ export function normalizeBrowserUrlForComparison(url) {
     console.debug('[CODERUN BROWSER] URL normalize fallback:', urlErr ? urlErr.message : urlErr);
     return value;
   }
+}
+
+export function isPageNotFoundError(err) {
+  var msg = err ? (err.message || String(err)) : String(err || '');
+  if (/Tab has not been shared|Failed to open tab|is unavailable/i.test(msg)) return false;
+  return Boolean(
+    /Page\s+["'][^"']*["']\s+not found/i.test(msg) ||
+    /Cannot read properties of undefined \(reading 'toString'\)/i.test(msg) ||
+    /Target closed|Page has been closed/i.test(msg)
+  );
+}
+
+export function isUnsharedPromptDeclinedText(text) {
+  var str = String(text || '');
+  return /opted not to share|no browser pages are currently shared|open but not shared/i.test(str);
 }
 
 export function normalizeReadPageError(err) {

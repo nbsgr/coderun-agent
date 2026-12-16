@@ -17,6 +17,7 @@ export { listAvailableLmTools } from './browser/nativeLmClient.js';
 
 export {
   openVscodeBrowserPreview,
+  listPages,
   openPage,
   navigate,
   readPageContent
