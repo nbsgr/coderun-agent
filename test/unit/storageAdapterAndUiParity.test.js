@@ -145,6 +145,26 @@ async function verifyAtomicPerChatOffloadAndDirtyFlush() {
     var afterDelList = JSON.parse(await csa.loadStoredConversationsUnified(env.ctx));
     assert.strictEqual(afterDelList.length, 1);
     assert.strictEqual(afterDelList[0].id, 'conv_a_prc');
+
+    // Verify concurrent transforms and reads on the same JSONL conversation never race on .idxp. page unlinks
+    for (var raceRound = 1; raceRound <= 6; raceRound++) {
+      var transformPromise = jcs.transformFullJsonlConversation(chatsDir, 'conv_a_prc', function updateRaceTitle(latest) {
+        return Object.assign({}, latest, {
+          updatedAt: 5000 + raceRound,
+          title: 'Locked Round ' + raceRound
+        });
+      });
+      var parallelResults = await Promise.all([
+        transformPromise,
+        csa.loadStoredConversationsUnified(env.ctx),
+        jcs.readJsonlWindow(chatsDir, 'conv_a_prc', { tailUserTurns: 5 }),
+        jcs.computeJsonlHeadFingerprint(chatsDir, 'conv_a_prc')
+      ]);
+      var loadedAfterRound = JSON.parse(parallelResults[1]);
+      assert.strictEqual(loadedAfterRound.length, 1, 'Concurrent read during .idxp. generation swap returns intact chat #' + raceRound);
+      assert.ok(parallelResults[2] && parallelResults[2].conversation && parallelResults[2].conversation.messages.length === 2, 'Concurrent window read preserves messages #' + raceRound);
+      assert.ok(String(parallelResults[3]).indexOf('|len:') !== -1, 'Concurrent fingerprint read stays valid #' + raceRound);
+    }
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

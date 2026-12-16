@@ -296,6 +296,19 @@ export function enqueueJsonlOperation(convId, taskFn) {
   return next;
 }
 
+// Retry once if another process swaps index generation pages (.idxp.) mid-read
+async function runWithIdxPageRetry(readTaskFn) {
+  try {
+    return await readTaskFn();
+  } catch (readErr) {
+    var targetPath = readErr && (readErr.path || readErr.message || '');
+    if (readErr && readErr.code === 'ENOENT' && String(targetPath).indexOf('.idxp.') !== -1) {
+      return await readTaskFn();
+    }
+    throw readErr;
+  }
+}
+
 export function resolveJsonlPaths(chatsDir, convId) {
   var safeId = sanitizeConvId(convId);
   return {
@@ -1075,7 +1088,7 @@ export async function transformFullJsonlConversation(chatsDir, convId, transform
     if (!(await hasJsonlConversationFiles(chatsDir, convId))) {
       return { ok: false, updated: false, skippedMissing: true };
     }
-    var existing = await readFullJsonlConversation(chatsDir, convId, opts);
+    var existing = await readFullJsonlConversationUnlocked(chatsDir, convId, opts);
     if (!existing || !existing.id) {
       return { ok: false, updated: false, skippedMissing: true };
     }
@@ -1221,8 +1234,8 @@ async function resolvePagedWindowSlice(chatsDir, index, opts) {
   };
 }
 
-// Read only the trailing window of a jsonl_v1 conversation cleanly in O(window) bytes
-export async function readJsonlWindow(chatsDir, convId, opts) {
+// Read only the trailing window of a jsonl_v1 conversation while caller already holds enqueueJsonlOperation(convId)
+async function readJsonlWindowUnlocked(chatsDir, convId, opts) {
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
   var totalCount = state.index.entryCount;
   var windowSlice = await resolvePagedWindowSlice(chatsDir, state.index, opts);
@@ -1254,6 +1267,16 @@ export async function readJsonlWindow(chatsDir, convId, opts) {
     head: state.head,
     index: state.index
   };
+}
+
+// Read only the trailing window of a jsonl_v1 conversation cleanly in O(window) bytes
+export async function readJsonlWindow(chatsDir, convId, opts) {
+  async function executeWindowRead() {
+    return await runWithIdxPageRetry(async function attemptWindowRead() {
+      return await readJsonlWindowUnlocked(chatsDir, convId, opts);
+    });
+  }
+  return await enqueueJsonlOperation(convId, executeWindowRead);
 }
 
 // Read preceding N turns or steps strictly from .jsonl byte offsets for backward scrolling
@@ -1314,7 +1337,7 @@ async function findNextSafeIndex(chatsDir, index, fromIndex) {
   return index.entryCount;
 }
 
-export async function extractOlderJsonlWindow(chatsDir, convId, opts) {
+async function extractOlderJsonlWindowUnlocked(chatsDir, convId, opts) {
   var o = opts || {};
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
   var totalCount = state.index.entryCount;
@@ -1369,8 +1392,17 @@ export async function extractOlderJsonlWindow(chatsDir, convId, opts) {
   };
 }
 
+export async function extractOlderJsonlWindow(chatsDir, convId, opts) {
+  async function executeOlderRead() {
+    return await runWithIdxPageRetry(async function attemptOlderRead() {
+      return await extractOlderJsonlWindowUnlocked(chatsDir, convId, opts);
+    });
+  }
+  return await enqueueJsonlOperation(convId, executeOlderRead);
+}
+
 // Read newer N steps strictly from .jsonl byte offsets or jump directly to the trailing window
-export async function extractNewerJsonlWindow(chatsDir, convId, opts) {
+async function extractNewerJsonlWindowUnlocked(chatsDir, convId, opts) {
   var o = opts || {};
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
   var totalCount = state.index.entryCount;
@@ -1389,7 +1421,7 @@ export async function extractNewerJsonlWindow(chatsDir, convId, opts) {
   }
 
   if (o.jumpToLatest) {
-    var winRes = await readJsonlWindow(chatsDir, convId, Object.assign({ allowStepSlice: true }, o));
+    var winRes = await readJsonlWindowUnlocked(chatsDir, convId, Object.assign({ allowStepSlice: true }, o));
     var wConv = winRes.conversation;
     var lastEntry = await readPagedIndexRange(chatsDir, state.index, totalCount - 1, totalCount);
     return {
@@ -1441,6 +1473,15 @@ export async function extractNewerJsonlWindow(chatsDir, convId, opts) {
     totalMessageCount: totalCount,
     jumpToLatest: false
   };
+}
+
+export async function extractNewerJsonlWindow(chatsDir, convId, opts) {
+  async function executeNewerRead() {
+    return await runWithIdxPageRetry(async function attemptNewerRead() {
+      return await extractNewerJsonlWindowUnlocked(chatsDir, convId, opts);
+    });
+  }
+  return await enqueueJsonlOperation(convId, executeNewerRead);
 }
 
 async function findTailStartIndex(chatsDir, index, afterSeq) {
@@ -1523,67 +1564,77 @@ async function hydrateMessagesSliceFromEntries(chatsDir, jsonlPath, entriesSlice
 
 // Read only post-checkpoint tail lines (plus explicit anchor seqs like active turn user prompt) via .idx.json
 export async function readJsonlTailFromSeq(chatsDir, convId, opts) {
-  var o = opts || {};
-  var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
-  var finalMessages = await readSelectedJsonlMessages(chatsDir, state.paths.jsonlPath, state.index, o);
-  return Object.assign({}, state.head, {
-    messages: finalMessages,
-    storageFormat: JSONL_FORMAT_VERSION,
-    totalMessageCount: state.index.entryCount,
-    tailHydratedFromSeq: Number(o.afterSeq) || 0
-  });
+  async function executeTailRead() {
+    return await runWithIdxPageRetry(async function attemptTailRead() {
+      var o = opts || {};
+      var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
+      var finalMessages = await readSelectedJsonlMessages(chatsDir, state.paths.jsonlPath, state.index, o);
+      return Object.assign({}, state.head, {
+        messages: finalMessages,
+        storageFormat: JSONL_FORMAT_VERSION,
+        totalMessageCount: state.index.entryCount,
+        tailHydratedFromSeq: Number(o.afterSeq) || 0
+      });
+    });
+  }
+  return await enqueueJsonlOperation(convId, executeTailRead);
 }
 
 // Locate and hydrate a single stored tool message on disk in O(1) .jsonl seek via .idx.json
 export async function readSingleJsonlMessageBySeqOrCallId(chatsDir, convId, opts) {
-  var o = opts || {};
-  var seqNum = (typeof o.seq === 'number' && Number.isFinite(o.seq)) ? Math.floor(o.seq) : 0;
-  var targetCallId = o.toolCallId ? String(o.toolCallId) : '';
-  var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
-  var picked = null;
-  var ambiguous = false;
-  var matchCount = 0;
+  async function executeSingleMsgRead() {
+    return await runWithIdxPageRetry(async function attemptSingleMsgRead() {
+      var o = opts || {};
+      var seqNum = (typeof o.seq === 'number' && Number.isFinite(o.seq)) ? Math.floor(o.seq) : 0;
+      var targetCallId = o.toolCallId ? String(o.toolCallId) : '';
+      var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
+      var picked = null;
+      var ambiguous = false;
+      var matchCount = 0;
 
-  if (seqNum > 0) {
-    for (var seqPage = 0; seqPage < state.index.pages.length && !picked; seqPage++) {
-      var seqEntries = await readPagedIndexPage(chatsDir, state.index, seqPage);
-      for (var seqItem = 0; seqItem < seqEntries.length; seqItem++) {
-        var seqEntry = seqEntries[seqItem];
-        if (seqEntry && seqEntry.s === seqNum && (!seqEntry.r || seqEntry.r === 'tool')) {
-          picked = seqEntry;
-          matchCount = 1;
-          break;
+      if (seqNum > 0) {
+        for (var seqPage = 0; seqPage < state.index.pages.length && !picked; seqPage++) {
+          var seqEntries = await readPagedIndexPage(chatsDir, state.index, seqPage);
+          for (var seqItem = 0; seqItem < seqEntries.length; seqItem++) {
+            var seqEntry = seqEntries[seqItem];
+            if (seqEntry && seqEntry.s === seqNum && (!seqEntry.r || seqEntry.r === 'tool')) {
+              picked = seqEntry;
+              matchCount = 1;
+              break;
+            }
+          }
         }
       }
-    }
-  }
-  if (!picked && targetCallId) {
-    for (var callPage = 0; callPage < state.index.pages.length; callPage++) {
-      var callEntries = await readPagedIndexPage(chatsDir, state.index, callPage);
-      for (var callItem = 0; callItem < callEntries.length; callItem++) {
-        var callEntry = callEntries[callItem];
-        if (callEntry && callEntry.tc === targetCallId) {
-          picked = callEntry;
-          matchCount++;
+      if (!picked && targetCallId) {
+        for (var callPage = 0; callPage < state.index.pages.length; callPage++) {
+          var callEntries = await readPagedIndexPage(chatsDir, state.index, callPage);
+          for (var callItem = 0; callItem < callEntries.length; callItem++) {
+            var callEntry = callEntries[callItem];
+            if (callEntry && callEntry.tc === targetCallId) {
+              picked = callEntry;
+              matchCount++;
+            }
+          }
         }
+        ambiguous = matchCount > 1;
       }
-    }
-    ambiguous = matchCount > 1;
-  }
 
-  if (!picked) {
-    return { message: null, ambiguous: false, matchCount: 0 };
+      if (!picked) {
+        return { message: null, ambiguous: false, matchCount: 0 };
+      }
+      var parsedList = await readEntriesFromJsonlFile(state.paths.jsonlPath, [picked]);
+      if (!parsedList || !parsedList[0]) {
+        return { message: null, ambiguous: false, matchCount: 0 };
+      }
+      var hydrated = await tb.hydrateToolMessageBlobs(chatsDir, parsedList[0]);
+      return { message: hydrated, ambiguous: ambiguous, matchCount: matchCount };
+    });
   }
-  var parsedList = await readEntriesFromJsonlFile(state.paths.jsonlPath, [picked]);
-  if (!parsedList || !parsedList[0]) {
-    return { message: null, ambiguous: false, matchCount: 0 };
-  }
-  var hydrated = await tb.hydrateToolMessageBlobs(chatsDir, parsedList[0]);
-  return { message: hydrated, ambiguous: ambiguous, matchCount: matchCount };
+  return await enqueueJsonlOperation(convId, executeSingleMsgRead);
 }
 
-// Stream full jsonl_v1 conversation cleanly into memory (optionally restoring >64 KB tool blobs)
-export async function readFullJsonlConversation(chatsDir, convId, opts) {
+// Stream full jsonl_v1 conversation cleanly into memory while caller already holds enqueueJsonlOperation(convId)
+async function readFullJsonlConversationUnlocked(chatsDir, convId, opts) {
   var o = opts || {};
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
   var finalMessages = await readSelectedJsonlMessages(chatsDir, state.paths.jsonlPath, state.index, o);
@@ -1592,6 +1643,16 @@ export async function readFullJsonlConversation(chatsDir, convId, opts) {
     messages: finalMessages,
     storageFormat: JSONL_FORMAT_VERSION
   });
+}
+
+// Stream full jsonl_v1 conversation cleanly into memory (optionally restoring >64 KB tool blobs)
+export async function readFullJsonlConversation(chatsDir, convId, opts) {
+  async function executeFullRead() {
+    return await runWithIdxPageRetry(async function attemptFullRead() {
+      return await readFullJsonlConversationUnlocked(chatsDir, convId, opts);
+    });
+  }
+  return await enqueueJsonlOperation(convId, executeFullRead);
 }
 
 // Update only .head.json and .meta.json for a fast rename without scanning .jsonl messages
@@ -1923,18 +1984,23 @@ export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, app
 
 // Compute fast O(1) snapshot fingerprint for _knownJsonByScope without reading .jsonl body
 export async function computeJsonlHeadFingerprint(chatsDir, convId) {
-  try {
-    var p = resolveJsonlPaths(chatsDir, convId);
-    var headRaw = await fs.promises.readFile(p.headPath, 'utf8');
-    var jsonlStat = await fs.promises.stat(p.jsonlPath);
-    var idxObj = await readJsonlIndexManifest(chatsDir, convId, jsonlStat);
-    if (!idxObj) idxObj = await rebuildJsonlIndexFromDisk(chatsDir, convId);
-    var lastEntryList = idxObj.entryCount > 0
-      ? await readPagedIndexRange(chatsDir, idxObj, idxObj.entryCount - 1, idxObj.entryCount)
-      : [];
-    var lastEntry = lastEntryList[0] || null;
-    return headRaw + '|len:' + idxObj.entryCount + '|last:' + (lastEntry ? (lastEntry.s + ':' + lastEntry.o) : '0');
-  } catch (err) {
-    return '';
+  async function executeFingerprintRead() {
+    try {
+      return await runWithIdxPageRetry(async function attemptFingerprintRead() {
+        var p = resolveJsonlPaths(chatsDir, convId);
+        var headRaw = await fs.promises.readFile(p.headPath, 'utf8');
+        var jsonlStat = await fs.promises.stat(p.jsonlPath);
+        var idxObj = await readJsonlIndexManifest(chatsDir, convId, jsonlStat);
+        if (!idxObj) idxObj = await rebuildJsonlIndexFromDisk(chatsDir, convId);
+        var lastEntryList = idxObj.entryCount > 0
+          ? await readPagedIndexRange(chatsDir, idxObj, idxObj.entryCount - 1, idxObj.entryCount)
+          : [];
+        var lastEntry = lastEntryList[0] || null;
+        return headRaw + '|len:' + idxObj.entryCount + '|last:' + (lastEntry ? (lastEntry.s + ':' + lastEntry.o) : '0');
+      });
+    } catch (err) {
+      return '';
+    }
   }
+  return await enqueueJsonlOperation(convId, executeFingerprintRead);
 }

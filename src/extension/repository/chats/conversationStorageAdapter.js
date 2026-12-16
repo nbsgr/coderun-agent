@@ -387,16 +387,14 @@ export async function loadSingleOffloadedConversation(context, convId, opts) {
   var safeId = sanitizeConvFileId(convId);
   try {
     if (await jcs.hasJsonlConversationFiles(chatsDir, safeId)) {
-      return await jcs.enqueueJsonlOperation(safeId, async function readLockedJsonlConversation() {
-        if (opts && opts.windowOnly === true) {
-          var winRes = await jcs.readJsonlWindow(chatsDir, safeId, opts);
-          return winRes ? winRes.conversation : null;
-        }
-        if (opts && (Number(opts.afterSeq) > 0 || (Array.isArray(opts.includeSeqs) && opts.includeSeqs.length > 0))) {
-          return await jcs.readJsonlTailFromSeq(chatsDir, safeId, opts);
-        }
-        return await jcs.readFullJsonlConversation(chatsDir, safeId, opts);
-      });
+      if (opts && opts.windowOnly === true) {
+        var winRes = await jcs.readJsonlWindow(chatsDir, safeId, opts);
+        return winRes ? winRes.conversation : null;
+      }
+      if (opts && (Number(opts.afterSeq) > 0 || (Array.isArray(opts.includeSeqs) && opts.includeSeqs.length > 0))) {
+        return await jcs.readJsonlTailFromSeq(chatsDir, safeId, opts);
+      }
+      return await jcs.readFullJsonlConversation(chatsDir, safeId, opts);
     }
     var chatPath = path.join(chatsDir, safeId + '.json');
     return await enqueueSerializedWrite(chatPath, async function readLockedLegacyJsonConversation() {
@@ -428,11 +426,9 @@ export async function loadSingleOffloadedMessageBySeqOrCallId(context, convId, t
   var safeId = sanitizeConvFileId(convId);
   try {
     if (await jcs.hasJsonlConversationFiles(chatsDir, safeId)) {
-      return await jcs.enqueueJsonlOperation(safeId, async function readLockedJsonlSingleMsg() {
-        return await jcs.readSingleJsonlMessageBySeqOrCallId(chatsDir, safeId, {
-          seq: targetSeq,
-          toolCallId: targetCallId
-        });
+      return await jcs.readSingleJsonlMessageBySeqOrCallId(chatsDir, safeId, {
+        seq: targetSeq,
+        toolCallId: targetCallId
       });
     }
     var chatPath = path.join(chatsDir, safeId + '.json');
@@ -581,40 +577,42 @@ export async function deleteOffloadedConversationFile(context, convId) {
   var chatsDir = context.globalStorageUri ? resolveChatsDir(context.globalStorageUri) : '';
   if (chatsDir) {
     var safeId = sanitizeConvFileId(convId);
-    var targets = [
-      path.join(chatsDir, safeId + '.json'),
-      path.join(chatsDir, safeId + '.meta.json'),
-      path.join(chatsDir, safeId + '.head.json'),
-      path.join(chatsDir, safeId + '.jsonl'),
-      path.join(chatsDir, safeId + '.idx.json')
-    ];
-    for (var i = 0; i < targets.length; i++) {
-      try {
-        await fs.promises.unlink(targets[i]);
-      } catch (err) {
-        if (!err || err.code !== 'ENOENT') {
-          console.warn('[STORAGE] Failed deleting offloaded file ' + targets[i] + ':', err ? err.message : err);
-        }
-      }
-    }
-    try {
-      var indexPageFiles = await fs.promises.readdir(chatsDir);
-      var indexPagePrefix = safeId + '.idxp.';
-      for (var pageIndex = 0; pageIndex < indexPageFiles.length; pageIndex++) {
-        if (indexPageFiles[pageIndex].indexOf(indexPagePrefix) !== 0) continue;
+    await jcs.enqueueJsonlOperation(convId, async function runLockedDeleteOffload() {
+      var targets = [
+        path.join(chatsDir, safeId + '.json'),
+        path.join(chatsDir, safeId + '.meta.json'),
+        path.join(chatsDir, safeId + '.head.json'),
+        path.join(chatsDir, safeId + '.jsonl'),
+        path.join(chatsDir, safeId + '.idx.json')
+      ];
+      for (var i = 0; i < targets.length; i++) {
         try {
-          await fs.promises.unlink(path.join(chatsDir, indexPageFiles[pageIndex]));
-        } catch (pageDeleteErr) {
-          if (!pageDeleteErr || pageDeleteErr.code !== 'ENOENT') {
-            console.warn('[STORAGE] Failed deleting index page ' + indexPageFiles[pageIndex] + ':', pageDeleteErr ? pageDeleteErr.message : pageDeleteErr);
+          await fs.promises.unlink(targets[i]);
+        } catch (err) {
+          if (!err || err.code !== 'ENOENT') {
+            console.warn('[STORAGE] Failed deleting offloaded file ' + targets[i] + ':', err ? err.message : err);
           }
         }
       }
-    } catch (pageScanErr) {
-      if (!pageScanErr || pageScanErr.code !== 'ENOENT') {
-        console.warn('[STORAGE] Failed scanning index pages for ' + safeId + ':', pageScanErr ? pageScanErr.message : pageScanErr);
+      try {
+        var indexPageFiles = await fs.promises.readdir(chatsDir);
+        var indexPagePrefix = safeId + '.idxp.';
+        for (var pageIndex = 0; pageIndex < indexPageFiles.length; pageIndex++) {
+          if (indexPageFiles[pageIndex].indexOf(indexPagePrefix) !== 0) continue;
+          try {
+            await fs.promises.unlink(path.join(chatsDir, indexPageFiles[pageIndex]));
+          } catch (pageDeleteErr) {
+            if (!pageDeleteErr || pageDeleteErr.code !== 'ENOENT') {
+              console.warn('[STORAGE] Failed deleting index page ' + indexPageFiles[pageIndex] + ':', pageDeleteErr ? pageDeleteErr.message : pageDeleteErr);
+            }
+          }
+        }
+      } catch (pageScanErr) {
+        if (!pageScanErr || pageScanErr.code !== 'ENOENT') {
+          console.warn('[STORAGE] Failed scanning index pages for ' + safeId + ':', pageScanErr ? pageScanErr.message : pageScanErr);
+        }
       }
-    }
+    });
     try {
       await tb.garbageCollectUnreferencedBlobs(chatsDir);
     } catch (gcErr) {
