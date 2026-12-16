@@ -2,6 +2,13 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.0.1] - 2026-12-16
+
+### History Recovery, Provider & Reliability Fixes
+- **Startup Crash Recovery & UI Delta Parity:** Wired `recoverTurnJournals` into `initializeWebviewState` (`chatBootstrapService.js`), upgraded `applyHostTurnDeltaToStore` / `applyTurnDelta` (`conversationStore.js`, `applyTurnDelta.js`, `dashboardHostController.js`) to persist Webview state, update sidebar threads, render `recoveredTurn` messages in the active transcript, and style + sync `.cr-commit-state` on host `conversationDeltaAck`.
+- **JSONL, Rewinds, Checkpoints & Delete Serialization:** Fixed 512-entry index page boundary corruption, snapshot rewrite on `truncateFromSeq`, selective compaction checkpoint preservation below rewind cutoffs, delete/clear-all race ordering (`conversationsService.js`), and extra post-checkpoint file cleanup in `restoreDirectorySnapshot` (`checkpointManager.js`).
+- **Providers, Agent Runner & MCP Streaming:** Preserved signed Anthropic thinking blocks on outbound multi-turn requests (`providerAnthropic.js`), validated model/API key before opening turn journals (`chatAgentRunner.js`), guarded cross-session permissions & stream routing (`sessionIsolation.test.js`), added bounded HTTP/SSE buffer limits (`mcpClient.js`, `readRpcEvents.js`), extracted `writeJournalBlock.js`, and added [history reliability docs](docs/history-reliability.md) plus integration parity tests (`bugfixParity.test.js`).
+
 ## [2.0.0] - 2026-12-16
 
 ### Storage & Concurrency Reliability
