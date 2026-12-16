@@ -8,7 +8,7 @@ var fs = require('fs');
 var pa = require('path');
 
 var MAX_FETCH_BYTES = 2 * 1024 * 1024;
-var DEFAULT_EXTENSION_VERSION = '2.0.1';
+var DEFAULT_EXTENSION_VERSION = '2.0.2';
 
 // Read extension version from package.json so User-Agent stays aligned across bumps.
 function resolveExtensionVersion() {

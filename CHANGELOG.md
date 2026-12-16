@@ -2,6 +2,12 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.0.2] - 2026-12-16
+
+### VS Code Integrated Browser Discovery & Recovery
+- **`listBrowserPages` Discovery Tool:** Added read-only `listBrowserPages` (`list_browser_pages`, `list_browser`, `list_open_pages`) across VS Code Integrated Browser and CDP backends (`listBrowserPages.js`, `vscodeBrowserToolsDefinitions.js`, `registerBrowserTools.js`, `cdpPageManager.js`) so the agent can inspect all open/shared tabs and acquire live `pageId`s directly.
+- **Automatic Stale `pageId` Invalidation & Retry:** Extracted `parseSharedBrowserListEntries`, `isPageNotFoundError`, `isUnsharedPromptDeclinedText`, `listSharedBrowserPages`, `clearActivePageIfStale`, and `invokeWithLivePageId` (`browserSnapshotParser.js`, `nativeLmClient.js`), and wired automatic single-retry recovery + cached tab verification across `browserNavigationService.js` (`openPage`, `navigate`, `readPageContent`) and `browserInteractionService.js` (`click`, `typeText`, `hover`, `drag`, `handleDialogAction`, `evaluateCode`, `captureScreenshot`).
+
 ## [2.0.1] - 2026-12-16
 
 ### History Recovery, Provider & Reliability Fixes
