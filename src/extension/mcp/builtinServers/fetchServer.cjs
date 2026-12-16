@@ -4,8 +4,27 @@
 var readline = require('readline');
 var dns = require('dns');
 var net = require('net');
+var fs = require('fs');
+var pa = require('path');
 
 var MAX_FETCH_BYTES = 2 * 1024 * 1024;
+var DEFAULT_EXTENSION_VERSION = '2.0.0';
+
+// Read extension version from package.json so User-Agent stays aligned across bumps.
+function resolveExtensionVersion() {
+  try {
+    var pkgPath = pa.resolve(__dirname, '../../../../package.json');
+    var parsedPkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    if (parsedPkg && typeof parsedPkg.version === 'string' && parsedPkg.version.trim()) {
+      return parsedPkg.version.trim();
+    }
+  } catch (readErr) {
+    process.stderr.write('[WEB-FETCH] Version fallback note: ' + (readErr ? readErr.message : readErr) + '\n');
+  }
+  return DEFAULT_EXTENSION_VERSION;
+}
+
+var EXTENSION_VERSION = resolveExtensionVersion();
 
 function stripIpBrackets(host) {
   var clean = String(host || '').trim();
@@ -253,7 +272,7 @@ async function handleFetchWebContent(args) {
 
   try {
     var fetched = await fetchWithSsrfAndLimit(url, {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 CodeRun/1.9.6',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 CodeRun/' + EXTENSION_VERSION,
       'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
     });
     var resp = fetched.resp;

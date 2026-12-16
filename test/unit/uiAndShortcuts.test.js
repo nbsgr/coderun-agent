@@ -780,7 +780,15 @@ export async function runUiAndShortcutsTests(ctx) {
   shortcutsManager.clearLastSaveError();
 
   var pkg104 = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8'));
-  assert.strictEqual(pkg104.version, '1.9.9', 'package.json version is 1.9.9');
+  assert.strictEqual(pkg104.version, '2.0.0', 'package.json version is 2.0.0');
+  var extVerMod104 = await import('../../src/extension/tools/shared/getExtensionVersion.js');
+  assert.strictEqual(extVerMod104.getExtensionVersion(), pkg104.version, 'getExtensionVersion() matches package.json version');
+  var mcpClientSrc104 = fs.readFileSync(path.resolve('src/extension/mcp/mcpClient.js'), 'utf-8');
+  var fetchSrvSrc104 = fs.readFileSync(path.resolve('src/extension/mcp/builtinServers/fetchServer.cjs'), 'utf-8');
+  var httpFallbackSrc104 = fs.readFileSync(path.resolve('src/extension/manager/browser/browserHttpFallback.js'), 'utf-8');
+  assert.strictEqual(mcpClientSrc104.includes('1.9.6'), false, 'mcpClient.js has no stale hardcoded extension version');
+  assert.strictEqual(fetchSrvSrc104.includes('1.9.6'), false, 'fetchServer.cjs has no stale hardcoded extension version');
+  assert.strictEqual(httpFallbackSrc104.includes('1.9.6'), false, 'browserHttpFallback.js has no stale hardcoded extension version');
   assert.strictEqual(pkg104.contributes.configuration.properties['coderun.provider'].enum, undefined, 'coderun.provider omits strict enum so compatible:<name> validates');
 
   var inspectDbSrc104 = fs.readFileSync(path.resolve('scripts/inspect-db.js'), 'utf-8');

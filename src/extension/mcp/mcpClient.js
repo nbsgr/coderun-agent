@@ -12,6 +12,7 @@ import * as os from 'os';
 import { existsSync } from 'fs';
 import { isPythonCommand, preparePythonSpawn, formatPythonMissingModuleTip, resolvePythonVenvExecutable } from './pythonMcpManager.js';
 import * as ps from './transport/parseStreamableHttpResponse.js';
+import * as ev from '../tools/shared/getExtensionVersion.js';
 
 function noopRequestCallback() {}
 
@@ -455,7 +456,7 @@ export function createMcpClient(serverConfig) {
           capabilities: {},
           clientInfo: {
             name: 'CodeRun-Agent',
-            version: '1.9.6'
+            version: ev.getExtensionVersion()
           }
         }, 30000).then(function onInitSuccess(initResult) {
           isConnected = true;
@@ -557,7 +558,7 @@ export function createMcpClient(serverConfig) {
             capabilities: {},
             clientInfo: {
               name: 'CodeRun-Agent',
-              version: '1.9.6'
+              version: ev.getExtensionVersion()
             }
           }, 30000).then(function onSseInitSuccess(initResult) {
             serverCapabilities = initResult ? initResult.capabilities : null;
@@ -663,7 +664,7 @@ export function createMcpClient(serverConfig) {
         capabilities: {},
         clientInfo: {
           name: 'CodeRun-Agent',
-          version: '1.9.6'
+          version: ev.getExtensionVersion()
         }
       }, 30000).then(function onHttpInitSuccess(initResult) {
         isConnected = true;

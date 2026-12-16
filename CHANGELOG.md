@@ -2,6 +2,12 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.0.0] - 2026-12-16
+
+### Storage & Concurrency Reliability
+- **Per-Conversation JSONL Lock Serialization & `.idxp.` Retry:** Serialized all JSONL readers and head-fingerprint helpers (`jsonlChatStore.js`) plus offloaded chat file deletion (`conversationStorageAdapter.js`) per conversation ID via `enqueueJsonlOperation` with `.idxp.` `ENOENT` single-retry protection so concurrent background schema migrations cannot race against reads.
+- **Re-Entrant Read Lock Deadlock Fix:** Removed redundant nested `enqueueJsonlOperation` wrappers in `loadSingleOffloadedConversation` and `loadSingleOffloadedMessageBySeqOrCallId` (`conversationStorageAdapter.js`), and added a 6-round concurrent transform/read stress test (`storageAdapterAndUiParity.test.js`).
+
 ## [1.9.9] - 2026-12-12
 
 ### Chat Streaming & Reliability
