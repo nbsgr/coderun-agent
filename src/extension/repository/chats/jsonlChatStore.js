@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as cr from 'node:crypto';
 import * as tb from './toolBlobStore.js';
+import * as rdm from '../../manager/chats/merge/resolveDeltaMessageMatch.js';
 import { parser as jsonParser } from 'stream-json';
 import { pick as pickJsonValue } from 'stream-json/filters/pick.js';
 import { ignore as ignoreJsonValue } from 'stream-json/filters/ignore.js';
@@ -1755,17 +1756,15 @@ export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, app
 
       var matchedEntries = [];
       var seenMatchedPos = Object.create(null);
+      var idxBundle = { bySeq: idxBySeq, byMsgId: idxByMsgId, byToolCallId: idxByToolCallId };
       for (var ui = 0; ui < rawUpserts.length; ui++) {
         var up = rawUpserts[ui];
         if (!up || typeof up !== 'object') continue;
-        var match = null;
-        var uSeq = (typeof up.seq === 'number' && Number.isFinite(up.seq) && up.seq > 0) ? Math.floor(up.seq) : 0;
-        if (uSeq > 0 && Object.prototype.hasOwnProperty.call(idxBySeq, uSeq)) {
-          match = idxBySeq[uSeq];
-        } else if (typeof up.msgId === 'string' && up.msgId && Object.prototype.hasOwnProperty.call(idxByMsgId, up.msgId)) {
-          match = idxByMsgId[up.msgId];
-        } else if (up.role === 'tool' && typeof up.tool_call_id === 'string' && up.tool_call_id && Object.prototype.hasOwnProperty.call(idxByToolCallId, up.tool_call_id)) {
-          match = idxByToolCallId[up.tool_call_id];
+        var matchRes = rdm.resolveDeltaMessageMatch(idxBundle, up);
+        var match = matchRes.matched || null;
+        if (!match && matchRes.conflict) {
+          var uSeq = (typeof up.seq === 'number' && Number.isFinite(up.seq) && up.seq > 0) ? Math.floor(up.seq) : 0;
+          match = (uSeq > 0 && idxBySeq[uSeq]) || (up.msgId && idxByMsgId[up.msgId]) || null;
         }
         if (match && !seenMatchedPos[match.position]) {
           seenMatchedPos[match.position] = true;
@@ -1814,15 +1813,11 @@ export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, app
           tailMsgsForPreview.push(storedMsg);
         }
 
-        var existingMatch = null;
-        if (entryRec.s > 0 && Object.prototype.hasOwnProperty.call(idxBySeq, entryRec.s)) {
-          existingMatch = idxBySeq[entryRec.s];
-        } else if (entryRec.id && Object.prototype.hasOwnProperty.call(idxByMsgId, entryRec.id)) {
-          existingMatch = idxByMsgId[entryRec.id];
-        }
+        var replaceRes = rdm.resolveDeltaMessageMatch(idxBundle, resMsg);
+        var existingMatch = (!replaceRes.conflict && replaceRes.matched) ? replaceRes.matched : null;
         if (existingMatch) {
           replacementEntries[existingMatch.position] = entryRec;
-        } else {
+        } else if (!replaceRes.conflict) {
           appendedEntries.push(entryRec);
         }
       }
@@ -1974,6 +1969,7 @@ export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, app
         meta: metaObj,
         index: idxObj,
         seqAssigns: applied.seqAssigns,
+        conflicts: Array.isArray(applied.conflicts) ? applied.conflicts : [],
         totalMessageCount: idxObj.entryCount
       };
     } finally {

@@ -6,6 +6,7 @@ import * as acs from './assignConversationSeq.js';
 import * as cd from './conversationDeduplicator.js';
 import * as ps from './preserveStoredConversations.js';
 import * as wcm from './windowConversationMessages.js';
+import * as rdm from './merge/resolveDeltaMessageMatch.js';
 
 // ==========================================
 // HOST-AUTHORITATIVE DELTA SYNC ENGINE
@@ -73,7 +74,9 @@ function mergeDeltaMessagePreservingHostData(existingMsg, incomingMsg, convId) {
   if (typeof existingMsg.seq === 'number' && Number.isFinite(existingMsg.seq) && existingMsg.seq > 0) {
     merged.seq = Math.floor(existingMsg.seq);
   }
-  if (!merged.msgId && existingMsg.msgId) {
+  if (typeof existingMsg.msgId === 'string' && existingMsg.msgId) {
+    merged.msgId = existingMsg.msgId;
+  } else if (!merged.msgId && existingMsg.msgId) {
     merged.msgId = existingMsg.msgId;
   }
   merged.kind = existingMsg.kind || acs.inferMessageKind(merged);
@@ -138,20 +141,26 @@ export function applyConversationDeltaToRecord(existingConv, delta) {
   var indices = buildDeltaLookupIndices(nextMessages);
   var upserts = Array.isArray(d.upsertMessages) ? d.upsertMessages : [];
   var seqAssigns = [];
+  var conflicts = [];
 
   for (var ui = 0; ui < upserts.length; ui++) {
     var inc = upserts[ui];
     if (isSyntheticTransientMessage(inc)) continue;
 
-    var matchedIdx = -1;
-    var incSeq = (typeof inc.seq === 'number' && Number.isFinite(inc.seq) && inc.seq > 0) ? Math.floor(inc.seq) : 0;
-    if (incSeq > 0 && Object.prototype.hasOwnProperty.call(indices.bySeq, incSeq)) {
-      matchedIdx = indices.bySeq[incSeq];
-    } else if (typeof inc.msgId === 'string' && inc.msgId && Object.prototype.hasOwnProperty.call(indices.byMsgId, inc.msgId)) {
-      matchedIdx = indices.byMsgId[inc.msgId];
-    } else if (inc.role === 'tool' && typeof inc.tool_call_id === 'string' && inc.tool_call_id && Object.prototype.hasOwnProperty.call(indices.byToolCallId, inc.tool_call_id)) {
-      matchedIdx = indices.byToolCallId[inc.tool_call_id];
+    var matchRes = rdm.resolveDeltaMessageMatch(indices, inc, nextMessages);
+    if (matchRes.conflict) {
+      console.warn('[DELTA SYNC] Conflicting upsert skipped for conv ' + convId + ':', matchRes.reason, 'seq=' + matchRes.existingSeq, 'existing=' + matchRes.existingMsgId, 'incoming=' + matchRes.incomingMsgId);
+      conflicts.push({
+        seq: matchRes.existingSeq,
+        existingMsgId: matchRes.existingMsgId,
+        incomingMsgId: matchRes.incomingMsgId,
+        reason: matchRes.reason
+      });
+      continue;
     }
+
+    var matchedIdx = (typeof matchRes.matched === 'number') ? matchRes.matched : -1;
+    var incSeq = (typeof inc.seq === 'number' && Number.isFinite(inc.seq) && inc.seq > 0) ? Math.floor(inc.seq) : 0;
 
     if (matchedIdx !== -1) {
       var updatedEntry = mergeDeltaMessagePreservingHostData(nextMessages[matchedIdx], inc, convId);
@@ -192,6 +201,7 @@ export function applyConversationDeltaToRecord(existingConv, delta) {
   return {
     conversation: deduped,
     seqAssigns: seqAssigns,
+    conflicts: conflicts,
     totalMessageCount: Array.isArray(deduped.messages) ? deduped.messages.length : 0
   };
 }

@@ -652,6 +652,25 @@ async function verifyScaleWindowAndDeltaLatency() {
     assert.strictEqual(dAck.totalMessageCount, 5101);
     assert.ok(openMs < 2000 && deltaMs < 2000, '5,100-msg JSONL open (' + openMs + 'ms) and delta (' + deltaMs + 'ms) stay fast');
 
+    // BUG-04 JSONL delta verification: conflicting seq + different msgId never overwrites existing JSONL record
+    var jsonlConflictConv = {
+      id: 'conv_p3_conflict',
+      title: 'Conflict Guard JSONL',
+      schemaVersion: 4,
+      _nextSeq: 2,
+      messages: [{ seq: 1, msgId: 'id1', role: 'user', kind: 'user', content: 'original jsonl text1' }]
+    };
+    await jcs.writeFullJsonlConversation(chatsDir, jsonlConflictConv);
+    var jsonlConflictAck = await csv.saveConversationDeltaOnHost({
+      conversationId: 'conv_p3_conflict',
+      delta: { upsertMessages: [{ seq: 1, msgId: 'different', role: 'user', content: 'overwrite attempt' }] }
+    }, env.webview, env.ctx);
+    assert.ok(jsonlConflictAck.ok && Array.isArray(jsonlConflictAck.conflicts) && jsonlConflictAck.conflicts.length === 1, 'BUG-04 JSONL: Delta ack reports seq/msgId conflict');
+    var jsonlAfterConflict = await jcs.readFullJsonlConversation(chatsDir, 'conv_p3_conflict');
+    assert.strictEqual(jsonlAfterConflict.messages.length, 1);
+    assert.strictEqual(jsonlAfterConflict.messages[0].msgId, 'id1', 'BUG-04 JSONL: Original msgId preserved on disk');
+    assert.strictEqual(jsonlAfterConflict.messages[0].content, 'original jsonl text1', 'BUG-04 JSONL: Original content preserved on disk');
+
     console.log('  [PASS] Phase 3 5,100-message scale open (' + openMs + 'ms) & O(delta) save (' + deltaMs + 'ms) verified.');
   } finally {
     fs.rmSync(env.root, { recursive: true, force: true });

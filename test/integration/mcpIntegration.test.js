@@ -10,6 +10,7 @@ import * as toolRegistry from '../../src/extension/tools/toolRegistry.js';
 import * as approvalSystem from '../../src/extension/tools/approvalSystem.js';
 import { createMcpClient, quoteWindowsShellToken, resolveStdioSpawnSpec } from '../../src/extension/mcp/mcpClient.js';
 import * as mcpManager from '../../src/extension/mcp/mcpManager.js';
+import * as mcpConfigRepo from '../../src/extension/repository/mcp/mcpConfigRepo.js';
 import { registerAllTools } from '../../src/extension/tools/tools.js';
 
 var SCRATCH_DIR = path.join(os.tmpdir(), 'coderun-mcp-test-' + process.pid);
@@ -502,6 +503,9 @@ async function runAllMcpTests() {
   console.log('=== STARTING MCP INTEGRATION TEST SUITE ===');
   console.log('================================================================\n');
 
+  var isolatedMcpDir = path.join(SCRATCH_DIR, 'mcp_config');
+  mkdirSync(isolatedMcpDir, { recursive: true });
+  mcpConfigRepo.setMcpConfigDirOverride(isolatedMcpDir);
   try {
     runSpawnSpecTest();
     await createMockMcpServer();
@@ -517,6 +521,7 @@ async function runAllMcpTests() {
     console.error('❌ MCP Test Failed:', err);
     process.exit(1);
   } finally {
+    mcpConfigRepo.setMcpConfigDirOverride(null);
     mcpManager.stopAllServers();
   }
 }

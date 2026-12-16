@@ -1509,6 +1509,100 @@ export async function runUiAndShortcutsTests(ctx) {
     assert.ok(streamSrc119.includes('cb.appendContinueButton(chatCtx, S.botBody)'), 'chatStreamEngine attaches Continue/Quit controls on stream errors');
     assert.ok(streamSrc119.includes("window.saveConversationMessage(chatCtx.convId, 'assistant', S.fullResponse || '', partialAssistant)"), 'A failed stream saves partial assistant output and tool state before showing recovery controls');
     assert.ok(streamSrc119.includes("historyMode: useHostAuthoritative ? 'host_authoritative' : 'inline'"), 'Continue hydrates authoritative history for windowed and offloaded conversations');
+
+    // BUG-02 / BUG-03 / BUG-06 UI Regressions: Preserve UI tool result, thoughtSignature on stream+merge, and keep chat logs metadata-only
+    var uiPtMod125 = await import('../../src/UI/manager/dashboard/preserveToolHistoryFields.js');
+    var uiStreamMod125 = await import('../../src/UI/manager/chats/chatStreamEngine.js');
+    var uiLogMod125 = await import('../../src/UI/manager/chats/logChatEventMeta.js');
+
+    var uiToolRes125 = uiPtMod125.preserveExistingToolFields(
+      { role: 'tool', content: '', result: { content: '' } },
+      { role: 'tool', content: 'full output', result: { content: 'full output', success: true } }
+    );
+    assert.strictEqual(uiToolRes125.result.content, 'full output', 'BUG-02 UI: Empty result.content preserves stored output');
+    assert.strictEqual(uiToolRes125.result.success, true, 'BUG-02 UI: Stored result.success preserved');
+
+    var secretMarker125 = 'SECRET_TOKEN_XYZ_125';
+    var capturedLogs125 = [];
+    var origConsoleLog125 = console.log;
+    var prevDoc125 = globalThis.document;
+    var prevDebugChat125 = globalThis.window ? globalThis.window.CODERUN_DEBUG_CHAT_EVENTS : undefined;
+    var hadWin125 = Boolean(globalThis.window);
+    if (!hadWin125) globalThis.window = {};
+    globalThis.document = {
+      createElement: function ce125(tag) { return createVmMockElement(tag, ''); }
+    };
+    console.log = function captureLog125() {
+      var parts = [];
+      for (var li = 0; li < arguments.length; li++) {
+        parts.push(typeof arguments[li] === 'string' ? arguments[li] : JSON.stringify(arguments[li]));
+      }
+      capturedLogs125.push(parts.join(' '));
+    };
+    try {
+      var streamState125 = {
+        _toolCalls: [],
+        _seenToolIds: {},
+        _toolIdCounter: 0,
+        _toolQueue: [],
+        botBody: createVmMockElement('div', 'cr-bot-body'),
+        contentDiv: createVmMockElement('div', 'cr-msg-text'),
+        contentText: '',
+        toolCards: {},
+        terminalCards: {},
+        fullResponse: '',
+        fullThinking: '',
+        thinkText: ''
+      };
+      var streamCtx125 = {
+        convId: 'c_stream_125',
+        msgList: createVmMockElement('div', 'cr-msg-list'),
+        S: streamState125,
+        onStreamEnd: function noopStreamEnd125() {}
+      };
+      uiStreamMod125.handleEvent(streamCtx125, {
+        type: 'assistant',
+        message: {
+          role: 'assistant',
+          content: secretMarker125,
+          tool_calls: [{
+            index: 0,
+            id: 'tc_sig_125',
+            type: 'function',
+            thoughtSignature: 'sig_stream_125',
+            extra_content: { google: { thought_signature: 'sig_stream_125' } },
+            function: { name: 'read_file', arguments: '{"path":"x.js"}' }
+          }]
+        }
+      }, streamState125);
+      var streamedCalls125 = streamState125._toolCalls;
+      assert.strictEqual(streamedCalls125[0].thoughtSignature, 'sig_stream_125', 'BUG-03 UI: handleEvent/mergeStreamingToolCallSnapshots preserves thoughtSignature');
+      assert.strictEqual(streamedCalls125[0].extra_content.google.thought_signature, 'sig_stream_125', 'BUG-03 UI: handleEvent preserves extra_content');
+
+      var uiMergedAsst125 = uiPtMod125.preserveExistingAssistantFields(
+        { role: 'assistant', content: 'ok', tool_calls: [{ id: 'tc_sig_125', type: 'function', function: { name: 'read_file', arguments: '{"path":"x.js"}' } }] },
+        { role: 'assistant', content: 'ok', tool_calls: streamedCalls125 }
+      );
+      assert.strictEqual(uiMergedAsst125.tool_calls[0].thoughtSignature, 'sig_stream_125', 'BUG-03 UI: Equal-length preserveExistingAssistantFields keeps thoughtSignature');
+
+      assert.strictEqual(capturedLogs125.join('\n').indexOf(secretMarker125), -1, 'BUG-06: handleEvent never logs raw content or serialized payload by default');
+      globalThis.window.CODERUN_DEBUG_CHAT_EVENTS = true;
+      uiLogMod125.logChatEventMeta({ type: 'content', message: { role: 'assistant', content: secretMarker125, thinking: secretMarker125 } });
+      uiLogMod125.logHistoryUpdateMeta([{ role: 'assistant', content: secretMarker125, thinking: secretMarker125 }]);
+      var joined125 = capturedLogs125.join('\n');
+      assert.strictEqual(joined125.indexOf(secretMarker125), -1, 'BUG-06: Opt-in diagnostics never log message content or thinking text');
+      assert.ok(joined125.indexOf('EVENT_META') !== -1 && joined125.indexOf('HISTORY_UPDATE_META') !== -1, 'BUG-06: Opt-in diagnostics emit metadata tags only');
+    } finally {
+      globalThis.document = prevDoc125;
+      console.log = origConsoleLog125;
+      if (!hadWin125) {
+        delete globalThis.window;
+      } else if (prevDebugChat125 === undefined) {
+        delete globalThis.window.CODERUN_DEBUG_CHAT_EVENTS;
+      } else {
+        globalThis.window.CODERUN_DEBUG_CHAT_EVENTS = prevDebugChat125;
+      }
+    }
   } finally {
     cx119.hooks.doContinue = prevHookCont119;
     cx119.hooks.setStreaming = prevHookStream119;

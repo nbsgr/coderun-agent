@@ -27,17 +27,32 @@ export function createTestContext() {
   var rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coderun-test-suite-'));
   var testDir = path.join(rootDir, 'adv_suite');
   var wsRoot = path.join(rootDir, 'ws_sec');
+  var mcpConfigDir = path.join(rootDir, 'mcp_config');
   fs.mkdirSync(testDir, { recursive: true });
   fs.mkdirSync(wsRoot, { recursive: true });
+  fs.mkdirSync(mcpConfigDir, { recursive: true });
+  var hadMcpEnv = Object.prototype.hasOwnProperty.call(process.env, 'CODERUN_MCP_CONFIG_DIR');
+  var prevMcpEnv = hadMcpEnv ? process.env.CODERUN_MCP_CONFIG_DIR : '';
+  process.env.CODERUN_MCP_CONFIG_DIR = mcpConfigDir;
   return {
     rootDir: rootDir,
     testDir: testDir,
-    wsRoot: wsRoot
+    wsRoot: wsRoot,
+    mcpConfigDir: mcpConfigDir,
+    _hadMcpEnv: hadMcpEnv,
+    _prevMcpEnv: prevMcpEnv
   };
 }
 
 // Remove temporary test folders after suite completion
 export function cleanupTestContext(ctx) {
+  if (ctx) {
+    if (ctx._hadMcpEnv) {
+      process.env.CODERUN_MCP_CONFIG_DIR = ctx._prevMcpEnv;
+    } else if (Object.prototype.hasOwnProperty.call(process.env, 'CODERUN_MCP_CONFIG_DIR')) {
+      delete process.env.CODERUN_MCP_CONFIG_DIR;
+    }
+  }
   if (ctx && ctx.rootDir && fs.existsSync(ctx.rootDir)) {
     try {
       fs.rmSync(ctx.rootDir, { recursive: true, force: true });

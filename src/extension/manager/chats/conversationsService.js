@@ -703,6 +703,7 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
             type: 'conversationDeltaAck',
             conversationId: convId,
             seqAssigns: jsonlDeltaRes.seqAssigns,
+            conflicts: Array.isArray(jsonlDeltaRes.conflicts) ? jsonlDeltaRes.conflicts : [],
             totalMessageCount: jsonlDeltaRes.totalMessageCount
           }, '[CHAT]');
         }
@@ -710,6 +711,7 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
           ok: true,
           conversation: jsonlDeltaRes.head,
           seqAssigns: jsonlDeltaRes.seqAssigns,
+          conflicts: Array.isArray(jsonlDeltaRes.conflicts) ? jsonlDeltaRes.conflicts : [],
           totalMessageCount: jsonlDeltaRes.totalMessageCount
         };
       }
@@ -758,6 +760,7 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
           type: 'conversationDeltaAck',
           conversationId: convId,
           seqAssigns: deltaResult.seqAssigns,
+          conflicts: Array.isArray(deltaResult.conflicts) ? deltaResult.conflicts : [],
           totalMessageCount: deltaResult.totalMessageCount
         }, '[CHAT]');
       }
@@ -765,6 +768,7 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
         ok: true,
         conversation: finalConv,
         seqAssigns: deltaResult.seqAssigns,
+        conflicts: Array.isArray(deltaResult.conflicts) ? deltaResult.conflicts : [],
         totalMessageCount: deltaResult.totalMessageCount
       };
     } catch (deltaErr) {

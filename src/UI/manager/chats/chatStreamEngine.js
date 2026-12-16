@@ -14,6 +14,7 @@ import * as sw from './slidingWindowController.js';
 import * as tr from '../tools/terminalCardRenderer.js';
 import * as tx from '../tools/toolCardRenderer.js';
 import * as vm from '../voiceMedia/chatDictationManager.js';
+import * as lm from './logChatEventMeta.js';
 
 // ==========================================
 // CHAT STREAMING ENGINE, COMPOSER ACTIONS & EVENT ROUTER
@@ -419,7 +420,7 @@ export function handleActiveChatStream(chatCtx, ev) {
     if (chatCtx.conversation) chatCtx.conversation.model = ev.model;
   }
   if (ev && ev.message && ev.message.content) {
-    console.log('[CHATSPACE] Received content event:', ev.message.content.substring(0, 100));
+    lm.logChatEventMeta({ type: 'content_message', message: ev.message });
   }
   if (ev.type === 'stream_end') {
     var wasStopped = Boolean(ev.stopped || (chatCtx && chatCtx.isUserStopped));
@@ -920,7 +921,7 @@ function mergeStreamingToolCallSnapshots(targetCalls, incomingCalls) {
       var initialArgs = typeof incomingArgs === 'string'
         ? incomingArgs
         : (incomingArgs == null ? '' : JSON.stringify(incomingArgs));
-      targetCalls.push({
+      var createdCall = {
         index: incoming.index,
         id: incoming.id || '',
         type: incoming.type || 'function',
@@ -928,13 +929,18 @@ function mergeStreamingToolCallSnapshots(targetCalls, incomingCalls) {
           name: incomingFunction.name || incoming.name || '',
           arguments: initialArgs
         }
-      });
+      };
+      if (incoming.thoughtSignature) createdCall.thoughtSignature = incoming.thoughtSignature;
+      if (incoming.extra_content) createdCall.extra_content = incoming.extra_content;
+      targetCalls.push(createdCall);
       continue;
     }
 
     if (typeof incoming.index === 'number') match.index = incoming.index;
     if (incoming.id) match.id = incoming.id;
     if (incoming.type) match.type = incoming.type;
+    if (incoming.thoughtSignature) match.thoughtSignature = incoming.thoughtSignature;
+    if (incoming.extra_content) match.extra_content = incoming.extra_content;
     if (!match.function || typeof match.function !== 'object') match.function = {};
     var incomingName = incomingFunction.name || incoming.name;
     if (incomingName) match.function.name = incomingName;
@@ -949,7 +955,7 @@ function mergeStreamingToolCallSnapshots(targetCalls, incomingCalls) {
 
 export function handleEvent(chatCtx, ev, S) {
   if (!ev) return;
-  console.log('[CHATSPACE] CHAT EVENT =', JSON.stringify(ev).substring(0, 500));
+  lm.logChatEventMeta(ev);
 
   if (ev.message && typeof ev.message === 'object' && !Array.isArray(ev.message)) {
     var msg = ev.message;
@@ -1032,14 +1038,8 @@ export function handleEvent(chatCtx, ev, S) {
         break;
       }
       case 'chat_history_update': {
-        console.log('[CHATSPACE] chat_history_update received, messages:', ev.messages ? ev.messages.length : 0);
+        lm.logHistoryUpdateMeta(ev.messages);
         if (ev.messages && ev.messages.length) {
-          for (var idx = 0; idx < ev.messages.length; idx++) {
-            var m = ev.messages[idx];
-            if (m && m.role === 'assistant') {
-              console.log('[CHATSPACE] history_update assistant msg #' + idx + ' thinking:', !!m.thinking, 'content:', (m.content || '').substring(0, 60));
-            }
-          }
           if (window.saveConversationMessageBatch) {
             window.saveConversationMessageBatch(chatCtx.convId, ev.messages, ev.plan);
           }

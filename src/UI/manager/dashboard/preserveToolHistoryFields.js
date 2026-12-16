@@ -29,6 +29,60 @@ function hasTrimmedToolCallArgs(msg) {
   return false;
 }
 
+var PRESERVED_UI_RESULT_KEYS = [
+  'success',
+  'outcomeStatus',
+  'error',
+  'exitCode',
+  'timedOut',
+  'stopped',
+  'cancelled',
+  'diffSnapshot',
+  'permissionRecord',
+  'checkpoint_id',
+  'entries',
+  'matches',
+  'results',
+  'media',
+  'mediaList',
+  'stdout',
+  'stderr',
+  'output',
+  'info',
+  'symbols',
+  'definitions',
+  'references',
+  'plan'
+];
+
+function mergeUiToolResultFields(nextMsg, existingMsg) {
+  var oldRes = (existingMsg && existingMsg.result && typeof existingMsg.result === 'object') ? existingMsg.result : null;
+  var nextRes = (nextMsg && nextMsg.result && typeof nextMsg.result === 'object') ? nextMsg.result : null;
+  if (!nextRes && oldRes) {
+    nextMsg.result = Object.assign({}, oldRes);
+    return;
+  }
+  if (!nextRes || !oldRes) return;
+  var mergedRes = Object.assign({}, nextRes);
+  for (var ki = 0; ki < PRESERVED_UI_RESULT_KEYS.length; ki++) {
+    var key = PRESERVED_UI_RESULT_KEYS[ki];
+    if (mergedRes[key] === undefined && oldRes[key] !== undefined) {
+      mergedRes[key] = oldRes[key];
+    }
+  }
+  if (mergedRes._explicitClear !== true) {
+    var strKeys = ['content', 'stdout', 'stderr', 'output'];
+    for (var si = 0; si < strKeys.length; si++) {
+      var sk = strKeys[si];
+      var oldRich = typeof oldRes[sk] === 'string' && oldRes[sk].length > 0 && !isCompactedWireOutputText(oldRes[sk]);
+      if (oldRich && (mergedRes[sk] === undefined || mergedRes[sk] === '' || isCompactedWireOutputText(mergedRes[sk]))) {
+        mergedRes[sk] = oldRes[sk];
+      }
+    }
+  }
+  nextMsg.result = mergedRes;
+}
+
 // Preserve rich tool outputs, diff snapshots, permissions, and media across history batch merges
 export function preserveExistingToolFields(nextMsg, existingMsg) {
   if (!nextMsg || !existingMsg || nextMsg.role !== 'tool') return nextMsg;
@@ -36,9 +90,7 @@ export function preserveExistingToolFields(nextMsg, existingMsg) {
   if (!nextMsg.tool_name && existingMsg.tool_name) {
     nextMsg.tool_name = existingMsg.tool_name;
   }
-  if (!nextMsg.result && existingMsg.result) {
-    nextMsg.result = Object.assign({}, existingMsg.result);
-  }
+  mergeUiToolResultFields(nextMsg, existingMsg);
   if (!nextMsg.media && existingMsg.media) {
     nextMsg.media = Object.assign({}, existingMsg.media);
   }
@@ -56,6 +108,42 @@ export function preserveExistingToolFields(nextMsg, existingMsg) {
   return nextMsg;
 }
 
+function mergeUiAssistantToolCalls(existingCalls, incomingCalls) {
+  if (!Array.isArray(existingCalls) || existingCalls.length === 0) return incomingCalls;
+  if (!Array.isArray(incomingCalls) || incomingCalls.length === 0) return existingCalls.slice();
+  if (existingCalls.length > incomingCalls.length) return existingCalls.slice();
+  var oldById = Object.create(null);
+  for (var oi = 0; oi < existingCalls.length; oi++) {
+    if (existingCalls[oi] && existingCalls[oi].id) oldById[existingCalls[oi].id] = existingCalls[oi];
+  }
+  var mergedCalls = [];
+  for (var ii = 0; ii < incomingCalls.length; ii++) {
+    var nextTc = incomingCalls[ii];
+    if (!nextTc || typeof nextTc !== 'object') {
+      mergedCalls.push(nextTc);
+      continue;
+    }
+    var oldTc = (nextTc.id && oldById[nextTc.id]) || (!nextTc.id && existingCalls[ii] && !existingCalls[ii].id ? existingCalls[ii] : null);
+    if (!oldTc) {
+      mergedCalls.push(nextTc);
+      continue;
+    }
+    var combinedTc = Object.assign({}, oldTc, nextTc);
+    if (!combinedTc.thoughtSignature && oldTc.thoughtSignature) combinedTc.thoughtSignature = oldTc.thoughtSignature;
+    if (!combinedTc.extra_content && oldTc.extra_content) combinedTc.extra_content = oldTc.extra_content;
+    if (oldTc.function && typeof oldTc.function === 'object') {
+      var mergedFn = Object.assign({}, oldTc.function, nextTc.function || {});
+      var rawNewArgs = nextTc.function && nextTc.function.arguments;
+      if ((typeof rawNewArgs === 'string' && rawNewArgs.indexOf('"_omitted_chars"') !== -1) || !rawNewArgs) {
+        if (oldTc.function.arguments) mergedFn.arguments = oldTc.function.arguments;
+      }
+      combinedTc.function = mergedFn;
+    }
+    mergedCalls.push(combinedTc);
+  }
+  return mergedCalls;
+}
+
 // Preserve full stored UI assistant narration and tool_calls over Stage 3/6 compacted wire payloads
 export function preserveExistingAssistantFields(nextMsg, existingMsg) {
   if (!nextMsg || !existingMsg || nextMsg.role !== 'assistant') return nextMsg;
@@ -68,6 +156,8 @@ export function preserveExistingAssistantFields(nextMsg, existingMsg) {
   if (Array.isArray(existingMsg.tool_calls) && existingMsg.tool_calls.length > 0) {
     if (!Array.isArray(nextMsg.tool_calls) || nextMsg.tool_calls.length === 0 || hasTrimmedToolCallArgs(nextMsg) || existingMsg.tool_calls.length > nextMsg.tool_calls.length) {
       nextMsg.tool_calls = existingMsg.tool_calls.slice();
+    } else {
+      nextMsg.tool_calls = mergeUiAssistantToolCalls(existingMsg.tool_calls, nextMsg.tool_calls);
     }
   }
   if (!nextMsg.thinking && existingMsg.thinking) nextMsg.thinking = existingMsg.thinking;

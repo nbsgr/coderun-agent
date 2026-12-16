@@ -3,6 +3,8 @@
 // ==========================================
 
 import * as wg from '../agent/wireCompactionMarkerGuard.js';
+import * as mtr from './merge/mergePreservedToolResult.js';
+import * as mcw from './merge/mergeConversationWindow.js';
 
 function isCompactedToolText(text) {
   return wg.isCompactedWireText(text);
@@ -10,41 +12,9 @@ function isCompactedToolText(text) {
 
 // Merge persisted result metadata (diffs, permissions, checkpoints, entries, media) safely
 function mergeStoredResultFields(nextMsg, oldMsg) {
-  var oldRes = (oldMsg && oldMsg.result && typeof oldMsg.result === 'object') ? oldMsg.result : null;
-  var nextRes = (nextMsg && nextMsg.result && typeof nextMsg.result === 'object') ? nextMsg.result : null;
-
-  if (!nextRes && oldRes) {
-    nextMsg.result = Object.assign({}, oldRes);
-    return;
-  }
-  if (!nextRes || !oldRes) return;
-
-  var preservedKeys = [
-    'diffSnapshot',
-    'permissionRecord',
-    'checkpoint_id',
-    'entries',
-    'matches',
-    'results',
-    'media',
-    'mediaList',
-    'stdout',
-    'stderr',
-    'output',
-    'info',
-    'symbols',
-    'definitions',
-    'references',
-    'plan'
-  ];
-  for (var ki = 0; ki < preservedKeys.length; ki++) {
-    var key = preservedKeys[ki];
-    if (nextRes[key] === undefined && oldRes[key] !== undefined) {
-      nextRes[key] = oldRes[key];
-    }
-  }
-  if (isCompactedToolText(nextRes.content) && typeof oldRes.content === 'string' && !isCompactedToolText(oldRes.content) && oldRes.content.length > 0) {
-    nextRes.content = oldRes.content;
+  var merged = mtr.mergePreservedToolResult(nextMsg, oldMsg, isCompactedToolText);
+  if (merged !== undefined) {
+    nextMsg.result = merged;
   }
 }
 
@@ -205,28 +175,9 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
       nextMessages.push(nextMsg);
     }
 
-    // Never allow a windowed tail payload to erase earlier stored prefix messages [0 .. windowOffset - 1]
-    if (windowOffset > 0 && oldMsgs.length > windowOffset) {
-      nextMessages = oldMsgs.slice(0, windowOffset).concat(nextMessages);
-    }
-
-    // Preserve trailing stored messages when a partial save omits them at matching prefix positions
-    if (windowOffset === 0 && nextMessages.length > 0 && nextMessages.length < oldMsgs.length) {
-      var prefixRolesMatch = true;
-      for (var pri = 0; pri < nextMessages.length; pri++) {
-        if (!nextMessages[pri] || !oldMsgs[pri] || nextMessages[pri].role !== oldMsgs[pri].role) {
-          prefixRolesMatch = false;
-          break;
-        }
-      }
-      if (prefixRolesMatch) {
-        for (var ti = nextMessages.length; ti < oldMsgs.length; ti++) {
-          nextMessages.push(oldMsgs[ti]);
-        }
-      }
-    }
-
-    protectedList.push(Object.assign({}, conv, { messages: nextMessages }));
+    // Preserve both unloaded prefix [0 .. windowOffset - 1] and unloaded trailing suffix messages
+    var finalMessages = mcw.mergeConversationWindow(oldMsgs, conv, windowOffset, nextMessages);
+    protectedList.push(Object.assign({}, conv, { messages: finalMessages }));
   }
 
   return wasString ? JSON.stringify(protectedList) : protectedList;

@@ -3,6 +3,8 @@
 // Prevents compacted wire snippets/stubs from overwriting lossless stored/UI history
 // ==========================================
 
+import * as mtc from './mergePreservedToolCalls.js';
+
 var CHARS_TRIMMED_MARKER_RE = /\[\.\.\.\s*[\d,]+\s+chars?\s+trimmed(?:\s*\([^)]+\))?\s*\.\.\.\]/i;
 var TOOL_STATUS_STUB_RE = /^(?:✅|❌)\s+.+\s+(?:successfully|failed)\.?$/i;
 
@@ -50,21 +52,9 @@ export function mergePreservedAssistantMessage(existingMsg, incomingMsg, wireToO
     return updated;
   }
 
-  // Keep canonical un-trimmed tool_calls when wire IDs were remapped or Stage 6 trimmed arguments
+  // Merge canonical un-trimmed tool_calls per ID so remaps, compaction, or UI saves keep signatures & metadata
   if (Array.isArray(existingMsg.tool_calls) && existingMsg.tool_calls.length > 0) {
-    var incomingRemapped = false;
-    if (wireToOrig && Array.isArray(incomingMsg.tool_calls)) {
-      for (var ti = 0; ti < incomingMsg.tool_calls.length; ti++) {
-        var tcId = incomingMsg.tool_calls[ti] && incomingMsg.tool_calls[ti].id;
-        if (tcId && wireToOrig[tcId]) {
-          incomingRemapped = true;
-          break;
-        }
-      }
-    }
-    if (!Array.isArray(updated.tool_calls) || updated.tool_calls.length === 0 || incomingRemapped || hasTrimmedToolCallArgs(incomingMsg) || existingMsg.tool_calls.length > updated.tool_calls.length) {
-      updated.tool_calls = existingMsg.tool_calls.slice();
-    }
+    updated.tool_calls = mtc.mergePreservedToolCalls(existingMsg.tool_calls, updated.tool_calls, wireToOrig);
   }
 
   // Preserve full assistant content whenever existing content is richer/un-trimmed and incoming is empty or compacted

@@ -1369,4 +1369,52 @@ export async function runMcpAndBrowserTests(ctx) {
     await vscodeBrowserMgr.dispose();
   }
   console.log('✓ Vector 119B Passed: Integrated browser selectOption escaped JSON, handleDialog acceptModal, and navigatePage reload verified.');
+
+  // BUG-05 & BUG-07 Regressions: Isolated MCP config path, corrupt JSON preservation, and aborted addServer on write failure
+  var mrBug05 = await import('../../src/extension/repository/mcp/mcpConfigRepo.js');
+  var mcCtrlBug05 = await import('../../src/extension/controller/mcp/mcpServerController.js');
+  var activeMcpPaths124 = mrBug05.getMcpConfigPaths();
+  assert.ok(activeMcpPaths124.configDir.startsWith(ctx.rootDir), 'BUG-07: MCP test config path is strictly isolated under test rootDir');
+
+  var corruptDir124 = path.join(ctx.rootDir, 'mcp_corrupt_124');
+  fs.mkdirSync(corruptDir124, { recursive: true });
+  var corruptFile124 = path.join(corruptDir124, 'mcp_servers.json');
+  fs.writeFileSync(corruptFile124, '{ invalid json !!!', 'utf8');
+  mrBug05.setMcpConfigDirOverride(corruptDir124);
+  try {
+    var corruptReadRes = await mrBug05.readMcpConfigFile();
+    assert.strictEqual(corruptReadRes.exists, true);
+    assert.strictEqual(corruptReadRes.ok, false, 'BUG-05: Corrupt MCP config reports ok=false rather than empty object');
+    assert.strictEqual(corruptReadRes.corrupted, true);
+
+    var overwriteDenied = await mrBug05.writeMcpConfigFile({ servers: { rogue: { id: 'rogue' } } });
+    assert.strictEqual(overwriteDenied, false, 'BUG-05: writeMcpConfigFile refuses to overwrite corrupt MCP config');
+    assert.strictEqual(fs.readFileSync(corruptFile124, 'utf8'), '{ invalid json !!!', 'BUG-05: Corrupt config bytes remain preserved');
+
+    var addThrownErr = '';
+    try {
+      await mcpManager.addServer({
+        id: 'blocked_add_124',
+        name: 'Blocked Add 124',
+        transport: 'stdio',
+        command: 'node',
+        args: [mockServerFile],
+        enabled: true
+      });
+    } catch (addFailErr) {
+      addThrownErr = addFailErr ? addFailErr.message : String(addFailErr);
+    }
+    assert.ok(addThrownErr.indexOf('Failed to save MCP configuration') !== -1, 'BUG-05: addServer throws explicit persistence error instead of starting unsaved server');
+    assert.strictEqual(toolRegistry.has('mcp__blocked_add_124__adv_echo'), false, 'BUG-05: Failed persistence aborts before startServer / tool registration');
+
+    var ctrlMsgs124 = [];
+    var ctrlWv124 = { postMessage: function postCtrlErr124(m) { ctrlMsgs124.push(m); return Promise.resolve(true); } };
+    await mcCtrlBug05.handleAddMcpServer({
+      server: { id: 'ctrl_blocked_124', name: 'Ctrl Blocked', transport: 'stdio', command: 'node', args: [mockServerFile], enabled: true }
+    }, ctrlWv124);
+    assert.ok(ctrlMsgs124.some(function isMcpErr124(m) { return m.type === 'mcpServerError'; }), 'BUG-05: Controller emits mcpServerError when persistence fails');
+  } finally {
+    mrBug05.setMcpConfigDirOverride(null);
+  }
+  console.log('✓ BUG-05 & BUG-07 Passed: MCP config isolation, corrupt-file protection, and persistence failure enforcement verified.');
 }

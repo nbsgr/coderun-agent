@@ -13,9 +13,6 @@ var __dirname = path.dirname(__filename);
 var BUILTIN_FETCH_SERVER = path.resolve(__dirname, '..', '..', 'mcp', 'builtinServers', 'fetchServer.cjs');
 var PORTABLE_FETCH_SERVER_PATH = './src/extension/mcp/builtinServers/fetchServer.cjs';
 
-var mcpPaths = mr.getMcpConfigPaths();
-var CONFIG_FILE = mcpPaths.configFile;
-
 var BUILTIN_SERVERS = {
   'web-fetch': {
     id: 'web-fetch',
@@ -78,7 +75,13 @@ export function getBuiltinFetchServerPath() {
 
 export async function loadConfig() {
   var readResult = await mr.readMcpConfigFile();
-  var parsed = readResult.data;
+  var isCorrupt = Boolean(readResult && readResult.exists && readResult.ok === false);
+  var parsed = (readResult && readResult.data && typeof readResult.data === 'object')
+    ? readResult.data
+    : { servers: {} };
+  if (!parsed.servers || typeof parsed.servers !== 'object') {
+    parsed.servers = {};
+  }
 
   var modified = false;
   for (var bId in BUILTIN_SERVERS) {
@@ -117,7 +120,14 @@ export async function loadConfig() {
   }
   tr.setDisabledBuiltinTools(parsed.disabledBuiltinTools);
 
-  if (modified || !existsSync(CONFIG_FILE)) {
+  if (isCorrupt) {
+    parsed._readOnlyCorruptConfig = true;
+    console.warn('[MCP] Existing MCP config file is unreadable; skipping automatic overwrite:', readResult.error || 'corrupt JSON');
+    return parsed;
+  }
+
+  var activeConfigFile = mr.getMcpConfigPaths().configFile;
+  if (modified || !existsSync(activeConfigFile)) {
     try {
       await saveConfig(parsed);
     } catch (catchErr) {
@@ -130,4 +140,15 @@ export async function loadConfig() {
 
 export async function saveConfig(cfg) {
   return await mr.writeMcpConfigFile(cfg);
+}
+
+// Persist MCP config and throw an actionable error when writing fails.
+export async function saveConfigOrThrow(cfg, actionLabel) {
+  var ok = await mr.writeMcpConfigFile(cfg);
+  if (!ok) {
+    var reason = mr.getLastMcpConfigError ? mr.getLastMcpConfigError() : '';
+    var prefix = actionLabel ? 'Failed to save MCP configuration (' + actionLabel + ')' : 'Failed to save MCP configuration';
+    throw new Error(reason ? prefix + ': ' + reason : prefix);
+  }
+  return true;
 }

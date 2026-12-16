@@ -177,7 +177,7 @@ export async function addServer(serverData) {
   }
 
   cfg.servers[id] = serverData;
-  await mc.saveConfig(cfg);
+  await mc.saveConfigOrThrow(cfg, 'add ' + id);
 
   var result = await startServer(serverData);
   return {
@@ -194,13 +194,12 @@ export async function removeServer(serverId) {
     throw new Error('Built-in server "' + serverId + '" cannot be removed. You can disable it instead.');
   }
 
-  stopServer(serverId);
-  delete state.serverStatusMap[serverId];
-
   if (cfg.servers && cfg.servers[serverId]) {
     delete cfg.servers[serverId];
-    await mc.saveConfig(cfg);
+    await mc.saveConfigOrThrow(cfg, 'remove ' + serverId);
   }
+  stopServer(serverId);
+  delete state.serverStatusMap[serverId];
   return true;
 }
 
@@ -211,7 +210,7 @@ export async function toggleServer(serverId, enabled) {
   }
 
   cfg.servers[serverId].enabled = !!enabled;
-  await mc.saveConfig(cfg);
+  await mc.saveConfigOrThrow(cfg, 'toggle ' + serverId);
 
   if (enabled) {
     return await startServer(cfg.servers[serverId]);
@@ -251,7 +250,7 @@ export async function toggleServerTool(serverId, toolName, enabled) {
     }
   }
 
-  await mc.saveConfig(cfg);
+  await mc.saveConfigOrThrow(cfg, 'toggleTool ' + toolName);
 
   var status = state.serverStatusMap[serverId];
   var namespacedName = 'mcp__' + serverId + '__' + toolName;
@@ -307,7 +306,7 @@ export async function toggleBuiltinTool(toolName, enabled) {
     }
   }
 
-  await mc.saveConfig(cfg);
+  await mc.saveConfigOrThrow(cfg, 'toggleBuiltinTool ' + toolName);
   tr.setDisabledBuiltinTools(cfg.disabledBuiltinTools);
   return { success: true, toolName: toolName, enabled: !!enabled };
 }
@@ -324,7 +323,7 @@ export async function toggleAllBuiltinTools(enabled) {
     }
     cfg.disabledBuiltinTools = allNames;
   }
-  await mc.saveConfig(cfg);
+  await mc.saveConfigOrThrow(cfg, 'toggleAllBuiltinTools');
   tr.setDisabledBuiltinTools(cfg.disabledBuiltinTools);
   return { success: true, enabled: !!enabled };
 }

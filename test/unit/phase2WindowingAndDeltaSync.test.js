@@ -14,6 +14,8 @@ import * as cds from '../../src/extension/manager/chats/conversationDeltaSync.js
 import * as hh from '../../src/extension/manager/chats/hydrateChatHistoryFromStorage.js';
 import * as cm from '../../src/extension/context/session/compactionManager.js';
 import * as pb from '../../src/extension/agents/prompt/promptBuilder.js';
+import * as ps from '../../src/extension/manager/chats/preserveStoredConversations.js';
+import * as wg from '../../src/extension/manager/agent/wireCompactionMarkerGuard.js';
 
 function createTempStorageEnv(prefix) {
   var root = fs.mkdtempSync(path.join(os.tmpdir(), prefix || 'cr-p2-'));
@@ -236,6 +238,80 @@ async function verifyHostDeltaSyncAndTruncate() {
       { conversationId: 'c_preserve', upsertMessages: [{ role: 'tool', seq: 2, msgId: 'm_2', tool_call_id: 'tc_x', content: '✅ run_terminal completed successfully.' }] }
     );
     assert.strictEqual(preservedTest.conversation.messages[1].content, 'FULL LONG OUTPUT', 'Trimmed stub cannot overwrite rich stored tool output');
+
+    // BUG-01..BUG-04 regressions: mid-window suffix preservation, empty result preservation, thoughtSignature parity & seq/msgId conflict rejection
+    var fullSixStored = [];
+    for (var sIdx = 1; sIdx <= 6; sIdx++) {
+      fullSixStored.push({
+        seq: sIdx,
+        msgId: 'm_' + sIdx,
+        role: sIdx % 2 ? 'user' : 'assistant',
+        kind: sIdx % 2 ? 'user' : 'assistant',
+        content: 'stored_' + sIdx
+      });
+    }
+    var midWindowRes = ps.preserveStoredConversationToolData(
+      [{ id: 'c_win_mid', messages: fullSixStored }],
+      [{ id: 'c_win_mid', messages: [
+        { seq: 3, msgId: 'm_3', role: 'user', content: 'edited_3' },
+        { seq: 4, msgId: 'm_4', role: 'assistant', content: 'edited_4' }
+      ] }]
+    );
+    assert.deepStrictEqual(
+      midWindowRes[0].messages.map(function mapMidSeq(m) { return m.seq; }),
+      [1, 2, 3, 4, 5, 6],
+      'BUG-01: Mid-window partial save preserves both prefix [1,2] and trailing suffix [5,6]'
+    );
+    assert.strictEqual(midWindowRes[0].messages[2].content, 'edited_3');
+
+    var emptyResultRes = ps.preserveStoredConversationToolData(
+      [{ id: 'c_res_keep', messages: [{ seq: 1, msgId: 'm_r1', role: 'tool', tool_call_id: 'tc_r1', content: 'full output', result: Object.freeze({ content: 'full output', success: true, exitCode: 0 }) }] }],
+      [{ id: 'c_res_keep', messages: [{ seq: 1, msgId: 'm_r1', role: 'tool', tool_call_id: 'tc_r1', content: '', result: Object.freeze({ content: '' }) }] }]
+    );
+    assert.strictEqual(emptyResultRes[0].messages[0].result.content, 'full output', 'BUG-02: Empty incoming result.content does not overwrite stored result text');
+    assert.strictEqual(emptyResultRes[0].messages[0].result.success, true, 'BUG-02: Stored result.success survives empty incoming result stub');
+    assert.strictEqual(emptyResultRes[0].messages[0].result.exitCode, 0, 'BUG-02: Stored numeric exitCode 0 survives');
+
+    var gemExisting = {
+      role: 'assistant',
+      msgId: 'a_gem',
+      content: 'reading file',
+      tool_calls: [{
+        id: 'call_gem_1',
+        type: 'function',
+        function: { name: 'read_file', arguments: '{"path":"a.js"}' },
+        thoughtSignature: 'sig_gemini_abc',
+        extra_content: { google: { thought_signature: 'sig_gemini_abc' } }
+      }]
+    };
+    var gemIncomingSameLen = {
+      role: 'assistant',
+      msgId: 'a_gem',
+      content: 'reading file',
+      tool_calls: [{
+        id: 'call_gem_1',
+        type: 'function',
+        function: { name: 'read_file', arguments: '{"path":"a.js"}' }
+      }]
+    };
+    var gemMerged = wg.mergePreservedAssistantMessage(gemExisting, gemIncomingSameLen, null, false);
+    assert.strictEqual(gemMerged.tool_calls[0].thoughtSignature, 'sig_gemini_abc', 'BUG-03: Equal-length incoming tool_calls preserves thoughtSignature');
+    assert.strictEqual(gemMerged.tool_calls[0].extra_content.google.thought_signature, 'sig_gemini_abc', 'BUG-03: Equal-length incoming tool_calls preserves extra_content');
+
+    var conflictBase = {
+      id: 'c_conflict_4',
+      schemaVersion: 4,
+      _nextSeq: 2,
+      messages: [{ seq: 1, msgId: 'id1', role: 'user', kind: 'user', content: 'text1' }]
+    };
+    var conflictOut = cds.applyConversationDeltaToRecord(conflictBase, {
+      conversationId: 'c_conflict_4',
+      upsertMessages: [{ seq: 1, msgId: 'different', role: 'user', content: 'new' }]
+    });
+    assert.strictEqual(conflictOut.conversation.messages.length, 1, 'BUG-04: Conflicting seq+msgId upsert does not append duplicate');
+    assert.strictEqual(conflictOut.conversation.messages[0].msgId, 'id1', 'BUG-04: Conflicting seq+msgId upsert preserves stored msgId');
+    assert.strictEqual(conflictOut.conversation.messages[0].content, 'text1', 'BUG-04: Conflicting seq+msgId upsert preserves stored content');
+    assert.ok(Array.isArray(conflictOut.conflicts) && conflictOut.conflicts.length === 1, 'BUG-04: Returns conflict descriptor');
 
     console.log('  [PASS] Phase 2 host-authoritative delta sync, concurrency & truncateFromSeq verified.');
   } finally {
