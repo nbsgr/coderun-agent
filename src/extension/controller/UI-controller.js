@@ -9,7 +9,6 @@ import * as rr from './ipc/routeRegistry.js';
 // ==========================================
 
 export function uiresponse(webviewView, context, statusBarItem) {
-  console.log('[CODERUN] Message listener attached to webviewView');
   var webview = webviewView.webview || webviewView;
   webview.onDidReceiveMessage(function onMessage(message) {
     ondidreceivemessage(message, webview, context, statusBarItem);
@@ -20,6 +19,5 @@ function ondidreceivemessage(message, webview, context, statusBarItem) {
   if (!message || typeof message !== 'object') {
     return;
   }
-  console.log('[CODERUN] Routing UI message:', message.type || message.command || message.id);
   rr.dispatchUiMessage(message, webview, context, statusBarItem);
 }

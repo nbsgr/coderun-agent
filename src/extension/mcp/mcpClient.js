@@ -764,7 +764,14 @@ export function createMcpClient(serverConfig) {
       } catch (stdinErr) { console.debug('[MCP] Stdin close fallback:', stdinErr ? stdinErr.message : stdinErr); }
       try {
         if (process.platform === 'win32' && killedProc.pid) {
-          child_process.execFile('taskkill', ['/F', '/T', '/PID', String(killedProc.pid)], function onMcpKillDone() {});
+          // Release the direct client if process-tree cleanup stalls.
+          child_process.execFile('taskkill', ['/F', '/T', '/PID', String(killedProc.pid)],
+            { timeout: 5000, windowsHide: true }, onMcpKillDone);
+          function onMcpKillDone(error) {
+            if (!error || killedProc.exitCode != null || killedProc.signalCode != null) return;
+            console.warn('[MCP] Process tree cleanup failed', error.message);
+            killedProc.kill('SIGTERM');
+          }
         } else {
           killedProc.kill('SIGTERM');
         }

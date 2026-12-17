@@ -2,7 +2,8 @@
 // SUBAGENT STATUS TOOL
 // ==========================================
 
-import * as sm from '../../agents/subagents/subagentManager.js';
+import * as fc from '../../manager/subagents/findChildSession.js';
+import * as fr from '../../manager/subagents/childFilesRead.js';
 import * as mm from '../../context/session/memoryManager.js';
 import * as as from '../../agents/state/agentState.js';
 import * as sl from '../../agents/subagents/subagentLifecycle.js';
@@ -37,7 +38,7 @@ export async function* subagentStatusTool(args, context) {
     id: agentId
   };
 
-  var sub = sm.getSubagent(agentId, parentSessionId);
+  var sub = await fc.findChildSession(agentId, parentSessionId, context?.extensionContext);
   if (!sub) {
     yield {
       type: 'tool_result',
@@ -53,10 +54,10 @@ export async function* subagentStatusTool(args, context) {
     return;
   }
 
-  var liveState = as.getState(sub.sessionId);
+  var liveState = sub.result ? sub.status : as.getState(sub.sessionId);
   var filesMod = mm.getFilesModified(sub.sessionId);
   var filesCreated = mm.getFilesCreated(sub.sessionId);
-  var filesRead = (typeof mm.getFilesRead === 'function') ? mm.getFilesRead(sub.sessionId) : [];
+  var filesRead = fr.childFilesRead(sub);
   var elapsed = sub.completedAt ? (sub.completedAt - sub.startedAt) : (Date.now() - sub.startedAt);
 
   yield {
@@ -68,9 +69,10 @@ export async function* subagentStatusTool(args, context) {
     agentId: agentId,
     subagent_id: agentId,
     id: agentId,
-    name: sub.identity ? sub.identity.name : agentId,
+    sessionId: sub.sessionId,
+    name: sub.identity?.name || sub.name || agentId,
     role: sub.role || (sub.identity && sub.identity.role) || 'coder',
-    task: sub.identity ? sub.identity.task : '',
+    task: sub.identity?.task || sub.task || '',
     lifecycle_status: sub.status || 'running',
     status: sub.status || liveState,
     current_agent_state: liveState,
@@ -80,8 +82,8 @@ export async function* subagentStatusTool(args, context) {
     elapsed_time_ms: elapsed,
     current_iteration: sub.currentIteration || 0,
     files_read: filesRead,
-    files_modified: filesMod,
-    files_created: filesCreated,
+    files_modified: sub.result?.files_modified || filesMod,
+    files_created: sub.result?.files_created || filesCreated,
     tools_executed: sub.toolsExecuted || 0,
     tools_used: (sub.trace && Array.isArray(sub.trace.toolsUsed)) ? sub.trace.toolsUsed : [],
     latest_result: sub.result || null,

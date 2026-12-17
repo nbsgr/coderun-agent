@@ -146,7 +146,6 @@ ${styleLinks.join('\n')}
       var vscode = acquireVsCodeApi();
       window.VSCODE_API = vscode;
       window.vscode = vscode;
-      console.log("[CODERUN WEBVIEW] VS Code API acquired");
     } catch(e) {
       console.error("[CODERUN WEBVIEW] Failed to acquire VS Code API:", e);
     }
@@ -160,7 +159,7 @@ ${styleLinks.join('\n')}
       console.error("[CODERUN WEBVIEW] Bootstrap error:", bootErr);
       var appEl = document.getElementById('app');
       if (appEl) {
-        appEl.innerHTML = '<div style="color:#f85149;padding:16px;font-family:monospace;">Error loading CodeRun UI: ' + String(bootErr && bootErr.message ? bootErr.message : bootErr) + '</div>';
+        appEl.textContent = 'Error loading CodeRun UI: ' + String(bootErr && bootErr.message ? bootErr.message : bootErr);
       }
     }
   </script>

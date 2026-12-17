@@ -28,13 +28,18 @@ async function verifyHistory() {
       at.equal(saved.index.entryCount, total);
     }
     var revised = Object.assign({}, messages[0], { content: 'revised original text' });
-    await js.applyDeltaToJsonlConversation(dir, 'history', { upsertMessages: [revised] }, ds.applyConversationDeltaToRecord);
+    var blocked = await js.applyDeltaToJsonlConversation(dir, 'history', { upsertMessages: [revised] }, ds.applyConversationDeltaToRecord);
+    at.equal(blocked.conflicts[0].reason, 'protected_prompt');
+    await js.applyDeltaToJsonlConversation(dir, 'history', {
+      editMessageId: revised.msgId, baseRevision: blocked.head.revision, upsertMessages: [revised]
+    }, ds.applyConversationDeltaToRecord);
     var rewind = await js.applyDeltaToJsonlConversation(dir, 'history', { truncateFromSeq: 4 }, ds.applyConversationDeltaToRecord);
     at.equal(rewind.head.compactCheckpoint, null);
     var rebuilt = await js.rebuildJsonlIndexFromDisk(dir, 'history');
     at.equal(rebuilt.entryCount, 3);
     var restored = await js.readFullJsonlConversation(dir, 'history');
     at.equal(restored.messages[0].content, revised.content);
+    at.equal(restored.messages[0].contentVersions[0].content, messages[0].content);
     at.equal(restored.messages[2].content, messages[2].content);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });

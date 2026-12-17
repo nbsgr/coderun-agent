@@ -2,6 +2,8 @@
 // Renders and persists hierarchical subagent execution trace accordions per session.
 // Pure functions, traditional function declarations only.
 
+import * as ct from '../subagents/renderChildTimeline.js';
+import * as pt from '../subagents/preferChildTrace.js';
 import * as ds from '../dashboard/dashboardState.js';
 import * as sh from '../subagents/subagentSessionHelpers.js';
 import * as tv from './tracesView.js';
@@ -78,7 +80,8 @@ function buildSubagentTraceDropdownCardHtml(trace, isOpen, traceIndex) {
     }
   }
 
-  // 3. Error or Final Response node
+  // Only show the portion of the final response absent from iteration cards.
+  var finalRespText = ct.remainingResponse(steps, trace.finalResponse?.text || trace.finalResponse?.content || '');
   if (trace.error || trace.status === 'failed') {
     var errDisplay = trace.error || (trace.finalResponse && (trace.finalResponse.error || trace.finalResponse.text)) || 'Subagent execution failed.';
     timelineHtml += '<div class="cr-trace-connector">▼</div>';
@@ -91,8 +94,7 @@ function buildSubagentTraceDropdownCardHtml(trace, isOpen, traceIndex) {
           '</div>' +
         '</div>' +
       '</div>';
-  } else if (trace.finalResponse && (trace.finalResponse.content || trace.finalResponse.text || trace.status === 'completed')) {
-    var finalRespText = trace.finalResponse.content || trace.finalResponse.text || '(Subagent completed task successfully)';
+  } else if (finalRespText) {
     var finalHtml = (typeof window.renderMarkdown === 'function') 
       ? window.renderMarkdown(finalRespText) 
       : '<p class="cr-trace-final-text">' + ds.esc(finalRespText) + '</p>';
@@ -257,7 +259,10 @@ export function saveSubagentTraceToLocalStorage(parentSessionId, trace) {
         break;
       }
     }
-    if (foundIndex >= 0) traces[foundIndex] = trace;
+    if (foundIndex >= 0) {
+      if (!pt.preferChildTrace(traces[foundIndex], trace)) return;
+      traces[foundIndex] = trace;
+    }
     else traces.push(trace);
     sh.writeDashboardSubagentStorage('coderun_subagent_traces_' + parentSessionId, JSON.stringify(traces));
   } catch (saveTrErr) {

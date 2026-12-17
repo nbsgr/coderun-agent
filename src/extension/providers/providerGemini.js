@@ -1,3 +1,4 @@
+import * as mf from './modelDiscoveryFailure.js';
 import OpenAI from 'openai';
 import { handleApiResponseError, safeReadJson, safeJsonParse } from '../agents/config/utils.js';
 import { getProviderTimeout, getProviderStreamIdleTimeout } from './modelClassifier.js';
@@ -214,7 +215,7 @@ export async function listModels(config) {
       if (models.length) return models;
     }
   } catch (openaiListErr) {
-    console.debug('[GEMINI] OpenAI models.list failed, falling back to native REST:', openaiListErr.message);
+    console.debug('[GEMINI] OpenAI models.list failed, falling back to native REST:', mf.modelDiscoveryFailure(openaiListErr));
   }
 
   var defaultGeminiModels = [
@@ -256,7 +257,7 @@ export async function listModels(config) {
     }
     return nativeModels.length ? nativeModels : defaultGeminiModels;
   } catch (err) {
-    console.warn('[CODERUN] Failed to fetch models from Gemini endpoint, falling back to defaults:', err.message);
+    console.warn('[CODERUN] Failed to fetch models from Gemini endpoint, falling back to defaults:', mf.modelDiscoveryFailure(err));
     return defaultGeminiModels;
   }
 }

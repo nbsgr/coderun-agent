@@ -1,6 +1,7 @@
 // ==========================================
 // RECONSTRUCT VERIFIED TURN EVENTS
 // ==========================================
+import * as cr from '../commit/checkResponse.js';
 import * as ac from '../../agent/accumulateChunkToolCalls.js';
 import * as ot from '../../../repository/chats/journal/observeTurn.js';
 
@@ -17,6 +18,10 @@ export function recoverEvent(state, event) {
     for (var message of data) {
       if (!message.msgId) continue;
       var reserved = message.role === 'assistant' && state.partial.get(message.iteration);
+      if (message.role === 'assistant') {
+        cr.checkResponse(message, state.manifest.responses.get(message.iteration), true);
+        if (reserved?.thinkingKey) message.thinkingKey ||= reserved.thinkingKey;
+      }
       if (reserved && reserved.msgId !== message.msgId) {
         var ordered = new Map();
         for (var [key, value] of state.messages) {
@@ -39,8 +44,6 @@ export function recoverEvent(state, event) {
       partial.tool_calls ||= [];
       ac.accumulateChunkToolCalls(chunk.tool_calls, partial.tool_calls);
     }
-    if (chunk.content) partial.content += chunk.content;
-    if (chunk.thinking) partial.thinking += chunk.thinking;
     if (chunk.thinkingKey) partial.thinkingKey = chunk.thinkingKey;
     if (chunk.signature) {
       partial.signatures ||= {};

@@ -7,6 +7,8 @@ import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as crypto from 'node:crypto';
+import * as mt from '../subagents/mergeChildTrace.js';
+import * as ro from '../../repository/subagents/readTraceForParent.js';
 import * as rf from '../../repository/traces/traceFileRepo.js';
 import * as ts from './traceStore.js';
 import * as tr from './traceRedactor.js';
@@ -62,17 +64,6 @@ function mergeDiskAndMemoryTraces(diskParsed, memTraces) {
   return merged;
 }
 
-function cloneTraceEntry(entry) {
-  if (typeof structuredClone === 'function') {
-    try {
-      return structuredClone(entry);
-    } catch (cloneErr) {
-      console.debug('[EXECUTION TRACE] structuredClone fallback:', cloneErr ? cloneErr.message : cloneErr);
-    }
-  }
-  return JSON.parse(JSON.stringify(entry));
-}
-
 function buildTraceSnapshot(traces) {
   var sanitizedList = [];
   var memIds = {};
@@ -84,21 +75,8 @@ function buildTraceSnapshot(traces) {
       memIds[item.id] = true;
       if (item.completedAt) memCompletedIds[item.id] = true;
     }
-    if (item.id && item.completedAt) {
-      var stepsCount = Array.isArray(item.steps) ? item.steps.length : 0;
-      var respLen = item.finalResponse && item.finalResponse.text ? item.finalResponse.text.length : 0;
-      var cacheKey = item.id + '|' + item.completedAt + '|' + (item.status || '') + '|' + stepsCount + '|' + respLen;
-      var cached = ts.getCompletedRunSnapshot(cacheKey);
-      if (cached) {
-        sanitizedList.push(cached);
-        continue;
-      }
-      var clonedDone = tr.redactSensitiveData(cloneTraceEntry(item));
-      ts.cacheCompletedRunSnapshot(cacheKey, clonedDone);
-      sanitizedList.push(clonedDone);
-    } else {
-      sanitizedList.push(tr.redactSensitiveData(cloneTraceEntry(item)));
-    }
+    // Redaction creates a detached snapshot. Share it across destinations of this save only.
+    sanitizedList.push(tr.redactSensitiveData(item));
   }
   return { sanitizedList: sanitizedList, memIds: memIds, memCompletedIds: memCompletedIds, serializedJson: null };
 }
@@ -243,17 +221,14 @@ export async function loadSubagentTracesFromDisk(globalStoragePath, parentSessio
     } else if (item.id && seenIdxById[item.id] !== undefined) {
       var prevIdx = seenIdxById[item.id];
       var prevItem = result[prevIdx];
-      var prevSteps = (prevItem && Array.isArray(prevItem.steps)) ? prevItem.steps.length : 0;
-      var nextSteps = Array.isArray(item.steps) ? item.steps.length : 0;
-      if ((!prevItem.completedAt && item.completedAt) || nextSteps > prevSteps) result[prevIdx] = item;
+      if (prevItem.sessionId === item.sessionId) result[prevIdx] = mt.mergeChildTrace(prevItem, item);
     }
   }
 
   async function readSingleSubagentTraceFile(filePath) {
     try {
       if (!existsSync(filePath)) return;
-      var parsed = JSON.parse(await fs.readFile(filePath, 'utf-8'));
-      if (!Array.isArray(parsed)) return;
+      var parsed = await ro.readTraceForParent(filePath, parentSessionId);
       for (var t = 0; t < parsed.length; t++) addOrUpdateSubagentTrace(parsed[t]);
     } catch (parseErr) {
       console.debug('[EXECUTION TRACE] Skipping unreadable subagent trace file:', parseErr ? parseErr.message : parseErr);
@@ -271,12 +246,14 @@ export async function loadSubagentTracesFromDisk(globalStoragePath, parentSessio
     }
   }
 
-  async function scanDirForSubagentTraces(targetDir) {
+  async function scanDirForSubagentTraces(targetDir, onlyChildren) {
     try {
       if (!existsSync(targetDir)) return;
       var filenames = await fs.readdir(targetDir);
+      // Include siblings missing from the registry.
       var traceFiles = [];
       for (var i = 0; i < filenames.length; i++) {
+        if (onlyChildren && !filenames[i].startsWith('trace_session_sub_') && !knownFiles.includes(filenames[i])) continue;
         if (filenames[i].startsWith('trace_') && filenames[i].endsWith('.json')) traceFiles.push(filenames[i]);
       }
       await scanTargetFilenamesInDir(targetDir, traceFiles);
@@ -298,14 +275,10 @@ export async function loadSubagentTracesFromDisk(globalStoragePath, parentSessio
     }
   }
 
-  if (knownFiles.length > 0) {
-    for (var d = 0; d < primaryDirs.length; d++) await scanTargetFilenamesInDir(primaryDirs[d], knownFiles);
-    if (result.length === 0 && primaryDirs.indexOf(fallbackHomeDir) === -1) await scanTargetFilenamesInDir(fallbackHomeDir, knownFiles);
-    if (result.length > 0) return result;
-  }
-
   for (var pd = 0; pd < primaryDirs.length; pd++) await scanDirForSubagentTraces(primaryDirs[pd]);
-  if (result.length === 0 && primaryDirs.indexOf(fallbackHomeDir) === -1) await scanDirForSubagentTraces(fallbackHomeDir);
+  if (!primaryDirs.includes(fallbackHomeDir)) {
+    await scanDirForSubagentTraces(fallbackHomeDir, result.length > 0);
+  }
   return result;
 }
 

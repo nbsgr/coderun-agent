@@ -1,6 +1,8 @@
 // ==========================================
 // REPLAY CHILD PROVIDER AND TOOL EVENTS
 // ==========================================
+import * as se from '../agent/resolveStreamEvidence.js';
+import * as ms from './mergeChildSignatures.js';
 import * as ac from '../agent/accumulateChunkToolCalls.js';
 import * as rt from './restoreChildTool.js';
 
@@ -10,20 +12,24 @@ export function restoreChildSteps(trace, events) {
   var batches = new Map();
   var calls = new Map();
   var chunks = new Map();
+  var completed = new Map();
   var iteration = 1;
   for (var saved of trace.steps || []) steps.set(saved.stepIndex || steps.size + 1, saved);
   for (var event of events) {
     var data = event.data;
-    if (!['chunk', 'tool_calls', 'tool_result'].includes(event.type)) continue;
+    if (event.type === 'child_iteration') {
+      completed.set(data.iteration, data);
+    }
+    if (!['chunk', 'child_iteration', 'tool_calls', 'tool_result'].includes(event.type)) continue;
     iteration = data.iteration || calls.get(data.tcId) || iteration;
     var step = steps.get(iteration) || { stepIndex: iteration, llmCall: {}, toolCalls: [] };
-    step.toolCalls ||= [];
+    step.toolCalls ||= step.tools || [];
     steps.set(iteration, step);
-    if (event.type === 'chunk') {
-      var chunk = data.chunk;
-      var parts = chunks.get(iteration) || { content: '', thinking: '', tools: [], signatures: {} };
-      parts.content += chunk.content || '';
-      parts.thinking += chunk.thinking || '';
+    if (event.type === 'chunk' || event.type === 'child_iteration') {
+      var chunk = data.chunk || {};
+      var parts = chunks.get(iteration) || { deltas: [], tools: [], signatures: {} };
+      if (data.chunk) parts.deltas.push(chunk);
+      if (data.thinkingKey) parts.thinkingKey = data.thinkingKey;
       if (chunk.thinkingKey) parts.thinkingKey = chunk.thinkingKey;
       if (chunk.signature) {
         var block = chunk.blockIndex || 0;
@@ -58,8 +64,11 @@ export function restoreChildSteps(trace, events) {
         rt.restoreChildTool(target, normalized);
         order.push(dispatched.id);
       } else {
-        rt.restoreChildTool(target, request);
-        order.push(request.id);
+        var pending = request.id ? request : Object.assign({}, request, {
+          id: 'partial_' + index + '_' + request.index, incomplete: true
+        });
+        rt.restoreChildTool(target, pending);
+        order.push(pending.id);
       }
     }
     var sorted = [];
@@ -74,9 +83,26 @@ export function restoreChildSteps(trace, events) {
     target.toolCalls = sorted;
     delete part.tools;
     var llm = target.llmCall || {};
-    if (!part.content && llm.content) delete part.content;
-    if (!part.thinking && llm.thinking && !part.content) delete part.thinking;
+    var parsed = se.resolveStreamEvidence(part.deltas, completed.get(index), batch, index);
+    if (parsed.alternate) part.normalizedResponse = parsed.alternate;
+    delete part.deltas;
+    if (!Object.keys(part.signatures).length) delete part.signatures;
+    else ms.mergeChildSignatures(part, llm);
+    for (var key of ['content', 'thinking']) {
+      var original = llm[key] || '';
+      var replay = parsed[key] || '';
+      if (!original || replay.startsWith(original)) part[key] = replay;
+      else if (replay && !original.startsWith(replay)) {
+        // Retain a conflicting version without overwriting a complete trace.
+        part.replayed ||= {};
+        part.replayed[key] = replay;
+      }
+    }
     target.llmCall = Object.assign(llm, part);
   }
-  trace.steps = Array.from(steps.values());
+  trace.steps = Array.from(steps.values()).sort(compareIterations);
+}
+
+function compareIterations(first, second) {
+  return first.stepIndex - second.stepIndex;
 }

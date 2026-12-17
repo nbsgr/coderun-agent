@@ -164,7 +164,7 @@ export async function runShellIntegrationCommand(params) {
             }
             if (streamCancelled) return;
             var code = await ss.resolveExecutionExitCode(execution);
-            var finalCode = typeof code === 'number' ? code : 0;
+            var finalCode = typeof code === 'number' ? code : null;
 
             if (isWaitingForPrompt) {
               sess.lastSessionActive = false;
@@ -173,7 +173,7 @@ export async function runShellIntegrationCommand(params) {
               if (sess.lastMainExecution) {
                 sess.lastMainExecution.exitCode = finalCode;
                 sess.lastMainExecution.success = finalCode === 0;
-                sess.lastMainExecution.status = finalCode === 0 ? 'completed' : 'failed';
+                sess.lastMainExecution.status = finalCode == null ? 'unknown' : (finalCode === 0 ? 'completed' : 'failed');
                 sess.lastMainExecution.endedAt = Date.now();
                 sess.lastMainExecution.waitingForInput = false;
               }
@@ -214,7 +214,7 @@ export async function runShellIntegrationCommand(params) {
       return new Promise(streamExecutor);
     }
 
-    var exitCode = 0;
+    var exitCode = null;
     try {
       exitCode = await Promise.race([consumeStream(), createStreamTimeoutPromise()]);
     } finally {
@@ -243,10 +243,12 @@ export async function runShellIntegrationCommand(params) {
     }
 
     var promptCheck = id.detectPrompt(stdout);
-    var isSuccess = !isTimedOut && (isWaitingForPrompt || exitCode === 0 || exitCode == null);
+    var isSuccess = !isTimedOut && (isWaitingForPrompt || exitCode === 0);
     var finalStatus = isWaitingForPrompt ? 'waiting_for_input' : (isSuccess ? 'completed' : 'failed');
+    if (!isWaitingForPrompt && !isTimedOut && exitCode == null) finalStatus = 'unknown';
 
     var siResult = {
+      taskId: execId,
       shell: shellName,
       platform: platformName,
       command: command,
@@ -296,6 +298,7 @@ export async function runShellIntegrationCommand(params) {
     var fallbackExitCode = isTimedOut ? -1 : (typeof execution.exitCode === 'number' ? execution.exitCode : -1);
     var isRealSuccess = fallbackExitCode === 0;
     var siFailResult = {
+      taskId: execId,
       shell: shellName,
       platform: platformName,
       command: command,
@@ -363,6 +366,7 @@ export function runInteractiveTerminalFallback(params) {
     });
   }
   var interactiveResult = {
+    taskId: interactiveExecId,
     shell: shellName,
     platform: platformName,
     command: command,
@@ -463,6 +467,7 @@ export async function runChildProcessFallback(params) {
 
     sess.activeExecId = null;
     var fbResult = {
+      taskId: fallbackExecId,
       shell: shellName,
       platform: platformName,
       command: command,
@@ -505,6 +510,7 @@ export async function runChildProcessFallback(params) {
       });
     }
     var cpFailResult = {
+      taskId: fallbackExecId,
       shell: shellName,
       platform: platformName,
       command: command,

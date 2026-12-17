@@ -1405,7 +1405,7 @@ export function handleEvent(chatCtx, ev, S) {
         }
         if (!updated) {
           cx.closeCurrentContentBlock(S);
-          var fallbackKey = (resTool === 'subagent_response') ? ('subagent_response_' + ((ev.args && (ev.args.id || ev.args.agentId)) || Date.now())) : ('tr_' + Date.now());
+          var fallbackKey = (resTool === 'subagent_response') ? (ev.tool_call_id || 'subagent_response_' + ((ev.args && (ev.args.id || ev.args.agentId)) || Date.now())) : ('tr_' + Date.now());
           var addedCard = tx.appendToolCard(S, chatCtx.msgList, S.botBody, fallbackKey, resTool, ev.args || {}, resStatus, ev);
           if (addedCard && (ev.args || ev.result)) {
             var sId = (ev.args && (ev.args.id || ev.args.agentId || ev.args.subagent_id)) || (ev.result && (ev.result.id || ev.result.agentId || ev.result.subagent_id)) || '';
@@ -1545,7 +1545,7 @@ export function handleEvent(chatCtx, ev, S) {
           if (cToolName === 'subagent_response' && cSubId) {
             for (var cdI = 0; cdI < candidateIds.length; cdI++) {
               var cId = candidateIds[cdI];
-              if (cSubId === cId) {
+              if (cSubId === cId && (!cEl.dataset.childSession || !ev.subagentSessionId || cEl.dataset.childSession === ev.subagentSessionId)) {
                 responseCardExists = true;
                 tx.updateToolCard(chatCtx, cEl, subStatus, {
                   agentId: targetId,
@@ -1567,7 +1567,7 @@ export function handleEvent(chatCtx, ev, S) {
 
         if (!responseCardExists) {
           cx.closeCurrentContentBlock(S);
-          var subCardKey = 'subagent_response_' + targetId;
+          var subCardKey = subRes.responseCallId || 'subagent_response_' + (ev.subagentSessionId || targetId);
           var subArgs = (ev.args) || (subRes && subRes.args) || {
             id: targetId,
             name: subName,
@@ -1604,6 +1604,7 @@ export function handleEvent(chatCtx, ev, S) {
             });
             if (addedCard) {
               addedCard.dataset.subagentId = targetId;
+              if (ev.subagentSessionId) addedCard.dataset.childSession = ev.subagentSessionId;
             }
           }
         }
@@ -1620,7 +1621,7 @@ export function handleEvent(chatCtx, ev, S) {
               var msgSubId = (msg.result && (msg.result.agentId || msg.result.subagent_id || msg.result.id)) || (msg.args && (msg.args.id || msg.args.agentId)) || '';
               if (msgSubId) {
                 for (var mci = 0; mci < candidateIds.length; mci++) {
-                  if (msgSubId === candidateIds[mci]) {
+                  if (msgSubId === candidateIds[mci] && (!subRes.responseCallId || msg.tool_call_id === subRes.responseCallId)) {
                     msgExists = true;
                     msg.content = subOutput || msg.content;
                     if (msg.result) {
@@ -1655,7 +1656,7 @@ export function handleEvent(chatCtx, ev, S) {
             chatCtx.conversation.messages.push({
               role: 'tool',
               tool_name: 'subagent_response',
-              tool_call_id: 'call_sub_' + targetId,
+              tool_call_id: subRes.responseCallId || 'call_sub_' + (ev.subagentSessionId || targetId),
               content: subOutput,
               args: subArgsMsg,
               result: {
@@ -2169,13 +2170,14 @@ export function handleEvent(chatCtx, ev, S) {
         if (chatCtx.conversation && Array.isArray(chatCtx.conversation.messages)) {
           var settledTermState = (ev.stopped || ev.cancelled || exitCode === 130)
             ? 'stopped'
-            : (exitCode === 0 ? 'completed' : 'failed');
+            : (exitCode == null ? 'unknown' : (exitCode === 0 ? 'completed' : 'failed'));
           for (var tmi = chatCtx.conversation.messages.length - 1; tmi >= 0; tmi--) {
             var tMsg = chatCtx.conversation.messages[tmi];
             if (!tMsg || tMsg.role !== 'tool' || tMsg.tool_name !== 'run_terminal' || !tMsg.result) continue;
             var msgTId = tMsg.result.task_id || tMsg.result.taskId || '';
-            if ((termId && msgTId && termId === msgTId) || (!msgTId && (tMsg.result.status === 'running' || tMsg.result.status === 'pending'))) {
+            if (termId && termId === msgTId && ['pending', 'running', 'waiting', 'waiting_for_input', 'submitted_to_terminal'].includes(tMsg.result.status)) {
               tMsg.result.status = settledTermState;
+              tMsg.result.outcomeStatus = settledTermState === 'completed' ? 'succeeded' : settledTermState;
               tMsg.result.success = settledTermState === 'completed';
               if (exitCode != null) {
                 tMsg.result.exit_code = exitCode;

@@ -16,5 +16,10 @@ export async function stopAndDrainRuns(id) {
     if (id && child.parentSessionId !== id && !child.result) lc.stopSubagents(child.parentSessionId, 'Chat closed');
     if (child.promise) pending.push(child.promise);
   }
-  await Promise.all(pending);
+  // Rejection must still block deletion, but only after all writers release their records.
+  var failures = [];
+  for (var settled of await Promise.allSettled(pending)) {
+    if (settled.status === 'rejected') failures.push(settled.reason);
+  }
+  if (failures.length) throw new AggregateError(failures, '[CHAT] Failed to finish ' + failures.length + ' writer(s)');
 }

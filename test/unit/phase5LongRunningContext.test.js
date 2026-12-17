@@ -261,15 +261,17 @@ export async function runPhase5LongRunningContextTests() {
       schemaVersion: 5,
       messages: [{ role: 'user', seq: 1, msgId: 'archive_u1', content: 'Before archive' }]
     });
-    var archiveRes = await car.archiveCompactedHistoryMessages(env.ctx, archiveConversationId, [{
-      role: 'user',
-      seq: 1,
-      msgId: 'archive_u1',
-      content: 'Archived mirror revision'
-    }]);
+    await at.rejects(car.archiveCompactedHistoryMessages(env.ctx, archiveConversationId, [{
+      role: 'user', seq: 1, msgId: 'archive_u1', content: 'Archived mirror revision'
+    }]), /protected_prompt/);
+    var archiveRes = await car.archiveCompactedHistoryMessages(env.ctx, archiveConversationId, [
+      { role: 'user', seq: 1, msgId: 'archive_u1', content: 'Before archive' },
+      { role: 'assistant', seq: 2, msgId: 'archive_a1', content: 'Archived mirror revision' }
+    ]);
     var archivedConversation = await jcs.readFullJsonlConversation(chatsDir, archiveConversationId);
     at.strictEqual(archiveRes.ok, true, 'Archive helper calls the JSONL delta API with its required arguments');
-    at.strictEqual(archivedConversation.messages[0].content, 'Archived mirror revision');
+    at.strictEqual(archivedConversation.messages[0].content, 'Before archive');
+    at.strictEqual(archivedConversation.messages[1].content, 'Archived mirror revision');
   } finally {
     fs.rmSync(env.root, { recursive: true, force: true });
   }

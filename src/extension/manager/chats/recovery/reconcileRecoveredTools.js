@@ -1,6 +1,7 @@
 // ==========================================
 // RECONCILE INTERRUPTED TOOL EXECUTIONS
 // ==========================================
+import * as cr from '../commit/checkResponse.js';
 import * as rc from './restoreChildResult.js';
 import * as op from './orderToolPairs.js';
 import * as rs from './restoreStreamedCalls.js';
@@ -12,6 +13,7 @@ export function reconcileRecoveredTools(state) {
   var calls = new Set();
   var owner;
   for (var partial of state.partial.values()) {
+    cr.checkResponse(partial, state.manifest.responses?.get(partial.iteration), true);
     rs.restoreStreamedCalls(state, partial);
     if (!partial.content && !partial.thinking && !partial.signatures && !partial.tool_calls?.length) state.messages.delete(partial.msgId);
     if (partial.content || partial.thinking || partial.signatures || partial.tool_calls?.length) state.messages.set(partial.msgId, partial);

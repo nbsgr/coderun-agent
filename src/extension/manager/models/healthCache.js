@@ -26,7 +26,7 @@ export function buildHealthCacheKey(cfg) {
   var url = String((cfg && cfg.baseUrl) || '').replace(/\/+$/, '');
   var apiType = String((cfg && cfg.apiType) || '');
   var keyHash = hashApiKey(cfg && cfg.apiKey);
-  return prov + '|' + url + '|' + apiType + '|' + keyHash;
+  return prov + '|' + url + '|' + apiType + '|' + keyHash + '|' + JSON.stringify(cfg?.model || '');
 }
 
 export function getCachedHealth(cacheKey) {
@@ -69,6 +69,10 @@ export function setActiveRefreshPromise(promise) {
 }
 
 export function invalidateHealthCache(providerName) {
+  // Invalidate ownership too, so stale responses cannot repopulate cleared entries.
+  for (var key of Object.keys(inFlightHealthByKey)) {
+    if (!providerName || key.startsWith(providerName + '|')) delete inFlightHealthByKey[key];
+  }
   if (!providerName) {
     healthCacheByKey = {};
     return;

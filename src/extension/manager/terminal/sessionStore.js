@@ -83,7 +83,13 @@ export function killChildProcess(proc) {
   if (!proc) return;
   try {
     if (process.platform === 'win32' && proc.pid) {
-      execFile('taskkill', ['/F', '/T', '/PID', String(proc.pid)], function onKillDone() {});
+      // A blocked Windows helper must not hold the extension process open indefinitely.
+      execFile('taskkill', ['/F', '/T', '/PID', String(proc.pid)], { timeout: 5000, windowsHide: true }, onKillDone);
+      function onKillDone(error) {
+        if (!error || proc.exitCode != null || proc.signalCode != null) return;
+        console.warn('[TERMINAL] Process tree cleanup failed', error.message);
+        proc.kill('SIGTERM');
+      }
     } else {
       proc.kill('SIGTERM');
     }
@@ -155,13 +161,13 @@ export function registerExecutionForExitCode(execution) {
 }
 
 export function resolveExecutionExitCode(execution) {
-  if (!execution || typeof execution !== 'object') return Promise.resolve(0);
+  if (!execution || typeof execution !== 'object') return Promise.resolve(null);
   if (typeof execution.exitCode === 'number') {
     return Promise.resolve(execution.exitCode);
   }
   var entry = executionExitStates.get(execution);
   if (entry && entry.ended) {
-    return Promise.resolve(typeof entry.exitCode === 'number' ? entry.exitCode : 0);
+    return Promise.resolve(typeof entry.exitCode === 'number' ? entry.exitCode : null);
   }
   function waitForExitExecutor(resolve) {
     var timer = setTimeout(function onExitWaitTimeout() {
@@ -169,7 +175,7 @@ export function resolveExecutionExitCode(execution) {
       if (cur && cur.resolve === finishExitWait) {
         cur.resolve = null;
       }
-      resolve(typeof execution.exitCode === 'number' ? execution.exitCode : 0);
+      resolve(typeof execution.exitCode === 'number' ? execution.exitCode : null);
     }, 300);
 
     function finishExitWait(code) {
@@ -177,7 +183,7 @@ export function resolveExecutionExitCode(execution) {
       if (typeof code === 'number') {
         resolve(code);
       } else {
-        resolve(typeof execution.exitCode === 'number' ? execution.exitCode : 0);
+        resolve(typeof execution.exitCode === 'number' ? execution.exitCode : null);
       }
     }
 

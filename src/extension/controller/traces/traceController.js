@@ -33,11 +33,15 @@ export async function handleGetSubagentTraces(message, webview, extensionContext
   try {
     var subTraces = await tq.querySubagentTraces(message.sessionId, extensionContext);
     wr.postWebviewMessage(webview, {
-      type: 'loadedSubagentTraces',
+      type: 'loadedSubagentTraces', requestId: message.requestId,
       sessionId: message.sessionId,
-      traces: subTraces
+      snapshot: true, traces: subTraces
     }, '[TRACES]');
   } catch (e) {
     console.error('[TRACES] Failed to get subagent traces:', e ? e.message : e);
+    wr.postWebviewMessage(webview, {
+      type: 'loadedSubagentTraces', sessionId: message.sessionId, requestId: message.requestId,
+      traces: [], error: 'Unable to load saved subagent traces. Reopen this tab to retry.'
+    }, '[SUBAGENTS]');
   }
 }

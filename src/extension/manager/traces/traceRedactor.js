@@ -92,6 +92,8 @@ export function redactSensitiveData(obj, seen) {
     for (var i = 0; i < obj.length; i++) {
       arr.push(redactSensitiveData(obj[i], seen));
     }
+    // Only active ancestors form a cycle. Sibling references carry real data.
+    seen.delete(obj);
     return arr;
   }
   if (typeof obj === 'object') {
@@ -105,6 +107,7 @@ export function redactSensitiveData(obj, seen) {
         out[k] = redactSensitiveData(obj[k], seen);
       }
     }
+    seen.delete(obj);
     return out;
   }
   return obj;

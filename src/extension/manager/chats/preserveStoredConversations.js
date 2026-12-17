@@ -136,7 +136,7 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
         continue;
       }
       if (msg.role === 'assistant') {
-        var oldAsst = original || (oldMsgs[alignedIdx] && oldMsgs[alignedIdx].role === 'assistant') ? oldMsgs[alignedIdx] : null;
+        var oldAsst = original || (oldMsgs[alignedIdx]?.role === 'assistant' ? oldMsgs[alignedIdx] : null);
         if (!oldAsst && Array.isArray(msg.tool_calls) && msg.tool_calls[0] && msg.tool_calls[0].id) {
           for (var oa = 0; oa < oldMsgs.length; oa++) {
             var candOa = oldMsgs[oa];
@@ -161,7 +161,8 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
       }
 
       if (msg.role !== 'tool') {
-        nextMessages.push(msg);
+        // Window refreshes may omit the version chain of an edited prompt.
+        nextMessages.push(original ? Object.assign({}, original, msg) : msg);
         continue;
       }
 

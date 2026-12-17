@@ -1,3 +1,4 @@
+import * as mf from './modelDiscoveryFailure.js';
 import OpenAI from 'openai';
 import { safeReadJson } from '../agents/config/utils.js';
 import { extractModelModality, getProviderTimeout, getProviderStreamIdleTimeout } from './modelClassifier.js';
@@ -190,7 +191,7 @@ export async function listModels(config) {
         }
       }
     } catch (e) {
-      console.warn('[CODERUN] Failed to fetch models from Cloudflare Search API:', e.message);
+      console.warn('[CODERUN] Failed to fetch models from Cloudflare Search API:', mf.modelDiscoveryFailure(e));
     }
   }
 
@@ -202,7 +203,7 @@ export async function listModels(config) {
       return modelList;
     }
   } catch (e) {
-    console.warn('[CODERUN] Failed to reach compatible endpoint via SDK:', e.message);
+    console.warn('[CODERUN] Failed to reach compatible endpoint via SDK:', mf.modelDiscoveryFailure(e));
     if (!baseUrl) {
       throw e;
     }
@@ -214,7 +215,7 @@ export async function listModels(config) {
         return fallbackModels;
       }
     } catch (fallbackErr) {
-      console.warn('[CODERUN] Fallback /models fetch failed:', fallbackErr ? fallbackErr.message : fallbackErr);
+      console.warn('[CODERUN] Fallback /models fetch failed:', mf.modelDiscoveryFailure(fallbackErr));
     }
     throw e;
   }
@@ -230,7 +231,7 @@ export async function listModels(config) {
         }
       }
     } catch (directErr) {
-      console.debug('[CODERUN] Direct /models fallback skipped:', directErr ? directErr.message : directErr);
+      console.debug('[CODERUN] Direct /models fallback skipped:', mf.modelDiscoveryFailure(directErr));
     }
   }
 

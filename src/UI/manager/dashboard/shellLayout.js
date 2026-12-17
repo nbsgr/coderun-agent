@@ -2,6 +2,7 @@
 // Builds the main VS Code sidebar/panel shell, initializes DOM listeners, and routes views.
 // Pure functions, traditional function declarations only.
 
+import * as cq from '../subagents/childRequests.js';
 import * as cs from './conversationStore.js';
 import * as ds from './dashboardState.js';
 import * as sb from './sidebarThreads.js';
@@ -805,10 +806,7 @@ export function switchSubView(viewName, targetSubagentId) {
       subagentsArea.style.flex = "1";
       subagentsArea.style.height = "100%";
       subagentsArea.style.minHeight = "0";
-      if (ds.state.activeConversationId && ds.state.isVsCode && window.VSCODE_API && !ds.state.loadingSubagents[ds.state.activeConversationId]) {
-        ds.state.loadingSubagents[ds.state.activeConversationId] = true;
-        window.VSCODE_API.postMessage({ type: "getSubagents", sessionId: ds.state.activeConversationId });
-      }
+      cq.requestChildren(ds.state.activeConversationId, 'getSubagents');
       sv.renderSubagentsView(subagentsArea, targetSubagentId);
     }
   } else if (viewName === "subagentTraces") {
@@ -818,10 +816,7 @@ export function switchSubView(viewName, targetSubagentId) {
       subagentTracesArea.style.flex = "1";
       subagentTracesArea.style.height = "100%";
       subagentTracesArea.style.minHeight = "0";
-      if (ds.state.activeConversationId && ds.state.isVsCode && window.VSCODE_API && !ds.state.loadingSubagentTraces[ds.state.activeConversationId]) {
-        ds.state.loadingSubagentTraces[ds.state.activeConversationId] = true;
-        window.VSCODE_API.postMessage({ type: "getSubagentTraces", sessionId: ds.state.activeConversationId });
-      }
+      cq.requestChildren(ds.state.activeConversationId, 'getSubagentTraces');
       tz.renderSubagentTracesView(subagentTracesArea, targetSubagentId);
     }
   } else {

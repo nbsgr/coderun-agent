@@ -437,6 +437,18 @@ export async function executeStreamingModelTurn(turnCtx) {
     sendEvent({ message: { role: 'assistant', content: bufferedJsonContent } });
   }
 
+  // Retain the live interpretation separately from raw deltas for provider-specific tool markup.
+  if (sessionCtx?.journal) {
+    function extractFallbackName(request) {
+      return request.function.name;
+    }
+    var childIteration = sessionCtx.agentIdentity?.agentType === 'subagent';
+    sessionCtx.journal.record(childIteration ? 'child_iteration' : 'parent_iteration', {
+      sessionId, iteration, content: iterationContent, thinking: iterationThinking, thinkingKey: iterationThinkingKey,
+      fallbackCalls: fallbackTools?.toolCalls?.map(extractFallbackName)
+    });
+    await sessionCtx.journal.flush();
+  }
   if (iterationContent) {
     fullContent += iterationContent;
   }

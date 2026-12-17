@@ -121,16 +121,16 @@ export function buildSubagentToolCardHtml(tc) {
 
   var inputStr = '';
   try {
-    inputStr = typeof tc.input === 'string' ? tc.input : JSON.stringify(tc.input || {}, null, 2);
+    inputStr = typeof tc.input === 'string' ? tc.input : JSON.stringify(tc.input ?? {}, null, 2);
   } catch (_) {
-    inputStr = String(tc.input || '');
+    inputStr = String(tc.input ?? '');
   }
 
   var outputStr = '';
   try {
-    outputStr = typeof tc.output === 'string' ? tc.output : JSON.stringify(tc.output || '', null, 2);
+    outputStr = typeof tc.output === 'string' ? tc.output : JSON.stringify(tc.output ?? '', null, 2);
   } catch (_) {
-    outputStr = String(tc.output || '');
+    outputStr = String(tc.output ?? '');
   }
 
   return (
@@ -145,6 +145,8 @@ export function buildSubagentToolCardHtml(tc) {
         '<span class="cr-tool-card-chevron"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>' +
       '</summary>' +
       '<div class="cr-tool-card-body" style="display:block;">' +
+        (tc.rawResultUnavailable && tc.rawResult == null ? '<div>Historical trace only. Original tool result unavailable.</div>' : '') +
+        (tc.incomplete ? '<div>Interrupted before provider ID arrived</div>' : '') +
         (tc.id ? '<div class="cr-tool-card-block-label">Tool ID</div><code>' + ss.escHtml(String(tc.id)) + '</code>' : '') +
         (tc.providerId && tc.providerId !== tc.id ? '<div>Provider ID <code>' + ss.escHtml(tc.providerId) + '</code></div>' : '') +
         (tc.arguments && typeof tc.arguments === 'string' && tc.arguments !== inputStr ?
@@ -158,7 +160,7 @@ export function buildSubagentToolCardHtml(tc) {
           '</div>' : '') +
         '<div class="cr-tool-card-result cr-tool-card-output-block" style="display:block;">' +
           '<div class="cr-tool-card-block-label">Tool Output</div>' +
-          '<pre class="cr-tool-card-result-pre">' + ss.escHtml(outputStr || '(No output recorded)') + '</pre>' +
+          '<pre class="cr-tool-card-result-pre">' + ss.escHtml(tc.output == null ? '(No output recorded)' : outputStr) + '</pre>' +
         '</div>' +
         (tc.checkpointId ?
           '<div class="cr-tool-undo-bar" data-cp-id="' + ss.escHtml(tc.checkpointId) + '" data-file-path="' + ss.escHtml(tc.filePath || '') + '" style="margin-top:4px;display:flex;align-items:center;">' +
@@ -378,7 +380,7 @@ export function buildSubagentDropdownCardHtml(subagent, isOpen) {
 
   // Thinking section html
   var thinkingHtml = '';
-  if (allThinking && !trace?.steps?.length) {
+  if (allThinking && !trace?.steps?.some(hasStepThinking)) {
     thinkingHtml = (
       '<details class="cr-think-block cr-subagent-think-block">' +
         '<summary class="cr-think-summary">' +
@@ -438,7 +440,7 @@ export function buildSubagentDropdownCardHtml(subagent, isOpen) {
   if (trace?.steps?.length) {
     var timeline = ct.renderChildTimeline(trace.steps, buildSubagentToolCardHtml, formatSubagentMarkdown);
     if (timeline) {
-      thinkingHtml = timeline;
+      thinkingHtml += timeline;
       toolsHtml = '';
       finalRespText = ct.remainingResponse(trace.steps, finalRespText);
     }
@@ -642,4 +644,9 @@ export function buildSubagentExecutionChatHtml(subagent) {
       '</div>' +
     '</div>'
   );
+}
+
+// Older traces can carry reasoning only on the aggregate final response.
+function hasStepThinking(step) {
+  return Boolean(step.llmCall?.thinking);
 }

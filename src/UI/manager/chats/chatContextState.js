@@ -6,6 +6,8 @@
 // CHAT SHARED STATE, SCROLL, USAGE & MEDIA HELPERS
 // ==========================================
 
+import * as ds from '../dashboard/dashboardState.js';
+
 export var rawBotAvatar = (typeof window !== 'undefined' && window.CODERUN_BOT_AVATAR) ? String(window.CODERUN_BOT_AVATAR) : 'bot-avatar.jpg';
 export var escapedBotAvatar = rawBotAvatar.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 export var I = {
@@ -470,8 +472,8 @@ export function getModelContextMetadataLimit(modelName) {
     try {
       var stored = localStorage.getItem('coderun_model_context_windows');
       var cachedMap = stored ? JSON.parse(stored) : null;
-      if (cachedMap && typeof cachedMap[modelName] === 'number' && cachedMap[modelName] > 0) {
-        return cachedMap[modelName];
+      if (cachedMap && typeof cachedMap[ds.modelMetadataKey(modelName)] === 'number' && cachedMap[ds.modelMetadataKey(modelName)] > 0) {
+        return cachedMap[ds.modelMetadataKey(modelName)];
       }
     } catch (err) {
       console.debug('[CHATSPACE] Model context metadata unavailable:', err);
@@ -497,8 +499,8 @@ export function getModelContextLimit(modelName) {
       var cachedStr = localStorage.getItem('coderun_model_context_windows');
       if (cachedStr) {
         var cachedMap = JSON.parse(cachedStr);
-        if (cachedMap && cachedMap[modelName] && typeof cachedMap[modelName] === 'number') {
-          cachedCtx = cachedMap[modelName];
+        if (cachedMap && cachedMap[ds.modelMetadataKey(modelName)] && typeof cachedMap[ds.modelMetadataKey(modelName)] === 'number') {
+          cachedCtx = cachedMap[ds.modelMetadataKey(modelName)];
         }
       }
     } catch (_) { console.debug('[CHATSPACE] Non-fatal error:', _); }

@@ -2,7 +2,6 @@
 // Main entry point for VS Code Extension Host.
 // Pure functions, traditional function declarations only.
 
-import * as ud from '../manager/diagnostics/watchUrlDeprecations.js';
 import * as sd from '../manager/chats/stopAndDrainRuns.js';
 import * as vscode from 'vscode';
 import * as path from 'path';
@@ -85,9 +84,6 @@ export function shouldRecheckProviderHealth(e) {
 export async function activate(context) {
   console.log('[CODERUN] Activating extension...');
   activeExtensionContext = context;
-  if (vscode.ExtensionMode && context?.extensionMode === vscode.ExtensionMode.Development) {
-    ud.watchUrlDeprecations(context);
-  }
   if (context && context.globalStorageUri) {
     csa.sweepStaleChatTempFiles(context.globalStorageUri).catch(function onSweepErr(swErr) {
       console.debug('[STORAGE] Startup temp sweep skipped:', swErr ? swErr.message : swErr);
@@ -287,7 +283,7 @@ export async function activate(context) {
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(function onConfigChange(e) {
       if (e.affectsConfiguration('coderun')) {
-        config.reloadConfig();
+        config.invalidateCache();
         var actWv = getActiveWebview();
         var allWvs = getAllActiveWebviews();
         for (var wi = 0; wi < allWvs.length; wi++) {
@@ -351,6 +347,11 @@ export async function deactivate() {
   }
   try {
     await sd.stopAndDrainRuns();
+  } catch (drainError) {
+    console.error('[CODERUN] Shutdown writer failures', drainError.errors || drainError);
+  }
+  // Flush pending conversations even if a different session failed its durable commit.
+  try {
     await csv.flushDirtyConversations(activeExtensionContext);
   } catch (flushErr) {
     console.warn('[CODERUN] Dirty conversation deactivate flush failed:', flushErr ? flushErr.message : flushErr);

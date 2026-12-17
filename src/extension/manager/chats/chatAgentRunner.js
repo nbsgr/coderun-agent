@@ -45,7 +45,7 @@ export async function archiveCompactedHistoryMessages(extensionContext, conversa
     delta: { upsertMessages: messages }
   }, null, extensionContext);
   if (!result || result.ok !== true) {
-    throw new Error('Failed to archive compacted conversation messages for ' + conversationId + ': ' + ((result && result.error) || 'unknown storage error'));
+    throw new Error('Failed to archive compacted conversation messages for ' + conversationId + ': ' + (result?.error || result?.conflicts?.[0]?.reason || 'unknown storage error'));
   }
   return result;
 }
@@ -415,8 +415,8 @@ export async function startChatSession(message, webview, extensionContext) {
         if (!committed) {
           // Preserve interrupted output before a replacement may start in this chat.
           var restored = await rj.recoverTurnJournals(extensionContext, csv.saveConversationDeltaOnHost, journal.file);
-          if (restored.length) {
-            wr.postWebviewMessage(webview, { type: 'recoveredTurn', conversationId: convSessionId, messages: restored }, '[CHAT]');
+          if (restored.messages.length) {
+            wr.postWebviewMessage(webview, { type: 'recoveredTurn', conversationId: convSessionId, ...restored }, '[CHAT]');
           }
         }
       } catch (error) {

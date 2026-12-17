@@ -2,6 +2,7 @@
 // SUBAGENT COMPLETION RESPONSE FORMATTER
 // ==========================================
 
+import * as ci from '../../agents/subagents/childResponseId.js';
 import * as tor from './toolOutputReader.js';
 
 // Extract summary text, emit synthetic subagent_response event, and return formatted outcome
@@ -25,8 +26,9 @@ export function formatAndEmitSubagentCompletion(opts) {
   var wsFormatted = (wsStatus === 'completed' ? '✓' : '✗') + ' Subagent [' + String(role).toUpperCase() + '] ' +
     name + ' finished (' + wsStatus + ').\n\n' + finalOutputText;
 
-  var wsCallId = 'call_resp_' + id;
+  var wsCallId = result?.responseCallId || ci.childResponseId(result?.sessionId);
   var wsRespArgs = {
+    subagentSessionId: result?.sessionId,
     id: id,
     name: name,
     role: role,

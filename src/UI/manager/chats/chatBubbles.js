@@ -27,7 +27,7 @@ function handleWelcomeAvatarError(img) {
   }
 }
 
-function handleWelcomeAction(chatCtx, promptText) {
+export function handleWelcomeAction(chatCtx, promptText) {
   if (!chatCtx || !chatCtx.input) return;
   chatCtx.input.value = promptText;
   cx.hooks.handleInputTextChange(chatCtx.input, chatCtx.charCount, chatCtx.sendBtn);

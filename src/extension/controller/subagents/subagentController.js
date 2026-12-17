@@ -14,12 +14,16 @@ export async function handleGetSubagents(message, webview, extensionContext) {
   try {
     var subs = await sc.listSubagentsWithTraces(message.sessionId, extensionContext);
     wr.postWebviewMessage(webview, {
-      type: 'loadedSubagents',
+      type: 'loadedSubagents', requestId: message.requestId,
       sessionId: message.sessionId,
-      subagents: subs
+      snapshot: true, subagents: subs
     }, '[SUBAGENTS]');
   } catch (e) {
     console.error('[SUBAGENTS] Failed to list subagents:', e ? e.message : e);
+    wr.postWebviewMessage(webview, {
+      type: 'loadedSubagents', sessionId: message.sessionId, requestId: message.requestId,
+      subagents: [], error: 'Unable to load saved subagents. Reopen this tab to retry.'
+    }, '[SUBAGENTS]');
   }
 }
 

@@ -33,5 +33,5 @@ export async function recoverSingleTurn(context, save, file) {
     throw new Error((state.id || 'Unknown chat') + ': verified prefix recovered, original retained. ' + damage.message);
   }
   if (state.id) await lj.markRecovered(file);
-  return records;
+  return { messages: records, revision: result?.conversation?.revision, totalMessageCount: result?.totalMessageCount };
 }

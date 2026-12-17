@@ -1,3 +1,4 @@
+import * as mf from './modelDiscoveryFailure.js';
 import { handleApiResponseError, safeReadJson } from '../agents/config/utils.js';
 import { getProviderTimeout, getProviderStreamIdleTimeout } from './modelClassifier.js';
 import { createCompositeTimeoutSignal, iterSseJsonEvents } from './providerUtils.js';
@@ -126,7 +127,7 @@ export async function listModels(config) {
       }
       return models.length ? models : defaultModels;
     } catch (e) {
-      console.warn('[CODERUN] Failed to fetch models from Anthropic-Compatible endpoint, falling back to defaults:', e.message);
+      console.warn('[CODERUN] Failed to fetch models from Anthropic-Compatible endpoint, falling back to defaults:', mf.modelDiscoveryFailure(e));
       return defaultModels;
     }
   }

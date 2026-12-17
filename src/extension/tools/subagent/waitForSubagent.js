@@ -2,6 +2,7 @@
 // WAIT FOR SUBAGENT TOOL
 // ==========================================
 
+import * as fc from '../../manager/subagents/findChildSession.js';
 import * as sm from '../../agents/subagents/subagentManager.js';
 import * as sr from '../shared/subagentResponseHelper.js';
 
@@ -35,11 +36,11 @@ export async function* waitForSubagentTool(args, context) {
   };
 
   try {
-    var result = await sm.waitForSubagent(agentId, parentSessionId);
-    var sub = sm.getSubagent(agentId, parentSessionId);
-    var subName = (sub && sub.identity && sub.identity.name) || agentId;
+    var sub = await fc.findChildSession(agentId, parentSessionId, context?.extensionContext);
+    var result = sub?.result || await sm.waitForSubagent(agentId, parentSessionId);
+    var subName = sub?.identity?.name || sub?.name || agentId;
     var subRole = (sub && (sub.role || (sub.identity && sub.identity.role))) || 'coder';
-    var subTask = (sub && sub.identity && sub.identity.task) || '';
+    var subTask = sub?.identity?.task || sub?.task || '';
 
     var formatted = sr.formatAndEmitSubagentCompletion({
       id: agentId,

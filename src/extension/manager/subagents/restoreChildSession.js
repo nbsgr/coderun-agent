@@ -1,6 +1,8 @@
 // ==========================================
 // RESTORE CHILD CHAT AND TRACE FROM THE SAME SESSION
 // ==========================================
+import * as mt from './mergeChildTrace.js';
+import * as ci from '../../agents/subagents/childResponseId.js';
 import * as rs from './restoreChildSteps.js';
 
 // A journal can outlive both the registry and the final trace file.
@@ -11,12 +13,11 @@ export function restoreChildSession(parentId, sid, events, saved, disk) {
   for (var event of events) {
     if (event.type === 'child_result') end = event.data;
     if (event.type === 'child_input') input = event.data;
-    if (event.type === 'child_snapshot' && !disk && event.data.trace?.sessionId === sid &&
-        event.data.trace.parentSessionId === parentId) disk = event.data.trace;
+    if (event.type === 'child_snapshot' && event.data.trace?.sessionId === sid &&
+        event.data.trace.parentSessionId === parentId) disk = mt.mergeChildTrace(disk, event.data.trace);
   }
-  var source = disk || saved?.trace || {};
-  if (saved?.trace?.steps?.length > (source.steps?.length || 0)) source = saved.trace;
-  var trace = structuredClone(source);
+  var trace = mt.mergeChildTrace(disk, saved?.trace) || {};
+  if (trace === disk) trace = structuredClone(disk);
   var task = prompt.task || saved?.task || trace.task || trace.user?.query || '';
   var agentId = prompt.agentId || saved?.agentId || trace.agentId || sid;
   var status = end?.status || (trace.completedAt && trace.status) || saved?.status || 'interrupted';
@@ -32,12 +33,32 @@ export function restoreChildSession(parentId, sid, events, saved, disk) {
   if (input?.messages) trace.inputMessages = input.messages;
   rs.restoreChildSteps(trace, events);
   var response = end?.loopResult;
-  var text = response?.content || trace.finalResponse?.text || trace.finalResponse?.content || saved?.result?.content || '';
-  var thinking = response?.thinking || trace.finalResponse?.thinking || '';
+  // Recover the final non-tool iteration if shutdown preceded the terminal event.
+  var last = trace.steps.at(-1);
+  var partial = last?.toolCalls?.length ? null : last?.llmCall;
+  var text = preferComplete(response?.content, end?.result?.content, trace.finalResponse?.text,
+    trace.finalResponse?.content, saved?.result?.content, partial?.content);
+  var thinking = preferComplete(response?.thinking, end?.result?.thinking, trace.finalResponse?.thinking,
+    saved?.result?.thinking, partial?.thinking);
   trace.finalResponse = Object.assign({}, trace.finalResponse, { text, thinking });
-  var result = Object.assign({}, saved?.result, { status, success: status === 'completed', content: text, thinking });
+  var result = Object.assign({ agentId, subagent_id: agentId, name: identity.name, role: identity.role,
+    task, metrics: trace.metrics }, saved?.result, end?.result, response, {
+    sessionId: sid, responseCallId: ci.childResponseId(sid), status, success: status === 'completed', content: text, thinking
+  });
+  var error = result.failure?.message || end?.reason || saved?.error || trace.error || response?.error;
+  if (!result.success && error && !result.failure) result.failure = { message: error, type: status };
   var count = 0;
   for (var step of trace.steps) count += step.toolCalls?.length || 0;
   return Object.assign({ id: agentId, execution: prompt.execution }, saved, identity,
-    { state: status, toolsExecuted: count, result, trace, canResume: false, canStop: false });
+    { state: status, error, toolsExecuted: count, result, trace, canResume: false, canStop: false });
+}
+
+// A shorter verified prefix cannot replace the remainder of a saved answer.
+function preferComplete(...sources) {
+  var best = '';
+  for (var value of sources) {
+    // Keep source priority when texts disagree. Only extend a proven prefix.
+    if (typeof value === 'string' && value.startsWith(best)) best = value;
+  }
+  return best;
 }

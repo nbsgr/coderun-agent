@@ -13,7 +13,13 @@ export function createSubagentEventForwarder(identity, parentSessionId, subagent
   return function subagentSendEvent(event) {
     if (!event) return;
     var record = getRecord();
-    if (record?.detached) return;
+    // Disposal may precede the commit barrier. Only the committed stop can pass after detach.
+    if (record?.detached && !(record.committed && event.type === 'subagent_stopped' &&
+        event.subagentSessionId === subagentSessionId && event.result === record.result)) return;
+    if (record && event.type === 'agent_done' && !record.committed) {
+      record.pendingDone = event;
+      return;
+    }
     if (record?.result && (event.type === 'agent_status' || event.type === 'tool_call')) return;
     if (!event.sessionId) event.sessionId = subagentSessionId;
     event.subagentSessionId ||= subagentSessionId;
@@ -37,6 +43,7 @@ export function createSubagentEventForwarder(identity, parentSessionId, subagent
       if (record) {
         record.trace = event.trace;
         if (event.trace.completedAt) {
+          if (!record.committed) return;
           if (record.finalTraceSent && record.finalTraceSent === event.trace.id) return;
           record.finalTraceSent = event.trace.id;
         }

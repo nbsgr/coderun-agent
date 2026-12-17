@@ -402,7 +402,7 @@ export async function runTerminalAndToolsTests(ctx) {
 
   var bgPort64 = await findAvailablePort();
   var bgUrl64 = 'http://localhost:' + bgPort64;
-  var bgCmd64 = 'node -e "var s=require(\'http\').createServer(function(q,r){r.end(\'ok\');});s.listen(' + bgPort64 + ',function(){console.log(\'Server running at ' + bgUrl64 + '\');});"';
+  var bgCmd64 = 'node -e "var s=require(\'http\').createServer(function reply(q,r){r.end(\'ok\');});setTimeout(function closeFixture(){s.close();},15000).unref();s.listen(' + bgPort64 + ',function ready(){console.log(\'Server running at ' + bgUrl64 + '\');});"';
   var bgExec64 = null;
   var stopRes64 = null;
   try {

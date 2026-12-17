@@ -1,6 +1,7 @@
 // ==========================================
 // LOAD VERIFIED CHILD JOURNALS BY PARENT
 // ==========================================
+import * as pe from './preferChildEvidence.js';
 import * as fs from 'node:fs/promises';
 import * as pa from 'node:path';
 import * as cr from 'node:crypto';
@@ -24,6 +25,7 @@ export async function readChildJournals(context, parentId) {
   for (var name of files) {
     if (!name.startsWith(prefix) || !/\.(saved|child)$/.test(name)) continue;
     var session = null;
+    var damaged = false;
     var events = [];
     try {
       for await (var event of re.readTurnEvents(pa.join(dir, name))) {
@@ -38,15 +40,14 @@ export async function readChildJournals(context, parentId) {
         var closed = name.slice(0, -6) + '.saved';
         if (!files.includes(closed)) files.push(closed);
       } else {
+        damaged = true;
         console.warn('[SUBAGENT] Incomplete child journal', name, error.message);
       }
     }
     if (!session) continue;
+    if (damaged) events[0].damaged = true;
     var previous = children.get(session);
-    if (!previous || events.length > previous.length ||
-        (events.length === previous.length && events[0].data.context && !previous[0].data.context)) {
-      children.set(session, events);
-    }
+    if (pe.preferChildEvidence(events, previous)) children.set(session, events);
   }
   return children;
 }

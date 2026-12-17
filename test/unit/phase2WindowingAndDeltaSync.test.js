@@ -262,7 +262,12 @@ async function verifyHostDeltaSyncAndTruncate() {
       [1, 2, 3, 4, 5, 6],
       'BUG-01: Mid-window partial save preserves both prefix [1,2] and trailing suffix [5,6]'
     );
-    assert.strictEqual(midWindowRes[0].messages[2].content, 'edited_3');
+    assert.strictEqual(midWindowRes[0].messages[2].content, 'stored_3', 'An unversioned window cannot edit a prompt');
+    var edited = cds.applyConversationDeltaToRecord(midWindowRes[0], {
+      baseRevision: 0, editMessageId: 'm_3', upsertMessages: [{ seq: 3, msgId: 'm_3', role: 'user', content: 'edited_3' }]
+    });
+    assert.strictEqual(edited.conversation.messages[2].content, 'edited_3');
+    assert.deepStrictEqual(edited.conversation.messages[2].contentVersions, [{ revision: 0, content: 'stored_3' }]);
 
     var emptyResultRes = ps.preserveStoredConversationToolData(
       [{ id: 'c_res_keep', messages: [{ seq: 1, msgId: 'm_r1', role: 'tool', tool_call_id: 'tc_r1', content: 'full output', result: Object.freeze({ content: 'full output', success: true, exitCode: 0 }) }] }],

@@ -222,7 +222,11 @@ export async function evaluateCode(code, pageId, sessionId) {
       return await pm.captureScreenshot(Boolean(a[0] && a[0].fullPage), pageState.id, sessionId);
     }
     if (m === 'selectOption') {
-      return await pm.selectDropdownOption(a[0], (a[1] && typeof a[1] === 'object') ? a[1] : { value: a[1] }, pageState.id);
+      // Load lazily to avoid a cycle through the browser backend selector.
+      var bi = await import('./browserInteractionService.js');
+      var choice = a[1] && typeof a[1] === 'object' ? a[1] : { value: a[1] };
+      var selected = await bi.selectDropdownOption(a[0], choice, pageState.id, { backend: 'cdp' });
+      return [selected.selectedValue];
     }
     throw new Error('Unsupported page method: ' + m);
   }
@@ -267,6 +271,7 @@ export async function evaluateCode(code, pageId, sessionId) {
     '  click: function clickSel(sel, opts) { return __call("click", [sel, opts || {}]); },\n' +
     '  fill: function fillSel(sel, val) { return __call("fill", [sel, val]); },\n' +
     '  type: function typeSel(sel, val, opts) { return __call("type", [sel, val, opts || {}]); },\n' +
+    '  selectOption: function selectOption(sel, option) { return __call("selectOption", [sel, option]); },\n' +
     '  hover: function hoverSel(sel) { return __call("hover", [sel]); },\n' +
     '  title: function getTitle() { return __call("title", []); },\n' +
     '  url: function getUrl() { return __call("url", []); },\n' +
@@ -280,13 +285,20 @@ export async function evaluateCode(code, pageId, sessionId) {
     '});';
 
   var outPromise = vm.runInContext(vmBootstrap, sandbox, { timeout: 15000 });
-  var out = await Promise.race([
-    outPromise,
-    new Promise(function onVmTimeout(_, reject) {
-      setTimeout(function onVmTimeElapsed() {
-        reject(new Error('runPlaywrightCode execution timed out after 30s'));
-      }, 30000);
-    })
-  ]);
+  var timer;
+  function onVmTimeout(_, reject) {
+    function onVmTimeElapsed() {
+      reject(new Error('runPlaywrightCode execution timed out after 30s'));
+    }
+    timer = setTimeout(onVmTimeElapsed, 30000);
+  }
+  try {
+    var out = await Promise.race([
+      outPromise,
+      new Promise(onVmTimeout)
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
   return { evalResult: out !== undefined ? out : 'Executed Playwright snippet successfully.' };
 }

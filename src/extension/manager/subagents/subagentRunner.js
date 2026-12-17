@@ -37,7 +37,8 @@ export function spawnSubagent(options, parentContext) {
 
   var state = sr.getRegistryState();
   var subKey = parentSessionId + ':' + agentId;
-  if (state.subagents[subKey] && !state.subagents[subKey].result) {
+  var previous = state.subagents[subKey];
+  if (previous && (!previous.result || (previous.durable && !previous.committed && !previous.persistenceFailed))) {
     throw new Error("Subagent with id '" + agentId + "' is already running or active in this session.");
   }
 
@@ -252,8 +253,14 @@ export function spawnSubagent(options, parentContext) {
     return result;
   }
   record.promise = Promise.race([runSubagentTask(), stopped]).then(waitForCommit);
+  function reportChildError(error) {
+    record.persistenceFailed = true;
+    console.error('[SUBAGENT] Child could not be committed:', error.message);
+  }
+  record.promise.catch(reportChildError);
   return record;
 }
+
 
 export async function waitForSubagent(subagentId, parentSessionId) {
   var rec = sr.getSubagent(subagentId, parentSessionId);

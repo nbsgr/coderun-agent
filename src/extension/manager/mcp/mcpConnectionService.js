@@ -24,6 +24,7 @@ function scheduleToolsListRefresh(serverId, client) {
     if (state.activeClients[serverId] !== client) return;
     try {
       var cfg = await mc.loadConfig();
+      if (state.activeClients[serverId] !== client) return;
       var latestCfg = (cfg && cfg.servers && cfg.servers[serverId]) || { id: serverId, name: serverId };
       await mt.registerServerTools(client, latestCfg);
     } catch (refreshErr) {
@@ -74,6 +75,7 @@ export async function startServer(serverConfig) {
     var client = createMcpClient(clientConfig);
     client.setDisconnectHandler(function onClientDisconnect(info) {
       if (state.activeClients[serverId] !== client) return;
+      state.discoveries?.delete(serverId);
       var cur = state.serverStatusMap[serverId] || { tools: [], toolCount: 0 };
       state.serverStatusMap[serverId] = {
         connected: false,
@@ -84,6 +86,8 @@ export async function startServer(serverConfig) {
       };
     });
     client.setNotificationHandler(function onClientNotification(msg) {
+      if (state.activeClients[serverId] !== client) return;
+      if (state.pendingStartPromises[serverId]) return;
       if (msg && msg.method === 'notifications/tools/list_changed') {
         scheduleToolsListRefresh(serverId, client);
       }
@@ -100,17 +104,17 @@ export async function startServer(serverConfig) {
       };
 
       await client.start();
+      if (state.activeClients[serverId] !== client) throw new Error('[MCP] Start cancelled');
       var tools = await mt.registerServerTools(client, serverConfig);
       return { success: true, tools: tools };
     } catch (err) {
-      if (state.activeClients[serverId] === client) {
-        try {
-          client.stop();
-        } catch (stopErr) {
-          console.debug('[MCP] Failed start cleanup stop error:', stopErr ? stopErr.message : stopErr);
-        }
-        delete state.activeClients[serverId];
+      if (state.activeClients[serverId] !== client) return { success: false, error: 'Start cancelled' };
+      try {
+        client.stop();
+      } catch (stopErr) {
+        console.debug('[MCP] Failed start cleanup stop error:', stopErr ? stopErr.message : stopErr);
       }
+      delete state.activeClients[serverId];
       tr.unregisterMcpServer(serverId);
       state.serverStatusMap[serverId] = {
         connected: false,
@@ -120,17 +124,23 @@ export async function startServer(serverConfig) {
         toolCount: 0
       };
       return { success: false, error: err.message || String(err) };
-    } finally {
-      delete state.pendingStartPromises[serverId];
     }
   }
 
-  state.pendingStartPromises[serverId] = doStartServer();
-  return state.pendingStartPromises[serverId];
+  var start = doStartServer();
+  state.pendingStartPromises[serverId] = start;
+  try {
+    return await start;
+  } finally {
+    if (state.pendingStartPromises[serverId] === start) delete state.pendingStartPromises[serverId];
+  }
 }
 
 export function stopServer(serverId) {
   var state = mc.getMcpRuntimeState();
+  state.serverGenerations.set(serverId, (state.serverGenerations.get(serverId) || 0) + 1);
+  state.discoveries?.delete(serverId);
+  delete state.pendingStartPromises[serverId];
   if (state.listChangedTimers && state.listChangedTimers[serverId]) {
     clearTimeout(state.listChangedTimers[serverId]);
     delete state.listChangedTimers[serverId];
@@ -147,10 +157,14 @@ export function stopServer(serverId) {
   if (state.serverStatusMap[serverId]) {
     state.serverStatusMap[serverId].connected = false;
     state.serverStatusMap[serverId].connecting = false;
+    state.serverStatusMap[serverId].tools = [];
+    state.serverStatusMap[serverId].toolCount = 0;
   }
 }
 
 export async function addServer(serverData) {
+  var runtime = mc.getMcpRuntimeState();
+  var generation = runtime.generation;
   if (!serverData || !serverData.name) {
     throw new Error('Server name is required');
   }
@@ -179,7 +193,8 @@ export async function addServer(serverData) {
   cfg.servers[id] = serverData;
   await mc.saveConfigOrThrow(cfg, 'add ' + id);
 
-  var result = await startServer(serverData);
+  var result = generation === runtime.generation && serverData.enabled !== false
+    ? await startServer(serverData) : { success: false, disabled: true };
   return {
     id: id,
     server: serverData,
@@ -204,6 +219,9 @@ export async function removeServer(serverId) {
 }
 
 export async function toggleServer(serverId, enabled) {
+  var runtime = mc.getMcpRuntimeState();
+  var generation = runtime.generation;
+  var version = runtime.serverGenerations.get(serverId);
   var cfg = await mc.loadConfig();
   if (!cfg.servers || !cfg.servers[serverId]) {
     throw new Error('Server not found: ' + serverId);
@@ -213,6 +231,9 @@ export async function toggleServer(serverId, enabled) {
   await mc.saveConfigOrThrow(cfg, 'toggle ' + serverId);
 
   if (enabled) {
+    if (generation !== runtime.generation || version !== runtime.serverGenerations.get(serverId)) {
+      return { success: false, error: 'Start cancelled' };
+    }
     return await startServer(cfg.servers[serverId]);
   }
   stopServer(serverId);
@@ -252,6 +273,7 @@ export async function toggleServerTool(serverId, toolName, enabled) {
 
   await mc.saveConfigOrThrow(cfg, 'toggleTool ' + toolName);
 
+  state.discoveries?.delete(serverId);
   var status = state.serverStatusMap[serverId];
   var namespacedName = 'mcp__' + serverId + '__' + toolName;
   if (status && status.tools) {
@@ -259,7 +281,7 @@ export async function toggleServerTool(serverId, toolName, enabled) {
       if (status.tools[k].name === toolName) {
         status.tools[k].enabled = !!enabled;
         if (enabled) {
-          if (status.tools[k].descriptor) {
+          if (status.connected && state.activeClients[serverId] && status.tools[k].descriptor) {
             tr.register(status.tools[k].descriptor);
           }
         } else {
@@ -274,9 +296,22 @@ export async function toggleServerTool(serverId, toolName, enabled) {
 }
 
 export async function refreshServer(serverId) {
+  var runtime = mc.getMcpRuntimeState();
+  var generation = runtime.generation;
+  var version = runtime.serverGenerations.get(serverId);
   var cfg = await mc.loadConfig();
+  if (runtime.generation !== generation || runtime.serverGenerations.get(serverId) !== version) {
+    return { success: false, error: 'Refresh cancelled' };
+  }
   if (!cfg.servers || !cfg.servers[serverId]) {
     throw new Error('Server not found: ' + serverId);
+  }
+  var state = mc.getMcpRuntimeState();
+  var client = state.activeClients[serverId];
+  if (cfg.servers[serverId].enabled === false) return { success: false, disabled: true };
+  if (client && state.serverStatusMap[serverId]?.connected) {
+    var tools = await mt.registerServerTools(client, cfg.servers[serverId]);
+    return { success: true, tools };
   }
   return await startServer(cfg.servers[serverId]);
 }
@@ -391,7 +426,9 @@ export async function initMcpManager() {
   var state = mc.getMcpRuntimeState();
   if (state.isInitialized) return;
 
+  var generation = state.generation;
   var cfg = await mc.loadConfig();
+  if (generation !== state.generation) return;
   var servers = cfg.servers || {};
   var startPromises = [];
 
@@ -404,11 +441,15 @@ export async function initMcpManager() {
     }
   }
   await Promise.allSettled(startPromises);
-  state.isInitialized = true;
+  if (generation === state.generation) state.isInitialized = true;
 }
 
 export function stopAllServers() {
   var state = mc.getMcpRuntimeState();
+  // Invalidate reconnects already waiting on configuration or transport setup.
+  state.generation++;
+  state.serverGenerations.clear();
+  state.reconnectServerFn = null;
   if (state.listChangedTimers) {
     for (var tid in state.listChangedTimers) {
       clearTimeout(state.listChangedTimers[tid]);
@@ -423,6 +464,8 @@ export function stopAllServers() {
     }
     tr.unregisterMcpServer(id);
   }
+  state.discoveries?.clear();
+  state.pendingStartPromises = {};
   state.activeClients = {};
   state.serverStatusMap = {};
   state.isInitialized = false;

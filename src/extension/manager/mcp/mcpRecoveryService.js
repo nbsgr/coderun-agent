@@ -21,7 +21,8 @@ function isRecoverableMcpError(err) {
 }
 
 // Attempt a single mutex-guarded MCP server restart and return the fresh active client
-async function tryReconnectClient(serverId) {
+async function tryReconnectClient(serverId, isCurrent) {
+  if (!isCurrent()) return null;
   var state = mc.getMcpRuntimeState();
   var reconnectFn = state.reconnectServerFn;
   if (typeof reconnectFn !== 'function') {
@@ -29,11 +30,11 @@ async function tryReconnectClient(serverId) {
   }
   var cfg = await mc.loadConfig();
   var serverCfg = cfg && cfg.servers ? cfg.servers[serverId] : null;
-  if (!serverCfg || serverCfg.enabled === false) {
+  if (!isCurrent() || !serverCfg || serverCfg.enabled === false) {
     return null;
   }
   var restartResult = await reconnectFn(serverCfg);
-  if (!restartResult || !restartResult.success) {
+  if (!isCurrent() || !restartResult || !restartResult.success) {
     return null;
   }
   return state.activeClients[serverId] || null;
@@ -41,12 +42,19 @@ async function tryReconnectClient(serverId) {
 
 // Call an MCP tool and automatically recover once if the backing server crashed mid-session
 export async function callMcpToolWithRecovery(client, serverId, rawToolName, args) {
+  var state = mc.getMcpRuntimeState();
+  var generation = state.generation;
+  var version = state.serverGenerations.get(serverId);
+  function isCurrent() {
+    return generation === state.generation && version === state.serverGenerations.get(serverId);
+  }
   var activeClient = client;
   var needsInitialReconnect = !activeClient ||
     (typeof activeClient.getStatus === 'function' && !activeClient.getStatus().connected);
 
   if (needsInitialReconnect) {
-    var revived = await tryReconnectClient(serverId);
+    var revived = await tryReconnectClient(serverId, isCurrent);
+    if (!isCurrent()) throw new Error('[MCP] Reconnect cancelled');
     if (revived) {
       activeClient = revived;
     }
@@ -58,7 +66,7 @@ export async function callMcpToolWithRecovery(client, serverId, rawToolName, arg
     if (!isRecoverableMcpError(firstErr)) {
       throw firstErr;
     }
-    var recovered = await tryReconnectClient(serverId);
+    var recovered = await tryReconnectClient(serverId, isCurrent);
     if (!recovered) {
       throw firstErr;
     }

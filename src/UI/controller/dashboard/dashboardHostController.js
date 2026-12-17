@@ -12,9 +12,8 @@ import * as ms from '../../manager/models/modelSelector.js';
 import * as rp from '../../manager/rules/rulesPanelManager.js';
 import * as ps from '../../manager/settings/providerSettings.js';
 import * as sv from '../../manager/subagents/dashboardSubagentsView.js';
-import * as sh from '../../manager/subagents/subagentSessionHelpers.js';
+import * as cq from '../../manager/subagents/childRequests.js';
 import * as tr from '../../manager/tools/toolCardRenderer.js';
-import * as mc from '../../manager/subagents/matchesChildSession.js';
 import * as tz from '../../manager/traces/subagentTracesView.js';
 import * as tv from '../../manager/traces/tracesView.js';
 
@@ -195,7 +194,7 @@ export function handleWindowMessage(event) {
           if (mId) parsedModels.push(mId);
           var ctx = item.context_window || item.context_length || item.inputTokenLimit;
           if (ctx && mId) {
-            ds.state.modelContextWindows[mId] = ctx;
+            ds.state.modelContextWindows[ds.modelMetadataKey(mId, currentProv)] = ctx;
           }
           if (mId) {
             var modVal = item.modality || '';
@@ -205,7 +204,7 @@ export function handleWindowMessage(event) {
               else if (/(?:^|[-_])embed(?:ding)?(?:[-_]|$)|text-similarity|bge-/i.test(mId)) modVal = 'embedding';
               else modVal = 'chat';
             }
-            ds.state.modelModalities[mId] = modVal;
+            ds.state.modelModalities[ds.modelMetadataKey(mId, currentProv)] = modVal;
           }
         } else if (item) {
           var itemStr = String(item);
@@ -214,7 +213,7 @@ export function handleWindowMessage(event) {
           if (/(?:^|[-_])video(?:[-_]|$)|sora|kling|runway|cogvideo|luma|pika/i.test(itemStr)) modVal2 = 'video';
           else if (/(?:^|[-_])image(?:[-_]|$)|dall-?e|imagen|flux|stable-diffusion|sdxl/i.test(itemStr)) modVal2 = 'image';
           else if (/(?:^|[-_])embed(?:ding)?(?:[-_]|$)|text-similarity|bge-/i.test(itemStr)) modVal2 = 'embedding';
-          ds.state.modelModalities[itemStr] = modVal2;
+          ds.state.modelModalities[ds.modelMetadataKey(itemStr, currentProv)] = modVal2;
         }
       }
       ds.state.modelsByProvider[currentProv] = parsedModels;
@@ -372,94 +371,9 @@ export function handleWindowMessage(event) {
       }
     }
   }
-  if (message.type === "loadedSubagents") {
-    if (message.sessionId && message.subagents && Array.isArray(message.subagents)) {
-      try {
-        var incSubs = message.subagents;
-        var curSubs = JSON.parse(sh.readDashboardSubagentStorage("coderun_subagents_" + message.sessionId) || "[]");
-        var mergedSubs = curSubs.slice();
-        for (var is = 0; is < incSubs.length; is++) {
-          var incSub = incSubs[is];
-          var fIdx = -1;
-          for (var cs = 0; cs < mergedSubs.length; cs++) {
-            if (mc.matchesChildSession(mergedSubs[cs], incSub)) {
-              fIdx = cs;
-              break;
-            }
-          }
-          if (fIdx >= 0) {
-            var existingDiffs = (mergedSubs[fIdx].diffs || []).slice();
-            var incomingDiffs = incSub.diffs || [];
-            var mergedDiffs = existingDiffs.slice();
-            for (var ind = 0; ind < incomingDiffs.length; ind++) {
-              var incD = incomingDiffs[ind];
-              var foundDiff = false;
-              for (var md = 0; md < mergedDiffs.length; md++) {
-                if (mergedDiffs[md].id === incD.id) {
-                  foundDiff = true;
-                  if (mergedDiffs[md].status && mergedDiffs[md].status !== 'pending' && incD.status === 'pending') {
-                    incD.status = mergedDiffs[md].status;
-                  }
-                  mergedDiffs[md] = Object.assign({}, mergedDiffs[md], incD);
-                  break;
-                }
-              }
-              if (!foundDiff) {
-                mergedDiffs.push(incD);
-              }
-            }
-            mergedSubs[fIdx] = Object.assign({}, mergedSubs[fIdx], incSub);
-            if (mergedDiffs.length > 0) {
-              mergedSubs[fIdx].diffs = mergedDiffs;
-            }
-          } else {
-            mergedSubs.push(incSub);
-          }
-        }
-        sh.writeDashboardSubagentStorage("coderun_subagents_" + message.sessionId, JSON.stringify(mergedSubs));
-        var subContainer = document.getElementById("subagents-area-container");
-        if (subContainer && subContainer.style.display !== "none" && ds.state.activeConversationId === message.sessionId) {
-          sv.renderSubagentsView(subContainer);
-        }
-      } catch (loadSubErr) {
-        console.debug('[DASHBOARD] Non-fatal loadedSubagents merge error:', loadSubErr ? loadSubErr.message : loadSubErr);
-      }
-    }
-  }
-  if (message.type === "loadedSubagentTraces") {
-    if (message.sessionId && message.traces && Array.isArray(message.traces)) {
-      try {
-        var incTraces = message.traces;
-        var curSubTraces = JSON.parse(sh.readDashboardSubagentStorage("coderun_subagent_traces_" + message.sessionId) || "[]");
-        var mergedSubTraces = curSubTraces.slice();
-        for (var st = 0; st < incTraces.length; st++) {
-          var incT = incTraces[st];
-          var sFound = -1;
-          for (var cut = 0; cut < mergedSubTraces.length; cut++) {
-            if (mergedSubTraces[cut].id === incT.id) {
-              sFound = cut;
-              break;
-            }
-          }
-          if (sFound >= 0) {
-            mergedSubTraces[sFound] = incT;
-          } else {
-            mergedSubTraces.push(incT);
-          }
-        }
-        sh.writeDashboardSubagentStorage("coderun_subagent_traces_" + message.sessionId, JSON.stringify(mergedSubTraces));
-        var subTracesContainer = document.getElementById("subagent-traces-area-container");
-        if (subTracesContainer && subTracesContainer.style.display !== "none" && ds.state.activeConversationId === message.sessionId) {
-          tz.renderSubagentTracesView(subTracesContainer);
-        }
-        var subagentsArea = document.getElementById("subagents-area-container");
-        if (subagentsArea && subagentsArea.style.display !== "none" && ds.state.activeConversationId === message.sessionId) {
-          sv.renderSubagentsView(subagentsArea);
-        }
-      } catch (loadTrErr) {
-        console.debug('[DASHBOARD] Non-fatal loadedSubagentTraces merge error:', loadTrErr ? loadTrErr.message : loadTrErr);
-      }
-    }
+  if (message.type === 'loadedSubagents' || message.type === 'loadedSubagentTraces') {
+    cq.receiveChildren(message);
+    return;
   }
   if (message.type === "subagent_event" || message.type === "subagentEvent") {
     sv.handleSubagentEvent(message.event || message);

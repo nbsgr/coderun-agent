@@ -25,9 +25,8 @@ function matchesTerminalMessage(msg, exitUpdate) {
   }
   var targetTaskId = exitUpdate.taskId || exitUpdate.task_id || exitUpdate.terminalId || '';
   var msgTaskId = res.task_id || res.taskId || '';
-  if (targetTaskId && msgTaskId) {
-    return msgTaskId === targetTaskId;
-  }
+  // A missing identifier cannot match an identified execution.
+  if (targetTaskId || msgTaskId) return msgTaskId === targetTaskId;
   if (typeof exitUpdate.background === 'boolean' && typeof res.background === 'boolean') {
     return res.background === exitUpdate.background;
   }
@@ -48,28 +47,32 @@ export function reconcileTerminalMessageStatus(sessionCtx, exitUpdate) {
   var isStopped = Boolean(exitUpdate.stopped || exitUpdate.cancelled || exitCode === 130);
   var nextStatus = isStopped
     ? 'stopped'
-    : (exitCode === 0 ? 'completed' : 'failed');
+    : (exitCode == null ? 'unknown' : (exitCode === 0 ? 'completed' : 'failed'));
   var changed = false;
+  var match = -1;
 
   for (var i = mirror.length - 1; i >= 0; i--) {
     var msg = mirror[i];
     if (!matchesTerminalMessage(msg, exitUpdate)) {
       continue;
     }
-    var updatedResult = Object.assign({}, msg.result, {
+    if (match !== -1) return false;
+    match = i;
+  }
+  if (match !== -1) {
+    var matched = mirror[match];
+    var updatedResult = Object.assign({}, matched.result, {
       status: nextStatus,
+      outcomeStatus: nextStatus === 'completed' ? 'succeeded' : nextStatus,
       success: nextStatus === 'completed',
-      exit_code: exitCode !== undefined ? exitCode : msg.result.exit_code,
-      exitCode: exitCode !== undefined ? exitCode : msg.result.exitCode
+      exit_code: exitCode !== undefined ? exitCode : matched.result.exit_code,
+      exitCode: exitCode !== undefined ? exitCode : matched.result.exitCode
     });
     if (isStopped && !updatedResult.stopped) {
       updatedResult.stopped = true;
     }
-    mirror[i] = Object.assign({}, msg, { result: updatedResult });
+    mirror[match] = Object.assign({}, matched, { result: updatedResult });
     changed = true;
-    if (exitUpdate.taskId || exitUpdate.task_id || exitUpdate.terminalId) {
-      break;
-    }
   }
 
   return changed;

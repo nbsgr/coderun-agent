@@ -30,7 +30,7 @@ function handleHealthCheckData(data) {
       if (mName) allModels.push(mName);
       if (typeof mItem === 'object' && mName) {
         var ctx = mItem.context_window || mItem.context_length || (mItem.details && mItem.details.context_length);
-        if (ctx) ds.state.modelContextWindows[mName] = ctx;
+        if (ctx) ds.state.modelContextWindows[ds.modelMetadataKey(mName, 'ollama')] = ctx;
       }
     }
   }
@@ -50,7 +50,7 @@ function handleHealthCheckError() {
   updateModelSelectValue();
 }
 
-function checkHealth() {
+export function checkHealth() {
   if (ds.state.isVsCode && window.VSCODE_API) {
     window.VSCODE_API.postMessage({ type: "checkHealth" });
     return;
@@ -186,7 +186,7 @@ function createModelItemElement(modelName, providerName, isPinned) {
   nameSpan.title = modelName + (isSelected ? " (Currently selected)" : "");
   item.appendChild(nameSpan);
 
-  var mod = (ds.state.modelModalities && ds.state.modelModalities[modelName]) || '';
+  var mod = (ds.state.modelModalities && ds.state.modelModalities[ds.modelMetadataKey(modelName, providerName)]) || '';
   if (!mod) {
     if (/(?:^|[-_])video(?:[-_]|$)|sora|kling|runway|cogvideo|luma|pika/i.test(modelName)) mod = 'video';
     else if (/(?:^|[-_])image(?:[-_]|$)|dall-?e|imagen|flux|stable-diffusion|sdxl/i.test(modelName)) mod = 'image';
@@ -426,7 +426,7 @@ export function updateModelSelectValue() {
       modelInput.placeholder = "Select model...";
       modelInput.disabled = false;
 
-      var curMod = (ds.state.modelModalities && ds.state.modelModalities[ds.state.selectedModel]) || '';
+      var curMod = (ds.state.modelModalities && ds.state.modelModalities[ds.modelMetadataKey(ds.state.selectedModel)]) || '';
       if (!curMod) {
         if (/(?:^|[-_])video(?:[-_]|$)|sora|kling/i.test(ds.state.selectedModel || '')) curMod = 'video';
         else if (/(?:^|[-_])image(?:[-_]|$)|dall-?e|flux/i.test(ds.state.selectedModel || '')) curMod = 'image';

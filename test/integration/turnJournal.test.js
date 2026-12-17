@@ -29,7 +29,10 @@ async function verifyInterruptedTurn() {
     at.equal((await lj.listTurnJournals(context)).length, 0);
     await writer.close(false);
     at.equal((await lj.listTurnJournals(context)).length, 1);
-    await rj.recoverTurnJournals(context, cs.saveConversationDeltaOnHost);
+    var receipt = await rj.recoverTurnJournals(context, cs.saveConversationDeltaOnHost, writer.file);
+    at.equal(receipt.revision, JSON.parse(values.coderun_conversations)[0].revision);
+    at.ok(receipt.revision > 0);
+    at.equal(receipt.totalMessageCount, 2);
     await rj.recoverTurnJournals(context, cs.saveConversationDeltaOnHost);
     var messages = JSON.parse(values.coderun_conversations)[0].messages;
     at.equal(messages.length, 2);

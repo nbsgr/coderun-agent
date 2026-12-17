@@ -22,6 +22,7 @@ export async function installChildRepair(root, repair) {
     if (await digest(file) !== checksums[relative]) throw new Error('Source changed during backup');
   }
   var context = { globalStorageUri: { fsPath: backup } };
+  await fs.mkdir(pa.join(root, 'chats', 'journal'), { recursive: true });
   var staged = [];
   for (var entry of repair.plan) {
     var stream = await oj.openTurnJournal(context, entry.parent, cr.randomUUID(), true);

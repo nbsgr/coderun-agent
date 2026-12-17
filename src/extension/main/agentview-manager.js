@@ -74,6 +74,9 @@ function handleResolveWebviewView(webviewView, context, statusBarItem) {
   currentWebviewView = webviewView;
   var webview = webviewView.webview;
 
+  // VS Code may render the current document while applying webview options.
+  // Supply a script-free initial policy before enabling the dashboard.
+  webview.html = `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'"></head><body></body></html>`;
   webview.options = {
     enableScripts: true,
     localResourceRoots: getWebviewLocalResourceRoots(context.extensionUri, context)

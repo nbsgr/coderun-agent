@@ -3,6 +3,7 @@
 // from finished background subagents, and blocking until sync subagents complete.
 // getDelegationReason also lives here — it is delegation-domain logic.
 
+import * as ci from './childResponseId.js';
 import * as subagentManager from './subagentManager.js';
 import * as shu from './subagentHistoryUpdater.js';
 import { EVENT_TYPES } from '../config/constants.js';
@@ -97,7 +98,7 @@ export function collectFinishedSubagents(pendingSyncSubagents, sessionId, sendEv
   for (var i = pendingSyncSubagents.length - 1; i >= 0; i--) {
     var pSub = pendingSyncSubagents[i];
     var subRec = subagentManager.getSubagent(pSub.id, sessionId);
-    if (!subRec) continue;
+    if (!subRec || (subRec.durable && !subRec.committed)) continue;
     var isFinished = subRec.status === 'completed' || subRec.status === 'failed' ||
       subRec.status === 'stopped' || subRec.result;
     if (!isFinished) continue;
@@ -112,9 +113,10 @@ export function collectFinishedSubagents(pendingSyncSubagents, sessionId, sendEv
     var sName = subRes.name || pSub.name || pSub.id;
     var sRole = subRes.role || pSub.role || 'coder';
     var sStatus = subRes.status || (subRes.success !== false ? 'completed' : 'failed');
-    var sCallId = 'call_resp_' + pSub.id;
+    var sCallId = subRes.responseCallId || ci.childResponseId(subRec.sessionId);
 
     var respArgs = {
+      subagentSessionId: subRec.sessionId,
       id: pSub.id,
       name: sName,
       role: sRole,
@@ -215,8 +217,9 @@ export async function waitForPendingSubagents(
       var wsName = waitSubRes.name || waitSub.name || waitSub.id;
       var wsRole = waitSubRes.role || waitSub.role || 'coder';
       var wsStatus = waitSubRes.status || (waitSubRes.success !== false ? 'completed' : 'failed');
-      var wsCallId = 'call_resp_' + waitSub.id;
+      var wsCallId = waitSubRes.responseCallId || ci.childResponseId(waitSubRes.sessionId || subagentManager.getSubagent(waitSub.id, sessionId)?.sessionId);
       var wsRespArgs = {
+        subagentSessionId: waitSubRes.sessionId,
         id: waitSub.id,
         name: wsName,
         role: wsRole,
@@ -282,7 +285,7 @@ export async function waitForPendingSubagents(
 
     } catch (wErr) {
       console.warn('[DELEGATION ENGINE] Error waiting for subagent:', wErr.message);
-      var failCallId = 'call_resp_' + waitSub.id;
+      var failCallId = ci.childResponseId();
       var failErrMsg = (wErr && wErr.message) ? wErr.message : 'Subagent execution or wait failed';
       var failRole = waitSub.role || 'subagent';
       var failName = waitSub.name || waitSub.id;

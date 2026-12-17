@@ -29,7 +29,7 @@ function buildTurnToolResponseMap(messages) {
   return map;
 }
 
-function findMatchingToolResponse(messages, toolId, assistantMsgIndex, toolCallIndex, responseMap) {
+export function findMatchingToolResponse(messages, toolId, assistantMsgIndex, toolCallIndex, responseMap) {
   if (!messages) return null;
   if (toolId) {
     if (responseMap && responseMap[toolId]) {
@@ -40,6 +40,8 @@ function findMatchingToolResponse(messages, toolId, assistantMsgIndex, toolCallI
         return messages[i];
       }
     }
+    // Never attach another execution's response to a known call.
+    return null;
   }
   var toolMessageCount = 0;
   for (var i = assistantMsgIndex + 1; i < messages.length; i++) {

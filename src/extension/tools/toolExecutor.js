@@ -789,7 +789,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       command: args.command || args.file_path || args.folder_path || args.pattern || '',
       input: args,
       output: lastResult?.content ?? lastResult?.output ?? toolResText,
-      rawResult: sessionCtx?.agentIdentity?.agentType === 'subagent' ? lastResult : undefined,
+      rawResult: lastResult,
       success: isToolSuccess,
       outcomeStatus: finalOutcome,
       durationMs: toolDuration,

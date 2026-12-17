@@ -134,10 +134,19 @@ function isPotentiallyDangerousTool(toolName, description) {
 export async function registerServerTools(client, serverConfig) {
   var state = mc.getMcpRuntimeState();
   var serverId = serverConfig.id || serverConfig.name;
-  tr.unregisterMcpServer(serverId);
-
+  // Keep the previous registry usable until discovery and validation both succeed.
+  state.discoveries ||= new Map();
+  var owner = {};
+  var managed = state.activeClients[serverId] === client;
+  if (state.activeClients[serverId] && !managed) throw new Error('[MCP] Discovery superseded');
+  state.discoveries.set(serverId, owner);
   var listResult = await client.listTools();
-  var rawTools = (listResult && listResult.tools) || [];
+  if (state.discoveries.get(serverId) !== owner || (managed && state.activeClients[serverId] !== client)) {
+    throw new Error('[MCP] Discovery superseded');
+  }
+  if (!Array.isArray(listResult?.tools)) throw new Error('[MCP] Invalid tool list');
+  var rawTools = listResult.tools;
+  var names = new Set();
   var discoveredTools = [];
 
   var alwaysAllow = !!serverConfig.alwaysAllow;
@@ -149,6 +158,8 @@ export async function registerServerTools(client, serverConfig) {
 
   for (var i = 0; i < rawTools.length; i++) {
     var t = rawTools[i];
+    if (typeof t?.name !== 'string' || !t.name.trim() || names.has(t.name)) throw new Error('[MCP] Invalid tool name');
+    names.add(t.name);
     var namespacedName = 'mcp__' + serverId + '__' + t.name;
     var inputSchema = t.inputSchema || {};
     var props = inputSchema.properties || {};
@@ -182,9 +193,6 @@ export async function registerServerTools(client, serverConfig) {
       handler: createMcpHandler(client, t.name, serverId)
     };
 
-    if (!isToolDisabled) {
-      tr.register(descriptor);
-    }
 
     discoveredTools.push({
       name: t.name,
@@ -197,6 +205,11 @@ export async function registerServerTools(client, serverConfig) {
     });
   }
 
+  // The swap is synchronous. No request can observe an intermediate tool list.
+  tr.unregisterMcpServer(serverId);
+  for (var tool of discoveredTools) {
+    if (tool.enabled) tr.register(tool.descriptor);
+  }
   state.serverStatusMap[serverId] = {
     connected: true,
     error: null,

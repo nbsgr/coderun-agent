@@ -5,6 +5,7 @@
 // ==========================================
 // SUBAGENT STORAGE & HTML ESCAPING HELPERS
 // ==========================================
+import * as pt from './preferChildTrace.js';
 
 export function escHtml(value) {
   return String(value == null ? '' : value)
@@ -101,6 +102,7 @@ export function getSubagentListForSession(sessionId) {
             tr.agentId && (list[l].agentId === tr.agentId || list[l].id === tr.agentId)) {
           found = true;
           // Merge trace steps & thinking into subagent object
+          if (!pt.preferChildTrace(list[l].trace, tr, list[l].status)) break;
           list[l].trace = tr;
           if (tr.status && list[l].status !== 'paused') {
             list[l].status = tr.status;

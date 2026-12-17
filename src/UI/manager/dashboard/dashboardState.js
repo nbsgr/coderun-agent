@@ -138,9 +138,14 @@ export var sharedGenId = (typeof window !== "undefined" && window.sharedGenId) ?
 
 export var hooks = {};
 
-export function getModelContextWindow(modelName) {
+// Encode both names so compatible providers with colons cannot collide.
+export function modelMetadataKey(modelName, provider) {
+  return JSON.stringify([provider || state.selectedProvider || state.provider || state.settings?.provider || 'ollama', modelName]);
+}
+
+export function getModelContextWindow(modelName, provider) {
   if (!modelName || !state.modelContextWindows) return null;
-  return state.modelContextWindows[modelName] || null;
+  return state.modelContextWindows[modelMetadataKey(modelName, provider)] || null;
 }
 
 export function webviewAlert(message) {

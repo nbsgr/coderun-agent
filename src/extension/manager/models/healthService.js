@@ -2,6 +2,7 @@
 // Executes provider health checks and status bar / webview status updates.
 // Pure functions, traditional function declarations only.
 
+import * as mf from '../../providers/modelDiscoveryFailure.js';
 import * as cf from '../../agents/config/config.js';
 import * as pm from '../../providers/providerManager.js';
 import * as sm from '../../repository/models/selectedModelStore.js';
@@ -39,8 +40,12 @@ async function resolveHealthCheckConfig(overrideConfig, extensionContext, option
   return await cf.getProviderConfigWithKey(extensionContext);
 }
 
-async function executeHealthCheck(cfg, cacheKey) {
-  console.log('[CODERUN] Checking health for provider:', cfg.provider, 'at', cfg.baseUrl, 'model:', cfg.model);
+function safeProviderName(provider) {
+  var name = String(provider || 'unknown').split(':')[0];
+  return /^[a-z0-9_-]{1,32}$/i.test(name) ? name : 'custom';
+}
+
+async function executeHealthCheck(cfg) {
   try {
     var provider = pm.createProvider(cfg);
     var models = await provider.listModels(cfg);
@@ -59,12 +64,11 @@ async function executeHealthCheck(cfg, cacheKey) {
         models: models
       }
     };
-    hc.setCachedHealth(cacheKey, onlineResult);
     return onlineResult;
   } catch (err) {
     var errMsg = err && err.message ? err.message : String(err || 'Connection failed');
-    console.error('[CODERUN] Health check failed for provider ' + cfg.provider + ' at ' + cfg.baseUrl + ':', errMsg);
-    hc.deleteCachedHealth(cacheKey);
+    // Endpoint paths, query strings and SDK errors can contain credentials or account IDs.
+    console.error('[CODERUN] Provider health check failed', safeProviderName(cfg.provider), mf.modelDiscoveryFailure(err));
     return {
       statusBar: {
         text: '$(warning) CodeRun (Offline)',
@@ -78,17 +82,32 @@ async function executeHealthCheck(cfg, cacheKey) {
         models: []
       }
     };
-  } finally {
-    hc.clearInFlightHealth(cacheKey);
   }
 }
 
+var latestRequest = new Map();
+var requestNumber = 0;
+
+// Capture order before reading credentials. A slow secret lookup cannot supersede a newer selection.
 export async function checkProviderHealth(webview, overrideConfig, extensionContext, statusBarItem, options) {
+  if (options?.isCurrent && !options.isCurrent()) return null;
+  var ticket = ++requestNumber;
+  var requested = overrideConfig?.provider || options?.provider || sm.getSelectedProvider(extensionContext) || cf.getConfig().provider;
+  if (requested === 'qwen') requested = 'ollama';
+  // Reserve forced refreshes immediately, including while the credential store is locked.
+  if (options?.force && requested) {
+    latestRequest.set(requested, ticket);
+    hc.invalidateHealthCache(requested);
+  }
   var cfg = await resolveHealthCheckConfig(overrideConfig, extensionContext, options);
+  if (options?.isCurrent && !options.isCurrent()) return null;
+  if (ticket < latestRequest.get(cfg.provider)) return null;
+  latestRequest.set(cfg.provider, ticket);
   var forceRefresh = Boolean(options && options.force);
 
+  if (forceRefresh && cfg.provider && cfg.provider !== requested) hc.invalidateHealthCache(cfg.provider);
   if (!cfg.baseUrl) {
-    console.error('[CODERUN] Health check skipped for provider ' + (cfg.provider || 'none') + ': No baseUrl configured');
+    console.error('[CODERUN] Missing provider URL', safeProviderName(cfg.provider));
     var noUrlResult = {
       statusBar: {
         text: '$(warning) CodeRun (No URL)',
@@ -107,7 +126,7 @@ export async function checkProviderHealth(webview, overrideConfig, extensionCont
   }
 
   if (cf.needsApiKey(cfg.provider) && !cfg.apiKey) {
-    console.error('[CODERUN] Health check skipped for provider ' + cfg.provider + ': API key required but not set');
+    console.error('[CODERUN] Missing provider key', safeProviderName(cfg.provider));
     var noKeyResult = {
       statusBar: {
         text: '$(warning) CodeRun (No API Key)',
@@ -137,15 +156,27 @@ export async function checkProviderHealth(webview, overrideConfig, extensionCont
     var pending = hc.getInFlightHealth(cacheKey);
     if (pending) {
       var coalesced = await pending;
+      if (!coalesced || (options?.isCurrent && !options.isCurrent())) return null;
       applyStatusBar(statusBarItem, coalesced.statusBar);
       wr.postWebviewMessage(webview, coalesced.webviewPayload, '[HEALTH]');
       return coalesced;
     }
   }
 
-  var pendingCheck = executeHealthCheck(cfg, cacheKey);
+  // Only the latest request for this provider owns the cache and UI.
+  if (!forceRefresh) hc.invalidateHealthCache(cfg.provider);
+  async function publishCurrentCheck() {
+    var checked = await executeHealthCheck(cfg);
+    if (hc.getInFlightHealth(cacheKey) !== pendingCheck) return null;
+    hc.clearInFlightHealth(cacheKey);
+    if (options?.isCurrent && !options.isCurrent()) return null;
+    if (checked.webviewPayload.online) hc.setCachedHealth(cacheKey, checked);
+    return checked;
+  }
+  var pendingCheck = publishCurrentCheck();
   hc.setInFlightHealth(cacheKey, pendingCheck);
   var result = await pendingCheck;
+  if (!result) return null;
   applyStatusBar(statusBarItem, result.statusBar);
   wr.postWebviewMessage(webview, result.webviewPayload, '[HEALTH]');
   return result;

@@ -2,6 +2,7 @@
 // Loads, saves, compares, and synchronizes dashboard conversations and usage metadata.
 // Pure functions, traditional function declarations only.
 
+import * as cq from '../subagents/childRequests.js';
 import * as pu from './pendingMutations.js';
 import * as ds from './dashboardState.js';
 import * as sw from '../chats/slidingWindowController.js';
@@ -222,7 +223,7 @@ function sendConversationDeltaToHost(conv, upsertMessages, deltaMeta) {
   var msgSubset = Array.isArray(upsertMessages) ? upsertMessages : [];
   var portableConv = ms.sanitizeConversationsForStorage([Object.assign({ id: conv.id, messages: msgSubset })])[0] || { id: conv.id, messages: [] };
   var mutationId = globalThis.crypto.randomUUID();
-  pu.pending.set(conv.id, mutationId);
+  pu.begin(conv.id, mutationId);
   var deltaPayload = {
     mutationId,
     baseRevision: Number(conv.revision) || 0,
@@ -239,6 +240,7 @@ function sendConversationDeltaToHost(conv, upsertMessages, deltaMeta) {
     upsertMessages: Array.isArray(portableConv.messages) ? portableConv.messages : []
   };
   if (deltaMeta && typeof deltaMeta === 'object') {
+    if (deltaMeta.editMessageId) deltaPayload.editMessageId = deltaMeta.editMessageId;
     if (typeof deltaMeta.truncateFromSeq === 'number' && deltaMeta.truncateFromSeq > 0) {
       deltaPayload.truncateFromSeq = deltaMeta.truncateFromSeq;
     }
@@ -322,14 +324,8 @@ export function saveSelectedModel() {
 
 export function prefetchSubagentsAndTraces(sessionId) {
   if (!sessionId || !ds.state.isVsCode || !window.VSCODE_API) return;
-  if (!ds.state.loadingSubagents[sessionId]) {
-    ds.state.loadingSubagents[sessionId] = true;
-    window.VSCODE_API.postMessage({ type: "getSubagents", sessionId: sessionId });
-  }
-  if (!ds.state.loadingSubagentTraces[sessionId]) {
-    ds.state.loadingSubagentTraces[sessionId] = true;
-    window.VSCODE_API.postMessage({ type: "getSubagentTraces", sessionId: sessionId });
-  }
+  cq.requestChildren(sessionId, 'getSubagents');
+  cq.requestChildren(sessionId, 'getSubagentTraces');
 }
 
 function areConversationMessagesEqual(prevConv, nextConv) {
@@ -472,6 +468,17 @@ export function handleSingleConversationLoaded(msg) {
     delete ds.state.loadingConversationIds[convId];
   }
   var conv = msg && msg.conversation;
+  var existing = findConversationById(ds.state.conversations, convId);
+  var chat = globalThis.window?._chatCtxRegistry?.[convId];
+  // A delayed read cannot replace a newer revision, an unacknowledged edit or a live stream.
+  if (msg?.error) {
+    sc.showCommitState(chat, 'Load failed');
+    console.error('[CHAT] Conversation load failed', convId, msg.error);
+    globalThis.window?.webviewAlert?.('Unable to load this conversation. ' + msg.error);
+    return;
+  }
+  if (existing && !existing.isSummaryOnly && (pu.pending.has(convId) || chat?.S?.isStreaming ||
+      (conv && (Number(conv.revision) || 0) < (Number(existing.revision) || 0)))) return;
   if (!conv || !conv.id) {
     if (convId && ds.state.activeConversationId === convId && typeof ds.hooks.selectConversation === 'function') {
       ds.hooks.selectConversation(null);
@@ -479,6 +486,7 @@ export function handleSingleConversationLoaded(msg) {
     return;
   }
 
+  pu.failed.delete(convId);
   conv.isSummaryOnly = false;
   if (Array.isArray(conv.messages)) {
     var cleanMsgs = [];
@@ -517,18 +525,16 @@ export function handleConversationDeltaAck(msg) {
   if (!msg || !msg.conversationId) return;
   var conv = findConversationById(ds.state.conversations, msg.conversationId);
   if (!conv) return;
-  if (Number.isInteger(msg.revision)) {
-    if (msg.revision < (Number(conv.revision) || 0)) return;
-    conv.revision = msg.revision;
-  }
-  var pending = pu.pending.get(conv.id);
-  var current = !pending || pending === msg.mutationId;
-  if (pending && current) pu.pending.delete(conv.id);
-  if (typeof msg.totalMessageCount === 'number' && msg.totalMessageCount >= 0) {
+  var rejected = Boolean(msg.conflicts?.length || msg.committed === false);
+  pu.settle(conv.id, msg.mutationId, rejected);
+  var stale = Number.isInteger(msg.revision) && msg.revision < (Number(conv.revision) || 0);
+  if (stale && !rejected) return;
+  if (Number.isInteger(msg.revision) && !stale) conv.revision = msg.revision;
+  if (!rejected && typeof msg.totalMessageCount === 'number' && msg.totalMessageCount >= 0) {
     conv.totalMessageCount = msg.totalMessageCount;
   }
   var assigns = Array.isArray(msg.seqAssigns) ? msg.seqAssigns : [];
-  if (assigns.length > 0 && Array.isArray(conv.messages)) {
+  if (!rejected && assigns.length > 0 && Array.isArray(conv.messages)) {
     var assignMap = Object.create(null);
     for (var ai = 0; ai < assigns.length; ai++) {
       var a = assigns[ai];
@@ -545,16 +551,14 @@ export function handleConversationDeltaAck(msg) {
   }
   var activeReg = (typeof window !== 'undefined' && window._chatCtxRegistry) ? window._chatCtxRegistry : null;
   var ackChatCtx = activeReg ? activeReg[msg.conversationId] : null;
-  if (!current) return;
-  if (msg.conflicts?.length || msg.committed === false) {
+  if (rejected) {
     var state = msg.conflicts?.length || /revision|conflict/i.test(msg.error || '') ? 'Conflict' : 'Save failed';
     sc.showCommitState(ackChatCtx, state);
-    if (state === 'Conflict' && !ackChatCtx?.S?.isStreaming && window.VSCODE_API) {
-      window.VSCODE_API.postMessage({ type: 'requestSingleConversation', conversationId: conv.id });
-    }
-    if (window.webviewAlert) window.webviewAlert(state + '. ' + (msg.error || 'Reload the conversation before editing.'));
+    // Keep the unsaved draft visible until the user explicitly reloads.
+    globalThis.window?.webviewAlert?.(state + '. ' + (msg.error || 'Reload the conversation before editing.'));
     return;
   }
+  if (pu.pending.has(conv.id) || pu.failed.has(conv.id)) return;
   if (ackChatCtx && (!ackChatCtx.S || !ackChatCtx.S.isStreaming)) {
     sc.showCommitState(ackChatCtx, 'Saved');
   }
@@ -572,6 +576,11 @@ export function applyHostTurnDeltaToStore(convId, deltaPayload, fallbackConv) {
   var conversation = findConversationById(ds.state.conversations, targetId) || fallbackConv || null;
   if (!conversation || conversation.isSummaryOnly === true) {
     return { updated: false, appended: 0 };
+  }
+  // Reject a delayed recovery before it can regress the visible messages or revision.
+  if (delta.type === 'recoveredTurn' && Number.isInteger(delta.revision)) {
+    if (delta.revision < (Number(conversation.revision) || 0)) return { updated: false, appended: 0 };
+    conversation.revision = delta.revision;
   }
   if (!Array.isArray(conversation.messages)) {
     conversation.messages = [];
@@ -630,6 +639,7 @@ export function applyHostTurnDeltaToStore(convId, deltaPayload, fallbackConv) {
 
   // A replay can supply a missing result before a reply already mounted in the UI.
   if (delta.type === 'recoveredTurn' && incoming.length) {
+    if (Number.isInteger(delta.totalMessageCount)) conversation.totalMessageCount = delta.totalMessageCount;
     var sequenced = [];
     for (var item of conversation.messages) {
       if (item.seq > 0) sequenced.push(item);

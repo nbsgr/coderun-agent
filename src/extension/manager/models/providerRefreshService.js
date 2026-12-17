@@ -35,10 +35,12 @@ function resolveRefreshTargetProviders(allConfigs) {
   return keys;
 }
 
+var activeBatch;
+
 async function checkOneSavedProvider(webview, provName, extensionContext, statusBarItem, options) {
   try {
-    var provCfg = await cf.getProviderConfigByName(extensionContext, provName);
-    return await hs.checkProviderHealth(webview, provCfg, extensionContext, statusBarItem, options);
+    if (!options.isCurrent()) return null;
+    return await hs.checkProviderHealth(webview, null, extensionContext, statusBarItem, { ...options, provider: provName });
   } catch (err) {
     console.error('[CODERUN] Failed refreshing provider ' + provName + ':', err && err.message ? err.message : String(err || 'Unknown error'));
     return null;
@@ -86,7 +88,13 @@ async function runWithConcurrencyLimit(taskFns, concurrencyLimit) {
 }
 
 async function executeRefreshAllProviderModels(webview, extensionContext, statusBarItem, forceRefresh) {
-  var checkOptions = forceRefresh ? { force: true } : undefined;
+  // Superseded workers must not launch new requests or dismiss a newer spinner.
+  var batch = {};
+  activeBatch = batch;
+  function isCurrent() {
+    return activeBatch === batch;
+  }
+  var checkOptions = { force: forceRefresh, isCurrent };
   var collectedPayloads = [];
   try {
     var allConfigs = cf.getAllProviderConfigs(extensionContext);
@@ -134,9 +142,9 @@ async function executeRefreshAllProviderModels(webview, extensionContext, status
         collectedPayloads.push(settled[j]);
       }
     }
-    return collectedPayloads;
+    return isCurrent() ? collectedPayloads : [];
   } finally {
-    wr.postWebviewMessage(webview, { type: 'modelsRefreshComplete' }, '[REFRESH]');
+    if (isCurrent()) wr.postWebviewMessage(webview, { type: 'modelsRefreshComplete' }, '[REFRESH]');
   }
 }
 
@@ -145,6 +153,9 @@ export async function refreshAllProviderModels(webview, extensionContext, status
   var existingRun = hc.getActiveRefreshPromise();
   if (!forceRefresh && existingRun) {
     var sharedPayloads = await existingRun;
+    if (hc.getActiveRefreshPromise() && hc.getActiveRefreshPromise() !== existingRun) {
+      return await refreshAllProviderModels(webview, extensionContext, statusBarItem, options);
+    }
     replayRefreshPayloads(webview, sharedPayloads);
     return sharedPayloads;
   }

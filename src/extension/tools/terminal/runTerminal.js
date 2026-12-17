@@ -72,7 +72,8 @@ export async function* runTerminalTool(args, context) {
 
   try {
     var result = await tm.executeCommand(command, timeout, background, isInteractive, sessionId, workspace, requestedCwd);
-    var toolSuccess = result.exitCode === 0 || (result.exitCode == null && result.success !== false);
+    var toolSuccess = result.exitCode === 0 || (result.exitCode == null && result.success === true &&
+      Boolean(result.waitingForInput || result.submitted || result.status === 'running' || background));
     var toolExitCode = result.exitCode;
     var toolStderr = result.stderr || '';
     var toolStdout = result.stdout || '';
@@ -89,6 +90,9 @@ export async function* runTerminalTool(args, context) {
       toolSuccess = false;
     } else if (result.cancelled === true || status === 'cancelled') {
       termOutcome = 'cancelled';
+      toolSuccess = false;
+    } else if (status === 'unknown') {
+      termOutcome = 'unknown';
       toolSuccess = false;
     } else if (!toolSuccess) {
       termOutcome = 'failed';

@@ -5,6 +5,7 @@
 // ==========================================
 // DASHBOARD SUBAGENT SESSION HELPERS
 // ==========================================
+import * as pt from './preferChildTrace.js';
 
 var fallbackSubagentMemData = {};
 var fallbackSubagentMemDirty = {};
@@ -74,6 +75,7 @@ export function getSubagentsForCurrentSession(sessionId) {
         if (tr.sessionId && list[l].sessionId ? list[l].sessionId === tr.sessionId :
             tr.agentId && (list[l].agentId === tr.agentId || list[l].id === tr.agentId)) {
           found = true;
+          if (!pt.preferChildTrace(list[l].trace, tr, list[l].status)) break;
           list[l].trace = tr;
           if (!list[l].name && tr.name) {
             list[l].name = tr.name;

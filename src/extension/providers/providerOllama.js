@@ -1,3 +1,4 @@
+import * as mf from './modelDiscoveryFailure.js';
 import OpenAI from 'openai';
 import { handleApiResponseError, safeReadJson } from '../agents/config/utils.js';
 import { getProviderTimeout } from './modelClassifier.js';
@@ -72,7 +73,7 @@ export async function fetchRunningPsContextLength(baseUrl, modelName) {
     var psData = await res.json();
     return rocl.extractContextFromPsPayload(psData, modelName);
   } catch (psErr) {
-    console.debug('[OLLAMA] /api/ps inspection skipped:', psErr ? psErr.message : psErr);
+    console.debug('[OLLAMA] /api/ps inspection skipped:', mf.modelDiscoveryFailure(psErr));
     return 0;
   }
 }
@@ -99,7 +100,7 @@ async function fetchShowContextLength(baseUrl, modelName) {
       }
     }
   } catch (showErr) {
-    console.debug('[OLLAMA] /api/show context lookup skipped for', modelName, ':', showErr ? showErr.message : showErr);
+    console.debug('[OLLAMA] /api/show context lookup skipped for', modelName, ':', mf.modelDiscoveryFailure(showErr));
   }
   return 0;
 }
@@ -139,7 +140,7 @@ export async function listModels(config) {
       if (tagModels.length) return tagModels;
     }
   } catch (tagsErr) {
-    console.debug('[OLLAMA] /api/tags fallback to /v1/models:', tagsErr ? tagsErr.message : tagsErr);
+    console.debug('[OLLAMA] /api/tags fallback to /v1/models:', mf.modelDiscoveryFailure(tagsErr));
   }
 
   try {
@@ -155,7 +156,7 @@ export async function listModels(config) {
       if (models.length) return models;
     }
   } catch (v1Err) {
-    console.debug('[OLLAMA] /v1/models list failed:', v1Err ? v1Err.message : v1Err);
+    console.debug('[OLLAMA] /v1/models list failed:', mf.modelDiscoveryFailure(v1Err));
   }
 
   throw new Error('Could not list Ollama models. Check that Ollama is running.');

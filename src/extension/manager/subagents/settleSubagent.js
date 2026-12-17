@@ -27,8 +27,8 @@ export function settleSubagent(record, loop, error) {
     trace = et.finishRun(sid, status, { filesTouched: mm.getFilesModified(sid), error: error?.message });
   }
   record.trace = trace || record.trace || et.getTraces(sid)?.at(-1);
-  var identity = record.identity;
   if (record.trace) {
+    var identity = record.identity;
     Object.assign(record.trace, { parentSessionId: record.parentSessionId, agentType: 'subagent',
       agentId: record.agentId, role: identity.role, name: identity.name, task: identity.task });
   }
@@ -36,10 +36,23 @@ export function settleSubagent(record, loop, error) {
   if (record.resolveStop && record.abortController.stopped) record.resolveStop(record.result);
   record.resolveStop = null;
   record.finishedTools?.clear();
-  record.durable = persistCompletion(record, loop, record.persistRecord(record));
+  record.durable = persistCompletion(record, loop).then(publishCompletion);
   record.durable.catch(reportFailure);
+  return record.result;
+}
+
+// Only publish terminal events after the child journal and registry have acknowledged the result.
+function publishCompletion(record) {
+  var identity = record.identity;
+  var status = record.status;
+  var sid = record.sessionId;
+  record.committed = true;
   if (record.trace && !record.finalTraceSent) {
     notifyParent(record, { type: 'trace_updated', sessionId: sid, trace: record.trace });
+  }
+  if (record.pendingDone) {
+    notifyParent(record, record.pendingDone);
+    record.pendingDone = null;
   }
   var eventType = status === 'completed' ? 'subagent_completed' : 'subagent_failed';
   if (status === 'stopped' || status === 'cancelled' || status === 'interrupted') eventType = 'subagent_stopped';
@@ -62,15 +75,21 @@ function notifyParent(record, event) {
 }
 
 // Wait for durable child events, the registry and trace before acknowledging completion.
-async function persistCompletion(record, loop, registry) {
+async function persistCompletion(record, loop) {
   if (record.opening) await record.opening;
   var writer = record.journal;
   if (writer) {
     writer.record('child_result', { sessionId: record.sessionId, status: record.status,
-      completedAt: record.completedAt, loopResult: loop || record.result });
+      completedAt: record.completedAt, reason: record.stopReason, result: record.result, loopResult: loop || record.result });
   }
-  await Promise.all([writer?.finish?.(), registry, record.trace && et.saveTraceToDisk(null, record.sessionId)]);
-  if (registry === false) throw new Error('Child registry persistence failed');
+  var flushed = writer?.finish ? writer.finish() : writer?.flush?.();
+  var writes = await Promise.allSettled([flushed, record.trace && et.saveTraceToDisk(null, record.sessionId)]);
+  for (var write of writes) {
+    if (write.status === 'rejected') throw write.reason;
+  }
+  if (record.trace && !writes[1].value) throw new Error('Child trace persistence failed');
+  if (await record.persistRecord(record) === false) throw new Error('Child registry persistence failed');
+  return record;
 }
 
 function reportFailure(error) {

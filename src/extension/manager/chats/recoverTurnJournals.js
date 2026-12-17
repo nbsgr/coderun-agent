@@ -8,11 +8,11 @@ import * as rs from './recovery/recoverSingleTurn.js';
 export async function recoverTurnJournals(context, save, onlyFile) {
   var files = onlyFile ? [onlyFile] : await lj.listTurnJournals(context);
   var failures = [];
-  var restored = [];
+  var restored = { messages: [] };
   for (var file of files) {
     try {
-      var records = await rs.recoverSingleTurn(context, save, file);
-      if (onlyFile) restored = records;
+      var receipt = await rs.recoverSingleTurn(context, save, file);
+      if (onlyFile) restored = receipt;
     } catch (error) {
       console.error('[RECOVERY] Failed journal:', error.message);
       failures.push(error.message);

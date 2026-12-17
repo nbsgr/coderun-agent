@@ -418,7 +418,7 @@ export function buildToolCallCardHtml(toolCall) {
   try { rawJson = JSON.stringify(toolCall, null, 2); } catch (_) { rawJson = ''; }
 
   var inputStr = '';
-  try { inputStr = JSON.stringify(toolCall.input || {}, null, 2); } catch (_) { inputStr = String(toolCall.input || ''); }
+  try { inputStr = JSON.stringify(toolCall.input ?? {}, null, 2); } catch (_) { inputStr = String(toolCall.input || ''); }
 
   var durationText = toolCall.durationMs ? (toolCall.durationMs >= 1000 ? (toolCall.durationMs / 1000).toFixed(1) + 's' : toolCall.durationMs + 'ms') : '';
   var successMark = toolCall.success ? '✓' : '✗';
@@ -445,12 +445,13 @@ export function buildToolCallCardHtml(toolCall) {
       (toolCall.id ? '<div class="cr-trace-field">Tool ID <code>' + ds.esc(String(toolCall.id)) + '</code></div>' : '') +
       (toolCall.providerId && toolCall.providerId !== toolCall.id ? '<div>Provider ID <code>' + ds.esc(toolCall.providerId) + '</code></div>' : '') +
       (toolCall.outcomeStatus ? '<div class="cr-trace-field">' + ds.esc(toolCall.outcomeStatus) + '</div>' : '') +
+      (toolCall.rawResultUnavailable && toolCall.rawResult == null ? '<div>Historical trace only. Original tool result unavailable.</div>' : '') +
       (toolCall.rawResult ? '<details><summary>Full tool result</summary><pre>' + ds.esc(JSON.stringify(toolCall.rawResult, null, 2)) + '</pre></details>' : '') +
       (inputStr ? '<div class="cr-trace-field"><div class="cr-trace-field-label">Input:</div><pre class="cr-trace-input-box">' + ds.esc(inputStr) + '</pre></div>' : '') +
       '<div class="cr-trace-field">' +
         '<div class="cr-trace-field-label">Output:</div>' +
         '<div class="cr-trace-output-box ' + statusClass + '">' +
-          '<span class="cr-trace-status-mark">' + successMark + '</span> ' + ds.esc(outputStr || 'No output') +
+          '<span class="cr-trace-status-mark">' + successMark + '</span> ' + ds.esc(toolCall.output == null ? 'No output' : outputStr) +
         '</div>' +
       '</div>' +
       (durationText ? '<div class="cr-trace-field"><span class="cr-trace-field-label">Duration:</span> ' + ds.esc(durationText) + '</div>' : '') +

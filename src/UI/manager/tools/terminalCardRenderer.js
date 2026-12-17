@@ -12,6 +12,7 @@ import * as tx from './toolCardRenderer.js';
 var TERM_STATUS_META = {
   running: { norm: 'running', label: 'Running', active: true },
   pending: { norm: 'pending', label: 'Pending', active: true },
+  unknown: { norm: 'unknown', label: 'Exit code unavailable', active: false },
   waiting: { norm: 'waiting', label: 'Waiting', active: true },
   succeeded: { norm: 'success', label: 'Completed', active: false },
   success: { norm: 'success', label: 'Completed', active: false },
@@ -261,7 +262,8 @@ export function determineExecStatus(exitCode, duration, ev) {
     ev.message.toLowerCase().includes('fail') ||
     ev.message.toLowerCase().includes('timed out')
   )) return 'error';
-  return 'success';
+  if (ev?.status === 'running' || ev?.submitted) return 'running';
+  return 'unknown';
 }
 
 export function updateTerminalCardResult(card, status, result) {

@@ -4,6 +4,7 @@
 
 import * as vscode from 'vscode';
 import { execFile } from 'node:child_process';
+import * as sl from './settleBackgroundLaunch.js';
 import * as ss from './sessionStore.js';
 import * as sd from './shellDetector.js';
 import * as ob from './outputBuffer.js';
@@ -16,6 +17,10 @@ import * as ob from './outputBuffer.js';
 function dispatchBackgroundExitOnce(sess, taskObj, payload) {
   if (!taskObj || taskObj.exitEventSent) return;
   taskObj.exitEventSent = true;
+  if (sess?.activeBackgroundExecId === taskObj.id) {
+    sess.activeBackgroundExecId = null;
+    sess.lastBackgroundActive = false;
+  }
   if (sess && typeof sess.onTerminalExitCallback === 'function') {
     try {
       sess.onTerminalExitCallback(payload);
@@ -85,6 +90,7 @@ export async function runBackgroundExecution(params) {
   if (bgTerminal && bgShellIntegration && !bgHasActiveTask) {
     try {
       var bgExecution = bgShellIntegration.executeCommand(command);
+      ss.registerExecutionForExitCode(bgExecution);
       var bgStream = bgExecution.read();
       sess.backgroundTasks[bgExecId] = {
         id: bgExecId,
@@ -122,16 +128,19 @@ export async function runBackgroundExecution(params) {
               }
             }
           }
+          var code = await ss.resolveExecutionExitCode(bgExecution);
           var taskObj = sess.backgroundTasks[bgExecId];
           if (taskObj) {
             var wasCancelled = taskObj.status === 'cancelled' || taskObj.status === 'cancel_requested';
             if (!wasCancelled) {
-              taskObj.status = 'completed';
+              taskObj.status = code == null ? 'unknown' : (code === 0 ? 'completed' : 'failed');
+              taskObj.exitCode = code;
             }
             taskObj.endedAt = Date.now();
             if (sess.lastBackgroundExecution && sess.lastBackgroundExecution.taskId === bgExecId && !wasCancelled) {
-              sess.lastBackgroundExecution.status = 'completed';
-              sess.lastBackgroundExecution.exitCode = 0;
+              sess.lastBackgroundExecution.status = taskObj.status;
+              sess.lastBackgroundExecution.exitCode = code;
+              sess.lastBackgroundExecution.success = code === 0;
               sess.lastBackgroundExecution.endedAt = Date.now();
               sess.lastBackgroundExecution.durationMs = Date.now() - startedAt;
             }
@@ -139,7 +148,7 @@ export async function runBackgroundExecution(params) {
               type: 'terminal_exit',
               terminalId: bgExecId,
               taskId: bgExecId,
-              exitCode: wasCancelled ? 130 : 0,
+              exitCode: wasCancelled ? 130 : code,
               stopped: wasCancelled,
               cancelled: wasCancelled,
               duration: Date.now() - startedAt,
@@ -184,8 +193,16 @@ export async function runBackgroundExecution(params) {
           }
         }
       }
-      readBgStream();
-      await ob.sleep(1500);
+      // Short commands can finish before server discovery times out.
+      var waitTimer;
+      function waitForServer(resolve) {
+        waitTimer = setTimeout(resolve, 1500);
+      }
+      try {
+        await Promise.race([readBgStream(), new Promise(waitForServer)]);
+      } finally {
+        clearTimeout(waitTimer);
+      }
 
       var taskRecord = sess.backgroundTasks[bgExecId];
       var finalUrl = detectedUrl || (taskRecord ? taskRecord.url : null);
@@ -225,7 +242,7 @@ export async function runBackgroundExecution(params) {
         url: finalUrl,
         background: true
       };
-      return bgSiResult;
+      return sl.settleBackgroundLaunch(sess, bgSiResult, taskRecord);
     } catch (bgSiErr) {
       console.warn('[TERMINAL] Background shell integration failed, falling back:', bgSiErr.message);
     }
@@ -270,6 +287,8 @@ export async function runBackgroundExecution(params) {
       }
     }
     bgProcess = execFile(shellSpec.shellExe, shellSpec.fullArgs, spawnOptions, onBgExit);
+    // Register before the first await, so a short command cannot finish unobserved.
+    sess.backgroundTasks[bgExecId] = { id: bgExecId, command, startedAt, status: 'running', childProcess: bgProcess };
     if (bgProcess && bgProcess.stdout) {
       function onBgStdoutData(chunk) {
         var cleanChunk = ob.stripAnsi(chunk.toString());
@@ -306,6 +325,7 @@ export async function runBackgroundExecution(params) {
       if (/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0):[0-9]+/i.test(bgStdout + ' ' + bgStderr)) {
         break;
       }
+      if (sess.backgroundTasks[bgExecId]?.endedAt) break;
       await ob.sleep(100);
     }
   }
@@ -315,14 +335,9 @@ export async function runBackgroundExecution(params) {
     detectedUrl = urlMatch[0].replace('0.0.0.0', 'localhost');
   }
 
-  sess.backgroundTasks[bgExecId] = {
-    id: bgExecId,
-    command: command,
-    status: bgProcess ? 'running' : 'submitted_to_terminal',
-    startedAt: startedAt,
-    childProcess: bgProcess,
-    url: detectedUrl
-  };
+  if (!bgProcess) throw new Error('[TERMINAL] Background command did not start');
+  var task = sess.backgroundTasks[bgExecId];
+  if (task) task.url = detectedUrl;
 
   var bgResult2 = {
     shell: shellName,
@@ -359,5 +374,5 @@ export async function runBackgroundExecution(params) {
     url: detectedUrl,
     background: true
   };
-  return bgResult2;
+  return sl.settleBackgroundLaunch(sess, bgResult2, task);
 }

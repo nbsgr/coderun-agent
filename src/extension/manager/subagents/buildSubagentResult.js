@@ -1,6 +1,7 @@
 // ==========================================
 // BUILD THE FINAL CHILD RESULT AND METRICS
 // ==========================================
+import * as ci from '../../agents/subagents/childResponseId.js';
 import * as mm from '../../context/session/memoryManager.js';
 
 var failureMessages = {
@@ -24,6 +25,7 @@ export function buildSubagentResult(record, loop, error) {
   record.metrics = metrics;
   var failure = error?.message || loop?.error?.message || loop?.error || record.stopReason || failureMessages[status];
   var result = {
+    sessionId: record.sessionId, responseCallId: ci.childResponseId(record.sessionId),
     success: status === 'completed', subagent_id: identity.id, agentId: record.agentId,
     name: identity.name, role: identity.role, status,
     summary: loop?.summary || loop?.content || (status === 'completed' ? 'Completed successfully' : failure),

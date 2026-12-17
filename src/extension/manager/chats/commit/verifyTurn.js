@@ -1,6 +1,7 @@
 // ==========================================
 // VERIFY EXPECTED RESPONSES AND TOOL PAIRS
 // ==========================================
+import * as cr from './checkResponse.js';
 import * as vp from './verifyToolPairs.js';
 
 // Match each provider iteration and execution to its canonical conversation record.
@@ -12,6 +13,7 @@ export function verifyTurn(records, manifest) {
   for (var row of rows) {
     if (row.role === 'assistant') {
       assistant = row;
+      cr.checkResponse(row, manifest.responses?.get(row.iteration), false);
       iterations.add(row.iteration);
     }
   }

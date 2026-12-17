@@ -36,7 +36,6 @@ function extractSettingsPatch(incoming) {
 
 export async function saveSettings(message, webview, extensionContext, statusBarItem) {
   if (!message || !message.settings) return;
-  console.log('[SETTINGS] Saving settings:', JSON.stringify(message.settings));
   try {
     var settingsToUpdate = extractSettingsPatch(message.settings);
     await cf.updateSettings(settingsToUpdate, vscode.ConfigurationTarget.Global);

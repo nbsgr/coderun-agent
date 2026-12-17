@@ -2,7 +2,7 @@
 // SUBAGENTS LIST TOOL
 // ==========================================
 
-import * as sm from '../../agents/subagents/subagentManager.js';
+import * as sc from '../../manager/subagents/subagentControlService.js';
 
 // Format compact summary string of active and finished child subagents
 function formatSubagentsSummary(list) {
@@ -30,7 +30,7 @@ export async function* subagentsListTool(args, context) {
     args: args
   };
 
-  var list = sm.listSubagents(parentSessionId);
+  var list = await sc.listSubagentsWithTraces(parentSessionId, context?.extensionContext);
   var summaryMsg = formatSubagentsSummary(list);
 
   yield {

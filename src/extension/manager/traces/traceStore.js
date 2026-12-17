@@ -9,9 +9,7 @@
 var activeTracesBySession = {};
 var completedTracesBySession = {};
 var defaultStoragePath = null;
-var completedRunSnapshotCache = {};
 var flushedSessionTouchOrder = [];
-var MAX_COMPLETED_RUN_CACHE = 40;
 export var MAX_COMPLETED_TRACES_PER_SESSION = 5;
 export var MAX_COMPLETED_TRACE_SESSIONS = 12;
 
@@ -32,18 +30,6 @@ export function setStoragePath(storagePath) {
 
 export function getDefaultStoragePath() {
   return defaultStoragePath;
-}
-
-export function getCompletedRunSnapshot(cacheKey) {
-  return completedRunSnapshotCache[cacheKey] || null;
-}
-
-export function cacheCompletedRunSnapshot(cacheKey, snapshot) {
-  var keys = Object.keys(completedRunSnapshotCache);
-  if (keys.length >= MAX_COMPLETED_RUN_CACHE) {
-    delete completedRunSnapshotCache[keys[0]];
-  }
-  completedRunSnapshotCache[cacheKey] = snapshot;
 }
 
 export function getActiveTrace(sessionId) {
@@ -137,7 +123,6 @@ export function clearTraces(sessionId) {
   } else {
     activeTracesBySession = {};
     completedTracesBySession = {};
-    completedRunSnapshotCache = {};
     flushedSessionTouchOrder = [];
   }
 }
