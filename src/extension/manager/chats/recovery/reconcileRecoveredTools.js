@@ -1,6 +1,7 @@
 // ==========================================
 // RECONCILE INTERRUPTED TOOL EXECUTIONS
 // ==========================================
+import * as rs from './restoreStreamedCalls.js';
 import * as vt from '../commit/verifyTurn.js';
 
 // Restore missing placeholders by execution ID without inventing successful results.
@@ -9,7 +10,8 @@ export function reconcileRecoveredTools(state) {
   var calls = new Set();
   var owner;
   for (var partial of state.partial.values()) {
-    if (partial.content || partial.thinking || partial.signatures) state.messages.set(partial.msgId, partial);
+    rs.restoreStreamedCalls(state, partial);
+    if (partial.content || partial.thinking || partial.signatures || partial.tool_calls?.length) state.messages.set(partial.msgId, partial);
   }
   for (var row of state.messages.values()) {
     delete row.seq;

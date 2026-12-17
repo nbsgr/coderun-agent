@@ -14,6 +14,8 @@ function extractCleanUiMessagesWithRefs(messages, sessionCtx) {
   var isPartialContext = Boolean(sessionCtx && (sessionCtx.contextCompacted || sessionCtx.contextEvicted));
   for (var i = 0; i < messages.length; i++) {
     var rawMsg = messages[i];
+    // Only new runtime records can update the original history after projection.
+    if (sessionCtx?.projectedMessages?.has(rawMsg)) continue;
     if (!rawMsg || rawMsg.role === 'system' || rawMsg._isPreFlightNotice) continue;
     if (rawMsg.kind === 'notice' || rawMsg.isSystemFeedback || rawMsg.source === 'runtime_feedback' || rawMsg._isCompactedFoldGroup) continue;
     if (rawMsg.kind === 'checkpoint' || rawMsg._isCompactedCheckpoint) {

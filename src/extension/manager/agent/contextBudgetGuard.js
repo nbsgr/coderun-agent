@@ -186,6 +186,8 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
         sessionCtx._wireIdToOrigId = Object.assign(sessionCtx._wireIdToOrigId || {}, proj.origByWireId);
       }
       sessionCtx.contextCompacted = true;
+      // A projected prompt can contain shortened replies and stripped tool metadata.
+      sessionCtx.projectedMessages = new WeakSet(proj.wire);
       list.length = 0;
       for (var vi = 0; vi < proj.wire.length; vi++) {
         list.push(proj.wire[vi]);

@@ -12,15 +12,17 @@ import * as pm from '../../src/extension/tools/permissions.js';
 import * as ar from '../../src/extension/manager/chats/chatAgentRunner.js';
 import * as cs from '../../src/extension/manager/chats/conversationsService.js';
 
+// The registry is shared by both turns in this test process.
+tl.registerAllTools();
+
 // Supply deterministic provider chunks and capture only outbound IPC events.
-async function runOfflineTurn() {
+async function runOfflineTurn(suffix) {
   var root = await fs.mkdtemp(pa.join(os.tmpdir(), 'coderun-offline-'));
   var previous = globalThis.fetch;
   var values = {};
   var events = [];
   var calls = 0;
   var rawArgs = '{ "file_path": "fixture.txt" }';
-  tl.registerAllTools();
   await fs.writeFile(pa.join(root, 'fixture.txt'), 'fixture data');
   function get(key, fallback) { return values[key] ?? fallback; }
   async function update(key, value) { values[key] = value; }
@@ -37,6 +39,7 @@ async function runOfflineTurn() {
   async function provider() {
     var body = '';
     var chunks = [{ reasoning_content: 'first ' }, { reasoning_content: 'second' }, { content: 'answer' }];
+    if (suffix) chunks.push({ reasoning_content: suffix, content: suffix });
     if (!calls++) {
       chunks = [{ reasoning_content: 'read' }, { tool_calls: [{ index: 0, id: 'read1', type: 'function',
         thoughtSignature: 'original', function: { name: 'read_file', arguments: rawArgs } }] }];
@@ -58,6 +61,7 @@ async function runOfflineTurn() {
     var records = JSON.parse(values.coderun_conversations)[0].messages;
     at.equal(records.length, 4);
     at.equal(records[0].content, '  hi\n');
+    at.equal(records[1].iteration, 1);
     at.equal(records[1].thinking, 'read');
     at.equal(records[1].tool_calls[0].thoughtSignature, 'original');
     at.equal(records[1].tool_calls[0].originalArguments, rawArgs);
@@ -66,8 +70,8 @@ async function runOfflineTurn() {
     at.match(JSON.stringify(records[2]), /fixture data/);
     at.match(JSON.stringify(records[2].rawResult), /fixture data/);
     at.ok(records[2].executionArguments);
-    at.equal(records[3].content, 'answer');
-    at.equal(records[3].thinking, 'first second');
+    at.equal(records[3].content, 'answer' + suffix);
+    at.equal(records[3].thinking, 'first second' + suffix);
     var chat = { conversation: { id: 'offline', messages: [records[0]] } };
     for (var event of events) {
       if (event.hostDelta) {
@@ -86,4 +90,14 @@ async function runOfflineTurn() {
   }
 }
 
-ts.test('extension manager commits provider text with no UI echo', runOfflineTurn);
+// Exercise ordinary completion and emergency compaction with the same assertions.
+async function checkNormalTurn() {
+  await runOfflineTurn('');
+}
+
+async function checkLargeTurn() {
+  await runOfflineTurn('Z'.repeat(70000));
+}
+
+ts.test('extension manager commits provider text with no UI echo', checkNormalTurn);
+ts.test('compaction cannot replace the saved answer with a shortened wire message', checkLargeTurn);

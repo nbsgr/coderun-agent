@@ -1,6 +1,7 @@
 // ==========================================
 // RECONSTRUCT VERIFIED TURN EVENTS
 // ==========================================
+import * as ac from '../../agent/accumulateChunkToolCalls.js';
 import * as ot from '../../../repository/chats/journal/observeTurn.js';
 
 // Apply one verified event to an isolated session. Recovery never dispatches tools.
@@ -25,6 +26,10 @@ export function recoverEvent(state, event) {
       role: 'assistant', msgId: state.run + '-partial-' + data.iteration, runId: state.run,
       iteration: data.iteration, timestamp: event.time, status: 'interrupted', content: '', thinking: ''
     };
+    if (chunk.tool_calls?.length) {
+      partial.tool_calls ||= [];
+      ac.accumulateChunkToolCalls(chunk.tool_calls, partial.tool_calls);
+    }
     if (chunk.content) partial.content += chunk.content;
     if (chunk.thinking) partial.thinking += chunk.thinking;
     if (chunk.thinkingKey) partial.thinkingKey = chunk.thinkingKey;

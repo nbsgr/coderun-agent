@@ -361,17 +361,17 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
 
   if (args._jsonParseError) {
     var jsonErrText = 'Error: Malformed JSON arguments for tool "' + toolName + '": ' + args._jsonParseError + '. Please provide valid JSON parameters.';
+    var malformed = { success: false, outcomeStatus: 'failed', error: jsonErrText, message: jsonErrText };
+    if (sessionCtx?.journal) {
+      sessionCtx.journal.record('tool_result', { sessionId, tcId, toolName, args, result: malformed });
+      await sessionCtx.journal.flush();
+    }
     sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, success: false, outcomeStatus: 'failed', message: jsonErrText, toolCallId: tcId });
     return {
       tool_name: toolName,
       tool_call_id: tcId,
       formattedResult: jsonErrText,
-      result: {
-        success: false,
-        outcomeStatus: 'failed',
-        error: jsonErrText,
-        message: jsonErrText
-      },
+      result: malformed,
       checkpoints: []
     };
   }
@@ -429,6 +429,10 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       args: args,
       approved: false
     });
+    if (sessionCtx?.journal) {
+      sessionCtx.journal.record('tool_result', { sessionId, tcId, toolName, args, result: deniedResult });
+      await sessionCtx.journal.flush();
+    }
     sendEvent({
       type: EVENT_TYPES.TOOL_RESULT,
       tool: toolName,

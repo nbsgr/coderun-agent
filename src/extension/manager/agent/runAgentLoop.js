@@ -249,6 +249,7 @@ export async function runAgentLoop(userPrompt, config, options) {
     compactionSettings: compactionSettings,
     v2CompactionRecord: (latestV2Projection && latestV2Projection.nextRecord) ? latestV2Projection.nextRecord : initialV2Record,
     _wireIdToOrigId: (latestV2Projection && latestV2Projection.origByWireId) ? latestV2Projection.origByWireId : null,
+    projectedMessages: latestV2Projection ? new WeakSet(messages) : null,
     contextCompacted: Boolean(latestV2Projection && latestV2Projection.status !== 'below_trigger'),
     extensionContext: options.extensionContext || null,
     _isTailHydratedHistory: Boolean(options.historyTailHydrated),

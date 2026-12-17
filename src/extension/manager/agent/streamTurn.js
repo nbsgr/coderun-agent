@@ -2,6 +2,7 @@
 // Streams one model response turn, parses think/tool_call chunks, tracks token usage, and recovers errors.
 // Pure functions, traditional function declarations only.
 
+import * as ac from './accumulateChunkToolCalls.js';
 import { EVENT_TYPES } from '../../agents/config/constants.js';
 import * as events from '../../agents/state/events.js';
 import * as agentState from '../../agents/state/agentState.js';
@@ -16,70 +17,6 @@ import * as ae from './apiErrorFormatter.js';
 // ==========================================
 // STREAMING MODEL TURN & RECOVERY
 // ==========================================
-
-function accumulateChunkToolCalls(chunkToolCalls, toolCalls) {
-  for (var tc of chunkToolCalls) {
-    var tcIndex = (typeof tc.index === 'number') ? tc.index : toolCalls.length;
-    if (!toolCalls[tcIndex]) {
-      toolCalls[tcIndex] = {
-        index: tcIndex,
-        id: tc.id,
-        type: tc.type || 'function',
-        function: {
-          name: (tc.function && tc.function.name) || tc.name || '',
-          arguments: ''
-        }
-      };
-    }
-    var slot = toolCalls[tcIndex];
-    // Retain provider metadata even if it arrives after the argument fragments.
-    for (var field of Object.keys(tc)) {
-      if (field !== 'function' && field !== 'arguments' && tc[field] !== undefined) slot[field] = tc[field];
-    }
-    if (tc.id) slot.id = tc.id;
-    if (tc.type) slot.type = tc.type;
-    if (tc.function) {
-      if (tc.function.name) slot.function.name = tc.function.name;
-      if (typeof tc.function.arguments === 'string') {
-        slot.function.arguments += tc.function.arguments;
-      } else if (tc.function.arguments != null) {
-        try {
-          slot.function.arguments += JSON.stringify(tc.function.arguments);
-        } catch (serErr) {
-          console.debug('[AGENT LOOP] Non-JSON tool arg serialized as string:', serErr ? serErr.message : serErr);
-          slot.function.arguments += String(tc.function.arguments);
-        }
-      }
-    } else if (tc.name) {
-      slot.function.name = slot.function.name || tc.name;
-      if (typeof tc.arguments === 'string') {
-        slot.function.arguments += tc.arguments;
-      } else if (tc.arguments != null) {
-        try {
-          slot.function.arguments += JSON.stringify(tc.arguments);
-        } catch (serErr2) {
-          console.debug('[AGENT LOOP] Non-JSON tool arg serialized as string:', serErr2 ? serErr2.message : serErr2);
-          slot.function.arguments += String(tc.arguments);
-        }
-      }
-    }
-  }
-
-  var streamingView = [];
-  for (var svIndex = 0; svIndex < toolCalls.length; svIndex++) {
-    var tElement = toolCalls[svIndex];
-    if (tElement) {
-      streamingView.push({
-        ...tElement,
-        index: tElement.index,
-        id: tElement.id,
-        type: tElement.type,
-        function: { name: tElement.function.name, arguments: tElement.function.arguments }
-      });
-    }
-  }
-  return streamingView;
-}
 
 function stripTransientVisualObservationImages(messages) {
   if (!Array.isArray(messages)) return false;
@@ -292,7 +229,7 @@ export async function executeStreamingModelTurn(turnCtx) {
           }
         }
         if (chunk.tool_calls && chunk.tool_calls.length) {
-          var streamingView = accumulateChunkToolCalls(chunk.tool_calls, toolCalls);
+          var streamingView = ac.accumulateChunkToolCalls(chunk.tool_calls, toolCalls);
           sendEvent({ message: { role: 'assistant', tool_calls: streamingView } });
         }
       }
@@ -432,6 +369,8 @@ export async function executeStreamingModelTurn(turnCtx) {
         var inlineArgsRes = robustParseToolArguments(inlineCalls[ic].function.arguments, inlineCalls[ic].function.name);
         for (var iap = 0; iap < inlineArgsRes.argsList.length; iap++) {
           completedToolCalls.push({
+            providerCallId: inlineCalls[ic].id,
+            originalArguments: inlineCalls[ic].function.arguments,
             id: inlineCalls.length > 1 || inlineArgsRes.argsList.length > 1
               ? inlineCalls[ic].id + '_' + iap
               : inlineCalls[ic].id,
@@ -477,6 +416,8 @@ export async function executeStreamingModelTurn(turnCtx) {
         var fbArgsRes = robustParseToolArguments(fbT.function.arguments, fbT.function.name);
         for (var fbP = 0; fbP < fbArgsRes.argsList.length; fbP++) {
           completedToolCalls.push({
+            providerCallId: fbT.id,
+            originalArguments: fbT.function.arguments,
             id: fbT.id + (fbArgsRes.argsList.length > 1 ? ('_' + fbP) : ''),
             type: 'function',
             function: {

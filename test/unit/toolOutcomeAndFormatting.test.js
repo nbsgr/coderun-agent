@@ -86,15 +86,34 @@ async function verifyFormatHeadTailSnippet() {
 async function verifyEndToEndOutcomeStampingAndBadges(ctx) {
   // 1. Denied permission stamps outcomeStatus = 'denied'
   var denialEvents = [];
+  var journalEvents = [];
+  function record(type, payload) { journalEvents.push({ type, payload }); }
+  async function flush() { journalEvents.push({ type: 'flush' }); }
+  var session = { journal: { record, flush } };
   var denyOut = await tx.executeSingleToolCall(
     ctx.workspace, 'sess_deny_pra', 1,
     function onEvt(ev) { denialEvents.push(ev); },
     async function denyAsk() { return false; },
-    'write blocked file', [], null,
+    'write blocked file', [], session,
     { id: 'tc_deny_1', function: { name: 'write_file', arguments: { file_path: 'blocked.txt', content: 'x' } } },
     0, { stopped: false, aborted: false }
   );
   assert.strictEqual(denyOut.result.outcomeStatus, 'denied', 'Denied tool result must stamp outcomeStatus=denied');
+  assert.strictEqual(journalEvents.at(-1).type, 'flush');
+  assert.strictEqual(journalEvents.at(-2).type, 'tool_result');
+  assert.deepStrictEqual(journalEvents.at(-2).payload.result, denyOut.result);
+  assert.strictEqual(journalEvents.at(-2).payload.tcId, 'tc_deny_1');
+  var invalid = await tx.executeSingleToolCall(
+    ctx.workspace, 'sess_deny_pra', 2,
+    function invalidEvent(ev) { denialEvents.push(ev); },
+    async function rejectInvalid() { throw new Error('Malformed tool reached permission prompt'); },
+    'malformed request', [], session,
+    { id: 'invalid', function: { name: 'write_file', arguments: { _jsonParseError: 'unfinished JSON' } } },
+    0, { stopped: false }
+  );
+  assert.strictEqual(journalEvents.at(-1).type, 'flush');
+  assert.strictEqual(journalEvents.at(-2).payload.tcId, 'invalid');
+  assert.deepStrictEqual(journalEvents.at(-2).payload.result, invalid.result);
   var denyEventRes = denialEvents.find(function findDenyEv(e) { return e.type === 'tool_result'; });
   assert.strictEqual(denyEventRes && denyEventRes.outcomeStatus, 'denied', 'Denied TOOL_RESULT event must stamp outcomeStatus=denied');
 
