@@ -165,6 +165,12 @@ export function disposeSubagents(parentSessionId) {
       persistedChanged = true;
     }
   }
+  for (var key of Object.keys(state.persistedSubagents)) {
+    if (state.persistedSubagents[key]?.parentSessionId !== sid) continue;
+    delete state.persistedSubagents[key];
+    delete persisted[key];
+    persistedChanged = true;
+  }
   if (persistedChanged && ctx) {
     ss.writePersistedSubagents(ctx, persisted);
   }

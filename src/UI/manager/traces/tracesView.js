@@ -379,6 +379,9 @@ export function buildLlmCallCardHtml(llmCall, stepIndex) {
   if (llmCall.thinking) {
     responseHtml += '<div class="cr-trace-thought-box"><span class="cr-trace-thought-title">🧠 Thinking</span><p class="cr-trace-thought-text">' + ds.esc(llmCall.thinking) + '</p></div>';
   }
+  if (llmCall.content) {
+    responseHtml += '<div class="cr-trace-field"><div class="cr-trace-field-label">Response</div><pre>' + ds.esc(llmCall.content) + '</pre></div>';
+  }
   if (llmCall.decision) {
     responseHtml += '<div class="cr-trace-decision-box"><span class="cr-trace-decision-label">Decision:</span> ' + ds.esc(llmCall.decision) + '</div>';
   }
@@ -439,7 +442,11 @@ export function buildToolCallCardHtml(toolCall) {
         '<button type="button" class="cr-trace-copy-btn" title="Copy Tool Call">📋</button>' +
       '</div>' +
       (toolCall.command ? '<div class="cr-trace-field"><div class="cr-trace-field-label">Command:</div><pre class="cr-trace-command-box">' + ds.esc(toolCall.command) + '</pre></div>' : '') +
-      (inputStr && inputStr !== '{}' ? '<div class="cr-trace-field"><div class="cr-trace-field-label">Input:</div><pre class="cr-trace-input-box">' + ds.esc(inputStr) + '</pre></div>' : '') +
+      (toolCall.id ? '<div class="cr-trace-field">Tool ID <code>' + ds.esc(String(toolCall.id)) + '</code></div>' : '') +
+      (toolCall.providerId && toolCall.providerId !== toolCall.id ? '<div>Provider ID <code>' + ds.esc(toolCall.providerId) + '</code></div>' : '') +
+      (toolCall.outcomeStatus ? '<div class="cr-trace-field">' + ds.esc(toolCall.outcomeStatus) + '</div>' : '') +
+      (toolCall.rawResult ? '<details><summary>Full tool result</summary><pre>' + ds.esc(JSON.stringify(toolCall.rawResult, null, 2)) + '</pre></details>' : '') +
+      (inputStr ? '<div class="cr-trace-field"><div class="cr-trace-field-label">Input:</div><pre class="cr-trace-input-box">' + ds.esc(inputStr) + '</pre></div>' : '') +
       '<div class="cr-trace-field">' +
         '<div class="cr-trace-field-label">Output:</div>' +
         '<div class="cr-trace-output-box ' + statusClass + '">' +

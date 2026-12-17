@@ -363,7 +363,12 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     var jsonErrText = 'Error: Malformed JSON arguments for tool "' + toolName + '": ' + args._jsonParseError + '. Please provide valid JSON parameters.';
     var malformed = { success: false, outcomeStatus: 'failed', error: jsonErrText, message: jsonErrText };
     if (sessionCtx?.journal) {
-      sessionCtx.journal.record('tool_result', { sessionId, tcId, toolName, args, result: malformed });
+      if (sessionCtx.agentIdentity?.agentType === 'subagent') {
+        executionTrace.recordToolCall(sessionId, iteration, {
+          id: tcId, toolName, input: args, output: malformed.message, rawResult: malformed, success: false, outcomeStatus: malformed.outcomeStatus
+        });
+      }
+      sessionCtx.journal.record('tool_result', { sessionId, iteration, tcId, toolName, args, result: malformed });
       await sessionCtx.journal.flush();
     }
     sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, success: false, outcomeStatus: 'failed', message: jsonErrText, toolCallId: tcId });
@@ -430,7 +435,12 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       approved: false
     });
     if (sessionCtx?.journal) {
-      sessionCtx.journal.record('tool_result', { sessionId, tcId, toolName, args, result: deniedResult });
+      if (sessionCtx.agentIdentity?.agentType === 'subagent') {
+        executionTrace.recordToolCall(sessionId, iteration, {
+          id: tcId, toolName, input: args, output: deniedResult.message, rawResult: deniedResult, success: false, outcomeStatus: deniedResult.outcomeStatus
+        });
+      }
+      sessionCtx.journal.record('tool_result', { sessionId, iteration, tcId, toolName, args, result: deniedResult });
       await sessionCtx.journal.flush();
     }
     sendEvent({
@@ -778,7 +788,8 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       toolName: toolName,
       command: args.command || args.file_path || args.folder_path || args.pattern || '',
       input: args,
-      output: toolResText,
+      output: lastResult?.content ?? lastResult?.output ?? toolResText,
+      rawResult: sessionCtx?.agentIdentity?.agentType === 'subagent' ? lastResult : undefined,
       success: isToolSuccess,
       outcomeStatus: finalOutcome,
       durationMs: toolDuration,
@@ -815,7 +826,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
   }
 
   if (sessionCtx?.journal) {
-    sessionCtx.journal.record('tool_result', { sessionId, tcId, toolName, args, result: lastResult });
+    sessionCtx.journal.record('tool_result', { sessionId, iteration, tcId, toolName, args, result: lastResult });
     await sessionCtx.journal.flush();
   }
   return {

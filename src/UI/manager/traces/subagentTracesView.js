@@ -19,6 +19,7 @@ function buildSubagentTraceDropdownCardHtml(trace, isOpen, traceIndex) {
   var status = sh.formatSubagentStatus(trace.status || 'completed');
   var statusLower = status.toLowerCase();
   var task = trace.task || (trace.user ? trace.user.query : '') || 'Autonomous Task';
+  if (trace.contextPrompt) task += '\n\n' + trace.contextPrompt;
   var isRunning = (status === 'RUNNING' || statusLower === 'running');
   var openAttr = isOpen ? ' open' : '';
   var focusedClass = isRunning ? ' cr-subagent-card--focused' : '';
@@ -207,7 +208,7 @@ export function renderSubagentTracesView(container, targetSubagentId) {
     var trAgentId = tr.agentId || tr.id || ('subagent_' + (o + 1));
     var cardElId = 'subagent_trace_card_' + trAgentId;
     var isOpen = Boolean(
-      (targetSubagentId && (tr.agentId === targetSubagentId || tr.id === targetSubagentId)) ||
+      (targetSubagentId && (tr.sessionId === targetSubagentId || tr.agentId === targetSubagentId || tr.id === targetSubagentId)) ||
       prevOpenIds[cardElId]
     );
     cardsHtml += buildSubagentTraceDropdownCardHtml(tr, isOpen, o);

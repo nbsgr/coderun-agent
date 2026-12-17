@@ -3,7 +3,7 @@
 // Pure functions, traditional function declarations only.
 
 import * as et from '../../execution/executionTrace.js';
-import * as sb from '../../agents/subagents/subagentManager.js';
+import * as sc from '../subagents/subagentControlService.js';
 
 // ==========================================
 // TRACE QUERY & PERSISTENCE SERVICE
@@ -58,35 +58,10 @@ export async function querySessionTraces(sessionId, extensionContext) {
 }
 
 export async function querySubagentTraces(sessionId, extensionContext) {
-  var subTraces = et.getSubagentTraces(sessionId) || [];
-  var subs = sb.listSubagents ? sb.listSubagents(sessionId) : [];
-  for (var r = 0; r < subs.length; r++) {
-    if (subs[r] && subs[r].trace) {
-      var found = false;
-      for (var s = 0; s < subTraces.length; s++) {
-        if (subTraces[s].id === subs[r].trace.id || (subs[r].agentId && subTraces[s].agentId === subs[r].agentId)) {
-          found = true;
-          break;
-        }
-      }
-      if (!found) subTraces.push(subs[r].trace);
-    }
+  var children = await sc.listSubagentsWithTraces(sessionId, extensionContext);
+  var traces = [];
+  for (var child of children) {
+    if (child.trace) traces.push(child.trace);
   }
-  var knownSubSessionIds = sb.getKnownSubagentSessionIds ? sb.getKnownSubagentSessionIds(sessionId) : null;
-  if (extensionContext && extensionContext.globalStorageUri) {
-    var diskSubTraces = await et.loadSubagentTracesFromDisk(extensionContext.globalStorageUri.fsPath, sessionId, knownSubSessionIds);
-    for (var dti = 0; dti < diskSubTraces.length; dti++) {
-      var diskTrace = diskSubTraces[dti];
-      var alreadyLoaded = false;
-      for (var sti = 0; sti < subTraces.length; sti++) {
-        if (subTraces[sti].id === diskTrace.id) {
-          subTraces[sti] = diskTrace;
-          alreadyLoaded = true;
-          break;
-        }
-      }
-      if (!alreadyLoaded) subTraces.push(diskTrace);
-    }
-  }
-  return subTraces;
+  return traces;
 }

@@ -2,68 +2,15 @@
 // Renders live subagent accordion cards and dispatches lifecycle controls.
 // Pure functions, traditional function declarations only.
 
+import * as ct from './renderChildTimeline.js';
+import * as sc from './subagentCards.js';
 import * as ds from '../dashboard/dashboardState.js';
 import * as sh from './subagentSessionHelpers.js';
 import * as tz from '../traces/subagentTracesView.js';
-import * as tx from '../tools/toolCardRenderer.js';
 
 // ==========================================
 // DASHBOARD SUBAGENTS PANEL & LIVE EVENTS
 // ==========================================
-
-function buildSubagentToolCardHtml(tc) {
-  if (!tc) return '';
-  var toolName = tc.toolName || tc.name || 'Tool';
-  var resolvedKey = tc.outcomeStatus ? tx.resolveUiToolOutcomeStatus(tc) : (tc.success === false ? 'error' : 'success');
-  var statusMeta = tx.resolveToolCardStatusMeta(resolvedKey);
-  var status = statusMeta.norm;
-  var statusLabel = statusMeta.label;
-
-  var inputStr = '';
-  try {
-    inputStr = typeof tc.input === 'string' ? tc.input : JSON.stringify(tc.input || {}, null, 2);
-  } catch (_) {
-    inputStr = String(tc.input || '');
-  }
-
-  var outputStr = '';
-  try {
-    outputStr = typeof tc.output === 'string' ? tc.output : JSON.stringify(tc.output || '', null, 2);
-  } catch (_) {
-    outputStr = String(tc.output || '');
-  }
-
-  return (
-    '<details class="cr-tool-card cr-tool-card--' + status + '">' +
-      '<summary class="cr-tool-card-head">' +
-        '<span class="cr-tool-card-icon cr-tool-card-icon--' + status + '">' + (status === 'completed' ? '🔧' : (status === 'unknown' ? '•' : '⚠️')) + '</span>' +
-        '<span class="cr-tool-card-title-group">' +
-          '<span class="cr-tool-card-title">' + ds.esc(toolName) + '</span>' +
-          (tc.durationMs ? '<span class="cr-tool-card-subtitle">' + tc.durationMs + 'ms</span>' : '') +
-        '</span>' +
-        '<span class="cr-tool-card-status cr-tool-card-status--' + status + '">' + ds.esc(statusLabel) + '</span>' +
-        '<span class="cr-tool-card-chevron"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>' +
-      '</summary>' +
-      '<div class="cr-tool-card-body" style="display:block;">' +
-        (inputStr && inputStr !== '{}' ?
-          '<div class="cr-tool-card-input-block">' +
-            '<div class="cr-tool-card-block-label">Tool Input</div>' +
-            '<pre class="cr-tool-card-args-pre"><code>' + ds.esc(inputStr) + '</code></pre>' +
-          '</div>' : '') +
-        '<div class="cr-tool-card-result cr-tool-card-output-block" style="display:block;">' +
-          '<div class="cr-tool-card-block-label">Tool Output</div>' +
-          '<pre class="cr-tool-card-result-pre">' + ds.esc(outputStr || '(No output recorded)') + '</pre>' +
-        '</div>' +
-        (tc.checkpointId ?
-          '<div class="cr-tool-undo-bar" data-cp-id="' + ds.esc(tc.checkpointId) + '" data-file-path="' + ds.esc(tc.filePath || '') + '" style="margin-top:4px;display:flex;align-items:center;">' +
-            (tc.undone || tc.restored ?
-              '<span class="cr-action-done" style="font-size:11px;padding:2px 6px;color:#3fb950;display:inline-flex;align-items:center;">✓ Restored</span>' :
-              '<button type="button" class="cr-action-btn cr-action-undo" data-cp-id="' + ds.esc(tc.checkpointId) + '" data-file-path="' + ds.esc(tc.filePath || '') + '">↩ Undo</button>') +
-          '</div>' : '') +
-      '</div>' +
-    '</details>'
-  );
-}
 
 function formatCodeBlock(match, lang, code) {
   var l = (lang || 'text').trim();
@@ -301,11 +248,12 @@ function buildSubagentDropdownCardHtml(subagent, isOpen) {
         );
       }
 
+      if (step.llmCall?.content) innerItemsHtml += '<div class="md-content">' + formatSubagentMarkdown(step.llmCall.content) + '</div>';
       var toolList = step.toolCalls || step.tools || [];
       if (toolList && toolList.length > 0) {
         innerItemsHtml += '<div class="cr-subagent-tools-section">';
         for (var t = 0; t < toolList.length; t++) {
-          innerItemsHtml += buildSubagentToolCardHtml(toolList[t]);
+          innerItemsHtml += sc.buildSubagentToolCardHtml(toolList[t]);
         }
         innerItemsHtml += '</div>';
       }
@@ -358,6 +306,7 @@ function buildSubagentDropdownCardHtml(subagent, isOpen) {
   // Final response
   var finalResponseHtml = '';
   var finalResponseText = (trace && trace.finalResponse && (trace.finalResponse.content || trace.finalResponse.text)) || (subagent.result && (subagent.result.content || subagent.result.summary || subagent.result.output)) || '';
+  finalResponseText = ct.remainingResponse(steps, finalResponseText);
   if (finalResponseText) {
     var renderedMarkdown = formatSubagentMarkdown(finalResponseText);
     finalResponseHtml = (
@@ -472,7 +421,7 @@ export function renderSubagentsView(container, targetSubagentId) {
   var cardsHtml = '';
   for (var c = 0; c < subagents.length; c++) {
     var sub = subagents[c];
-    var isSubOpen = Boolean(openId && (sub.agentId === openId || sub.id === openId));
+    var isSubOpen = Boolean(openId && (sub.sessionId === openId || sub.agentId === openId || sub.id === openId));
     cardsHtml += buildSubagentDropdownCardHtml(sub, isSubOpen);
   }
 
@@ -661,8 +610,11 @@ export function handleSubagentEvent(event) {
   var effTask = event.task || subPayload.task || (event.data && event.data.task) || '';
 
   var found = false;
+  var childSession = event.subagentSessionId || event.trace?.sessionId || subPayload.sessionId;
   for (var i = 0; i < subagents.length; i++) {
-    if (subagents[i].agentId === agentId || subagents[i].id === agentId) {
+    if (childSession && subagents[i].sessionId ? subagents[i].sessionId === childSession :
+        subagents[i].agentId === agentId || subagents[i].id === agentId) {
+      if (childSession) subagents[i].sessionId = childSession;
       found = true;
       if (effStatus) subagents[i].status = effStatus;
       if (effName) subagents[i].name = effName;
@@ -688,7 +640,7 @@ export function handleSubagentEvent(event) {
       role: effRole,
       status: effStatus,
       task: effTask,
-      sessionId: event.subagentSessionId || subPayload.sessionId || '',
+      sessionId: childSession || '',
       parentSessionId: sId,
       result: event.result || null,
       trace: event.trace || null,

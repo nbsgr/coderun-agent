@@ -77,7 +77,7 @@ export function renderSubagentsView(container, targetSubagentId, customSessionId
   var cardsHtml = '';
   for (var c = 0; c < subagents.length; c++) {
     var sub = subagents[c];
-    var isSubOpen = Boolean(openId && (sub.agentId === openId || sub.id === openId));
+    var isSubOpen = Boolean(openId && (sub.sessionId === openId || sub.agentId === openId || sub.id === openId));
     cardsHtml += sc.buildSubagentDropdownCardHtml(sub, isSubOpen);
   }
 
@@ -293,8 +293,11 @@ export function handleSubagentEvent(event) {
   var effTask = event.task || subPayload.task || (event.data && event.data.task) || '';
 
   var found = false;
+  var childSession = event.subagentSessionId || event.trace?.sessionId || subPayload.sessionId;
   for (var i = 0; i < subagents.length; i++) {
-    if (subagents[i].agentId === agentId || subagents[i].id === agentId) {
+    if (childSession && subagents[i].sessionId ? subagents[i].sessionId === childSession :
+        subagents[i].agentId === agentId || subagents[i].id === agentId) {
+      if (childSession) subagents[i].sessionId = childSession;
       found = true;
       if (effStatus) subagents[i].status = effStatus;
       if (effName) subagents[i].name = effName;
@@ -319,6 +322,7 @@ export function handleSubagentEvent(event) {
       role: effRole,
       status: effStatus,
       task: effTask,
+      sessionId: childSession || '',
       result: event.result || null,
       trace: event.trace || null,
       startedAt: Date.now()

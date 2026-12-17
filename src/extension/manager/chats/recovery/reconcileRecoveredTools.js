@@ -13,6 +13,7 @@ export function reconcileRecoveredTools(state) {
   var owner;
   for (var partial of state.partial.values()) {
     rs.restoreStreamedCalls(state, partial);
+    if (!partial.content && !partial.thinking && !partial.signatures && !partial.tool_calls?.length) state.messages.delete(partial.msgId);
     if (partial.content || partial.thinking || partial.signatures || partial.tool_calls?.length) state.messages.set(partial.msgId, partial);
   }
   for (var row of state.messages.values()) {

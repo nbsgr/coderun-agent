@@ -97,9 +97,8 @@ export function getSubagentListForSession(sessionId) {
       var tr = subTraces[t];
       var found = false;
       for (var l = 0; l < list.length; l++) {
-        if ((tr.agentId && list[l].agentId && list[l].agentId === tr.agentId) ||
-            (tr.agentId && list[l].id && list[l].id === tr.agentId) ||
-            (tr.sessionId && list[l].sessionId && list[l].sessionId === tr.sessionId)) {
+        if (tr.sessionId && list[l].sessionId ? list[l].sessionId === tr.sessionId :
+            tr.agentId && (list[l].agentId === tr.agentId || list[l].id === tr.agentId)) {
           found = true;
           // Merge trace steps & thinking into subagent object
           list[l].trace = tr;

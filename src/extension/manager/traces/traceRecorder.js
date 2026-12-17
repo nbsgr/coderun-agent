@@ -160,6 +160,7 @@ export function recordLLMCall(sessionId, stepIndex, llmData) {
       user: (llmData && llmData.messages && llmData.messages.user) || trace.user.query,
       toolResults: (llmData && llmData.messages && llmData.messages.toolResults) || null
     },
+    content: llmData?.content || '',
     thinking: (llmData && llmData.thinking) || '',
     decision: (llmData && llmData.decision) || '',
     tokens: { input: inputTokens, output: outputTokens, total: inputTokens + outputTokens },
@@ -180,7 +181,9 @@ export function recordToolCall(sessionId, stepIndex, toolData) {
     toolName: (toolData && toolData.toolName) || '',
     command: (toolData && toolData.command) || '',
     input: (toolData && toolData.input) || {},
-    output: (toolData && toolData.output) || '',
+    output: toolData?.output ?? '',
+    rawResult: toolData?.rawResult,
+    outcomeStatus: toolData?.outcomeStatus,
     success: toolData && toolData.success !== false,
     durationMs: (toolData && toolData.durationMs) || 0,
     checkpointId: (toolData && (toolData.checkpointId || toolData.checkpoint_id)) || null,

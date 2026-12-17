@@ -16,6 +16,15 @@ export function recoverEvent(state, event) {
   if (event.type === 'history') {
     for (var message of data) {
       if (!message.msgId) continue;
+      var reserved = message.role === 'assistant' && state.partial.get(message.iteration);
+      if (reserved && reserved.msgId !== message.msgId) {
+        var ordered = new Map();
+        for (var [key, value] of state.messages) {
+          if (key === reserved.msgId) ordered.set(message.msgId, message);
+          else ordered.set(key, value);
+        }
+        state.messages = ordered;
+      }
       state.messages.set(message.msgId, message);
       if (message.role === 'assistant') state.partial.delete(message.iteration);
     }
@@ -38,7 +47,9 @@ export function recoverEvent(state, event) {
       var index = chunk.blockIndex || 0;
       partial.signatures[index] = (partial.signatures[index] || '') + chunk.signature;
     }
+    // Reserve the position at first emission, even when the history snapshot arrives later.
     state.partial.set(data.iteration, partial);
+    if (!state.messages.has(partial.msgId)) state.messages.set(partial.msgId, partial);
   }
   if (event.type === 'tool_calls') state.batches.push(data);
   if (event.type === 'committed') state.finished = true;

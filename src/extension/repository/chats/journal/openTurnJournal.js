@@ -11,13 +11,13 @@ import * as wj from './writeJournalBlock.js';
 var active = new Map();
 
 // Keep raw prompts and provider chunks independent of UI rendering and model projections.
-export async function openTurnJournal(context, conversationId, runId) {
+export async function openTurnJournal(context, conversationId, runId, child = false) {
   var root = ca.resolveChatsDir(context && context.globalStorageUri);
   if (!root) return null;
   var prefix = cr.createHash('sha256').update(conversationId).digest('hex');
   var dir = pa.join(root, 'journal');
   await fs.mkdir(dir, { recursive: true });
-  var file = pa.join(dir, prefix + '.' + process.pid + '.' + runId + '.pending');
+  var file = pa.join(dir, prefix + '.' + process.pid + '.' + runId + (child ? '.child' : '.pending'));
   var handle = await fs.open(file, 'wx', 0o600);
   var manifest = ot.createManifest(conversationId);
   var sequence = 0;
@@ -39,7 +39,7 @@ export async function openTurnJournal(context, conversationId, runId) {
     if (closed) return;
     if (writeState.failure) throw writeState.failure;
     var body = JSON.stringify({ version: 1, conversationId, runId, sequence: ++sequence, type, time: Date.now(), payload });
-    if (type !== 'history') {
+    if (!child && type !== 'history') {
       var captured = type === 'chunk' && payload.sessionId === conversationId ? payload : JSON.parse(body).payload;
       ot.observeTurn(manifest, type, captured);
     }
@@ -79,12 +79,13 @@ export async function openTurnJournal(context, conversationId, runId) {
       } finally {
         await handle.close();
       }
-      if (committed) await fs.rename(file, file.slice(0, -8) + '.events');
+      if (committed && child) await fs.rename(file, file.slice(0, -6) + '.saved');
+      if (committed && !child) await fs.rename(file, file.slice(0, -8) + '.events');
     } finally {
       active.delete(file);
     }
   }
-  var writer = { record, flush, close, conversationId, file, manifest };
+  var writer = { context, record, flush, close, conversationId, file, manifest };
   active.set(file, writer);
   return writer;
 }

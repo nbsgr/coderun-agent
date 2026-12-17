@@ -384,6 +384,10 @@ export async function runToolCallBatch(batchCtx) {
   }
 
   sendHistoryUpdate();
+  // Checkpoint completed tool batches before requesting another child response.
+  if (sessionCtx?.agentIdentity?.agentType === 'subagent' && sessionCtx.journal?.finish) {
+    await executionTrace.saveTraceToDisk(null, sessionId);
+  }
   csv.markConversationDirty(sessionId);
   csv.flushDirtyConversations(sessionCtx ? sessionCtx.extensionContext : null).catch(function onBatchFlushErr(err) {
     console.debug('[AGENT LOOP] Tool batch end flush skipped:', err ? err.message : err);

@@ -38,7 +38,7 @@ export function formatSubagentStatus(status) {
   if (s === 'paused') return 'PAUSED';
   if (s === 'completed') return 'COMPLETED';
   if (s === 'failed') return 'FAILED';
-  if (s === 'stopped' || s === 'cancelled') return 'STOPPED';
+  if (['stopped', 'cancelled', 'interrupted', 'max_iterations'].includes(s)) return s.toUpperCase();
   return 'PENDING';
 }
 
@@ -71,7 +71,8 @@ export function getSubagentsForCurrentSession(sessionId) {
       var tr = subTraces[t];
       var found = false;
       for (var l = 0; l < list.length; l++) {
-        if (list[l].agentId === tr.agentId || list[l].id === tr.agentId || list[l].sessionId === tr.sessionId || (tr.agentId && list[l].agentId && list[l].agentId.indexOf(tr.agentId) !== -1)) {
+        if (tr.sessionId && list[l].sessionId ? list[l].sessionId === tr.sessionId :
+            tr.agentId && (list[l].agentId === tr.agentId || list[l].id === tr.agentId)) {
           found = true;
           list[l].trace = tr;
           if (!list[l].name && tr.name) {

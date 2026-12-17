@@ -3,6 +3,8 @@
 // Pure functions, traditional function declarations only.
 
 import * as sb from '../../agents/subagents/subagentManager.js';
+import * as cj from '../../repository/subagents/readChildJournals.js';
+import * as rs from './restoreChildSession.js';
 import * as et from '../../execution/executionTrace.js';
 
 // ==========================================
@@ -10,41 +12,30 @@ import * as et from '../../execution/executionTrace.js';
 // ==========================================
 
 export async function listSubagentsWithTraces(sessionId, extensionContext) {
-  var subs = sb.listSubagents(sessionId);
-  var subTracesList = et.getSubagentTraces(sessionId);
-  var knownSubSessionIds = typeof sb.getKnownSubagentSessionIds === 'function'
-    ? sb.getKnownSubagentSessionIds(sessionId)
-    : null;
-  if (extensionContext && extensionContext.globalStorageUri) {
-    var diskSubTraces = await et.loadSubagentTracesFromDisk(extensionContext.globalStorageUri.fsPath, sessionId, knownSubSessionIds);
-    for (var dti = 0; dti < diskSubTraces.length; dti++) {
-      var diskTrace = diskSubTraces[dti];
-      var alreadyLoaded = false;
-      for (var sti = 0; sti < subTracesList.length; sti++) {
-        if (subTracesList[sti].id === diskTrace.id) {
-          subTracesList[sti] = diskTrace;
-          alreadyLoaded = true;
-          break;
-        }
-      }
-      if (!alreadyLoaded) subTracesList.push(diskTrace);
+  var journals = await cj.readChildJournals(extensionContext, sessionId);
+  var records = new Map();
+  var traces = new Map();
+  for (var row of sb.listSubagents(sessionId)) records.set(row.sessionId, row);
+  for (var trace of et.getSubagentTraces(sessionId)) traces.set(trace.sessionId, trace);
+  var ids = new Set([...records.keys(), ...journals.keys(), ...traces.keys()]);
+  if (extensionContext?.globalStorageUri) {
+    var disk = await et.loadSubagentTracesFromDisk(extensionContext.globalStorageUri.fsPath, sessionId, Array.from(ids));
+    for (var item of disk) {
+      if (!item.sessionId || item.parentSessionId !== sessionId) continue;
+      ids.add(item.sessionId);
+      if (!traces.has(item.sessionId) || item.completedAt) traces.set(item.sessionId, item);
     }
   }
-
-  for (var sIdx = 0; sIdx < subs.length; sIdx++) {
-    var subItem = subs[sIdx];
-    if (!subItem.trace || !subItem.trace.steps || !subItem.trace.steps.length) {
-      for (var trIdx = 0; trIdx < subTracesList.length; trIdx++) {
-        var candidateTr = subTracesList[trIdx];
-        if (subItem.sessionId ? candidateTr.sessionId === subItem.sessionId :
-            (subItem.agentId && candidateTr.agentId === subItem.agentId)) {
-          subItem.trace = candidateTr;
-          break;
-        }
-      }
+  var restored = [];
+  for (var sid of ids) {
+    var saved = records.get(sid);
+    if (saved && !saved.completedAt && ['running', 'starting', 'paused', 'waiting', 'pausing'].includes(saved.status)) {
+      restored.push(saved);
+      continue;
     }
+    restored.push(rs.restoreChildSession(sessionId, sid, journals.get(sid) || [], saved, traces.get(sid)));
   }
-  return subs;
+  return restored;
 }
 
 export async function pauseSubagentById(agentId, sessionId) {

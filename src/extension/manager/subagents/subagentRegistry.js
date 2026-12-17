@@ -36,8 +36,9 @@ export function getStorageContext() {
 
 export function persistRecord(record) {
   if (!record || !storageContext || !storageContext.globalState) return;
-  var key = record.parentSessionId + ':' + record.agentId;
-  if (record.detached || (subagents[key] && subagents[key] !== record)) return;
+  var activeKey = record.parentSessionId + ':' + record.agentId;
+  var key = record.parentSessionId + ':' + record.sessionId;
+  if (record.detached || (subagents[activeKey] && subagents[activeKey] !== record)) return;
   var persisted = ss.readPersistedSubagents(storageContext);
 
   var subTrace = et.getActiveTrace(record.sessionId);
@@ -48,6 +49,10 @@ export function persistRecord(record) {
     }
   }
 
+  if (persisted[activeKey]?.sessionId === record.sessionId) {
+    delete persisted[activeKey];
+    delete persistedSubagents[activeKey];
+  }
   persisted[key] = {
     agentId: record.agentId,
     id: (record.identity && record.identity.id) || record.id || record.agentId,
@@ -70,7 +75,7 @@ export function persistRecord(record) {
     model: record.model || (subTrace && subTrace.model) || (record.config && record.config.model) || ''
   };
   persistedSubagents[key] = persisted[key];
-  ss.writePersistedSubagents(storageContext, persisted);
+  return ss.writePersistedSubagents(storageContext, persisted);
 }
 
 export function initializePersistence(context) {
@@ -180,7 +185,7 @@ export function listSubagents(parentSessionId) {
   for (var persistedKey in persistedSubagents) {
     var persistedRecord = persistedSubagents[persistedKey];
     if (!persistedRecord || persistedRecord.parentSessionId !== sid) continue;
-    if (subagents[sid + ':' + persistedRecord.agentId]) continue;
+    if (subagents[sid + ':' + persistedRecord.agentId]?.sessionId === persistedRecord.sessionId) continue;
     var pTrace = persistedRecord.trace || et.getActiveTrace(persistedRecord.sessionId);
     if (!pTrace) {
       var pCompleted = et.getTraces(persistedRecord.sessionId);
@@ -221,7 +226,7 @@ export function getSubagentCountsByParent() {
     var rec = subagents[key];
     if (!rec || !rec.parentSessionId) continue;
     var pId = rec.parentSessionId;
-    var aId = rec.agentId || (rec.identity && rec.identity.id) || rec.sessionId || key;
+    var aId = rec.sessionId || rec.agentId || (rec.identity && rec.identity.id) || key;
     if (!seenByParent[pId]) seenByParent[pId] = {};
     if (!seenByParent[pId][aId]) {
       seenByParent[pId][aId] = true;
@@ -232,7 +237,7 @@ export function getSubagentCountsByParent() {
     var pRec = persistedSubagents[pKey];
     if (!pRec || !pRec.parentSessionId) continue;
     var ppId = pRec.parentSessionId;
-    var paId = pRec.agentId || pRec.id || pRec.sessionId || pKey;
+    var paId = pRec.sessionId || pRec.agentId || pRec.id || pKey;
     if (!seenByParent[ppId]) seenByParent[ppId] = {};
     if (!seenByParent[ppId][paId]) {
       seenByParent[ppId][paId] = true;

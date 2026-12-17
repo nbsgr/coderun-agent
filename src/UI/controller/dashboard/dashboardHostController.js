@@ -14,6 +14,7 @@ import * as ps from '../../manager/settings/providerSettings.js';
 import * as sv from '../../manager/subagents/dashboardSubagentsView.js';
 import * as sh from '../../manager/subagents/subagentSessionHelpers.js';
 import * as tr from '../../manager/tools/toolCardRenderer.js';
+import * as mc from '../../manager/subagents/matchesChildSession.js';
 import * as tz from '../../manager/traces/subagentTracesView.js';
 import * as tv from '../../manager/traces/tracesView.js';
 
@@ -381,11 +382,7 @@ export function handleWindowMessage(event) {
           var incSub = incSubs[is];
           var fIdx = -1;
           for (var cs = 0; cs < mergedSubs.length; cs++) {
-            if (
-              (incSub.agentId && mergedSubs[cs].agentId === incSub.agentId) ||
-              (incSub.id && mergedSubs[cs].id === incSub.id) ||
-              (incSub.sessionId && mergedSubs[cs].sessionId === incSub.sessionId)
-            ) {
+            if (mc.matchesChildSession(mergedSubs[cs], incSub)) {
               fIdx = cs;
               break;
             }

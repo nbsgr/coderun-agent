@@ -17,11 +17,11 @@ export async function listTurnJournals(context, conversationId, remove) {
   var removals = [];
   try {
     for (var name of await fs.readdir(dir)) {
-      if (!name.startsWith(prefix) || !/^[a-f0-9]{64}\.(?:[0-9]+\.)?[a-f0-9-]{36}\.(pending|events|recovered|damaged)$/.test(name)) continue;
+      if (!name.startsWith(prefix) || !/^[a-f0-9]{64}\.(?:[0-9]+\.)?[a-f0-9-]{36}\.(pending|events|recovered|damaged|child|saved)$/.test(name)) continue;
       var file = pa.join(dir, name);
       var owner = Number(name.split('.')[1]);
       var busy = oj.active.has(file);
-      if (name.endsWith('.pending') && owner && owner !== process.pid) {
+      if ((name.endsWith('.pending') || (remove && name.endsWith('.child'))) && owner && owner !== process.pid) {
         try {
           process.kill(owner, 0);
           busy = true;

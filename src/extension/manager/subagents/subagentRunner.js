@@ -12,6 +12,7 @@ import * as pm from '../../tools/permissions.js';
 import * as cf from '../../agents/config/config.js';
 import * as sr from './subagentRegistry.js';
 import * as er from './subagentEventRouter.js';
+import * as cj from './startChildJournal.js';
 import * as fn from './settleSubagent.js';
 import * as lc from './subagentLifecycleControl.js';
 
@@ -110,11 +111,12 @@ export function spawnSubagent(options, parentContext) {
 
   if (state.subagents[subKey]) state.subagents[subKey].detached = true;
   state.subagents[subKey] = record;
-  delete state.persistedSubagents[subKey];
   sr.persistRecord(record);
   if (!state.subagentsByParent[parentSessionId]) state.subagentsByParent[parentSessionId] = [];
   if (state.subagentsByParent[parentSessionId].indexOf(agentId) === -1) state.subagentsByParent[parentSessionId].push(agentId);
 
+  var storage = parentCtx.journal?.context || sr.getStorageContext();
+  if (storage?.globalStorageUri) record.opening = cj.startChildJournal(record, storage);
   subagentSendEvent({
     type: 'subagent_spawned',
     sessionId: parentSessionId,
@@ -146,6 +148,7 @@ export function spawnSubagent(options, parentContext) {
     var loopResult;
     var failure;
     try {
+      if (record.opening) await record.opening;
       if (record.result) return record.result;
       if (!runner) throw new Error('Subagent agent runner is not available.');
       tm.setSendEventCallback(subagentSendEvent, subagentSessionId);
@@ -206,7 +209,11 @@ export function spawnSubagent(options, parentContext) {
       record.model = childConfig.model;
       sr.persistRecord(record);
 
-      if (parentCtx.journal) {
+      if (record.opening) {
+        record.journal.record('child_input', { sessionId: subagentSessionId, messages: initialMessages,
+          model: childConfig.model, provider: childConfig.provider });
+        await record.journal.flush();
+      } else if (parentCtx.journal) {
         parentCtx.journal.record('child_prompt', { sessionId: subagentSessionId, parentSessionId, task: identity.task, model: childConfig.model, provider: childConfig.provider });
         await parentCtx.journal.flush();
       }
@@ -214,7 +221,7 @@ export function spawnSubagent(options, parentContext) {
       while (pauseSignal.paused) await pauseSignal.resumePromise;
       if (record.result) return record.result;
       loopResult = await runner(identity.task, childConfig, {
-        journal: parentCtx.journal,
+        journal: record.journal,
         workspace: parentCtx.workspace || '',
         history: initialMessages,
         sendEvent: subagentSendEvent,
@@ -232,9 +239,7 @@ export function spawnSubagent(options, parentContext) {
       failure = error;
     }
     // Notification or storage failures must never turn a settled success into another outcome.
-    var result = fn.settleSubagent(record, loopResult, failure);
-    if (record.traceSave) await record.traceSave;
-    return result;
+    return fn.settleSubagent(record, loopResult, failure);
   }
 
   function registerStopResolver(resolve) {
@@ -242,14 +247,18 @@ export function spawnSubagent(options, parentContext) {
   }
   // Wake existing waiters even if an external runner ignores its abort signal.
   var stopped = new Promise(registerStopResolver);
-  record.promise = Promise.race([runSubagentTask(), stopped]);
+  async function waitForCommit(result) {
+    await record.durable;
+    return result;
+  }
+  record.promise = Promise.race([runSubagentTask(), stopped]).then(waitForCommit);
   return record;
 }
 
 export async function waitForSubagent(subagentId, parentSessionId) {
   var rec = sr.getSubagent(subagentId, parentSessionId);
   if (!rec) throw new Error("Subagent '" + subagentId + "' not found.");
-  if (rec.result) return rec.result;
   if (rec.promise) return await rec.promise;
+  if (rec.result) return rec.result;
   return null;
 }

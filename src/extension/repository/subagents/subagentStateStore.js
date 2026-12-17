@@ -27,10 +27,16 @@ export function writePersistedSubagents(context, recordsMap) {
     return false;
   }
   try {
-    context.globalState.update(SUBAGENT_STORAGE_KEY, recordsMap || {});
-    return true;
+    var write = Promise.resolve(context.globalState.update(SUBAGENT_STORAGE_KEY, recordsMap || {}));
+    write.catch(reportWriteError);
+    return write;
   } catch (err) {
-    console.debug('[REPO:SUBAGENT] Failed persisting subagents:', err ? err.message : err);
+    reportWriteError(err);
     return false;
   }
+}
+
+// Surface asynchronous globalState failures to both logs and the completion barrier.
+function reportWriteError(error) {
+  console.error('[REPO:SUBAGENT] Registry write failed:', error.message);
 }

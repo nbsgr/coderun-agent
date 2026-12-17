@@ -2,6 +2,7 @@
 // Renders LCS line diffs, tool cards, diff cards, dropdown accordions, and execution streams for subagents.
 // Pure functions, traditional function declarations only.
 
+import * as ct from './renderChildTimeline.js';
 import * as ss from './subagentStorage.js';
 import * as tx from '../tools/toolCardRenderer.js';
 
@@ -144,7 +145,13 @@ export function buildSubagentToolCardHtml(tc) {
         '<span class="cr-tool-card-chevron"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg></span>' +
       '</summary>' +
       '<div class="cr-tool-card-body" style="display:block;">' +
-        (inputStr && inputStr !== '{}' ?
+        (tc.id ? '<div class="cr-tool-card-block-label">Tool ID</div><code>' + ss.escHtml(String(tc.id)) + '</code>' : '') +
+        (tc.providerId && tc.providerId !== tc.id ? '<div>Provider ID <code>' + ss.escHtml(tc.providerId) + '</code></div>' : '') +
+        (tc.arguments && typeof tc.arguments === 'string' && tc.arguments !== inputStr ?
+          '<div class="cr-tool-card-block-label">Provider arguments</div><pre>' + ss.escHtml(tc.arguments) + '</pre>' : '') +
+        (tc.rawResult && typeof tc.rawResult === 'object' ?
+          '<details><summary>Full tool result</summary><pre>' + ss.escHtml(JSON.stringify(tc.rawResult, null, 2)) + '</pre></details>' : '') +
+        (inputStr ?
           '<div class="cr-tool-card-input-block">' +
             '<div class="cr-tool-card-block-label">Tool Input</div>' +
             '<pre class="cr-tool-card-args-pre"><code>' + ss.escHtml(inputStr) + '</code></pre>' +
@@ -371,7 +378,7 @@ export function buildSubagentDropdownCardHtml(subagent, isOpen) {
 
   // Thinking section html
   var thinkingHtml = '';
-  if (allThinking) {
+  if (allThinking && !trace?.steps?.length) {
     thinkingHtml = (
       '<details class="cr-think-block cr-subagent-think-block">' +
         '<summary class="cr-think-summary">' +
@@ -386,7 +393,7 @@ export function buildSubagentDropdownCardHtml(subagent, isOpen) {
 
   // Tools section html
   var toolsHtml = '';
-  if (allToolCalls && allToolCalls.length) {
+  if (allToolCalls && allToolCalls.length && !trace?.steps?.length) {
     toolsHtml += '<div class="cr-subagent-tools-section">';
     toolsHtml += '<div class="cr-subagent-block-label">Executed Tools (' + allToolCalls.length + ')</div>';
     for (var t = 0; t < allToolCalls.length; t++) {
@@ -428,6 +435,14 @@ export function buildSubagentDropdownCardHtml(subagent, isOpen) {
   // Final Response if any
   var finalResponseHtml = '';
   var finalRespText = (trace && trace.finalResponse && (trace.finalResponse.text || trace.finalResponse.content)) || (subagent.result && (subagent.result.content || subagent.result.summary || subagent.result.output)) || '';
+  if (trace?.steps?.length) {
+    var timeline = ct.renderChildTimeline(trace.steps, buildSubagentToolCardHtml, formatSubagentMarkdown);
+    if (timeline) {
+      thinkingHtml = timeline;
+      toolsHtml = '';
+      finalRespText = ct.remainingResponse(trace.steps, finalRespText);
+    }
+  }
   if (finalRespText) {
     var renderedMarkdown = formatSubagentMarkdown(finalRespText);
     finalResponseHtml = (
@@ -455,7 +470,7 @@ export function buildSubagentDropdownCardHtml(subagent, isOpen) {
   }
 
   return (
-    '<details class="cr-subagent-card cr-subagent-card--' + status + focusedClass + '" data-subagent-id="' + ss.escHtml(agentId) + '"' + openAttr + '>' +
+    '<details class="cr-subagent-card cr-subagent-card--' + status + focusedClass + '" data-subagent-id="' + ss.escHtml(subagent.sessionId || agentId) + '"' + openAttr + '>' +
       '<summary class="cr-subagent-head">' +
         '<div class="cr-subagent-head-left">' +
           '<span class="cr-subagent-bot-icon">🤖</span>' +
@@ -481,7 +496,7 @@ export function buildSubagentDropdownCardHtml(subagent, isOpen) {
         '<div class="cr-subagent-timeline-track">' +
           '<div class="cr-subagent-task-block">' +
             '<div class="cr-subagent-block-label">Assigned Goal</div>' +
-            '<div class="cr-subagent-task-text">' + ss.escHtml(task) + '</div>' +
+            '<div class="cr-subagent-task-text">' + ss.escHtml(task + (trace?.contextPrompt ? '\n\n' + trace.contextPrompt : '')) + '</div>' +
           '</div>' +
           thinkingHtml +
           toolsHtml +
@@ -513,14 +528,10 @@ export function buildSubagentExecutionChatHtml(subagent) {
   var botAvatarSrc = (typeof window !== 'undefined' && window.CODERUN_BOT_AVATAR) ? window.CODERUN_BOT_AVATAR : 'bot-avatar.jpg';
 
   var innerItemsHtml = '';
-  var totalTokens = (trace && trace.totalTokens) ? trace.totalTokens : { input: 0, output: 0, total: 0 };
+  var totalTokens = trace?.metrics?.totalTokens || (trace && trace.totalTokens) ? trace.totalTokens : { input: 0, output: 0, total: 0 };
   var finalResponseText = '';
 
-  if (trace && trace.finalResponse && trace.finalResponse.content) {
-    finalResponseText = trace.finalResponse.content;
-  } else if (subagent.result && subagent.result.content) {
-    finalResponseText = subagent.result.content;
-  }
+  finalResponseText = ct.remainingResponse(steps, trace?.finalResponse?.text || trace?.finalResponse?.content || subagent.result?.content || '');
 
     var err = subagent.error || (trace && (trace.error || (trace.status === 'failed' && trace.finalResponse && trace.finalResponse.text))) || (subagent.result && subagent.result.failure && subagent.result.failure.message) || null;
     if (!err && (status === 'FAILED' || (trace && trace.status === 'failed'))) {
@@ -541,31 +552,8 @@ export function buildSubagentExecutionChatHtml(subagent) {
     }
 
     if (steps.length > 0) {
-      for (var s = 0; s < steps.length; s++) {
-        var step = steps[s];
-
-        if (step.llmCall && step.llmCall.thinking) {
-          innerItemsHtml += (
-            '<details class="cr-thinking-block cr-subagent-thinking cr-subagent-think-block" open>' +
-              '<summary class="cr-thinking-header">' +
-                '<span class="cr-thinking-icon">🕒</span>' +
-                '<span class="cr-thinking-label">Thought process</span>' +
-                '<span class="cr-think-chevron cr-thinking-chevron"></span>' +
-              '</summary>' +
-              '<div class="cr-thinking-body">' + ss.escHtml(step.llmCall.thinking) + '</div>' +
-            '</details>'
-          );
-        }
-
-        var toolList = step.toolCalls || step.tools || [];
-        if (toolList && toolList.length > 0) {
-          for (var t = 0; t < toolList.length; t++) {
-            var tc = toolList[t];
-            innerItemsHtml += buildSubagentToolCardHtml(tc);
-          }
-        }
-      }
-      var diffList = (subagent && subagent.diffs) || (trace && trace.diffs) || [];
+      innerItemsHtml += ct.renderChildTimeline(steps, buildSubagentToolCardHtml, formatSubagentMarkdown);
+      var diffList = subagent.diffs || trace.diffs || [];
       if (diffList && diffList.length > 0) {
         innerItemsHtml += '<div class="cr-subagent-diffs-section">';
         innerItemsHtml += '<div class="cr-subagent-block-label" style="font-size:11px;font-weight:600;color:var(--vscode-descriptionForeground,#888);margin:8px 0 4px;">File Changes &amp; Diffs (' + diffList.length + ')</div>';
@@ -637,7 +625,7 @@ export function buildSubagentExecutionChatHtml(subagent) {
   return (
     '<div class="cr-subagent-chat-stream">' +
       '<div class="cr-row cr-row--user">' +
-        '<div class="cr-user-bubble cr-subagent-user-bubble">' + ss.escHtml(task) + '</div>' +
+        '<div class="cr-user-bubble cr-subagent-user-bubble">' + ss.escHtml(task + (trace?.contextPrompt ? '\n\n' + trace.contextPrompt : '')) + '</div>' +
       '</div>' +
       '<div class="cr-row cr-row--bot">' +
         '<div class="cr-bot-avatar">' +

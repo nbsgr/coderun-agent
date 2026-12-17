@@ -16,6 +16,7 @@ export function createSubagentEventForwarder(identity, parentSessionId, subagent
     if (record?.detached) return;
     if (record?.result && (event.type === 'agent_status' || event.type === 'tool_call')) return;
     if (!event.sessionId) event.sessionId = subagentSessionId;
+    event.subagentSessionId ||= subagentSessionId;
     event.subagentId = identity.id;
     event.subagentName = identity.name;
     event.subagentRole = identity.role;

@@ -90,7 +90,8 @@ function recordIterationLlmTrace(sessionId, traceStepIndex, config, messages, pr
         user: promptText,
         toolResults: toolResMsg ? toolResMsg.trim() : null
       },
-      thinking: iterationThinking || fullThinking,
+      thinking: iterationThinking || '',
+      content: iterationContent || '',
       decision: decisionText,
       tokens: {
         input: (sessionUsage.prompt_tokens - startIn) || Math.round(JSON.stringify(messages).length / 4),
@@ -403,6 +404,15 @@ export async function runAgentLoop(userPrompt, config, options) {
       );
 
       if (turnOutcome.completedToolCalls.length === 0) {
+        // Preserve the provider turn before inserting synthetic child responses.
+        if (pendingSyncSubagents.length && (turnOutcome.iterationContent || turnOutcome.iterationThinking || sessionCtx.signatures)) {
+          messages.push({
+            role: 'assistant', iteration, content: turnOutcome.iterationContent || '',
+            thinking: turnOutcome.iterationThinking || '', thinkingKey: turnOutcome.iterationThinkingKey,
+            signatures: sessionCtx.signatures
+          });
+          sendHistoryUpdate();
+        }
         var subagentConsumed = await delegationEngine.waitForPendingSubagents(
           pendingSyncSubagents, sessionId, sendEvent, messages, sendHistoryUpdate, signal, sessionCtx
         );
