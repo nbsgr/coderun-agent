@@ -25,16 +25,19 @@ function findSubsequentSettlement(turnBotMessages, currentIndex, toolName, toolA
   if (toolName === 'spawn_subagent' || toolName === 'resume_subagent') {
     var targetSubId = (resultObj && (resultObj.subagent_id || resultObj.agentId || resultObj.id)) ||
       (toolArgs && (toolArgs.subagent_id || toolArgs.agentId || toolArgs.id)) || '';
+    var savedStatus = resultObj?.status;
+    if (['cancelled', 'interrupted', 'max_iterations', 'stopped'].includes(savedStatus)) return savedStatus;
     if (!targetSubId) return null;
     for (var si = currentIndex + 1; si < turnBotMessages.length; si++) {
       var m = turnBotMessages[si];
-      if (!m || m.role !== 'tool' || m.tool_name !== 'subagent_response') continue;
+      if (!m || m.role !== 'tool' || !['spawn_subagent', 'subagent_response'].includes(m.tool_name)) continue;
       var sRes = m.result && typeof m.result === 'object' ? m.result : {};
       var sArgs = m.args && typeof m.args === 'object' ? m.args : {};
       var mSubId = sRes.subagent_id || sRes.agentId || sRes.id || sArgs.subagent_id || sArgs.agentId || sArgs.id || '';
-      if (mSubId && (mSubId === targetSubId || targetSubId.indexOf(mSubId) !== -1 || mSubId.indexOf(targetSubId) !== -1)) {
+      if (mSubId === targetSubId) {
+        if (m.tool_name === 'spawn_subagent') break;
         var rawSr = String(sRes.status || '').toLowerCase();
-        if (rawSr === 'stopped' || rawSr === 'cancelled') return 'stopped';
+        if (['stopped', 'cancelled', 'interrupted', 'max_iterations'].includes(rawSr)) return rawSr;
         if (rawSr === 'failed' || rawSr === 'error' || sRes.success === false) return 'error';
         return 'success';
       }

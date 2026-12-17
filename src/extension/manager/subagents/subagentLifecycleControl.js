@@ -8,7 +8,8 @@ import * as tm from '../../tools/terminalManager.js';
 import * as pm from '../../tools/permissions.js';
 import * as dm from '../../tools/diffManager.js';
 import * as qm from '../../tools/questionManager.js';
-import * as et from '../../execution/executionTrace.js';
+import * as fn from './settleSubagent.js';
+import * as rp from './releaseSubagentPause.js';
 import * as ss from '../../repository/subagents/subagentStateStore.js';
 import * as sr from './subagentRegistry.js';
 
@@ -19,7 +20,10 @@ import * as sr from './subagentRegistry.js';
 export function pauseSubagent(subagentId, parentSessionId) {
   var rec = sr.getSubagent(subagentId, parentSessionId);
   if (!rec) throw new Error("Subagent '" + subagentId + "' not found.");
-  if (!sl.canPause(rec.status || rec.sessionId)) {
+  if (rec.status === 'paused' && !as.isTerminal(rec.sessionId)) {
+    return { success: true, status: 'paused', agentId: subagentId };
+  }
+  if (as.isTerminal(rec.sessionId) || !sl.canPause(rec.status)) {
     throw new Error("Subagent '" + subagentId + "' cannot be paused in its current state.");
   }
   if (!rec.pauseSignal.paused) {
@@ -48,22 +52,15 @@ export function pauseSubagent(subagentId, parentSessionId) {
 export function resumeSubagent(subagentId, parentSessionId) {
   var rec = sr.getSubagent(subagentId, parentSessionId);
   if (!rec) throw new Error("Subagent '" + subagentId + "' not found.");
+  if (as.isTerminal(rec.sessionId) || rec.result) {
+    throw new Error("Subagent '" + subagentId + "' has already finished.");
+  }
   if (!rec.pauseSignal.paused && rec.status !== 'paused') {
     return { success: true, status: 'running', agentId: subagentId };
   }
 
-  rec.pauseSignal.paused = false;
-  if (typeof rec.pauseSignal.resumeResolve === 'function') {
-    rec.pauseSignal.resumeResolve();
-  }
-  rec.pauseSignal.resumePromise = null;
-  rec.pauseSignal.resumeResolve = null;
-  rec.safePaused = false;
-  try {
-    as.transition('thinking', rec.sessionId);
-  } catch (catchErr) {
-    console.debug('[SUBAGENT] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
-  }
+  // Only the loop moves the session out of a safe pause. An early resume just cancels the request.
+  rp.releaseSubagentPause(rec);
   rec.status = 'running';
   sr.persistRecord(rec);
 
@@ -81,39 +78,25 @@ export function resumeSubagent(subagentId, parentSessionId) {
 export function stopSubagent(subagentId, parentSessionId, reason) {
   var rec = sr.getSubagent(subagentId, parentSessionId);
   var stopReason = reason;
-  if (!rec && reason === undefined && parentSessionId) {
-    rec = sr.getSubagent(subagentId);
+  if (!rec && arguments.length === 2 && parentSessionId) {
+    // Legacy two-argument calls supply a reason. Never guess between parents.
+    for (var child of Object.values(sr.getRegistryState().subagents)) {
+      if (child.agentId !== subagentId && child.identity.id !== subagentId) continue;
+      if (rec) throw new Error('Ambiguous subagent ID. Specify the parent session.');
+      rec = child;
+    }
     stopReason = parentSessionId;
   }
   if (!rec) throw new Error("Subagent '" + subagentId + "' not found.");
-  if (rec.timeoutTimer) {
-    clearTimeout(rec.timeoutTimer);
-    rec.timeoutTimer = null;
+  if (rec.result || as.isTerminal(rec.sessionId)) {
+    var terminal = rec.result?.status || as.getState(rec.sessionId);
+    if (terminal !== 'stopped') throw new Error("Subagent '" + subagentId + "' has already finished.");
+    return { success: true, status: terminal, agentId: subagentId };
   }
+  rec.stopReason = stopReason || 'Stopped by user';
   rec.abortController.stopped = true;
-  try {
-    rec.abortController.abort();
-  } catch (catchErr) {
-    console.debug('[SUBAGENT] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
-  }
-
-  if (rec.pauseSignal.paused) {
-    rec.pauseSignal.paused = false;
-    if (typeof rec.pauseSignal.resumeResolve === 'function') {
-      rec.pauseSignal.resumeResolve();
-    }
-    rec.pauseSignal.resumePromise = null;
-    rec.pauseSignal.resumeResolve = null;
-  }
-  try {
-    as.transition('stopped', rec.sessionId);
-  } catch (catchErr) {
-    console.debug('[SUBAGENT] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
-  }
-  rec.status = 'stopped';
-  rec.completedAt = Date.now();
-  sr.persistRecord(rec);
-
+  rec.abortController.abort();
+  fn.settleSubagent(rec, null, null);
   try {
     tm.disposeSession(rec.sessionId);
   } catch (catchErr) {
@@ -123,21 +106,6 @@ export function stopSubagent(subagentId, parentSessionId, reason) {
   dm.cancelSession(rec.sessionId);
   qm.cancelSessionQuestions(rec.sessionId);
 
-  try {
-    et.finishRun(rec.sessionId, 'stopped');
-  } catch (catchErr) {
-    console.debug('[SUBAGENT] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
-  }
-
-  if (typeof rec.sendEvent === 'function') {
-    rec.sendEvent({
-      type: 'subagent_stopped',
-      subagent_id: subagentId,
-      agentId: subagentId,
-      sessionId: rec.sessionId,
-      reason: stopReason || 'Stopped by user'
-    });
-  }
   return { success: true, status: 'stopped', agentId: subagentId };
 }
 
@@ -149,7 +117,7 @@ export function stopSubagents(parentSessionId, reason) {
   for (var i = 0; i < ids.length; i++) {
     var rec = state.subagents[sid + ':' + ids[i]];
     if (!rec) continue;
-    if (rec.status === 'completed' || rec.status === 'failed' || rec.status === 'stopped') continue;
+    if (rec.result || as.isTerminal(rec.sessionId) || !sl.canStop(rec.status)) continue;
     results.push(stopSubagent(rec.identity.id, sid, reason || 'Parent agent stopped'));
   }
   return results;
@@ -178,27 +146,15 @@ export function disposeSubagents(parentSessionId) {
     var recKey = sid + ':' + ids[i];
     var rec = state.subagents[recKey];
     if (rec) {
-      if (rec.timeoutTimer) {
-        clearTimeout(rec.timeoutTimer);
-        rec.timeoutTimer = null;
-      }
-      rec.abortController.stopped = true;
-      try {
-        rec.abortController.abort();
-      } catch (catchErr) {
-        console.debug('[SUBAGENT] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
-      }
-      if (rec.pauseSignal && rec.pauseSignal.paused && typeof rec.pauseSignal.resumeResolve === 'function') {
-        rec.pauseSignal.resumeResolve();
-      }
-      try {
+      if (!rec.result && !as.isTerminal(rec.sessionId)) {
+        stopSubagent(rec.agentId, sid, 'Parent session disposed');
+      } else {
         tm.disposeSession(rec.sessionId);
-      } catch (catchErr2) {
-        console.debug('[SUBAGENT] Non-fatal fallback:', catchErr2 ? catchErr2.message : catchErr2);
+        pm.cancelSessionPending(rec.sessionId);
+        dm.cancelSession(rec.sessionId);
+        qm.cancelSessionQuestions(rec.sessionId);
       }
-      pm.cancelSessionPending(rec.sessionId);
-      dm.cancelSession(rec.sessionId);
-      qm.cancelSessionQuestions(rec.sessionId);
+      rec.detached = true;
       delete state.subagents[recKey];
     }
     if (state.persistedSubagents && state.persistedSubagents[recKey]) {

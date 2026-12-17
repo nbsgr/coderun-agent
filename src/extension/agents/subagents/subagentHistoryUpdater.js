@@ -6,6 +6,9 @@ var ACTIVE_LAUNCH_STATUS_MAP = {
   pending: true,
   running: true,
   waiting: true,
+  paused: true,
+  pausing: true,
+  starting: true,
   active: true
 };
 
@@ -26,11 +29,10 @@ export function markSubagentLaunchMessageSettled(messages, subagentId, outcome) 
   if (!normId) return false;
 
   var rawStatus = String((outcome && outcome.status) || 'completed').toLowerCase();
-  var finalStatus = (rawStatus === 'stopped' || rawStatus === 'cancelled')
-    ? 'stopped'
-    : (rawStatus === 'failed' || rawStatus === 'error' || (outcome && outcome.success === false))
-      ? 'failed'
-      : 'completed';
+  var finalStatus = rawStatus;
+  if (!['stopped', 'cancelled', 'interrupted', 'max_iterations'].includes(rawStatus)) {
+    finalStatus = rawStatus === 'failed' || rawStatus === 'error' || outcome?.success === false ? 'failed' : 'completed';
+  }
   var changed = false;
 
   for (var i = messages.length - 1; i >= 0; i--) {
@@ -40,8 +42,7 @@ export function markSubagentLaunchMessageSettled(messages, subagentId, outcome) 
 
     var msgSubId = extractSubagentIdFromMessage(msg);
     if (!msgSubId) continue;
-    var matchesId = msgSubId === normId || normId.indexOf(msgSubId) !== -1 || msgSubId.indexOf(normId) !== -1;
-    if (!matchesId) continue;
+    if (String(msgSubId).trim() !== normId) continue;
 
     var res = msg.result && typeof msg.result === 'object' ? msg.result : {};
     var currentStatus = String(res.status || '').toLowerCase();

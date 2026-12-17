@@ -74,7 +74,7 @@ export async function* subagentStatusTool(args, context) {
     lifecycle_status: sub.status || 'running',
     status: sub.status || liveState,
     current_agent_state: liveState,
-    progress: (sub.status === 'completed' || sub.status === 'stopped' || sub.status === 'failed') ? 'completed' : 'in_progress',
+    progress: sl.canStop(sub.status) ? 'in_progress' : 'completed',
     current_activity: liveState,
     started_at: sub.startedAt,
     elapsed_time_ms: elapsed,

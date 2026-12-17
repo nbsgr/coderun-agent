@@ -57,6 +57,9 @@ export async function concludeTurnOrRequestRefinement(ctx) {
     }
   }
 
+  if (signal?.stopped || signal?.aborted) {
+    return { continueLoop: false, result: { done: false, stopped: true, content: fullContent, thinking: fullThinking } };
+  }
   var hasReviewIssues = false;
   var modifiedFiles = [];
   try {
@@ -107,8 +110,14 @@ export async function concludeTurnOrRequestRefinement(ctx) {
     return { continueLoop: true, fullContent: fullContent, fullThinking: fullThinking };
   }
 
-  agentState.transitionWithTrace('completed', sessionId, executionTrace);
-  events.emit('state_changed', { state: 'completed', sessionId: sessionId });
+  if (signal?.stopped || signal?.aborted) {
+    return { continueLoop: false, result: { done: false, stopped: true, content: fullContent, thinking: fullThinking } };
+  }
+  // A child with unresolved mutations cannot report success to its parent.
+  var failedChild = sessionCtx.agentIdentity?.agentType === 'subagent' && sessionCtx.failedMutations?.length > 0;
+  var finalStatus = failedChild ? 'failed' : 'completed';
+  agentState.transitionWithTrace(finalStatus, sessionId, executionTrace);
+  events.emit('state_changed', { state: finalStatus, sessionId: sessionId });
 
   var assistantMsg = { role: 'assistant', content: iterationContent || '' };
   if (iterationThinking) {
@@ -132,7 +141,7 @@ export async function concludeTurnOrRequestRefinement(ctx) {
   try {
     executionTrace.recordFinalResponse(sessionId, { text: fullContent, thinking: fullThinking, durationMs: 0 });
     var effUsage = te.getEffectiveSessionUsage(sessionUsage, activeTrace);
-    var finishedTrace = executionTrace.finishRun(sessionId, 'completed', { totalTokens: effUsage });
+    var finishedTrace = executionTrace.finishRun(sessionId, finalStatus, { totalTokens: effUsage });
     executionTrace.saveTraceToDisk(null, sessionId);
     if (finishedTrace) {
       sendEvent({ type: 'trace_updated', sessionId: sessionId, trace: finishedTrace });
@@ -142,7 +151,7 @@ export async function concludeTurnOrRequestRefinement(ctx) {
   }
 
   try {
-    pp.autoCompletePlanOnDone(sessionCtx, sessionId, sendEvent);
+    if (!failedChild) pp.autoCompletePlanOnDone(sessionCtx, sessionId, sendEvent);
   } catch (planDoneErr) {
     console.debug('[AGENT LOOP] Plan auto-complete skipped:', planDoneErr ? planDoneErr.message : planDoneErr);
   }
@@ -175,7 +184,7 @@ export async function concludeTurnOrRequestRefinement(ctx) {
   var executionReportText = formatExecutionReport(verifiedReportData);
   sendEvent({
     type: EVENT_TYPES.AGENT_DONE,
-    reason: 'completed',
+    reason: finalStatus,
     content: fullContent,
     thinking: fullThinking,
     thinkingKey: iterationThinkingKey || 'reasoning_content',
@@ -188,7 +197,7 @@ export async function concludeTurnOrRequestRefinement(ctx) {
     result: {
       content: fullContent,
       thinking: fullThinking,
-      done: true,
+      done: !failedChild,
       verified: completionEvidence.verified,
       completionEvidence: completionEvidence,
       report: executionReportText,

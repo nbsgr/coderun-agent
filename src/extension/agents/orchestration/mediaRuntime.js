@@ -49,17 +49,19 @@ async function handleImageGeneration(
 
   try {
     var imgResult = await provider.images(config, effectivePrompt);
+    if (agentState.isTerminal(sessionId)) return { content: '', thinking: '', done: false, stopped: true };
     if (!imgResult) {
       throw new Error('No image returned from image generation endpoint');
     }
 
     var savedMedia = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, imgResult, 'png');
+    if (agentState.isTerminal(sessionId)) return { content: '', thinking: '', done: false, stopped: true };
     var localImgPath = savedMedia
       ? savedMedia.filePath
       : (typeof imgResult === 'string' ? imgResult : 'generated_image.png');
     var mdContent = '![Generated Image](' + localImgPath + ')\n\n*Generated with ' + config.model + '*';
 
-    agentState.transition('completed', sessionId);
+    agentState.transitionWithTrace('completed', sessionId, executionTrace);
     executionTrace.finishRun(sessionId, 'completed');
 
     var assistantMediaMsg = {
@@ -104,9 +106,10 @@ async function handleImageGeneration(
     return { content: mdContent, thinking: '', done: true, stopped: false };
 
   } catch (imgErr) {
+    if (agentState.isTerminal(sessionId)) return { content: '', thinking: '', done: false, stopped: true };
     console.error('[MEDIA RUNTIME] Image generation error:', imgErr);
     if (!agentState.isTerminal(sessionId)) {
-      agentState.transition('failed', sessionId);
+      agentState.transitionWithTrace('failed', sessionId, executionTrace);
     }
     executionTrace.finishRun(sessionId, 'failed', { error: imgErr.message });
     sendEvent({
@@ -132,17 +135,19 @@ async function handleVideoGeneration(
 
   try {
     var vidResult = await provider.videos(config, effectivePrompt);
+    if (agentState.isTerminal(sessionId)) return { content: '', thinking: '', done: false, stopped: true };
     if (!vidResult) {
       throw new Error('No video returned from video generation endpoint');
     }
 
     var savedVid = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult, 'mp4');
+    if (agentState.isTerminal(sessionId)) return { content: '', thinking: '', done: false, stopped: true };
     var localVidPath = savedVid
       ? savedVid.filePath
       : (typeof vidResult === 'string' ? vidResult : 'generated_video.mp4');
     var vidMdContent = '![Generated Video](' + localVidPath + ')\n\n*Generated with ' + config.model + '*';
 
-    agentState.transition('completed', sessionId);
+    agentState.transitionWithTrace('completed', sessionId, executionTrace);
     executionTrace.finishRun(sessionId, 'completed');
 
     var assistantVidMsg = {
@@ -187,9 +192,10 @@ async function handleVideoGeneration(
     return { content: vidMdContent, thinking: '', done: true, stopped: false };
 
   } catch (vidErr) {
+    if (agentState.isTerminal(sessionId)) return { content: '', thinking: '', done: false, stopped: true };
     console.error('[MEDIA RUNTIME] Video generation error:', vidErr);
     if (!agentState.isTerminal(sessionId)) {
-      agentState.transition('failed', sessionId);
+      agentState.transitionWithTrace('failed', sessionId, executionTrace);
     }
     executionTrace.finishRun(sessionId, 'failed', { error: vidErr.message });
     sendEvent({

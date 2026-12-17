@@ -8,29 +8,16 @@ import * as mm from '../../context/session/memoryManager.js';
 import * as st from '../../agents/subagents/subagentTypes.js';
 import { buildSubagentMessages } from '../../agents/prompt/promptBuilder.js';
 import * as tm from '../../tools/terminalManager.js';
-import * as et from '../../execution/executionTrace.js';
 import * as pm from '../../tools/permissions.js';
 import * as cf from '../../agents/config/config.js';
 import * as sr from './subagentRegistry.js';
 import * as er from './subagentEventRouter.js';
+import * as fn from './settleSubagent.js';
 import * as lc from './subagentLifecycleControl.js';
 
 // ==========================================
 // SUBAGENT SPAWNING & EXECUTION
 // ==========================================
-
-function getLoopTerminalStatus(loopResult, record) {
-  if (record && record.abortController && (record.abortController.stopped || record.abortController.aborted)) {
-    return 'stopped';
-  }
-  if (!loopResult || loopResult.error || loopResult.success === false) return 'failed';
-  if (loopResult.stopped) return 'stopped';
-  if (loopResult.maxReached) return 'max_iterations';
-  if (loopResult.toolFailures && loopResult.toolFailures.length > 0 && loopResult.verified === false) {
-    return 'failed';
-  }
-  return 'completed';
-}
 
 export function spawnSubagent(options, parentContext) {
   var opt = options || {};
@@ -49,14 +36,14 @@ export function spawnSubagent(options, parentContext) {
 
   var state = sr.getRegistryState();
   var subKey = parentSessionId + ':' + agentId;
-  if (state.subagents[subKey] && !as.isTerminal(state.subagents[subKey].sessionId)) {
+  if (state.subagents[subKey] && !state.subagents[subKey].result) {
     throw new Error("Subagent with id '" + agentId + "' is already running or active in this session.");
   }
 
   var activeList = sr.listSubagents(parentSessionId);
   var activeCount = 0;
   for (var a = 0; a < activeList.length; a++) {
-    if (activeList[a].status === 'running' || activeList[a].status === 'paused') activeCount++;
+    if (['running', 'paused', 'pausing', 'waiting', 'starting'].includes(activeList[a].status)) activeCount++;
   }
   if (activeCount >= limits.maxConcurrent) {
     throw new Error('Maximum concurrent subagents limit reached (' + limits.maxConcurrent + ').');
@@ -104,10 +91,12 @@ export function spawnSubagent(options, parentContext) {
     pauseSignal: pauseSignal,
     promise: null,
     result: null,
+    journal: parentCtx.journal,
+    persistRecord: sr.persistRecord,
     error: null,
     toolsExecuted: 0,
     sendEvent: subagentSendEvent,
-    safePaused: true,
+    safePaused: false,
     startedAt: Date.now(),
     completedAt: 0,
     config: opt.config || parentCtx.config || {},
@@ -119,6 +108,7 @@ export function spawnSubagent(options, parentContext) {
   record.provider = initialSubProv;
   record.model = initialSubModel;
 
+  if (state.subagents[subKey]) state.subagents[subKey].detached = true;
   state.subagents[subKey] = record;
   delete state.persistedSubagents[subKey];
   sr.persistRecord(record);
@@ -153,13 +143,16 @@ export function spawnSubagent(options, parentContext) {
 
   async function runSubagentTask() {
     var runner = (parentCtx && parentCtx.agentRunner) || sr.getAgentRunner();
+    var loopResult;
+    var failure;
     try {
+      if (record.result) return record.result;
       if (!runner) throw new Error('Subagent agent runner is not available.');
       tm.setSendEventCallback(subagentSendEvent, subagentSessionId);
       if (limits.timeoutMs > 0) {
         record.timeoutTimer = setTimeout(function onSubagentTimeout() {
-          if (record.status === 'running' || record.status === 'paused') {
-            lc.stopSubagent(identity.id, parentSessionId, 'Subagent execution timeout');
+          if (!record.detached && !record.result && !as.isTerminal(record.sessionId)) {
+            lc.stopSubagent(agentId, parentSessionId, 'Subagent execution timeout');
           }
         }, limits.timeoutMs);
       }
@@ -170,6 +163,7 @@ export function spawnSubagent(options, parentContext) {
         identity
       );
 
+      if (record.result) return record.result;
       function subagentAskPermission(toolName, args, tcId, sendEv, sId) {
         var sid = sId || subagentSessionId;
         var parentDecision = pm.getAlwaysDecision(toolName, parentSessionId);
@@ -206,6 +200,7 @@ export function spawnSubagent(options, parentContext) {
           childConfig.provider = targetProvider;
         }
       }
+      if (record.result) return record.result;
       if (targetModel) childConfig.model = targetModel;
       record.provider = childConfig.provider;
       record.model = childConfig.model;
@@ -215,7 +210,10 @@ export function spawnSubagent(options, parentContext) {
         parentCtx.journal.record('child_prompt', { sessionId: subagentSessionId, parentSessionId, task: identity.task, model: childConfig.model, provider: childConfig.provider });
         await parentCtx.journal.flush();
       }
-      var loopResult = await runner(identity.task, childConfig, {
+      // A stop or timeout during setup must never dispatch the child.
+      while (pauseSignal.paused) await pauseSignal.resumePromise;
+      if (record.result) return record.result;
+      loopResult = await runner(identity.task, childConfig, {
         journal: parentCtx.journal,
         workspace: parentCtx.workspace || '',
         history: initialMessages,
@@ -230,173 +228,21 @@ export function spawnSubagent(options, parentContext) {
         sessionId: subagentSessionId,
         isContinuation: false
       });
-
-      if (record.timeoutTimer) clearTimeout(record.timeoutTimer);
-      record.completedAt = Date.now();
-      record.status = getLoopTerminalStatus(loopResult, record);
-      if (parentCtx.journal) parentCtx.journal.record('child_result', { sessionId: subagentSessionId, status: record.status, loopResult });
-      sr.persistRecord(record);
-      try {
-        as.transition(record.status, subagentSessionId);
-      } catch (trErr) {
-        console.debug('[SUBAGENT] Non-fatal fallback:', trErr ? trErr.message : trErr);
-      }
-      var wasSuccessful = record.status === 'completed';
-      et.finishRun(subagentSessionId, record.status, { filesTouched: mm.getFilesModified(subagentSessionId) });
-      var finalSubTrace = et.getActiveTrace(subagentSessionId);
-      if (!finalSubTrace) {
-        var compTraces = et.getTraces(subagentSessionId);
-        if (compTraces && compTraces.length) finalSubTrace = compTraces[compTraces.length - 1];
-      }
-      if (finalSubTrace) {
-        finalSubTrace.parentSessionId = parentSessionId;
-        finalSubTrace.agentType = 'subagent';
-        finalSubTrace.agentId = identity.agentId;
-        finalSubTrace.role = identity.role;
-        finalSubTrace.name = identity.name;
-        finalSubTrace.task = identity.task;
-        record.trace = finalSubTrace;
-        subagentSendEvent({
-          type: 'trace_updated',
-          sessionId: subagentSessionId,
-          parentSessionId: parentSessionId,
-          trace: finalSubTrace
-        });
-        sr.persistRecord(record);
-      }
-      try {
-        await et.saveTraceToDisk(null, subagentSessionId);
-      } catch (diskErr) {
-        console.debug('[SUBAGENT] Non-fatal fallback:', diskErr ? diskErr.message : diskErr);
-      }
-
-      var subTokens = (finalSubTrace && finalSubTrace.metrics && finalSubTrace.metrics.totalTokens) || { input: 0, output: 0, total: 0 };
-      var subagentMetrics = {
-        totalTokens: subTokens,
-        toolsExecuted: record.toolsExecuted || 0,
-        totalDurationMs: record.completedAt - record.startedAt,
-        filesTouched: mm.getFilesModified(subagentSessionId)
-      };
-      record.metrics = subagentMetrics;
-      record.result = {
-        success: wasSuccessful,
-        subagent_id: identity.id,
-        agentId: agentId,
-        name: identity.name,
-        role: identity.role,
-        status: record.status,
-        summary: (loopResult && (loopResult.summary || loopResult.content)) || 'Completed successfully',
-        content: (loopResult && loopResult.content) || '',
-        output: (loopResult && loopResult.content) || '',
-        files_modified: mm.getFilesModified(subagentSessionId),
-        files_created: mm.getFilesCreated(subagentSessionId),
-        tools_executed: record.toolsExecuted || 0,
-        duration_ms: record.completedAt - record.startedAt,
-        metrics: subagentMetrics,
-        args: record.args || opt
-      };
-      if (!wasSuccessful) {
-        record.result.failure = {
-          type: record.status,
-          message: record.status === 'max_iterations' ? 'Subagent reached its iteration limit.' :
-            (record.status === 'failed' ? 'Subagent had an unresolved mutation failure.' : 'Subagent stopped before completing its execution.'),
-          recoverable: record.status === 'max_iterations'
-        };
-      }
-      subagentSendEvent({
-        type: wasSuccessful ? 'subagent_completed' : 'subagent_failed',
-        subagent_id: identity.id,
-        agentId: agentId,
-        id: identity.id,
-        name: identity.name,
-        role: identity.role,
-        task: identity.task,
-        sessionId: parentSessionId,
-        parentSessionId: parentSessionId,
-        subagentSessionId: subagentSessionId,
-        args: record.args || opt,
-        trace: finalSubTrace || record.trace || null,
-        result: record.result,
-        error: wasSuccessful ? null : record.result.failure
-      });
-      sr.persistRecord(record);
-      return record.result;
-    } catch (err) {
-      if (record.timeoutTimer) {
-        clearTimeout(record.timeoutTimer);
-        record.timeoutTimer = null;
-      }
-      var wasStoppedOrAborted = Boolean(abortController.stopped || (err && err.name === 'AbortError'));
-      var catchTerminalStatus = wasStoppedOrAborted ? 'stopped' : 'failed';
-      record.completedAt = Date.now();
-      record.error = wasStoppedOrAborted ? null : err;
-      record.status = catchTerminalStatus;
-      et.finishRun(subagentSessionId, catchTerminalStatus, {
-        error: err && err.message ? err.message : String(err),
-        filesTouched: mm.getFilesModified(subagentSessionId)
-      });
-      var errSubTrace = et.getActiveTrace(subagentSessionId);
-      if (!errSubTrace) {
-        var errCompTraces = et.getTraces(subagentSessionId);
-        if (errCompTraces && errCompTraces.length) errSubTrace = errCompTraces[errCompTraces.length - 1];
-      }
-      if (errSubTrace) {
-        errSubTrace.parentSessionId = parentSessionId;
-        errSubTrace.agentType = 'subagent';
-        errSubTrace.agentId = identity.agentId;
-        errSubTrace.role = identity.role;
-        errSubTrace.name = identity.name;
-        errSubTrace.task = identity.task;
-        record.trace = errSubTrace;
-      }
-      try {
-        await et.saveTraceToDisk(null, subagentSessionId);
-      } catch (diskErr2) {
-        console.debug('[SUBAGENT] Non-fatal fallback:', diskErr2 ? diskErr2.message : diskErr2);
-      }
-      sr.persistRecord(record);
-      try {
-        as.transition(catchTerminalStatus, subagentSessionId);
-      } catch (trErr2) {
-        console.debug('[SUBAGENT] Non-fatal fallback:', trErr2 ? trErr2.message : trErr2);
-      }
-      record.result = {
-        success: false,
-        subagent_id: identity.id,
-        agentId: agentId,
-        name: identity.name,
-        role: identity.role,
-        status: catchTerminalStatus,
-        failure: {
-          type: wasStoppedOrAborted ? 'stopped' : (err && err.name ? err.name : 'subagent_error'),
-          message: err && err.message ? err.message : String(err),
-          recoverable: !wasStoppedOrAborted
-        },
-        files_modified: mm.getFilesModified(subagentSessionId),
-        files_created: mm.getFilesCreated(subagentSessionId),
-        tools_executed: record.toolsExecuted || 0,
-        duration_ms: record.completedAt - record.startedAt
-      };
-      subagentSendEvent({
-        type: wasStoppedOrAborted ? 'subagent_stopped' : 'subagent_failed',
-        subagent_id: identity.id,
-        agentId: agentId,
-        id: identity.id,
-        name: identity.name,
-        role: identity.role,
-        task: identity.task,
-        sessionId: parentSessionId,
-        parentSessionId: parentSessionId,
-        subagentSessionId: subagentSessionId,
-        error: record.result.failure,
-        result: record.result
-      });
-      sr.persistRecord(record);
-      return record.result;
+    } catch (error) {
+      failure = error;
     }
+    // Notification or storage failures must never turn a settled success into another outcome.
+    var result = fn.settleSubagent(record, loopResult, failure);
+    if (record.traceSave) await record.traceSave;
+    return result;
   }
 
-  record.promise = runSubagentTask();
+  function registerStopResolver(resolve) {
+    record.resolveStop = resolve;
+  }
+  // Wake existing waiters even if an external runner ignores its abort signal.
+  var stopped = new Promise(registerStopResolver);
+  record.promise = Promise.race([runSubagentTask(), stopped]);
   return record;
 }
 

@@ -13,6 +13,8 @@ export function createSubagentEventForwarder(identity, parentSessionId, subagent
   return function subagentSendEvent(event) {
     if (!event) return;
     var record = getRecord();
+    if (record?.detached) return;
+    if (record?.result && (event.type === 'agent_status' || event.type === 'tool_call')) return;
     if (!event.sessionId) event.sessionId = subagentSessionId;
     event.subagentId = identity.id;
     event.subagentName = identity.name;
@@ -31,12 +33,18 @@ export function createSubagentEventForwarder(identity, parentSessionId, subagent
       event.trace.role = identity.role;
       event.trace.name = identity.name;
       event.trace.task = identity.task;
-      if (record) record.trace = event.trace;
+      if (record) {
+        record.trace = event.trace;
+        if (event.trace.completedAt) {
+          if (record.finalTraceSent && record.finalTraceSent === event.trace.id) return;
+          record.finalTraceSent = event.trace.id;
+        }
+      }
     }
 
     if (record && event.type === 'agent_status' && event.status) {
-      var isTerminalStatus = record.status === 'completed' || record.status === 'failed' || record.status === 'stopped' || record.status === 'interrupted';
-      if (event.status === 'paused' && !isTerminalStatus) {
+      var isTerminalStatus = Boolean(record.result) || record.status === 'interrupted';
+      if (event.status === 'paused' && !isTerminalStatus && record.pauseSignal?.paused && !record.safePaused) {
         record.safePaused = true;
         record.status = 'paused';
         ev.emit('subagent_status', {
@@ -60,7 +68,13 @@ export function createSubagentEventForwarder(identity, parentSessionId, subagent
     }
 
     if (event.type === 'tool_result' || event.type === 'tool_call') {
-      if (record) record.toolsExecuted = (record.toolsExecuted || 0) + 1;
+      // Streamed call previews and their final result describe a single execution.
+      if (record && event.type === 'tool_result' && !record.result) {
+        var toolId = event.toolCallId || event.tool_call_id || event.id;
+        record.finishedTools ||= new Set();
+        if (!toolId || !record.finishedTools.has(toolId)) record.toolsExecuted++;
+        if (toolId) record.finishedTools.add(toolId);
+      }
       if (event.type === 'tool_call') {
         ev.emit('subagent_status', {
           type: 'subagent_status',

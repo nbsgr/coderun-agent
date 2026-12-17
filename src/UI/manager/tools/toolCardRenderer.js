@@ -420,6 +420,7 @@ var TOOL_CARD_STATUS_META = {
   stopped: { norm: 'stopped', label: 'Stopped', active: false, iconState: 'failed' },
   cancelled: { norm: 'cancelled', label: 'Cancelled', active: false, iconState: 'failed' },
   canceled: { norm: 'cancelled', label: 'Cancelled', active: false, iconState: 'failed' },
+  max_iterations: { norm: 'max_iterations', label: 'Iteration Limit', active: false, iconState: 'failed' },
   interrupted: { norm: 'interrupted', label: 'Interrupted', active: false, iconState: 'failed' },
   unknown: { norm: 'unknown', label: 'Finished', active: false, iconState: 'neutral' },
   error: { norm: 'failed', label: 'Failed', active: false, iconState: 'failed' },

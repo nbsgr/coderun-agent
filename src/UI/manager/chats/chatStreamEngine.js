@@ -1447,6 +1447,8 @@ export function handleEvent(chatCtx, ev, S) {
           ? 'completed'
           : (ev.type === 'subagent_stopped' ? 'stopped' : 'failed');
         var subRes = ev.result || {};
+        var outcomeStatus = subRes.status || ev.status;
+        if (['cancelled', 'interrupted', 'max_iterations'].includes(outcomeStatus)) subStatus = outcomeStatus;
         var subRole = ev.role || subRes.role || 'coder';
         var subName = ev.name || subRes.name || targetId;
         var subOutput = (subRes && (subRes.summary || subRes.output || subRes.content)) || (ev.error && (ev.error.message || String(ev.error))) || '';
@@ -1483,7 +1485,7 @@ export function handleEvent(chatCtx, ev, S) {
           if (cTool2 === 'spawn_subagent' || cTool2 === 'resume_subagent') {
             var cSubId2 = cEl2.dataset.subagentId;
             for (var cdI2 = 0; cdI2 < candidateIds.length; cdI2++) {
-              if (cSubId2 && (cSubId2 === candidateIds[cdI2] || candidateIds[cdI2].indexOf(cSubId2) !== -1 || cSubId2.indexOf(candidateIds[cdI2]) !== -1)) {
+              if (cSubId2 && cSubId2 === candidateIds[cdI2]) {
                 var isLaunchWait = cEl2.dataset.execution === 'wait';
                 tx.updateToolCard(chatCtx, cEl2, subStatus, isLaunchWait ? {
                   agentId: targetId,
@@ -1513,12 +1515,13 @@ export function handleEvent(chatCtx, ev, S) {
             if (!sMsgId) continue;
             var matchedLaunchMsg = false;
             for (var smc = 0; smc < candidateIds.length; smc++) {
-              if (sMsgId === candidateIds[smc] || candidateIds[smc].indexOf(sMsgId) !== -1 || sMsgId.indexOf(candidateIds[smc]) !== -1) {
+              if (sMsgId === candidateIds[smc]) {
                 matchedLaunchMsg = true;
                 break;
               }
             }
             if (matchedLaunchMsg && sMsg.result && typeof sMsg.result === 'object') {
+              if (['completed', 'failed', 'stopped', 'cancelled', 'interrupted', 'max_iterations'].includes(sMsg.result.status)) continue;
               sMsg.result.status = subStatus;
               sMsg.result.success = subStatus === 'completed';
             }
@@ -1538,17 +1541,18 @@ export function handleEvent(chatCtx, ev, S) {
           var cEl = allCards[cIdx];
           var cSubId = cEl.dataset.subagentId;
           var cToolName = cEl.dataset.toolName;
+          if (cToolName === 'spawn_subagent' && candidateIds.includes(cSubId)) break;
           if (cToolName === 'subagent_response' && cSubId) {
             for (var cdI = 0; cdI < candidateIds.length; cdI++) {
               var cId = candidateIds[cdI];
-              if (cSubId === cId || cId.indexOf(cSubId) !== -1 || cSubId.indexOf(cId) !== -1) {
+              if (cSubId === cId) {
                 responseCardExists = true;
                 tx.updateToolCard(chatCtx, cEl, subStatus, {
                   agentId: targetId,
                   subagent_id: targetId,
                   name: subName,
                   role: subRole,
-                  status: ev.type === 'subagent_completed' ? 'completed' : 'failed',
+                  status: subStatus,
                   output: subOutput,
                   summary: subOutput,
                   result: subRes,
@@ -1592,7 +1596,7 @@ export function handleEvent(chatCtx, ev, S) {
               subagent_id: targetId,
               name: subName,
               role: subRole,
-              status: ev.type === 'subagent_completed' ? 'completed' : 'failed',
+              status: subStatus,
               output: subOutput,
               summary: subOutput,
               result: subRes,
@@ -1608,15 +1612,19 @@ export function handleEvent(chatCtx, ev, S) {
           var msgExists = false;
           for (var mIdx = chatCtx.conversation.messages.length - 1; mIdx >= 0; mIdx--) {
             var msg = chatCtx.conversation.messages[mIdx];
+            if (msg?.role === 'tool' && msg.tool_name === 'spawn_subagent') {
+              var launchId = msg.result?.agentId || msg.result?.subagent_id || msg.args?.id || msg.args?.agentId || msg.args?.subagent_id;
+              if (candidateIds.includes(launchId)) break;
+            }
             if (msg && msg.role === 'tool' && msg.tool_name === 'subagent_response') {
               var msgSubId = (msg.result && (msg.result.agentId || msg.result.subagent_id || msg.result.id)) || (msg.args && (msg.args.id || msg.args.agentId)) || '';
               if (msgSubId) {
                 for (var mci = 0; mci < candidateIds.length; mci++) {
-                  if (msgSubId === candidateIds[mci] || candidateIds[mci].indexOf(msgSubId) !== -1 || msgSubId.indexOf(candidateIds[mci]) !== -1) {
+                  if (msgSubId === candidateIds[mci]) {
                     msgExists = true;
                     msg.content = subOutput || msg.content;
                     if (msg.result) {
-                      msg.result.status = ev.type === 'subagent_completed' ? 'completed' : 'failed';
+                      msg.result.status = subStatus;
                       msg.result.output = subOutput;
                       if (msg.result.summary === subOutput) {
                         delete msg.result.summary;
@@ -1655,7 +1663,7 @@ export function handleEvent(chatCtx, ev, S) {
                 subagent_id: targetId,
                 name: subName,
                 role: subRole,
-                status: ev.type === 'subagent_completed' ? 'completed' : 'failed',
+                status: subStatus,
                 output: subOutput,
                 result: subRes,
                 error: ev.error

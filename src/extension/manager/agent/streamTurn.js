@@ -287,7 +287,7 @@ export async function executeStreamingModelTurn(turnCtx) {
       sendEvent({ type: 'usage', usage: failedRequestUsage.currentUsage, totalUsage: sessionUsage });
     }
     var errMsg = (err && err.message) ? err.message : String(err);
-    var recoveredMedia = await ae.attemptMediaAutoRecovery(errMsg, provider, config, effectivePrompt, sessionId, sendEvent);
+    var recoveredMedia = signal?.stopped || signal?.aborted ? null : await ae.attemptMediaAutoRecovery(errMsg, provider, config, effectivePrompt, sessionId, sendEvent, signal);
     if (recoveredMedia) {
       return { terminalResult: recoveredMedia };
     }

@@ -36,8 +36,8 @@ export async function listSubagentsWithTraces(sessionId, extensionContext) {
     if (!subItem.trace || !subItem.trace.steps || !subItem.trace.steps.length) {
       for (var trIdx = 0; trIdx < subTracesList.length; trIdx++) {
         var candidateTr = subTracesList[trIdx];
-        if ((subItem.agentId && candidateTr.agentId === subItem.agentId) ||
-            (subItem.sessionId && !candidateTr.agentId && candidateTr.sessionId === subItem.sessionId)) {
+        if (subItem.sessionId ? candidateTr.sessionId === subItem.sessionId :
+            (subItem.agentId && candidateTr.agentId === subItem.agentId)) {
           subItem.trace = candidateTr;
           break;
         }

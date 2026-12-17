@@ -45,7 +45,7 @@ function handleStopRequest(sessionId, sendEvent, fullContent, fullThinking) {
       content: fullContent,
       thinking: fullThinking,
       done: currentState === 'completed',
-      stopped: false
+      stopped: currentState === 'stopped' || currentState === 'cancelled'
     };
   }
   agentState.transitionWithTrace('stopped', sessionId, executionTrace);
@@ -178,8 +178,9 @@ export async function runAgentLoop(userPrompt, config, options) {
   var startupCtx = await contextEngine.gatherStartupContext(
     effectivePrompt, userPrompt, workspace, sessionId,
     isContinuation, config, agentIdentity, options.images || [], sendEvent,
-    { history: history }
+    { history: history, signal: signal }
   );
+  if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, '', '');
   var liveStartupCfg = appConfig.getConfig();
   var initialEnableTts = config.enableTts !== undefined ? config.enableTts : (liveStartupCfg.enableTts !== false);
   if (config.enableTts === undefined) config.enableTts = initialEnableTts;
@@ -308,6 +309,7 @@ export async function runAgentLoop(userPrompt, config, options) {
   } else if (selectedModality === 'video') {
     console.log('[AGENT LOOP] Direct Video Generation triggered for model: ' + config.model);
   }
+  if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
   var directMediaResult = await mediaRuntime.handleDirectGeneration(
     selectedModality, provider, config, effectivePrompt,
     sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate
@@ -321,18 +323,17 @@ export async function runAgentLoop(userPrompt, config, options) {
         return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
       }
 
-      if (pauseSignal && pauseSignal.paused) {
-        agentState.transitionWithTrace('paused', sessionId, executionTrace);
-        events.emit('state_changed', { state: 'paused', sessionId: sessionId });
-        sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'paused', sessionId: sessionId, iteration: iteration });
+      while (pauseSignal && pauseSignal.paused) {
+        if (agentState.getState(sessionId) !== 'paused') {
+          agentState.transitionWithTrace('paused', sessionId, executionTrace);
+          events.emit('state_changed', { state: 'paused', sessionId: sessionId });
+          sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'paused', sessionId: sessionId, iteration: iteration });
+        }
         await pauseSignal.resumePromise;
         if (signal && (signal.stopped || signal.aborted)) {
           loopExitReason = 'stopped';
           return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
         }
-        agentState.transitionWithTrace('thinking', sessionId, executionTrace);
-        events.emit('state_changed', { state: 'thinking', sessionId: sessionId });
-        sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'thinking', sessionId: sessionId, iteration: iteration });
       }
 
       iteration++;
@@ -342,6 +343,7 @@ export async function runAgentLoop(userPrompt, config, options) {
       events.emit('state_changed', { state: 'thinking', sessionId: sessionId });
 
       await contextEngine.refreshIterationContext(messages, 'thinking', sessionCtx, sessionId, workspace);
+      if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
       sendEvent({
         type: EVENT_TYPES.AGENT_STATUS,
         status: 'calling_api',
@@ -410,6 +412,7 @@ export async function runAgentLoop(userPrompt, config, options) {
           continue;
         }
 
+        if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
         var conclusionOutcome = await rc.concludeTurnOrRequestRefinement({
           provider: provider,
           config: config,
@@ -429,10 +432,14 @@ export async function runAgentLoop(userPrompt, config, options) {
           fullContent: fullContent,
           fullThinking: fullThinking
         });
+        if (conclusionOutcome.result?.stopped) {
+          loopExitReason = 'stopped';
+          return handleStopRequest(sessionId, sendEvent, conclusionOutcome.result.content, conclusionOutcome.result.thinking);
+        }
         if (conclusionOutcome.continueLoop) {
           continue;
         }
-        loopExitReason = 'completed';
+        loopExitReason = agentState.getState(sessionId);
         return conclusionOutcome.result;
       }
 
@@ -456,6 +463,10 @@ export async function runAgentLoop(userPrompt, config, options) {
       });
     }
   } catch (err) {
+    if (signal?.stopped || signal?.aborted) {
+      loopExitReason = 'stopped';
+      return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
+    }
     loopExitReason = 'failed';
     console.error('[AGENT LOOP] Error in loop:', err);
     if (!agentState.isTerminal(sessionId)) {
@@ -478,6 +489,7 @@ export async function runAgentLoop(userPrompt, config, options) {
     sendHistoryUpdate();
   }
 
+  if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
   if (!agentState.isTerminal(sessionId)) {
     agentState.transitionWithTrace('max_iterations', sessionId, executionTrace);
     events.emit('state_changed', { state: 'max_iterations', sessionId: sessionId });

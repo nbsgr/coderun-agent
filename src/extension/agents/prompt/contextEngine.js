@@ -151,6 +151,8 @@ export async function gatherStartupContext(
   } catch (_) {
     // Intentionally ignored to allow safe execution fallback
   }
+  // A child stopped during context gathering must not start a new trace.
+  if (extraOpts?.signal?.stopped || extraOpts?.signal?.aborted) return null;
   var knowledge = contextResult ? contextResult.knowledge : {};
 
   // 2. Ensure projectMetadata minimum structure

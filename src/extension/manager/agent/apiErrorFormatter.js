@@ -112,13 +112,15 @@ export function formatAgentApiError(err, config, currentTokens) {
   return combined;
 }
 
-export async function attemptMediaAutoRecovery(errMsg, provider, config, effectivePrompt, sessionId, sendEvent) {
+export async function attemptMediaAutoRecovery(errMsg, provider, config, effectivePrompt, sessionId, sendEvent, signal) {
   if (errMsg.indexOf('is an image model') !== -1 || errMsg.indexOf('/v1/images/generations') !== -1) {
     console.log('[AGENT LOOP] 400 error caught: model is an image model. Auto-recovering via provider.images...');
     try {
       var recImg = await provider.images(config, effectivePrompt);
+      if (signal?.aborted || signal?.stopped || agentState.isTerminal(sessionId)) return null;
       if (recImg) {
         var recSaved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, recImg, 'png');
+        if (signal?.aborted || signal?.stopped || agentState.isTerminal(sessionId)) return null;
         var recPath = recSaved ? recSaved.filePath : (typeof recImg === 'string' ? recImg : 'image.png');
         var recMd = '![Generated Image](' + recPath + ')\n\n*Auto-routed to /v1/images/generations for ' + config.model + '*';
         sendEvent({
@@ -142,8 +144,10 @@ export async function attemptMediaAutoRecovery(errMsg, provider, config, effecti
     console.log('[AGENT LOOP] 400 error caught: model is a video model. Auto-recovering via provider.videos...');
     try {
       var recVid = await provider.videos(config, effectivePrompt);
+      if (signal?.aborted || signal?.stopped || agentState.isTerminal(sessionId)) return null;
       if (recVid) {
         var recVidSaved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, recVid, 'mp4');
+        if (signal?.aborted || signal?.stopped || agentState.isTerminal(sessionId)) return null;
         var recVidPath = recVidSaved ? recVidSaved.filePath : (typeof recVid === 'string' ? recVid : 'video.mp4');
         var recVidMd = '![Generated Video](' + recVidPath + ')\n\n*Generated with ' + config.model + ' (Auto-routed to /v1/videos)*';
         sendEvent({

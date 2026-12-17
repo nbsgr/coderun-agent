@@ -2,6 +2,7 @@
 // Manages active/persisted subagent state, limits, defaults, queries, counts, and startup reconciliation.
 // Pure functions, traditional function declarations only.
 
+import * as fn from './settleSubagent.js';
 import * as as from '../../agents/state/agentState.js';
 import * as st from '../../agents/subagents/subagentTypes.js';
 import * as sl from '../../agents/subagents/subagentLifecycle.js';
@@ -36,6 +37,7 @@ export function getStorageContext() {
 export function persistRecord(record) {
   if (!record || !storageContext || !storageContext.globalState) return;
   var key = record.parentSessionId + ':' + record.agentId;
+  if (record.detached || (subagents[key] && subagents[key] !== record)) return;
   var persisted = ss.readPersistedSubagents(storageContext);
 
   var subTrace = et.getActiveTrace(record.sessionId);
@@ -81,6 +83,7 @@ export function initializePersistence(context) {
     var saved = persistedSubagents[key];
     if (saved && (saved.status === 'running' || saved.status === 'starting' || saved.status === 'paused' || saved.status === 'pausing')) {
       saved.status = 'interrupted';
+      saved.completedAt ||= Date.now();
     }
   }
   ss.writePersistedSubagents(storageContext, persistedSubagents);
@@ -140,7 +143,7 @@ export function listSubagents(parentSessionId) {
     if (rec) {
       var liveState = as.getState(rec.sessionId);
       var status = rec.status;
-      if (status !== 'completed' && status !== 'failed' && status !== 'stopped' && status !== 'paused' && status !== 'interrupted') {
+      if (status !== 'paused' && sl.canStop(status)) {
         status = sl.getLifecycleState(liveState);
       }
       var subTrace = rec.trace || et.getActiveTrace(rec.sessionId);
@@ -275,14 +278,11 @@ export function reconcileOnStartup(parentSessionId) {
     if (!rec) continue;
     if (sid && rec.parentSessionId !== sid) continue;
     if (rec.status === 'running' || rec.status === 'starting' || rec.status === 'paused' || rec.status === 'pausing') {
+      // Fence off late runner callbacks before releasing a recovered pause or timeout.
       rec.status = 'interrupted';
-      rec.completedAt = rec.completedAt || Date.now();
-      try {
-        as.transition('stopped', rec.sessionId);
-      } catch (catchErr) {
-        console.debug('[SUBAGENT] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
-      }
-      persistRecord(rec);
+      rec.abortController.stopped = true;
+      rec.abortController.abort();
+      fn.settleSubagent(rec, null, null);
       changed++;
     }
   }

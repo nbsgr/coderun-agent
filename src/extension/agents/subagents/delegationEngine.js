@@ -122,7 +122,7 @@ export function collectFinishedSubagents(pendingSyncSubagents, sessionId, sendEv
       execution: 'sync'
     };
 
-    var formattedSubResult = '✓ Subagent [' + String(sRole).toUpperCase() + '] ' +
+    var formattedSubResult = (sStatus === 'completed' ? '✓' : '✗') + ' Subagent [' + String(sRole).toUpperCase() + '] ' +
       sName + ' finished (' + sStatus + ').\n\n' + sOutput;
 
     additionalToolCalls.push({
@@ -140,6 +140,7 @@ export function collectFinishedSubagents(pendingSyncSubagents, sessionId, sendEv
       name: sName,
       role: sRole,
       status: sStatus,
+      success: sStatus === 'completed',
       output: sOutput,
       summary: sOutput,
       result: subRes,

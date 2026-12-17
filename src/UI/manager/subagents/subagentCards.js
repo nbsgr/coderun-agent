@@ -103,7 +103,10 @@ function formatStatus(status) {
   if (s === 'paused') return 'PAUSED';
   if (s === 'completed') return 'COMPLETED';
   if (s === 'failed') return 'FAILED';
-  if (s === 'stopped' || s === 'cancelled') return 'STOPPED';
+  if (s === 'stopped') return 'STOPPED';
+  if (s === 'cancelled') return 'CANCELLED';
+  if (s === 'interrupted') return 'INTERRUPTED';
+  if (s === 'max_iterations') return 'ITERATION LIMIT';
   return 'PENDING';
 }
 
@@ -438,7 +441,9 @@ export function buildSubagentDropdownCardHtml(subagent, isOpen) {
   // Empty state if no steps or output yet
   var emptyStateHtml = '';
   if (!allThinking && (!allToolCalls || allToolCalls.length === 0) && !err && !finalResponseHtml) {
-    if (status === 'stopped') {
+    if (['cancelled', 'interrupted', 'max_iterations'].includes(status)) {
+      emptyStateHtml = '<div class="cr-subagent-timeline-empty">' + statusLabel + '</div>';
+    } else if (status === 'stopped') {
       emptyStateHtml = '<div class="cr-subagent-timeline-empty" style="color:#94a3b8;padding:8px 0;"><span style="font-size:14px;margin-right:6px;">⏹</span><span>Subagent execution was stopped.</span></div>';
     } else if (status === 'failed') {
       emptyStateHtml = '<div class="cr-subagent-timeline-empty" style="color:#f87171;padding:8px 0;"><span style="font-size:14px;margin-right:6px;">❌</span><span>Subagent execution failed.</span></div>';
