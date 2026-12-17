@@ -780,15 +780,34 @@ export async function runUiAndShortcutsTests(ctx) {
   shortcutsManager.clearLastSaveError();
 
   var pkg104 = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8'));
-  assert.strictEqual(pkg104.version, '2.0.2', 'package.json version is 2.0.2');
+  assert.strictEqual(pkg104.version, '2.0.3', 'package.json version is 2.0.3');
   var extVerMod104 = await import('../../src/extension/tools/shared/getExtensionVersion.js');
   assert.strictEqual(extVerMod104.getExtensionVersion(), pkg104.version, 'getExtensionVersion() matches package.json version');
   var mcpClientSrc104 = fs.readFileSync(path.resolve('src/extension/mcp/mcpClient.js'), 'utf-8');
   var fetchSrvSrc104 = fs.readFileSync(path.resolve('src/extension/mcp/builtinServers/fetchServer.cjs'), 'utf-8');
   var httpFallbackSrc104 = fs.readFileSync(path.resolve('src/extension/manager/browser/browserHttpFallback.js'), 'utf-8');
-  assert.strictEqual(mcpClientSrc104.includes('1.9.6'), false, 'mcpClient.js has no stale hardcoded extension version');
-  assert.strictEqual(fetchSrvSrc104.includes('1.9.6'), false, 'fetchServer.cjs has no stale hardcoded extension version');
-  assert.strictEqual(httpFallbackSrc104.includes('1.9.6'), false, 'browserHttpFallback.js has no stale hardcoded extension version');
+  // Check current release metadata and runtime consumers against the manifest.
+  var lock104 = JSON.parse(fs.readFileSync(path.resolve('package-lock.json'), 'utf8'));
+  assert.strictEqual(lock104.version, pkg104.version);
+  assert.strictEqual(lock104.packages[''].version, pkg104.version);
+  assert.ok(mcpClientSrc104.includes('version: ev.getExtensionVersion()'));
+  assert.ok(fetchSrvSrc104.includes('version: EXTENSION_VERSION'));
+  assert.ok(httpFallbackSrc104.includes('ev.getExtensionVersion()'));
+  var versionSrc104 = fs.readFileSync(path.resolve('src/extension/tools/shared/getExtensionVersion.js'), 'utf8');
+  for (var source104 of [fetchSrvSrc104, versionSrc104]) {
+    assert.ok(source104.includes("DEFAULT_EXTENSION_VERSION = '" + pkg104.version + "'"));
+  }
+  var readme104 = fs.readFileSync(path.resolve('README.md'), 'utf8');
+  var site104 = fs.readFileSync(path.resolve('docs/index.html'), 'utf8');
+  var install104 = 'code --install-extension ' + pkg104.name + '-' + pkg104.version + '.vsix';
+  assert.ok(readme104.includes(install104) && site104.includes(install104));
+  assert.ok(readme104.startsWith('# CodeRun AI Agent v' + pkg104.version + ' '));
+  assert.ok(readme104.includes('version-v' + pkg104.version + '-blue.svg'));
+  assert.ok(site104.includes('nav-badge">v' + pkg104.version + '</span>'));
+  for (var versionMatch104 of site104.matchAll(/(?:logo\.png\?v=|CodeRun v)(\d+\.\d+\.\d+)/g)) {
+    assert.strictEqual(versionMatch104[1], pkg104.version);
+  }
+  assert.strictEqual(fs.readFileSync(path.resolve('CHANGELOG.md'), 'utf8').match(/^## \[([^\]]+)\]/m)[1], pkg104.version);
   assert.strictEqual(pkg104.contributes.configuration.properties['coderun.provider'].enum, undefined, 'coderun.provider omits strict enum so compatible:<name> validates');
 
   var inspectDbSrc104 = fs.readFileSync(path.resolve('scripts/inspect-db.js'), 'utf-8');

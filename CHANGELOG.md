@@ -2,6 +2,18 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.0.3] - 2026-12-17
+
+### Chat and subagent recovery
+- Preserve completed tool output and nested execution details during partial updates.
+- Match child responses by session and recover longer streamed answers and reasoning when saved text is incomplete.
+- Wait for all chat writers during shutdown and flush pending conversations even if a child save fails.
+
+### Providers, MCP and terminal
+- Keep model context limits and modalities separate for each provider and ignore stale credential lookups.
+- Prevent delayed reconnects from restarting stopped MCP servers and report the CodeRun version in the bundled Web Fetch handshake.
+- Match terminal exits to their execution IDs and show unknown exit codes explicitly.
+
 ## [2.0.2] - 2026-12-16
 
 ### VS Code Integrated Browser Discovery & Recovery

@@ -8,9 +8,9 @@ var fs = require('fs');
 var pa = require('path');
 
 var MAX_FETCH_BYTES = 2 * 1024 * 1024;
-var DEFAULT_EXTENSION_VERSION = '2.0.2';
+var DEFAULT_EXTENSION_VERSION = '2.0.3';
 
-// Read extension version from package.json so User-Agent stays aligned across bumps.
+// Use the same release version for the MCP handshake and HTTP user agent.
 function resolveExtensionVersion() {
   try {
     var pkgPath = pa.resolve(__dirname, '../../../../package.json');
@@ -417,7 +417,7 @@ rl.on('line', function onLine(line) {
       },
       serverInfo: {
         name: 'web-fetcher',
-        version: '1.0.0'
+        version: EXTENSION_VERSION
       }
     });
     return;
