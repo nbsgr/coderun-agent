@@ -232,8 +232,9 @@ export async function executeStreamingModelTurn(turnCtx) {
           break;
         }
         if (sessionCtx && sessionCtx.journal) {
-          var pendingWrite = sessionCtx.journal.record('chunk', { sessionId, iteration, chunk });
-          if (pendingWrite) await pendingWrite;
+          // Never expose a provider delta to the UI before its journal write succeeds.
+          sessionCtx.journal.record('chunk', { sessionId, iteration, chunk });
+          await sessionCtx.journal.flush();
         }
         if (chunk.signature && sessionCtx) {
           if (!sessionCtx.signatures) sessionCtx.signatures = {};

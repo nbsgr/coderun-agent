@@ -50,7 +50,7 @@ export function mergePreservedToolResult(nextMsg, oldMsg, isCompactedTextFn) {
     return Object.assign({}, nextRes);
   }
 
-  var mergedRes = Object.assign({}, nextRes);
+  var mergedRes = Object.assign({}, oldRes, nextRes);
   for (var ki = 0; ki < PRESERVED_RESULT_KEYS.length; ki++) {
     var key = PRESERVED_RESULT_KEYS[ki];
     if (mergedRes[key] === undefined && oldRes[key] !== undefined) {

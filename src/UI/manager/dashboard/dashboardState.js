@@ -63,6 +63,7 @@ export var state = {
   workspaceFolder: vscodeState.workspaceFolder || (typeof window !== "undefined" ? window.WORKSPACE_FOLDER : "") || "",
   models: [],
   modelsByProvider: {},
+  providerHealth: Object.create(null),
   isLoadingModels: false,
   modelContextWindows: {},
   modelModalities: {},

@@ -176,13 +176,11 @@ export function handleWindowMessage(event) {
     ps.updateSettingsUI();
   }
   if (message.type === "healthStatus") {
-    var dot = document.getElementById("status-dot");
-    var text = document.getElementById("status-text");
     if (!ds.state.providerErrors) ds.state.providerErrors = {};
     if (!ds.state.modelsByProvider) ds.state.modelsByProvider = {};
 
     var currentProv = message.provider || "ollama";
-    var isActiveProvider = (currentProv === ds.state.provider || currentProv === ds.state.selectedProvider);
+    ds.state.providerHealth[currentProv] = message.online && message.models ? 'Online' : 'Offline';
 
     if (message.online && message.models) {
       delete ds.state.providerErrors[currentProv];
@@ -220,17 +218,6 @@ export function handleWindowMessage(event) {
       }
       ds.state.modelsByProvider[currentProv] = parsedModels;
 
-      if (isActiveProvider) {
-        ds.state.isOnline = true;
-        if (dot) {
-          dot.className = "cr-status-dot";
-          dot.title = "Online";
-        }
-        if (text) {
-          text.textContent = "Online";
-          text.title = "Online";
-        }
-      }
     } else {
       var errorMsg = message.error || "Unable to load models";
       ds.state.providerErrors[currentProv] = errorMsg;
@@ -238,17 +225,6 @@ export function handleWindowMessage(event) {
         ds.state.modelsByProvider[currentProv] = [];
       }
 
-      if (isActiveProvider) {
-        ds.state.isOnline = false;
-        if (dot) {
-          dot.className = "cr-status-dot offline";
-          dot.title = errorMsg;
-        }
-        if (text) {
-          text.textContent = "Offline";
-          text.title = errorMsg;
-        }
-      }
       console.error("[CODERUN] Health check failed:", errorMsg, "Provider:", message.provider);
     }
 
@@ -261,13 +237,18 @@ export function handleWindowMessage(event) {
     if (ds.state.models.length > 0) {
       ds.state.isLoadingModels = false;
     }
+    ms.updateModelStatus();
     scheduleHealthUiFlush();
   }
   if (message.type === "modelsRefreshComplete") {
     ds.state.isLoadingModels = false;
     flushHealthUiUpdates();
     ms.updateModelSelectValue();
-    ms.updateModelBadge();
+    var selected = ds.state.selectedProvider || ds.state.provider || 'ollama';
+    if (!ds.state.providerHealth[selected] || ds.state.providerHealth[selected] === 'Connecting') {
+      ds.state.providerHealth[selected] = 'Offline';
+    }
+    ms.updateModelStatus();
   }
   if (message.type === "permissionState") {
     ds.state.alwaysDecisions = message.decisions || {};

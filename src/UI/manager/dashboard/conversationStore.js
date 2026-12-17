@@ -2,6 +2,7 @@
 // Loads, saves, compares, and synchronizes dashboard conversations and usage metadata.
 // Pure functions, traditional function declarations only.
 
+import * as pu from './pendingMutations.js';
 import * as ds from './dashboardState.js';
 import * as sw from '../chats/slidingWindowController.js';
 import * as ms from '../media/mediaUriSanitizer.js';
@@ -220,7 +221,11 @@ function sendConversationDeltaToHost(conv, upsertMessages, deltaMeta) {
   if (!conv || !conv.id || !ds.state.isVsCode || !window.VSCODE_API) return;
   var msgSubset = Array.isArray(upsertMessages) ? upsertMessages : [];
   var portableConv = ms.sanitizeConversationsForStorage([Object.assign({ id: conv.id, messages: msgSubset })])[0] || { id: conv.id, messages: [] };
+  var mutationId = globalThis.crypto.randomUUID();
+  pu.pending.set(conv.id, mutationId);
   var deltaPayload = {
+    mutationId,
+    baseRevision: Number(conv.revision) || 0,
     conversationId: conv.id,
     title: conv.title,
     updatedAt: conv.updatedAt,
@@ -457,7 +462,7 @@ export function loadConversationsFromExtension(conversationsJson, selectedModel,
     ds.hooks.selectConversation(null, { skipSidebarRender: true });
   }
   ds.hooks.updateModelSelectValue();
-  ds.hooks.updateModelBadge();
+  ds.hooks.updateModelStatus();
 }
 
 // Merge an on-demand hydrated single conversation into UI state and render if active
@@ -512,6 +517,13 @@ export function handleConversationDeltaAck(msg) {
   if (!msg || !msg.conversationId) return;
   var conv = findConversationById(ds.state.conversations, msg.conversationId);
   if (!conv) return;
+  if (Number.isInteger(msg.revision)) {
+    if (msg.revision < (Number(conv.revision) || 0)) return;
+    conv.revision = msg.revision;
+  }
+  var pending = pu.pending.get(conv.id);
+  var current = !pending || pending === msg.mutationId;
+  if (pending && current) pu.pending.delete(conv.id);
   if (typeof msg.totalMessageCount === 'number' && msg.totalMessageCount >= 0) {
     conv.totalMessageCount = msg.totalMessageCount;
   }
@@ -533,6 +545,16 @@ export function handleConversationDeltaAck(msg) {
   }
   var activeReg = (typeof window !== 'undefined' && window._chatCtxRegistry) ? window._chatCtxRegistry : null;
   var ackChatCtx = activeReg ? activeReg[msg.conversationId] : null;
+  if (!current) return;
+  if (msg.conflicts?.length || msg.committed === false) {
+    var state = msg.conflicts?.length || /revision|conflict/i.test(msg.error || '') ? 'Conflict' : 'Save failed';
+    sc.showCommitState(ackChatCtx, state);
+    if (state === 'Conflict' && !ackChatCtx?.S?.isStreaming && window.VSCODE_API) {
+      window.VSCODE_API.postMessage({ type: 'requestSingleConversation', conversationId: conv.id });
+    }
+    if (window.webviewAlert) window.webviewAlert(state + '. ' + (msg.error || 'Reload the conversation before editing.'));
+    return;
+  }
   if (ackChatCtx && (!ackChatCtx.S || !ackChatCtx.S.isStreaming)) {
     sc.showCommitState(ackChatCtx, 'Saved');
   }
@@ -573,7 +595,8 @@ export function applyHostTurnDeltaToStore(convId, deltaPayload, fallbackConv) {
     var pos = -1;
     if (recMsgId && Object.prototype.hasOwnProperty.call(byMsgId, recMsgId)) {
       pos = byMsgId[recMsgId];
-    } else if (recSeq > 0 && Object.prototype.hasOwnProperty.call(bySeq, recSeq)) {
+    } else if (recSeq > 0 && Object.prototype.hasOwnProperty.call(bySeq, recSeq) &&
+        (!recMsgId || !conversation.messages[bySeq[recSeq]].msgId)) {
       pos = bySeq[recSeq];
     }
     if (pos !== -1) {

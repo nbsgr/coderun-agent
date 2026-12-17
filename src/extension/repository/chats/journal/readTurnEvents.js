@@ -23,6 +23,9 @@ export async function* readTurnEvents(file) {
       }
       yield event;
     }
+  } catch (error) {
+    if (error instanceof SyntaxError || /^Journal (checksum|event identity)/.test(error.message)) error.journalDamage = true;
+    throw error;
   } finally {
     lines.close();
     stream.destroy();

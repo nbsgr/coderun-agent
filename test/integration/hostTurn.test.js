@@ -64,6 +64,8 @@ async function runOfflineTurn() {
     at.equal(records[2].tool_call_id, 'read1');
     at.equal(records[2].tool_name, 'read_file');
     at.match(JSON.stringify(records[2]), /fixture data/);
+    at.match(JSON.stringify(records[2].rawResult), /fixture data/);
+    at.ok(records[2].executionArguments);
     at.equal(records[3].content, 'answer');
     at.equal(records[3].thinking, 'first second');
     var chat = { conversation: { id: 'offline', messages: [records[0]] } };

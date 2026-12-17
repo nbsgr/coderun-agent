@@ -282,7 +282,7 @@ async function verifySlimDiffsRelativeMediaAndNoTripleWrite() {
     uiDs.hooks.renderSidebar = function rsNoop() {};
     uiDs.hooks.selectConversation = function scNoop() {};
     uiDs.hooks.updateModelSelectValue = function umsNoop() {};
-    uiDs.hooks.updateModelBadge = function umbNoop() {};
+    uiDs.hooks.updateModelStatus = function umbNoop() {};
     try {
       uiStore.loadConversationsFromExtension(JSON.stringify([
         { id: 'c_old', title: 'Oldest', createdAt: 1000, messages: [{ role: 'user', content: 'old', timestamp: 1500 }] },

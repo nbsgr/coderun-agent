@@ -64,7 +64,7 @@ export function applyVscodeSettings(vscodeSettings) {
   if (vscodeSettings.reasoningEffort !== undefined) ds.state.settings.reasoningEffort = vscodeSettings.reasoningEffort || '';
 
   updateSettingsUI();
-  ms.updateModelBadge();
+  ms.updateModelStatus();
   ms.updateModelSelectValue();
   sa.renderSubagentSettings();
 }
@@ -289,7 +289,7 @@ function loadProviderToForm(provider, cfg) {
   if (cfg.model) {
     ds.state.selectedModel = cfg.model;
     ds.state.selectedProvider = provider;
-    ms.updateModelBadge();
+    ms.updateModelStatus();
     ms.updateModelSelectValue();
   }
 
@@ -536,7 +536,7 @@ export function handleSaveSettingsClick() {
     button.textContent = "Saved";
     setTimeout(resetSaveSettingsButton, 1200);
   }
-  ms.updateModelBadge();
+  ms.updateModelStatus();
   ms.updateModelSelectValue();
 }
 

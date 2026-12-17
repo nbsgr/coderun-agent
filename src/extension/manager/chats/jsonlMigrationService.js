@@ -115,8 +115,9 @@ async function* streamCanonicalLegacyMessages(filePath, header, scan) {
     var msgId = typeof message.msgId === 'string' ? message.msgId.trim() : '';
     if (!msgId || Object.prototype.hasOwnProperty.call(seqState.seenMsgIds, msgId)) {
       msgId = 'm_' + message.seq;
+      var suffix = seqState.index;
       while (Object.prototype.hasOwnProperty.call(seqState.seenMsgIds, msgId)) {
-        msgId = 'm_' + message.seq + '_' + seqState.index;
+        msgId = 'm_' + message.seq + '_' + suffix++;
       }
     }
     message.msgId = msgId;

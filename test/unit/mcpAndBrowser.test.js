@@ -700,7 +700,7 @@ export async function runMcpAndBrowserTests(ctx) {
     var input = (options && options.input) || {};
     liveBingCalls91.push({ name: name, input: input });
     if (name === 'list_browser_pages') {
-      return 'The following browser pages are currently shared with you and can be interacted with using the browser tools:\n- [live-bing-91] India vs Sri Lanka - Search (https://www.bing.com/sportsdetails?q=India) (active)';
+      return 'The following browser pages are currently shared with you and can be interacted with using the browser tools:\n- [live-bing-91] India vs Sri Lanka - Search (https://www.bing.com/sportsdetails?q=India) (active)\n- [selected-91] Selected (https://selected.example/) (visible)';
     }
     if (name === 'read_page') {
       if (input.pageId === 'stale-page-91') throw new Error('Page "stale-page-91" not found');
@@ -716,6 +716,11 @@ export async function runMcpAndBrowserTests(ctx) {
     return 'OK';
   };
 
+  vscodeBrowserMgr.setActivePageId('stale-page-91');
+  vscodeBrowserMgr.setActivePageId('selected-91');
+  var selectedListing = await vscodeBrowserMgr.listPages();
+  assert.strictEqual(selectedListing.activePageId, 'selected-91');
+  assert.strictEqual(vscodeBrowserMgr.getCurrentUrl(), 'https://selected.example/');
   vscodeBrowserMgr.setActivePageId('stale-page-91');
   var recoveredRead91 = await vscodeBrowserMgr.readPageContent(false, 10);
   assert.strictEqual(recoveredRead91.pageId, 'live-bing-91', 'readPageContent replaces stale pageId with live shared tab ID');

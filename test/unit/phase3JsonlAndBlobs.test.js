@@ -250,10 +250,12 @@ async function verifyJsonlDeltaAndTruncate() {
     assert.strictEqual(ack1.totalMessageCount, 92);
     assert.strictEqual(ack1.seqAssigns[1].seq, 92);
 
-    // Upsert revision onto seq 92 (e.g. final streamed thinking + full content)
+    // A non-prefix replacement needs the current revision and an explicit edit target.
     var ackRev = await csv.saveConversationDeltaOnHost({
       conversationId: 'conv_p3_delta',
       delta: {
+        baseRevision: ack1.conversation.revision,
+        editMessageId: 'uim_j2',
         upsertMessages: [
           { role: 'assistant', seq: 92, msgId: 'uim_j2', content: 'Final reply revised', thinking: 'Added deep trace' }
         ]
@@ -265,6 +267,7 @@ async function verifyJsonlDeltaAndTruncate() {
     var lastMsg = loadedWindow.messages[loadedWindow.messages.length - 1];
     assert.strictEqual(lastMsg.content, 'Final reply revised');
     assert.strictEqual(lastMsg.thinking, 'Added deep trace');
+    assert.strictEqual(lastMsg.contentVersions[0].content, 'Initial reply');
 
     // Explicit truncateFromSeq rewinds 91..92 cleanly
     var truncRes = await csv.saveConversationDeltaOnHost({
@@ -295,7 +298,7 @@ async function verifyExternalBlobsGcAndFallback() {
     var convB = buildConversationFixture('conv_blob_b', 2, sharedHugeText);
     convA.messages[5].content = sharedHugeText;
     convB.messages[5].content = sharedHugeText;
-    convB.messages[2].result.content = markdownVisual; // stays inline because it contains '!['
+    convB.messages[2].result.content = markdownVisual; // structured result sidecar
     var convC = buildConversationFixture('conv_blob_c', 2, sharedHugeText);
     convC.messages[5].content = sharedHugeText;
 
@@ -305,8 +308,9 @@ async function verifyExternalBlobsGcAndFallback() {
 
     var blobsDir = tb.resolveBlobsDir(chatsDir);
     var blobFiles = fs.readdirSync(blobsDir);
-    assert.strictEqual(blobFiles.length, 1, 'Identical >64 KB tool outputs deduplicated to 1 content-addressed blob');
-    var sharedHash = blobFiles[0].replace(/\.txt$/, '');
+    assert.strictEqual(blobFiles.length, 2, 'Repeated terminal text shares one blob alongside the visual result');
+    var sharedHash = tb.computeTextSha256(sharedHugeText);
+    assert.ok(blobFiles.includes(sharedHash + '.txt'));
 
     // IPC blob loader returns exact full text
     env.posted.length = 0;
@@ -316,7 +320,7 @@ async function verifyExternalBlobsGcAndFallback() {
     assert.strictEqual(env.posted[0].missing, false);
 
     // Same-size blob corruption must not pass content-addressed deduplication.
-    var sharedBlobPath = path.join(blobsDir, blobFiles[0]);
+    var sharedBlobPath = path.join(blobsDir, sharedHash + '.txt');
     fs.writeFileSync(sharedBlobPath, 'Z'.repeat(Buffer.byteLength(sharedHugeText)), 'utf8');
     var repairedBlob = await tb.writeToolTextBlob(chatsDir, sharedHugeText);
     assert.strictEqual(repairedBlob.deduplicated, false, 'Same-size corrupt blob is replaced instead of deduplicated');
@@ -346,16 +350,16 @@ async function verifyExternalBlobsGcAndFallback() {
     await concurrentGc;
     assert.strictEqual(gcFinishedWhileWriterActive, true, 'Blob GC resumes after the active writer commits');
 
-    // Visual markdown result stays inline (never externalized)
+    // Visual results must rehydrate before the webview renders them.
     var bWindow = await csa.loadSingleOffloadedConversation(env.ctx, 'conv_blob_b', { windowOnly: true, minMessagesToWindow: 80 });
-    assert.strictEqual(bWindow.messages[2].result.blobRef, undefined, 'Markdown image tool result stays inline');
+    assert.strictEqual(bWindow.messages[2].result.content, markdownVisual, 'Visual tool output is restored exactly');
 
     // Deleting Chat A keeps shared blob alive for Chat B
     await csv.deleteConversationOnHost(env.ctx, 'conv_blob_a');
-    assert.strictEqual(fs.existsSync(path.join(blobsDir, blobFiles[0])), true, 'Ref-counted blob GC keeps blob used by Chat B');
+    assert.strictEqual(fs.existsSync(path.join(blobsDir, sharedHash + '.txt')), true, 'Ref-counted blob GC keeps blob used by Chat B');
 
     // Removing the blob manually produces graceful missing fallback instead of crashing
-    fs.unlinkSync(path.join(blobsDir, blobFiles[0]));
+    fs.unlinkSync(path.join(blobsDir, sharedHash + '.txt'));
     var hydratedMissing = await jcs.readFullJsonlConversation(chatsDir, 'conv_blob_b', { hydrateBlobs: true });
     var missingTool = hydratedMissing.messages[hydratedMissing.messages.length - 1];
     assert.strictEqual(missingTool.result.blobMissing, true);
@@ -370,7 +374,7 @@ async function verifyExternalBlobsGcAndFallback() {
 
     // Re-write blob & delete Chat B -> GC removes unreferenced blob cleanly
     await jcs.writeFullJsonlConversation(chatsDir, convC);
-    assert.strictEqual(fs.readdirSync(blobsDir).length, 1);
+    assert.strictEqual(fs.readdirSync(blobsDir).length, 2);
     await csv.deleteConversationOnHost(env.ctx, 'conv_blob_b');
     await csv.deleteConversationOnHost(env.ctx, 'conv_blob_c');
     assert.strictEqual(fs.readdirSync(blobsDir).length, 0, 'Unreferenced blobs cleaned up on delete');
@@ -665,7 +669,8 @@ async function verifyScaleWindowAndDeltaLatency() {
       conversationId: 'conv_p3_conflict',
       delta: { upsertMessages: [{ seq: 1, msgId: 'different', role: 'user', content: 'overwrite attempt' }] }
     }, env.webview, env.ctx);
-    assert.ok(jsonlConflictAck.ok && Array.isArray(jsonlConflictAck.conflicts) && jsonlConflictAck.conflicts.length === 1, 'BUG-04 JSONL: Delta ack reports seq/msgId conflict');
+    assert.strictEqual(env.posted.at(-1).committed, false, 'Conflict cannot acknowledge a durable save');
+    assert.ok(jsonlConflictAck.ok === false && Array.isArray(jsonlConflictAck.conflicts) && jsonlConflictAck.conflicts.length === 1, 'BUG-04 JSONL: Delta ack reports seq/msgId conflict');
     var jsonlAfterConflict = await jcs.readFullJsonlConversation(chatsDir, 'conv_p3_conflict');
     assert.strictEqual(jsonlAfterConflict.messages.length, 1);
     assert.strictEqual(jsonlAfterConflict.messages[0].msgId, 'id1', 'BUG-04 JSONL: Original msgId preserved on disk');

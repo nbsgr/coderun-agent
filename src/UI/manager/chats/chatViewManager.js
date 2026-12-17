@@ -2,6 +2,7 @@
 // Builds the chat workspace DOM, mounts conversation contexts, and registers chat hooks.
 // Pure functions, traditional function declarations only.
 
+import * as sc from './showCommitState.js';
 import * as cb from './chatBubbles.js';
 import * as cx from './chatContextState.js';
 import * as hl from './chatHistoryLoader.js';
@@ -15,14 +16,9 @@ import * as td from '../planning/todosPanelRenderer.js';
 // CHAT VIEW SHELL MOUNT & LIFECYCLE
 // ==========================================
 
-function buildShell(title) {
+function buildShell() {
   return (
     '<div class="cr-root">' +
-      '<div class="cr-header">' +
-        '<span class="cr-header-avatar">' + cx.I.bot + '</span>' +
-        '<span class="cr-header-title">' + cx.esc(title) + '</span>' +
-        '<small class="cr-commit-state" role="status" aria-live="polite"></small>' +
-      '</div>' +
       '<div class="cr-msg-list-wrap">' +
         '<div class="cr-msg-list"></div>' +
         '<button type="button" class="cr-scroll-bottom-btn" title="Scroll to bottom" aria-label="Scroll to bottom" style="display:none">' +
@@ -120,6 +116,7 @@ function buildShell(title) {
               '<button type="button" class="cr-compact-btn" id="cr-compact-btn">📦 Compact Conversation</button>' +
             '</div>' +
           '</div>' +
+          '<small class="cr-commit-state" role="status" aria-live="polite"></small>' +
           '<span class="cr-char-count">0</span>' +
           '<span class="cr-hint">Shift+Enter · new line</span>' +
         '</div>' +
@@ -147,7 +144,7 @@ export function renderChatSpace(container, conversation, options) {
     var onStreamEnd = options.onStreamEnd || cx.noop;
     var onStreamError = options.onStreamError || cx.noop;
 
-    container.innerHTML = buildShell(conversation.title || 'Chat');
+    container.innerHTML = buildShell();
 
     var msgList    = container.querySelector('.cr-msg-list');
     var scrollBottomBtn = container.querySelector('.cr-scroll-bottom-btn');
@@ -566,6 +563,7 @@ export function renderChatSpace(container, conversation, options) {
     }
     window._chatCtxRegistry[convId] = chatCtx;
     window._activeChatCtx = chatCtx;
+    sc.showCommitState(chatCtx, chatCtx.S.commitState);
     cx.syncShortcutHints(container);
   } catch (e) {
     console.error("[CHATSPACE] Error inside renderChatSpace:", e);

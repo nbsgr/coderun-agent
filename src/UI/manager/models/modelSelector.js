@@ -1,7 +1,8 @@
 // modelSelector.js
-// Fetches provider model catalogs, checks backend health, manages pins, and updates badges.
+// Fetches provider model catalogs, checks backend health and manages pins.
 // Pure functions, traditional function declarations only.
 
+import * as mc from './modelConnectionStatus.js';
 import * as cs from '../dashboard/conversationStore.js';
 import * as ds from '../dashboard/dashboardState.js';
 
@@ -19,11 +20,7 @@ function handleHealthCheckResponse(response) {
 }
 
 function handleHealthCheckData(data) {
-  var dot = document.getElementById("status-dot");
-  var text = document.getElementById("status-text");
-  ds.state.isOnline = true;
-  if (dot) dot.className = "cr-status-dot";
-  if (text) text.textContent = "Online";
+  ds.state.providerHealth.ollama = 'Online';
   var allModels = [];
   ds.state.modelContextWindows = ds.state.modelContextWindows || {};
   if (data.models) {
@@ -47,22 +44,13 @@ function handleHealthCheckData(data) {
 }
 
 function handleHealthCheckError() {
-  var dot = document.getElementById("status-dot");
-  var text = document.getElementById("status-text");
   ds.state.isLoadingModels = false;
-  ds.state.isOnline = false;
-  if (dot) dot.className = "cr-status-dot offline";
-  if (text) text.textContent = "Offline";
+  ds.state.providerHealth.ollama = 'Offline';
   renderModelOptions();
   updateModelSelectValue();
 }
 
 function checkHealth() {
-  var dot = document.getElementById("status-dot");
-  var text = document.getElementById("status-text");
-  if (dot) dot.className = "cr-status-dot connecting";
-  if (text) text.textContent = "Connecting";
-
   if (ds.state.isVsCode && window.VSCODE_API) {
     window.VSCODE_API.postMessage({ type: "checkHealth" });
     return;
@@ -89,6 +77,8 @@ export function loadModels(forceRefresh) {
   }
   modelRefreshState.lastRefreshTime = now;
   ds.state.isLoadingModels = true;
+  ds.state.providerHealth[ds.state.selectedProvider || ds.state.provider || 'ollama'] = 'Connecting';
+  mc.updateModelStatus();
   updateModelSelectValue();
   var list = document.getElementById("modelDropdownList");
   if (list && (!ds.state.models || !ds.state.models.length)) {
@@ -300,9 +290,8 @@ export function renderModelOptions() {
       list.innerHTML = '<div class="cr-combobox-item loading">Loading models...</div>';
     } else {
       list.innerHTML = '<div class="cr-combobox-item empty">No models available</div>';
-      ds.state.selectedModel = "";
     }
-    updateModelBadge();
+    mc.updateModelStatus();
     updateModelSelectValue();
     return;
   }
@@ -392,7 +381,7 @@ export function renderModelOptions() {
   }
 
   updateModelSelectValue();
-  updateModelBadge();
+  mc.updateModelStatus();
 }
 
 function handleGroupHeaderClick(e) {
@@ -428,9 +417,10 @@ export function updateModelSelectValue() {
   if (modelInput) {
     var hasModels = ds.state.models && ds.state.models.length > 0;
     if (!hasModels) {
-      modelInput.value = ds.state.isLoadingModels ? (ds.state.selectedModel || "") : "";
+      modelInput.value = ds.state.selectedModel || "";
       modelInput.placeholder = ds.state.isLoadingModels ? "Loading models..." : "Model not available";
-      modelInput.disabled = !ds.state.isLoadingModels;
+      // Keep the provider error list accessible while offline.
+      modelInput.disabled = false;
     } else {
       modelInput.value = ds.state.selectedModel || "";
       modelInput.placeholder = "Select model...";
@@ -455,13 +445,7 @@ export function updateModelSelectValue() {
   }
 }
 
-export function updateModelBadge() {
-  var badge = document.getElementById("headerModelBadge");
-  if (!badge) return;
-  var modelName = ds.state.selectedModel || ds.state.settings.model || "No model";
-  badge.textContent = modelName;
-  badge.title = "";
-}
+export { updateModelStatus } from './modelConnectionStatus.js';
 
 export function handleModelInputClick(e) {
   if (e) e.stopPropagation();
@@ -484,7 +468,7 @@ export function handleModelInputInput() {
   if (modelInput) {
     ds.state.selectedModel = modelInput.value;
     cs.saveSelectedModel();
-    updateModelBadge();
+    mc.updateModelStatus();
   }
 }
 
@@ -523,7 +507,7 @@ function handleModelItemClick() {
   if (list) list.style.display = "none";
 
   cs.saveSelectedModel();
-  updateModelBadge();
+  mc.updateModelStatus();
   renderModelOptions();
 }
 

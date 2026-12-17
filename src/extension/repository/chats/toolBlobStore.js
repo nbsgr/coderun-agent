@@ -184,6 +184,7 @@ export function collectMessageBlobHashes(msg) {
 
 // Externalize oversized (>64 KB) raw tool text payloads onto disk while keeping prompts, thinking, diffs, and images inline
 export async function externalizeToolMessageBlobs(chatsDir, msg, opts) {
+  if (msg?.blobMissing || msg?.result?.blobMissing) throw new Error('Cannot overwrite an unavailable tool blob');
   if (chatsDir && msg && typeof msg === 'object') msg = await mf.externalizeFields(chatsDir, msg, writeToolTextBlob);
   if (!chatsDir || !msg || typeof msg !== 'object' || msg.role !== 'tool') {
     return { message: msg, blobHashes: collectMessageBlobHashes(msg) };
@@ -207,7 +208,8 @@ export async function externalizeToolMessageBlobs(chatsDir, msg, opts) {
     var resBytes = Buffer.byteLength(cloned.result.content, 'utf8');
     if (resBytes >= minBytes) {
       var resWrite = await writeToolTextBlob(chatsDir, cloned.result.content);
-      if (resWrite && resWrite.ok) {
+      if (!resWrite?.ok) throw new Error('Failed to persist tool result blob');
+      if (resWrite.ok) {
         var previewRes = cloned.result.content.slice(0, BLOB_PREVIEW_CHARS);
         cloned.result.blobRef = {
           hash: resWrite.hash,
@@ -230,7 +232,8 @@ export async function externalizeToolMessageBlobs(chatsDir, msg, opts) {
     var outerBytes = Buffer.byteLength(cloned.content, 'utf8');
     if (outerBytes >= minBytes) {
       var outerWrite = await writeToolTextBlob(chatsDir, cloned.content);
-      if (outerWrite && outerWrite.ok) {
+      if (!outerWrite?.ok) throw new Error('Failed to persist tool content blob');
+      if (outerWrite.ok) {
         var previewOuter = cloned.content.slice(0, BLOB_PREVIEW_CHARS);
         cloned.contentBlobRef = {
           hash: outerWrite.hash,

@@ -2,6 +2,7 @@
 // Manages active agent runs, abort controllers, streaming agent events, and stop controls.
 // Pure functions, traditional function declarations only.
 
+import * as vt from './commit/verifyTurn.js';
 import * as cr from 'node:crypto';
 import * as oj from '../../repository/chats/journal/openTurnJournal.js';
 import * as rj from './recoverTurnJournals.js';
@@ -154,6 +155,9 @@ export async function startChatSession(message, webview, extensionContext) {
     if (previous) await previous;
     if (abortCtrl.stopped) return;
 
+    wr.postWebviewMessage(webview, { type: 'agentEvent', event: {
+      type: 'run_started', runId, sessionId: convSessionId, sequence: 0
+    } }, '[CHAT]');
     if (!history || history.length === 0) {
       tm.resetTerminal(convSessionId);
       pm.resetChatDecisions(convSessionId);
@@ -197,10 +201,7 @@ export async function startChatSession(message, webview, extensionContext) {
 
     if (abortCtrl.stopped) return;
     journal = await oj.openTurnJournal(extensionContext, convSessionId, runId);
-    wr.postWebviewMessage(webview, { type: 'agentEvent', event: {
-      type: 'run_started', runId, sessionId: convSessionId, sequence: 0
-    } }, '[CHAT]');
-    capture = { id: convSessionId, journal, hashes: new Map(), messages: new Map() };
+    capture = { id: convSessionId, journal, messages: new Map() };
     if (journal && !message.isContinuation) {
       var prompt = { role: 'user', kind: 'user', msgId: message.promptId || runId + '-prompt', content: userPrompt ?? '',
         model: message.model, provider: message.provider, runId, timestamp: Date.now() };
@@ -244,7 +245,7 @@ export async function startChatSession(message, webview, extensionContext) {
     if (initialSave.result && !initialSave.result.ok) throw new Error('Could not save prompt');
     if (abortCtrl.stopped) return;
     // An idempotent prompt upsert covers a lost webview save without duplicating history.
-    if (prompt && message.promptId) {
+    if (prompt) {
       var promptSave = await csv.saveConversationDeltaOnHost({
         conversationId: convSessionId, delta: { upsertMessages: [prompt] }
       }, null, extensionContext);
@@ -330,7 +331,7 @@ export async function startChatSession(message, webview, extensionContext) {
     if (abortCtrl.stopped) return;
     var outcome = await runAgent(userPrompt, providerConfig.model, workspaceFolder, history, providerConfig, onAgentEvent, onAskPermission, {
       journal,
-      promptId: message.promptId,
+      promptId: prompt?.msgId || message.promptId,
       signal: abortCtrl,
       image: userImage,
       sessionId: convSessionId,
@@ -355,11 +356,18 @@ export async function startChatSession(message, webview, extensionContext) {
     if (finalSave.result && !finalSave.result.ok) throw new Error('Failed to commit chat history');
     if (journal) {
       await journal.flush();
+      if (outcome?.done && !abortCtrl.stopped) {
+        vt.verifyTurn(capture.messages.values(), journal.manifest);
+      }
       if (capture.messages.size) {
         var saved = await csv.saveConversationDeltaOnHost({
           conversationId: convSessionId, delta: { plan: capture.plan, upsertMessages: Array.from(capture.messages.values()) }
         }, webview, extensionContext);
-        if (!saved.ok || saved.conflicts?.length) throw new Error('Chat commit failed. Recovery journal retained.');
+        var assigned = new Set();
+        for (var assignment of saved.seqAssigns || []) {
+          if (capture.messages.has(assignment.msgId) && assignment.seq > 0) assigned.add(assignment.msgId);
+        }
+        if (!saved.ok || saved.conflicts?.length || assigned.size !== capture.messages.size) throw new Error('Chat commit failed. Recovery journal retained.');
       }
       if (outcome && outcome.done && !abortCtrl.stopped) {
         journal.record('committed', { status: 'completed' });

@@ -69,23 +69,23 @@ export async function listPages(options) {
   if (nativeList) {
     var listing = await nl.listSharedBrowserPages();
     var pages = listing.pages || [];
-    if (state.activePageId) {
-      var cachedStillAlive = false;
-      for (var pi = 0; pi < pages.length; pi++) {
-        if (pages[pi] && pages[pi].id === state.activePageId) {
-          cachedStillAlive = true;
-          break;
-        }
+    var selected = listing.activeEntry;
+    for (var page of pages) {
+      if (page.id && page.id === state.activePageId) {
+        selected = page;
+        break;
       }
-      if (!cachedStillAlive) nl.clearActivePageIfStale(state.activePageId);
     }
-    if (listing.activeEntry && listing.activeEntry.id) {
-      if (!state.activePageId) {
-        state.activePageId = listing.activeEntry.id;
-      }
-      state.currentUrl = listing.activeEntry.url || state.currentUrl;
-      state.currentPageTitle = listing.activeEntry.title || state.currentPageTitle;
+    if (selected?.id) {
+      state.activePageId = selected.id;
+      state.currentUrl = selected.url || '';
+      state.currentPageTitle = selected.title || '';
       state.isPageLoaded = true;
+    } else {
+      nl.clearActivePageIfStale(state.activePageId);
+      state.currentUrl = '';
+      state.currentPageTitle = '';
+      state.isPageLoaded = false;
     }
     return {
       backend: 'vscodeLm',

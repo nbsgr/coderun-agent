@@ -316,7 +316,7 @@ export function executeShortcutAction(actionId, evt) {
       return true;
     }
     ensureChatComposerVisible();
-    return clickFirstVisible(['#newChatBtn', '#newChatHeaderBtn']);
+    return clickFirstVisible(['#newChatBtn']);
   }
   if (actionId === 'nav.toggleSidebar') {
     if (typeof window !== 'undefined' && typeof window.toggleSidebar === 'function') {

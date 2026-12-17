@@ -612,7 +612,7 @@ export async function deleteOffloadedConversationFile(context, convId) {
           console.warn('[STORAGE] Failed scanning index pages for ' + safeId + ':', pageScanErr ? pageScanErr.message : pageScanErr);
         }
       }
-    });
+    }, chatsDir);
     try {
       await tb.garbageCollectUnreferencedBlobs(chatsDir);
     } catch (gcErr) {

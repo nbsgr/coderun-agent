@@ -664,7 +664,7 @@ export function applyShortcutHints(rootEl) {
     { selector: '.cr-clear-img-btn', action: 'chat.clearAttachment', title: 'Remove image', badge: false },
     { selector: '.cr-usage-badge', action: 'chat.toggleUsageInfo', title: 'Session Info & Tokens', badge: false },
     { selector: '#cr-compact-btn', action: 'chat.compact', title: 'Compact Conversation', badge: true },
-    { selector: '#newChatBtn, #newChatHeaderBtn', action: 'nav.newChat', title: 'New chat', badge: false },
+    { selector: '#newChatBtn', action: 'nav.newChat', title: 'New chat', badge: false },
     { selector: '#rail-toggle', action: 'nav.toggleSidebar', title: 'Toggle chats', badge: false },
     { selector: '#rail-chat', action: 'nav.panelChat', title: 'Chat', badge: false },
     { selector: '#rail-settings', action: 'nav.panelSettings', title: 'Settings', badge: false },

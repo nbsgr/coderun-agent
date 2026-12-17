@@ -1,6 +1,7 @@
 // ==========================================
 // DURABLE TURN EVENT WRITER
 // ==========================================
+import * as ot from './observeTurn.js';
 import * as fs from 'node:fs/promises';
 import * as pa from 'node:path';
 import * as cr from 'node:crypto';
@@ -18,6 +19,7 @@ export async function openTurnJournal(context, conversationId, runId) {
   await fs.mkdir(dir, { recursive: true });
   var file = pa.join(dir, prefix + '.' + process.pid + '.' + runId + '.pending');
   var handle = await fs.open(file, 'wx', 0o600);
+  var manifest = ot.createManifest(conversationId);
   var sequence = 0;
   var chain = Promise.resolve();
   var queue = [];
@@ -37,6 +39,10 @@ export async function openTurnJournal(context, conversationId, runId) {
     if (closed) return;
     if (writeState.failure) throw writeState.failure;
     var body = JSON.stringify({ version: 1, conversationId, runId, sequence: ++sequence, type, time: Date.now(), payload });
+    if (type !== 'history') {
+      var captured = type === 'chunk' && payload.sessionId === conversationId ? payload : JSON.parse(body).payload;
+      ot.observeTurn(manifest, type, captured);
+    }
     var digest = cr.createHash('sha256').update(body).digest('hex');
     queue.push(digest + ' ' + body + '\n');
     queuedBytes += Buffer.byteLength(body);
@@ -56,6 +62,10 @@ export async function openTurnJournal(context, conversationId, runId) {
       return wj.writeJournalBlock(handle, block, writeState);
     }
     chain = chain.then(commitQueuedBlock);
+    // Some synchronous event producers cannot await the batch. The barrier still rejects.
+    chain.catch(function reportDeferredFailure(error) {
+      console.error('[JOURNAL] Deferred block failed:', error.message);
+    });
     return chain;
   }
 
@@ -74,7 +84,7 @@ export async function openTurnJournal(context, conversationId, runId) {
       active.delete(file);
     }
   }
-  var writer = { record, flush, close, conversationId, file };
+  var writer = { record, flush, close, conversationId, file, manifest };
   active.set(file, writer);
   return writer;
 }

@@ -1,23 +1,9 @@
 /* styles/chats/messages.css — Chat Message Stream, Markdown, Composer & Token Usage */
 
-/* ── Header ─────────────────────────────────────────────── */
-.cr-header {
-  display: none;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--vscode-sideBar-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.15)));
-  background: var(--vscode-sideBar-background, var(--vscode-editor-background, #1e1e1e));
+/* Save status shares the composer footer with token usage. */
+.cr-composer-footer .cr-commit-state {
   flex-shrink: 0;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--vscode-foreground, #cccccc);
-}
-
-.cr-header-avatar { display: flex; align-items: center; opacity: 0.75; }
-.cr-header-title  { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cr-header .cr-commit-state {
-  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 11px;
   font-weight: 500;
   padding: 2px 7px;
@@ -26,7 +12,7 @@
   background: rgba(128, 128, 128, 0.14);
   border: 1px solid rgba(128, 128, 128, 0.22);
 }
-.cr-header .cr-commit-state:empty {
+.cr-composer-footer .cr-commit-state:empty {
   display: none;
 }
 
@@ -1770,13 +1756,13 @@ body.vscode-light .cr-msg-copy-btn.cr-copied {
   border-color: #2da44e !important;
 }
 
-body.vscode-light .cr-header .cr-commit-state {
+body.vscode-light .cr-composer-footer .cr-commit-state {
   color: #57606a;
   background: rgba(0, 0, 0, 0.05);
   border-color: rgba(0, 0, 0, 0.12);
 }
 
-body.vscode-high-contrast .cr-header .cr-commit-state {
+body.vscode-high-contrast .cr-composer-footer .cr-commit-state {
   color: var(--vscode-foreground, #ffffff);
   background: transparent;
   border-color: var(--vscode-contrastBorder, #6fc3df);

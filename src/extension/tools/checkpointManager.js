@@ -3,6 +3,7 @@
 // Undo restores the original content from the most recent checkpoint.
 // Integrates with pathSecurity.js for complete workspace canonicalization.
 
+import * as dr from './checkpoints/restoreDirectory.js';
 import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import * as path from 'path';
@@ -178,13 +179,15 @@ export function deleteCheckpoint(id) {
 }
 
 async function snapshotDirectoryTree(dirPath, rootDir) {
-  var filesMap = {};
+  var filesMap = Object.create(null);
   async function walk(currentDir) {
     var entries = await fs.readdir(currentDir, { withFileTypes: true });
     for (var i = 0; i < entries.length; i++) {
       var entry = entries[i];
       var entryFull = path.join(currentDir, entry.name);
+      if (entry.isSymbolicLink()) throw new Error('Cannot snapshot a linked path: ' + entryFull);
       if (entry.isDirectory()) {
+        filesMap[normalizePathSlashes(path.relative(rootDir, entryFull))] = { directory: true };
         await walk(entryFull);
       } else if (entry.isFile()) {
         var rel = normalizePathSlashes(path.relative(rootDir, entryFull));
@@ -278,42 +281,13 @@ export async function createFolderDeleteCheckpoint(folderPath, workspace, sessio
   return id;
 }
 
-// Restore a checkpointed directory tree and remove files created after the snapshot
+// Restore missing files only. A conflicting user edit keeps its checkpoint.
 async function restoreDirectorySnapshot(fullPath, cp) {
-  if (!cp.existed && cp.existed !== true && Number(cp.existed) !== 1) {
-    if (existsSync(fullPath)) {
-      await fs.rm(fullPath, { recursive: true, force: true });
-    }
+  if (!Number(cp.existed)) {
+    if (existsSync(fullPath)) await fs.rmdir(fullPath);
     return;
   }
-  await fs.mkdir(fullPath, { recursive: true });
-  var filesObj = cp.extra_data ? JSON.parse(cp.extra_data) : {};
-  for (var subRel in filesObj) {
-    if (!Object.prototype.hasOwnProperty.call(filesObj, subRel)) continue;
-    var subFull = path.join(fullPath, subRel);
-    await fs.mkdir(path.dirname(subFull), { recursive: true });
-    await fs.writeFile(subFull, snapshotEntryToWritable(filesObj[subRel]));
-  }
-  async function pruneExtraEntries(currentDir) {
-    var entries = await fs.readdir(currentDir, { withFileTypes: true });
-    for (var i = 0; i < entries.length; i++) {
-      var entry = entries[i];
-      var entryFull = path.join(currentDir, entry.name);
-      if (entry.isDirectory()) {
-        await pruneExtraEntries(entryFull);
-        var remaining = await fs.readdir(entryFull);
-        if (remaining.length === 0) {
-          await fs.rmdir(entryFull);
-        }
-      } else {
-        var rel = normalizePathSlashes(path.relative(fullPath, entryFull));
-        if (!Object.prototype.hasOwnProperty.call(filesObj, rel)) {
-          await fs.unlink(entryFull);
-        }
-      }
-    }
-  }
-  await pruneExtraEntries(fullPath);
+  await dr.restoreDirectory(fullPath, JSON.parse(cp.extra_data || '{}'), snapshotEntryToWritable);
 }
 
 // Undo the most recent checkpoint for a specific file or folder.

@@ -2,6 +2,7 @@
 // Applies host-authoritative delta upserts and explicit seq rewinds onto stored conversations without truncating history.
 // Pure functions, traditional function declarations only.
 
+import * as vm from './merge/validateMessageMutation.js';
 import * as acs from './assignConversationSeq.js';
 import * as cd from './conversationDeduplicator.js';
 import * as ps from './preserveStoredConversations.js';
@@ -176,7 +177,22 @@ export function applyConversationDeltaToRecord(existingConv, delta) {
     var incSeq = (typeof inc.seq === 'number' && Number.isFinite(inc.seq) && inc.seq > 0) ? Math.floor(inc.seq) : 0;
 
     if (matchedIdx !== -1) {
-      var updatedEntry = mergeDeltaMessagePreservingHostData(nextMessages[matchedIdx], inc, convId);
+      var allowEdit = Boolean(inc.msgId) && typeof inc.content === 'string' && d.editMessageId === inc.msgId && Number.isInteger(d.baseRevision) &&
+        d.baseRevision === (existingConv?.revision || 0);
+      var reason = vm.validateMessageMutation(nextMessages[matchedIdx], inc, allowEdit);
+      if (reason) {
+        conflicts.push({ reason, incomingMsgId: inc.msgId, existingSeq: nextMessages[matchedIdx].seq });
+        continue;
+      }
+      var mergeBase = allowEdit
+        ? Object.assign({}, nextMessages[matchedIdx], { content: inc.content })
+        : nextMessages[matchedIdx];
+      var updatedEntry = mergeDeltaMessagePreservingHostData(mergeBase, inc, convId);
+      if (allowEdit) {
+        var previous = nextMessages[matchedIdx];
+        updatedEntry.content = inc.content;
+        updatedEntry.contentVersions = (previous.contentVersions || []).concat([{ revision: d.baseRevision, content: previous.content }]);
+      }
       nextMessages[matchedIdx] = updatedEntry;
       if (updatedEntry.msgId && updatedEntry.seq) {
         seqAssigns.push({ msgId: updatedEntry.msgId, seq: updatedEntry.seq });

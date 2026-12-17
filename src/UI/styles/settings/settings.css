@@ -137,14 +137,6 @@
 
 /* Duplicate terminal styles removed — primary definitions are above */
 
-@media (max-width: 760px) {
-  .cr-title {
-    display: none;
-  }
-  .cr-header-model-badge {
-    max-width: 120px;
-  }
-}
 
 /* ════════════════════════════════════════════════════
    Saved Providers Section

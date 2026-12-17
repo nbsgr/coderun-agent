@@ -1,33 +1,5 @@
 /* styles/dashboard/shell.css — Main Shell Layout, Sidebar, Model Bar & Combobox */
 
-.cr-header {
-  height: 38px;
-  padding: 0 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--vscode-sideBar-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.15)));
-  background: var(--vscode-sideBarSectionHeader-background, var(--vscode-sideBar-background, var(--vscode-editor-background)));
-  flex-shrink: 0;
-}
-
-.cr-header-left,
-.cr-header-right,
-.cr-status {
-  display: flex;
-  align-items: center;
-}
-
-.cr-header-left {
-  gap: 8px;
-  min-width: 0;
-}
-
-.cr-header-right {
-  gap: 10px;
-}
-
-.cr-copilot-mark,
 .cr-empty-mark {
   width: 24px;
   height: 24px;
@@ -43,40 +15,55 @@
   overflow: hidden;
 }
 
-.cr-header-logo-img {
+.cr-model-field {
+  display: flex;
+  align-items: center;
+  min-width: 0;
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: 30px;
+  gap: 8px;
+  padding-right: 8px;
+  box-sizing: border-box;
+  cursor: pointer;
+  border: 1px solid var(--vscode-dropdown-border, var(--vscode-input-border, rgba(128, 128, 128, 0.25)));
   border-radius: 6px;
-  display: block;
+  background: var(--vscode-dropdown-background, var(--vscode-input-background, #1e1e1e));
+  color: var(--vscode-dropdown-foreground, var(--vscode-input-foreground, #e2e8f0));
 }
 
-.cr-title {
-  color: var(--vscode-sideBarTitle-foreground, #e2e8f0);
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.cr-model-field:focus-within {
+  border-color: var(--vscode-focusBorder, #38bdf8);
+  box-shadow: 0 0 0 1px var(--vscode-focusBorder, #38bdf8);
 }
 
-.cr-header-model-badge {
-  max-width: 220px;
-  padding: 2px 8px;
-  border: 1px solid rgba(64, 118, 142, 0.35);
-  border-radius: 10px;
-  background: rgba(64, 118, 142, 0.12);
-  color: #38bdf8;
-  font-size: 11px;
-  font-weight: 500;
-  overflow: hidden;
+.cr-model-field #modelInput {
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0 0 9px;
+  font-size: 12px;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  outline: none;
+  cursor: pointer;
+}
+
+.cr-model-field .cr-combobox-arrow {
+  position: static;
+  color: inherit;
+  opacity: 0.8;
+  flex: none;
 }
 
 .cr-status {
+  display: inline-flex;
+  align-items: center;
   gap: 5px;
-  color: #8b949e;
+  flex: none;
+  white-space: nowrap;
+  color: var(--vscode-descriptionForeground, #8b949e);
   font-size: 11px;
 }
 
@@ -413,7 +400,11 @@
 }
 
 .cr-model-bar {
-  height: 38px;
+  container-type: inline-size;
+  position: relative;
+  z-index: 5;
+  height: 42px;
+  box-sizing: border-box;
   padding: 5px 12px;
   display: flex;
   align-items: center;
@@ -424,9 +415,24 @@
   width: 100%;
 }
 
-.cr-model-bar label {
+.cr-model-bar > label {
   color: var(--vscode-descriptionForeground, #8b949e);
   font-size: 12px;
+}
+
+@container (max-width: 340px) {
+  .cr-model-bar > label { display: none; }
+}
+
+@container (max-width: 265px) {
+  .cr-model-field { gap: 5px; }
+  .cr-status #status-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 .cr-view-nav {
@@ -858,10 +864,6 @@ body.vscode-light .cr-root {
   background: var(--vscode-editor-background, #ffffff);
 }
 
-body.vscode-light .cr-header {
-  border-bottom: 1px solid var(--vscode-sideBar-border, #e5e5e5);
-  background: var(--vscode-sideBar-background, #f3f3f3);
-}
 
 body.vscode-light .cr-rail {
   border-right: 1px solid var(--vscode-sideBar-border, #e5e5e5);
@@ -933,10 +935,4 @@ body.vscode-light .cr-traces-empty-title {
 
 body.vscode-light .cr-rules-divider {
   border-top-color: var(--vscode-widget-border, rgba(0, 0, 0, 0.1));
-}
-
-body.vscode-light .cr-header-model-badge {
-  color: var(--vscode-textLink-foreground, #005fb8);
-  background: rgba(0, 95, 184, 0.08);
-  border-color: rgba(0, 95, 184, 0.25);
 }

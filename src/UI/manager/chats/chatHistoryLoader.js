@@ -411,7 +411,7 @@ function renderMessagesSliceIntoContainer(chatCtx, sliceMessages, targetListCont
         }
       }
       if (renderUserText || turn.user.image || (turn.user.images && turn.user.images.length)) {
-        cb.appendUserBubble(targetListContainer, renderUserText, turn.user.image || (turn.user.images ? turn.user.images[0] : null), turn.user.timestamp || turn.user.createdAt || turn.user.time);
+        cb.appendUserBubble(targetListContainer, renderUserText, turn.user.image || (turn.user.images ? turn.user.images[0] : null), turn.user.timestamp || turn.user.createdAt || turn.user.time || null);
       }
     }
 
@@ -443,7 +443,7 @@ function renderMessagesSliceIntoContainer(chatCtx, sliceMessages, targetListCont
 
       if (combinedBotResponse || body.querySelector('.cr-content-block')) {
         var lastBotMsg = turn.botMessages[turn.botMessages.length - 1];
-        var botTimestamp = (lastBotMsg && (lastBotMsg.timestamp || lastBotMsg.createdAt || lastBotMsg.time)) || (turn.user && (turn.user.timestamp || turn.user.createdAt || turn.user.time)) || Date.now();
+        var botTimestamp = (lastBotMsg && (lastBotMsg.timestamp || lastBotMsg.createdAt || lastBotMsg.time)) || null;
         cb.appendBotCopyButton(body, combinedBotResponse, botTimestamp);
       }
     }

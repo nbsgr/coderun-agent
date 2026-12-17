@@ -145,6 +145,12 @@ async function testUiDeltaAndCommitStateParity() {
     });
     at.equal(baseConv.messages[1].seq, 2);
     at.equal(commitLabel.textContent, 'Saved');
+    csUi.handleConversationDeltaAck({ conversationId: 'ui_delta_1', revision: 4, conflicts: [{ reason: 'stale' }] });
+    at.equal(commitLabel.textContent, 'Conflict');
+    csUi.handleConversationDeltaAck({ conversationId: 'ui_delta_1', revision: 3, committed: true });
+    at.equal(commitLabel.textContent, 'Conflict');
+    csUi.handleConversationDeltaAck({ conversationId: 'ui_delta_1', committed: false });
+    at.equal(commitLabel.textContent, 'Save failed');
   } finally {
     globalThis.window = prevWindow;
     ds.state.conversations = prevConversations;
@@ -228,8 +234,8 @@ async function testSelectiveRewindCheckpoints() {
   }
 }
 
-// 5. Folder checkpoint undo removes post-checkpoint extra files and empty subdirectories
-async function testFolderRollbackRemovesExtraFiles() {
+// 5. Folder rollback preserves user-created files and detects conflicts
+async function testFolderRollbackProtectsNewFiles() {
   var workspace = await fs.mkdtemp(pa.join(os.tmpdir(), 'coderun-folder-undo-'));
   var session = 'session_folder_undo';
   var folderRel = 'target_dir';
@@ -247,10 +253,14 @@ async function testFolderRollbackRemovesExtraFiles() {
     await fs.writeFile(pa.join(folderFull, 'stray_root.txt'), 'stray root');
 
     var res = await cm.undoFile(folderRel, workspace, session);
-    at.equal(res.success, true);
+    at.equal(res.success, false);
+    at.match(res.message, /conflict/i);
+    at.equal(await fs.readFile(pa.join(folderFull, 'keep_sub', 'orig.txt'), 'utf8'), 'modified');
+    await fs.unlink(pa.join(folderFull, 'keep_sub', 'orig.txt'));
+    at.equal((await cm.undoFile(folderRel, workspace, session)).success, true);
     at.equal(await fs.readFile(pa.join(folderFull, 'keep_sub', 'orig.txt'), 'utf8'), 'original');
-    await at.rejects(fs.stat(pa.join(folderFull, 'stray_root.txt')));
-    await at.rejects(fs.stat(pa.join(folderFull, 'extra_dir')));
+    at.equal(await fs.readFile(pa.join(folderFull, 'stray_root.txt'), 'utf8'), 'stray root');
+    at.equal(await fs.readFile(pa.join(folderFull, 'extra_dir', 'stray.txt'), 'utf8'), 'stray');
   } finally {
     await fs.rm(workspace, { recursive: true, force: true });
   }
@@ -295,5 +305,5 @@ ts.test('startup bootstrap recovers uncommitted turn journals', testStartupBoots
 ts.test('UI turn delta updates store, sidebar, and commit badge', testUiDeltaAndCommitStateParity);
 ts.test('Anthropic request serialization preserves signed thinking blocks', testAnthropicThinkingSignatures);
 ts.test('selective rewind preserves earlier compaction checkpoints below cutoff', testSelectiveRewindCheckpoints);
-ts.test('folder rollback removes extra post-checkpoint files and directories', testFolderRollbackRemovesExtraFiles);
+ts.test('folder rollback preserves user files and detects conflicts', testFolderRollbackProtectsNewFiles);
 ts.test('runner model precheck, inline clearAll, and SSE buffer cap', testRunnerPrecheckClearAllAndSseCap);

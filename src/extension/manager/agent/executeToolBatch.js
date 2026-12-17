@@ -180,7 +180,7 @@ export async function runToolCallBatch(batchCtx) {
     pendingInsertedCount = 1 + pendingToolPlaceholders.length;
     sendHistoryUpdate();
     if (sessionCtx && sessionCtx.journal) {
-      sessionCtx.journal.record('tool_calls', { sessionId, calls: pendingToolCalls });
+      sessionCtx.journal.record('tool_calls', { sessionId, iteration: sessionCtx.iteration, calls: pendingToolCalls });
       await sessionCtx.journal.flush();
     }
   }

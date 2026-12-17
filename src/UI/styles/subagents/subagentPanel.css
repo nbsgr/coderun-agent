@@ -1310,6 +1310,7 @@
 }
 
 .cr-subagent-head-left {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1387,7 +1388,7 @@
   text-overflow: ellipsis;
   max-width: 220px;
   min-width: 0;
-  flex-shrink: 0;
+  flex: 1 1 auto;
 }
 
 .cr-subagent-id-badge {

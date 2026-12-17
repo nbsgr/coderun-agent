@@ -17,7 +17,7 @@ export async function listTurnJournals(context, conversationId, remove) {
   var removals = [];
   try {
     for (var name of await fs.readdir(dir)) {
-      if (!name.startsWith(prefix) || !/^[a-f0-9]{64}\.(?:[0-9]+\.)?[a-f0-9-]{36}\.(pending|events|recovered)$/.test(name)) continue;
+      if (!name.startsWith(prefix) || !/^[a-f0-9]{64}\.(?:[0-9]+\.)?[a-f0-9-]{36}\.(pending|events|recovered|damaged)$/.test(name)) continue;
       var file = pa.join(dir, name);
       var owner = Number(name.split('.')[1]);
       var busy = oj.active.has(file);
@@ -44,6 +44,6 @@ export async function listTurnJournals(context, conversationId, remove) {
 }
 
 // Keep the original evidence available after successful idempotent replay.
-export async function markRecovered(file) {
-  await fs.rename(file, file.slice(0, -8) + '.recovered');
+export async function markRecovered(file, damaged) {
+  await fs.rename(file, file.slice(0, -8) + (damaged ? '.damaged' : '.recovered'));
 }

@@ -73,17 +73,6 @@ export function renderDashboard(container) {
 function buildShell() {
   return (
     '<div class="cr-root">' +
-      '<header class="cr-header">' +
-        '<div class="cr-header-left">' +
-          '<span class="cr-copilot-mark">' + (window.CODERUN_LOGO_URI ? '<img class="cr-header-logo-img" src="' + ds.esc(window.CODERUN_LOGO_URI) + '" alt="CodeRun"/>' : 'R') + '</span>' +
-          '<span class="cr-title">CodeRun Agent</span>' +
-          '<span class="cr-header-model-badge" id="headerModelBadge"></span>' +
-        '</div>' +
-        '<div class="cr-header-right">' +
-          '<span class="cr-status"><span class="cr-status-dot connecting" id="status-dot"></span><span id="status-text">Connecting</span></span>' +
-          '<button id="newChatHeaderBtn" class="cr-icon-btn" title="New Chat">+</button>' +
-        '</div>' +
-      '</header>' +
       '<div class="cr-body">' +
         '<nav class="cr-rail">' +
           '<button id="rail-toggle" class="cr-rail-btn" title="Toggle chats">☰</button>' +
@@ -110,8 +99,14 @@ function buildShell() {
                 '<div class="cr-model-bar">' +
                   '<label for="modelInput">Model</label>' +
                   '<div class="cr-combobox">' +
-                    '<input type="text" id="modelInput" placeholder="Select model..." readonly autocomplete="off">' +
-                    '<span id="modelDropdownArrow" class="cr-combobox-arrow">▼</span>' +
+                    '<label class="cr-model-field" for="modelInput">' +
+                      '<input type="text" id="modelInput" aria-label="Model" aria-describedby="status-text" placeholder="Select model..." readonly autocomplete="off">' +
+                      '<span class="cr-status" role="status" aria-live="polite">' +
+                        '<span class="cr-status-dot connecting" id="status-dot" aria-hidden="true"></span>' +
+                        '<span id="status-text">Connecting</span>' +
+                      '</span>' +
+                      '<span id="modelDropdownArrow" class="cr-combobox-arrow" aria-hidden="true">▼</span>' +
+                    '</label>' +
                     '<div id="modelDropdownList" class="cr-combobox-list" style="display:none"></div>' +
                   '</div>' +
                   '<button id="refreshModelsBtn" class="cr-refresh-btn" title="Refresh models">↻</button>' +
@@ -632,19 +627,17 @@ function initUI() {
   var openWsBtn = document.getElementById("openWorkspaceRulesFileBtn");
   if (openWsBtn) openWsBtn.onclick = rp.handleOpenWorkspaceRulesFile;
   document.getElementById("newChatBtn").onclick = sb.createNewChat;
-  document.getElementById("newChatHeaderBtn").onclick = sb.createNewChat;
-  var headerLogoImg = document.querySelector(".cr-header-logo-img");
-  if (headerLogoImg) {
-    headerLogoImg.addEventListener("error", function handleHeaderLogoError() {
-      this.style.display = "none";
-    });
-  }
   var refreshBtn = document.getElementById("refreshModelsBtn");
   if (refreshBtn) refreshBtn.onclick = ms.handleRefreshModelsBtnClick;
 
   var modelInput = document.getElementById("modelInput");
   if (modelInput) {
     modelInput.onclick = ms.handleModelInputClick;
+    modelInput.onkeydown = function openModelPicker(event) {
+      if (!['Enter', ' ', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      ms.handleModelInputClick(event);
+    };
     modelInput.oninput = ms.handleModelInputInput;
   }
 
@@ -923,7 +916,7 @@ export function registerDashboardHooks() {
   ds.hooks.updateSettingsUI = ps.updateSettingsUI;
   ds.hooks.renderSavedProviders = ps.renderSavedProviders;
   ds.hooks.renderModelOptions = ms.renderModelOptions;
-  ds.hooks.updateModelBadge = ms.updateModelBadge;
+  ds.hooks.updateModelStatus = ms.updateModelStatus;
   ds.hooks.checkHealth = ms.checkHealth;
   ds.hooks.loadModels = ms.loadModels;
   ds.hooks.switchSubView = switchSubView;

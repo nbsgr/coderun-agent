@@ -2,6 +2,7 @@
 // VS CODE GLOBAL STATE TOOL DATA PROTECTOR
 // ==========================================
 
+import * as vm from './merge/validateMessageMutation.js';
 import * as wg from '../agent/wireCompactionMarkerGuard.js';
 import * as mtr from './merge/mergePreservedToolResult.js';
 import * as mcw from './merge/mergeConversationWindow.js';
@@ -92,8 +93,13 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
 
     var oldConv = existingById[conv.id];
     var oldMsgs = Array.isArray(oldConv.messages) ? oldConv.messages : [];
-    if (conv.isWindowed === true && conv.messages.length === 0 && oldMsgs.length > 0) {
-      protectedList.push(Object.assign({}, conv, { messages: oldMsgs.slice() }));
+    // Rewinds use the revision-checked delta path. An empty UI snapshot is not a deletion.
+    if (oldConv.revision > (conv.revision || 0) && oldMsgs.length) {
+      protectedList.push(oldConv);
+      continue;
+    }
+    if (conv.messages.length === 0 && oldMsgs.length > 0) {
+      protectedList.push(Object.assign({}, oldConv, conv, { messages: oldMsgs.slice() }));
       continue;
     }
 
@@ -102,9 +108,14 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
       windowOffset = Math.floor(conv.windowStartIndex);
     }
 
+    if (oldConv.revision > (conv.revision || 0)) {
+      conv = Object.assign({}, conv, { revision: oldConv.revision, recentMutations: oldConv.recentMutations });
+    }
+    var oldById = new Map();
     var oldToolById = {};
     for (var omi = 0; omi < oldMsgs.length; omi++) {
       var om = oldMsgs[omi];
+      if (om?.msgId) oldById.set(om.msgId, om);
       if (om && om.role === 'tool' && om.tool_call_id) {
         oldToolById[om.tool_call_id] = om;
       }
@@ -119,8 +130,13 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
         continue;
       }
 
+      var original = oldById.get(msg.msgId);
+      if (original && (original.role !== msg.role || vm.validateMessageMutation(original, msg))) {
+        nextMessages.push(original);
+        continue;
+      }
       if (msg.role === 'assistant') {
-        var oldAsst = (oldMsgs[alignedIdx] && oldMsgs[alignedIdx].role === 'assistant') ? oldMsgs[alignedIdx] : null;
+        var oldAsst = original || (oldMsgs[alignedIdx] && oldMsgs[alignedIdx].role === 'assistant') ? oldMsgs[alignedIdx] : null;
         if (!oldAsst && Array.isArray(msg.tool_calls) && msg.tool_calls[0] && msg.tool_calls[0].id) {
           for (var oa = 0; oa < oldMsgs.length; oa++) {
             var candOa = oldMsgs[oa];
@@ -137,7 +153,7 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
         }
         if (oldAsst) {
           var nextAsst = wg.mergePreservedAssistantMessage(oldAsst, msg, null, false);
-          nextMessages.push(nextAsst);
+          nextMessages.push(original ? Object.assign({}, original, nextAsst) : nextAsst);
         } else {
           nextMessages.push(msg);
         }
@@ -172,7 +188,7 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
       }
       delete nextMsg._isHistoricalCompactedStub;
       mergeStoredResultFields(nextMsg, oldTool);
-      nextMessages.push(nextMsg);
+      nextMessages.push(original ? Object.assign({}, original, nextMsg) : nextMsg);
     }
 
     // Preserve both unloaded prefix [0 .. windowOffset - 1] and unloaded trailing suffix messages

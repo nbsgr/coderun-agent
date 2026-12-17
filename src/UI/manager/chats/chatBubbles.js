@@ -188,7 +188,7 @@ export function appendUserBubble(msgList, text, imgB64, timestamp) {
   }
 
   var ts = cx.mk('span', 'cr-msg-time');
-  ts.textContent = cx.formatTime(timestamp || Date.now());
+  ts.textContent = timestamp === null ? '' : cx.formatTime(timestamp || Date.now());
   footer.appendChild(ts);
 
   bub.appendChild(footer);
@@ -244,7 +244,7 @@ export function appendBotCopyButton(body, text, timestamp) {
   footer.appendChild(copyBtn);
 
   var ts = cx.mk('span', 'cr-msg-time cr-bot-time');
-  ts.textContent = cx.formatTime(timestamp || Date.now());
+  ts.textContent = timestamp === null ? '' : cx.formatTime(timestamp || Date.now());
   footer.appendChild(ts);
 
   body.appendChild(footer);

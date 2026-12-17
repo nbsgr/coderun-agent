@@ -75,6 +75,7 @@ export function forwardHistoryUpdate(messages, initialLength, sendEvent, session
       plan: sessionCtx && sessionCtx.plan
     });
   } catch (syncErr) {
+    if (sessionCtx?.journal) throw syncErr;
     console.debug('[AGENT LOOP] History sync skipped:', syncErr ? syncErr.message : syncErr);
   }
 }

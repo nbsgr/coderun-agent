@@ -2,6 +2,7 @@
 // Coordinates saving and loading conversation histories with webview media URI resolution.
 // Pure functions, traditional function declarations only.
 
+import * as rv from './merge/checkRevision.js';
 import * as lj from '../../repository/chats/journal/listTurnJournals.js';
 import * as rj from './recoverTurnJournals.js';
 import * as cr from 'node:crypto';
@@ -692,10 +693,11 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
   return await enqueueConversationDeltaWrite(convId, async function runLockedDeltaSave() {
     try {
       var deltaObj = Object.assign({ conversationId: convId }, (message && message.delta && typeof message.delta === 'object') ? message.delta : message);
-      if (deltaObj.truncateFromSeq > 0) {
+      async function invalidateRewoundCheckpoint() {
+        if (!(deltaObj.truncateFromSeq > 0)) return;
         var existingV2 = ccs.loadCompactionCheckpoint(extensionContext, convId);
-        var existingV2Seq = (existingV2 && Number(existingV2.stepFoldUpToSeq)) || 0;
-        if (!existingV2 || existingV2Seq <= 0 || existingV2Seq >= deltaObj.truncateFromSeq) {
+        var boundary = Number(existingV2?.stepFoldUpToSeq) || 0;
+        if (boundary <= 0 || boundary >= deltaObj.truncateFromSeq) {
           await ccs.deleteCompactionCheckpoint(extensionContext, convId);
         }
       }
@@ -713,23 +715,29 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
           cds.applyConversationDeltaToRecord,
           opts
         );
+        if (!jsonlDeltaRes.conflicts?.length && !jsonlDeltaRes.duplicate) await invalidateRewoundCheckpoint();
         var fpDelta = await jcs.computeJsonlHeadFingerprint(chatsDir, convId);
         if (fpDelta) {
           getScopeSnapshotMap(extensionContext)[convId] = computeConversationDigest(fpDelta);
         }
-        delete _dirtyConversationIds[convId];
-        delete _pendingPartialsById[convId];
+        if (!jsonlDeltaRes.conflicts?.length) {
+          delete _dirtyConversationIds[convId];
+          delete _pendingPartialsById[convId];
+        }
         if (webview) {
           wr.postWebviewMessage(webview, {
             type: 'conversationDeltaAck',
             conversationId: convId,
+            revision: jsonlDeltaRes.head.revision || 0,
+            mutationId: deltaObj.mutationId,
+            committed: !jsonlDeltaRes.conflicts?.length,
             seqAssigns: jsonlDeltaRes.seqAssigns,
             conflicts: Array.isArray(jsonlDeltaRes.conflicts) ? jsonlDeltaRes.conflicts : [],
             totalMessageCount: jsonlDeltaRes.totalMessageCount
           }, '[CHAT]');
         }
         return {
-          ok: true,
+          ok: !jsonlDeltaRes.conflicts?.length,
           conversation: jsonlDeltaRes.head,
           seqAssigns: jsonlDeltaRes.seqAssigns,
           conflicts: Array.isArray(jsonlDeltaRes.conflicts) ? jsonlDeltaRes.conflicts : [],
@@ -753,7 +761,16 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
         }
       }
 
-      var deltaResult = cds.applyConversationDeltaToRecord(existingConv, deltaObj);
+      var previousIds = new Set();
+      for (var old of existingConv?.messages || []) previousIds.add(old.msgId);
+      var matched = false;
+      for (var row of deltaObj.upsertMessages || []) if (previousIds.has(row.msgId)) matched = true;
+      var duplicate = rv.checkRevision(existingConv, deltaObj, matched);
+      var deltaResult = duplicate
+        ? { conversation: existingConv, seqAssigns: [], conflicts: [], totalMessageCount: existingConv.messages.length }
+        : cds.applyConversationDeltaToRecord(existingConv, deltaObj);
+      if (deltaResult.conflicts.length) throw new Error('Chat conflict: ' + deltaResult.conflicts[0].reason);
+      if (!duplicate) rv.advanceRevision(deltaResult.conversation, existingConv, deltaObj);
       var finalConv = wcm.stripWindowingRuntimeFields(deltaResult.conversation);
 
       if (isOffloaded) {
@@ -772,6 +789,7 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
         });
       }
 
+      if (!duplicate) await invalidateRewoundCheckpoint();
       updateScopeSnapshotFromList(extensionContext, [finalConv]);
       delete _dirtyConversationIds[convId];
       delete _pendingPartialsById[convId];
@@ -780,6 +798,9 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
         wr.postWebviewMessage(webview, {
           type: 'conversationDeltaAck',
           conversationId: convId,
+          revision: finalConv.revision,
+          mutationId: deltaObj.mutationId,
+          committed: true,
           seqAssigns: deltaResult.seqAssigns,
           conflicts: Array.isArray(deltaResult.conflicts) ? deltaResult.conflicts : [],
           totalMessageCount: deltaResult.totalMessageCount
@@ -793,6 +814,10 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
         totalMessageCount: deltaResult.totalMessageCount
       };
     } catch (deltaErr) {
+      if (webview) wr.postWebviewMessage(webview, {
+        type: 'conversationDeltaAck', conversationId: convId, committed: false,
+        mutationId: deltaObj?.mutationId, error: deltaErr.message
+      }, '[CHAT]');
       console.error('[STORAGE] Failed saving conversation delta for ' + convId + ':', deltaErr ? deltaErr.message : deltaErr);
       return { ok: false, error: deltaErr ? deltaErr.message : 'Delta save failed' };
     }

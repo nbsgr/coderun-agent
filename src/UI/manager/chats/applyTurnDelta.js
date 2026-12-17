@@ -16,6 +16,10 @@ export function applyTurnDelta(chat, event, opts) {
     return;
   }
   if (chat.S && chat.S.isStreaming) return;
-  hl.loadHistory(chat, chat.msgList, chat.conversation.messages);
-  cx.scrollBottom(chat.msgList, true);
+  var list = chat.msgList;
+  var position = list.scrollTop;
+  var following = list.scrollHeight - position - list.clientHeight < 40;
+  hl.loadHistory(chat, list, chat.conversation.messages);
+  if (following) cx.scrollBottom(list, true);
+  else list.scrollTop = position;
 }

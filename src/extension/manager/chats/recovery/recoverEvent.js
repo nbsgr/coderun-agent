@@ -1,0 +1,40 @@
+// ==========================================
+// RECONSTRUCT VERIFIED TURN EVENTS
+// ==========================================
+import * as ot from '../../../repository/chats/journal/observeTurn.js';
+
+// Apply one verified event to an isolated session. Recovery never dispatches tools.
+export function recoverEvent(state, event) {
+  var data = event.payload;
+  state.id = event.conversationId;
+  state.run = event.runId;
+  state.manifest ||= ot.createManifest(state.id);
+  ot.observeTurn(state.manifest, event.type, data);
+  if (data?.sessionId && data.sessionId !== state.id) return;
+  if (event.type === 'prompt' && data.msgId) state.messages.set(data.msgId, data);
+  if (event.type === 'history') {
+    for (var message of data) {
+      if (!message.msgId) continue;
+      state.messages.set(message.msgId, message);
+      if (message.role === 'assistant') state.partial.delete(message.iteration);
+    }
+  }
+  if (event.type === 'chunk') {
+    var chunk = data.chunk;
+    var partial = state.partial.get(data.iteration) || {
+      role: 'assistant', msgId: state.run + '-partial-' + data.iteration, runId: state.run,
+      iteration: data.iteration, timestamp: event.time, status: 'interrupted', content: '', thinking: ''
+    };
+    if (chunk.content) partial.content += chunk.content;
+    if (chunk.thinking) partial.thinking += chunk.thinking;
+    if (chunk.thinkingKey) partial.thinkingKey = chunk.thinkingKey;
+    if (chunk.signature) {
+      partial.signatures ||= {};
+      var index = chunk.blockIndex || 0;
+      partial.signatures[index] = (partial.signatures[index] || '') + chunk.signature;
+    }
+    state.partial.set(data.iteration, partial);
+  }
+  if (event.type === 'tool_calls') state.batches.push(data);
+  if (event.type === 'committed') state.finished = true;
+}
