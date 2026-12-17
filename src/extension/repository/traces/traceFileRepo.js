@@ -3,70 +3,52 @@
 // ==========================================
 
 import * as fs from 'fs/promises';
-import { existsSync } from 'fs';
+import * as cr from 'node:crypto';
+import * as tm from 'node:timers/promises';
 
-var _tmpFileSeq = 0;
 var WINDOWS_RENAME_BACKOFF_MS = [40, 120, 280];
 
-function waitTraceDelayMs(ms) {
-  return new Promise(function resolveTraceDelay(resolve) {
-    setTimeout(resolve, ms);
-  });
-}
-
-// Write trace JSON atomically via temp file + rename with multi-step backoff retry fallback
+// Keep the previous snapshot readable until its replacement has been flushed and renamed.
 export async function atomicWriteTraceJson(filePath, jsonStr) {
-  _tmpFileSeq += 1;
-  var tmpPath = filePath + '.tmp.' + process.pid + '.' + _tmpFileSeq;
+  var tmpPath = filePath + '.tmp.' + cr.randomUUID();
+  var handle = await fs.open(tmpPath, 'wx');
   try {
-    await fs.writeFile(tmpPath, jsonStr, 'utf-8');
-    var lastErr = null;
+    try {
+      await handle.writeFile(jsonStr, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    // A blocked rename must fail the save. Direct writes can leave mixed JSON snapshots.
     for (var attempt = 0; attempt <= WINDOWS_RENAME_BACKOFF_MS.length; attempt++) {
       try {
         await fs.rename(tmpPath, filePath);
         return;
       } catch (renameErr) {
-        lastErr = renameErr;
         var errCode = renameErr && renameErr.code ? String(renameErr.code) : '';
         if ((errCode === 'EPERM' || errCode === 'EBUSY') && attempt < WINDOWS_RENAME_BACKOFF_MS.length) {
-          await waitTraceDelayMs(WINDOWS_RENAME_BACKOFF_MS[attempt]);
+          await tm.setTimeout(WINDOWS_RENAME_BACKOFF_MS[attempt]);
           continue;
-        }
-        if (errCode === 'EPERM' || errCode === 'EBUSY' || errCode === 'EXDEV') {
-          console.warn('[REPO:TRACE] Atomic rename blocked (' + (renameErr ? renameErr.message : errCode) + '); using direct write fallback.');
-          await fs.writeFile(filePath, jsonStr, 'utf-8');
-          return;
         }
         throw renameErr;
       }
     }
-    throw lastErr;
-  } finally {
+  } catch (error) {
     try {
-      if (existsSync(tmpPath)) {
-        await fs.unlink(tmpPath);
-      }
-    } catch (unlinkErr) {
-      console.debug('[REPO:TRACE] Non-fatal temp trace cleanup skip:', unlinkErr ? unlinkErr.message : unlinkErr);
+      await fs.unlink(tmpPath);
+    } catch (cleanupError) {
+      console.warn('[REPO:TRACE] Unable to clean temporary snapshot:', cleanupError.message);
     }
+    throw error;
   }
 }
 
-// Preserve unreadable or corrupt trace file with a .corrupt-<timestamp> suffix
+// Leave the live file in place until the next atomic replacement succeeds.
 export async function backupCorruptTraceFile(filePath) {
-  var backupPath = filePath + '.corrupt-' + Date.now();
-  try {
-    await fs.rename(filePath, backupPath);
-    console.warn('[REPO:TRACE] Preserved unreadable trace file at ' + backupPath);
-    return backupPath;
-  } catch (renameErr) {
-    try {
-      await fs.copyFile(filePath, backupPath);
-      console.warn('[REPO:TRACE] Copied unreadable trace file to ' + backupPath + ' (' + (renameErr ? renameErr.message : '') + ')');
-      return backupPath;
-    } catch (copyErr) {
-      console.warn('[REPO:TRACE] Failed to preserve unreadable trace file at ' + filePath + ':', copyErr ? copyErr.message : copyErr);
-      return '';
-    }
-  }
+  var backupPath = filePath + '.corrupt-' + Date.now() + '-' + cr.randomUUID();
+  var original = await fs.readFile(filePath);
+  await fs.writeFile(backupPath, original, { flag: 'wx', flush: true });
+  if (!original.equals(await fs.readFile(backupPath))) throw new Error('[REPO:TRACE] Backup verification failed');
+  console.warn('[REPO:TRACE] Preserved unreadable trace file at ' + backupPath);
+  return backupPath;
 }

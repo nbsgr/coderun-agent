@@ -2,6 +2,7 @@
 // Main entry point for VS Code Extension Host.
 // Pure functions, traditional function declarations only.
 
+import * as ud from '../manager/diagnostics/watchUrlDeprecations.js';
 import * as sd from '../manager/chats/stopAndDrainRuns.js';
 import * as vscode from 'vscode';
 import * as path from 'path';
@@ -84,6 +85,9 @@ export function shouldRecheckProviderHealth(e) {
 export async function activate(context) {
   console.log('[CODERUN] Activating extension...');
   activeExtensionContext = context;
+  if (vscode.ExtensionMode && context?.extensionMode === vscode.ExtensionMode.Development) {
+    ud.watchUrlDeprecations(context);
+  }
   if (context && context.globalStorageUri) {
     csa.sweepStaleChatTempFiles(context.globalStorageUri).catch(function onSweepErr(swErr) {
       console.debug('[STORAGE] Startup temp sweep skipped:', swErr ? swErr.message : swErr);

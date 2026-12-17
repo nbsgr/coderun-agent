@@ -127,30 +127,19 @@ async function writeTraceDirectorySafe(targetDir, filename, sharedSnapshot) {
     if (!existsSync(targetDir)) await fs.mkdir(targetDir, { recursive: true });
     var jsonStr = '';
     if (existsSync(filePath)) {
-      var diskContent = '';
-      var readSucceeded = false;
+      // Propagate read failures so a transient lock cannot erase unmerged history.
+      var diskContent = await fs.readFile(filePath, 'utf8');
+      var diskParsed;
       try {
-        diskContent = await fs.readFile(filePath, 'utf-8');
-        readSucceeded = true;
-      } catch (readErr) {
-        console.warn('[EXECUTION TRACE] Failed reading existing trace file ' + filePath + ':', readErr ? readErr.message : readErr);
+        diskParsed = JSON.parse(diskContent);
+      } catch (parseErr) {
+        console.warn('[EXECUTION TRACE] Corrupt trace JSON detected at ' + filePath + ':', parseErr.message);
       }
-
-      if (readSucceeded && diskContent && diskContent.trim()) {
-        try {
-          var diskParsed = JSON.parse(diskContent);
-          if (Array.isArray(diskParsed)) {
-            if (diskParsed.length > 0 && needsDiskMerge(diskParsed, sharedSnapshot)) {
-              var merged = mergeDiskAndMemoryTraces(tr.redactSensitiveData(diskParsed), sharedSnapshot.sanitizedList);
-              jsonStr = JSON.stringify(merged, null, 2);
-            }
-          } else {
-            await rf.backupCorruptTraceFile(filePath);
-          }
-        } catch (parseErr) {
-          console.warn('[EXECUTION TRACE] Corrupt trace JSON detected at ' + filePath + ':', parseErr ? parseErr.message : parseErr);
-          await rf.backupCorruptTraceFile(filePath);
-        }
+      if (!Array.isArray(diskParsed)) {
+        await rf.backupCorruptTraceFile(filePath);
+      } else if (diskParsed.length && needsDiskMerge(diskParsed, sharedSnapshot)) {
+        var merged = mergeDiskAndMemoryTraces(tr.redactSensitiveData(diskParsed), sharedSnapshot.sanitizedList);
+        jsonStr = JSON.stringify(merged, null, 2);
       }
     }
     if (!jsonStr) jsonStr = getSharedSerializedJson(sharedSnapshot);

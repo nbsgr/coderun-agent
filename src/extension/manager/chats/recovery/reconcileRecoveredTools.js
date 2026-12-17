@@ -1,6 +1,8 @@
 // ==========================================
 // RECONCILE INTERRUPTED TOOL EXECUTIONS
 // ==========================================
+import * as rc from './restoreChildResult.js';
+import * as op from './orderToolPairs.js';
 import * as rs from './restoreStreamedCalls.js';
 import * as vt from '../commit/verifyTurn.js';
 
@@ -40,12 +42,26 @@ export function reconcileRecoveredTools(state) {
       }
     }
   }
+  // Synthetic responses are outside the provider's normalized tool batch.
+  for (var parent of state.messages.values()) {
+    for (var call of parent.tool_calls || []) {
+      if (call.function?.name !== 'subagent_response' || tools.has(call.id)) continue;
+      var child = rc.restoreChildResult(call, state.messages.values(), state.manifest.children);
+      // Do not report success if no unique child session survived the interruption.
+      child ||= { role: 'tool', kind: 'tool', msgId: state.run + '-tool-' + call.id,
+        tool_call_id: call.id, tool_name: 'subagent_response', result: { status: 'pending' } };
+      tools.set(call.id, child);
+      state.messages.set(child.msgId, child);
+    }
+  }
   for (var [id, data] of state.manifest.results) {
     var pending = tools.get(id);
     if (!pending) throw new Error('Missing parent tool call for ' + id);
     pending.rawResult = data.result;
     pending.executionArguments = data.args;
-    if (!pending.result || pending.result.status === 'pending') {
+    // A legacy position match can have retained the ID but copied another tool's payload.
+    if (!pending.result || pending.result.status === 'pending' || pending.tool_name !== data.toolName ||
+        (pending.result.toolCallId && pending.result.toolCallId !== id)) {
       pending.result = data.result;
       pending.content = data.result?.content ?? data.result?.output ?? JSON.stringify(data.result);
       pending.tool_name = data.toolName;
@@ -53,10 +69,14 @@ export function reconcileRecoveredTools(state) {
   }
   for (var entry of tools.values()) {
     if (entry.result?.status === 'pending') {
-      entry.result.status = 'interrupted';
+      entry.result = Object.assign({}, entry.result, { status: 'interrupted' });
       entry.content = 'Execution interrupted';
     }
   }
+  // Restore execution order before the storage adapter assigns monotonically increasing sequences.
+  var ordered = op.orderToolPairs(Array.from(state.messages.values()));
+  state.messages.clear();
+  for (var message of ordered) state.messages.set(message.msgId, message);
   var target = owner || state.messages.values().next().value;
   if (target && state.manifest) vt.attachTurnDetails(target, state.manifest);
 }

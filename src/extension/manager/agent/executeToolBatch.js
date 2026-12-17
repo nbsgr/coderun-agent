@@ -333,8 +333,8 @@ export async function runToolCallBatch(batchCtx) {
   if (iterationThinking) assistantMsg.thinking = iterationThinking;
   if (iterationThinkingKey) assistantMsg.thinkingKey = iterationThinkingKey;
   if (assistantToolCalls.length) assistantMsg.tool_calls = assistantToolCalls;
+  // Publish synthetic child responses together with their calls, before any asynchronous observation.
   messages.push(assistantMsg);
-  sendHistoryUpdate();
 
   for (var j = 0; j < toolResults.length; j++) {
     messages.push(cd.deduplicateToolMessage({
@@ -346,6 +346,7 @@ export async function runToolCallBatch(batchCtx) {
     }));
   }
 
+  sendHistoryUpdate();
   var visualObsMsg = await voh.buildScreenshotObservationMessage(toolResults);
   if (visualObsMsg) {
     messages.push(visualObsMsg);

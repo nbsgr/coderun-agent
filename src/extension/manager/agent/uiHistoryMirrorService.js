@@ -266,8 +266,8 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages, sourceRefs) {
   var mirror = sessionCtx.immutableUiMessages;
 
   // Build quick lookup maps by seq, tool_call_id, assistant tool_call IDs, and ordered real user prompts
-  var toolIndexById = {};
-  var asstIndexByCallId = {};
+  var toolIndexById = Object.create(null);
+  var asstIndexByCallId = Object.create(null);
   var seqIndexBySeq = {};
   var mirrorUsers = [];
   var lastMirrorUserIdx = -1;
@@ -311,14 +311,13 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages, sourceRefs) {
     }
 
     if (msg.role === 'tool') {
+      // Projected and live arrays have different offsets. Never match tools by position.
       var matchedToolIdx = -1;
       var canonicalToolId = (msg.tool_call_id && wireToOrig[msg.tool_call_id]) ? wireToOrig[msg.tool_call_id] : msg.tool_call_id;
       if (canonicalToolId && Object.prototype.hasOwnProperty.call(toolIndexById, canonicalToolId)) {
         matchedToolIdx = toolIndexById[canonicalToolId];
-      } else if (msgSeq > 0 && Object.prototype.hasOwnProperty.call(seqIndexBySeq, msgSeq) && mirror[seqIndexBySeq[msgSeq]] && mirror[seqIndexBySeq[msgSeq]].role === 'tool') {
+      } else if (!canonicalToolId && msgSeq > 0 && mirror[seqIndexBySeq[msgSeq]]?.role === 'tool' && !mirror[seqIndexBySeq[msgSeq]].tool_call_id) {
         matchedToolIdx = seqIndexBySeq[msgSeq];
-      } else if (!isCompactedView && ri < mirror.length && mirror[ri] && mirror[ri].role === 'tool') {
-        matchedToolIdx = ri;
       }
       if (matchedToolIdx !== -1) {
         mirror[matchedToolIdx] = mergePreservedToolMessage(mirror[matchedToolIdx], msg);
@@ -341,12 +340,10 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages, sourceRefs) {
           matchedAsstIdx = asstIndexByCallId[firstId];
         }
       }
-      if (matchedAsstIdx === -1 && msgSeq > 0 && Object.prototype.hasOwnProperty.call(seqIndexBySeq, msgSeq) && mirror[seqIndexBySeq[msgSeq]] && mirror[seqIndexBySeq[msgSeq]].role === 'assistant') {
+      var previousAssistant = mirror[seqIndexBySeq[msgSeq]];
+      if (matchedAsstIdx === -1 && msgSeq > 0 && previousAssistant?.role === 'assistant' &&
+          !msg.tool_calls?.length && !previousAssistant.tool_calls?.length) {
         matchedAsstIdx = seqIndexBySeq[msgSeq];
-      } else if (matchedAsstIdx === -1 && !isCompactedView && ri < mirror.length && mirror[ri] && mirror[ri].role === 'assistant') {
-        if ((!Array.isArray(msg.tool_calls) || msg.tool_calls.length === 0) && (!Array.isArray(mirror[ri].tool_calls) || mirror[ri].tool_calls.length === 0)) {
-          matchedAsstIdx = ri;
-        }
       }
       if (matchedAsstIdx !== -1) {
         mirror[matchedAsstIdx] = cloneMessageSafely(
@@ -361,7 +358,7 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages, sourceRefs) {
       if (wg.isCompactedWireText(msg.content) || wg.hasTrimmedToolCallArgs(msg)) {
         continue;
       }
-      if (!Array.isArray(msg.tool_calls) || msg.tool_calls.length === 0) {
+      if (!sessionCtx.journal && !msg.iteration && !msg.tool_calls?.length) {
         var searchFloor = isCompactedView ? 0 : Math.max(0, lastMirrorUserIdx + 1);
         var matchedPlainIdx = -1;
         for (var ai = mirror.length - 1; ai >= searchFloor; ai--) {

@@ -440,6 +440,10 @@ export function handleActiveChatStream(chatCtx, ev) {
   }
   if (ev.type === 'stream_end') {
     if (ev.runId) sc.showCommitState(chatCtx, ev.committed ? 'Saved' : 'Interrupted');
+    // The host commits transcript data. Persist only the final cumulative counters.
+    if (ev.runId && S.sessionUsage && typeof window.updateConversationUsage === 'function') {
+      window.updateConversationUsage(chatCtx.convId, S.sessionUsage);
+    }
     var wasStopped = Boolean(ev.stopped || (chatCtx && chatCtx.isUserStopped));
     finishStream(chatCtx, S, wasStopped);
     setStreaming(chatCtx, false);
@@ -1053,7 +1057,7 @@ export function handleEvent(chatCtx, ev, S) {
       case 'plan_updated': {
           chatCtx.conversation.plan = td.mergeChatPlan(chatCtx.conversation.plan, ev.plan);
           td.renderTodos(chatCtx, chatCtx.conversation.plan);
-          if (window.saveConversationMessageBatch) {
+          if (!ev.runId && window.saveConversationMessageBatch) {
             window.saveConversationMessageBatch(chatCtx.convId, null, chatCtx.conversation.plan);
           }
         break;
@@ -1867,7 +1871,7 @@ export function handleEvent(chatCtx, ev, S) {
           if (chatCtx.conversation) {
             chatCtx.conversation.usage = prevEstUsage;
           }
-          if (typeof window.updateConversationUsage === 'function' && chatCtx.convId) {
+          if (!ev.runId && typeof window.updateConversationUsage === 'function' && chatCtx.convId) {
             window.updateConversationUsage(chatCtx.convId, prevEstUsage);
           }
         }
@@ -1936,7 +1940,7 @@ export function handleEvent(chatCtx, ev, S) {
         if (chatCtx.conversation) {
           chatCtx.conversation.usage = cumulative;
         }
-        if (typeof window.updateConversationUsage === 'function' && chatCtx.convId && S.sessionUsage) {
+        if (!ev.runId && typeof window.updateConversationUsage === 'function' && chatCtx.convId && S.sessionUsage) {
           window.updateConversationUsage(chatCtx.convId, S.sessionUsage);
         }
         break;

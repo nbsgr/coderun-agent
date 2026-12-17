@@ -561,6 +561,10 @@ export function handleConversationDeltaAck(msg) {
 }
 
 // Merge host-acknowledged turn records into store state cleanly without re-posting full snapshots
+function compareRecoverySequence(first, second) {
+  return first.seq - second.seq;
+}
+
 export function applyHostTurnDeltaToStore(convId, deltaPayload, fallbackConv) {
   var delta = deltaPayload && typeof deltaPayload === 'object' ? deltaPayload : null;
   if (!delta) return { updated: false, appended: 0 };
@@ -624,6 +628,18 @@ export function applyHostTurnDeltaToStore(convId, deltaPayload, fallbackConv) {
     }
   }
 
+  // A replay can supply a missing result before a reply already mounted in the UI.
+  if (delta.type === 'recoveredTurn' && incoming.length) {
+    var sequenced = [];
+    for (var item of conversation.messages) {
+      if (item.seq > 0) sequenced.push(item);
+    }
+    sequenced.sort(compareRecoverySequence);
+    var cursor = 0;
+    for (var slot = 0; slot < conversation.messages.length; slot++) {
+      if (conversation.messages[slot].seq > 0) conversation.messages[slot] = sequenced[cursor++];
+    }
+  }
   if (delta.plan !== undefined) {
     conversation.plan = delta.plan;
   }
@@ -1145,7 +1161,12 @@ export function updateConversationUsage(convId, usage) {
   for (var i = 0; i < ds.state.conversations.length; i++) {
     if (ds.state.conversations[i].id === convId) {
       ds.state.conversations[i].usage = usage;
-      saveConversations(convId);
+      // A token counter refresh must never resubmit an in-progress transcript.
+      if (ds.state.isVsCode && window.VSCODE_API) {
+        window.VSCODE_API.postMessage({ type: 'saveConversationDelta', conversationId: convId, delta: { usage } });
+      } else {
+        saveConversations(convId);
+      }
       break;
     }
   }

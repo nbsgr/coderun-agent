@@ -114,6 +114,8 @@ export function getSetting(key) {
     if (stmt.step()) {
       var v = stmt.getAsObject().value;
       stmt.free();
+      // Plain project labels share this column with serialized metadata.
+      if (typeof v === 'string' && !/^(?:[{"\[]|true$|false$|null$|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$)/i.test(v.trim())) return v;
       try {
         return JSON.parse(v);
       } catch (jsonErr) {

@@ -176,6 +176,8 @@ async function indexSingleFile(relPath) {
     st.indexWriteQueue = txPromise.then(function onTxDone() { return true; }, function onTxErr() { return false; });
     return await txPromise;
   } catch (idxErr) {
+    // A delete notification may race the queued stat or open.
+    if (idxErr?.code === 'ENOENT') return false;
     console.debug('[PK] indexSingleFile skipped:', idxErr ? idxErr.message : idxErr);
     return false;
   }

@@ -1,4 +1,6 @@
-// verificationManager.js — Verification Engine
+// ==========================================
+// VERIFY TOOL EXECUTION RESULTS
+// ==========================================
 // Examines execution step results and reports objective pass/fail checks.
 // Does NOT modify files, re-execute commands, or repair issues.
 //
@@ -15,7 +17,7 @@
 
 import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
-import * as path from 'path';
+import * as th from '../tools/shared/toolHelpers.js';
 
 // ========================================================
 // PUBLIC API
@@ -209,7 +211,7 @@ async function verifyWriteStep(result, step, workspace) {
   var target = (step && (step.target || (step.args && step.args.file_path))) || '';
   var filePath = '';
   if (target) {
-    filePath = path.isAbsolute(target) ? target : path.resolve(workspace || '', target);
+    filePath = th.resolveToolPath(workspace || process.cwd(), target);
   }
 
   if (filePath) {
@@ -240,7 +242,7 @@ async function verifyEditStep(result, step, workspace) {
   var target = (step && (step.target || (step.args && step.args.file_path))) || '';
   var filePath = '';
   if (target) {
-    filePath = path.isAbsolute(target) ? target : path.resolve(workspace || '', target);
+    filePath = th.resolveToolPath(workspace || process.cwd(), target);
   }
 
   if (filePath) {
@@ -271,7 +273,7 @@ function verifyCreateFolderStep(result, step, workspace) {
   var target = (step && (step.target || (step.args && step.args.folder_path))) || '';
   var folderPath = '';
   if (target) {
-    folderPath = path.isAbsolute(target) ? target : path.resolve(workspace || '', target);
+    folderPath = th.resolveToolPath(workspace || process.cwd(), target);
   }
 
   if (folderPath) {
@@ -327,7 +329,7 @@ function verifyDeleteStep(result, step, workspace) {
   var target = (step && (step.target || (step.args && step.args.file_path))) || '';
   var filePath = '';
   if (target) {
-    filePath = path.isAbsolute(target) ? target : path.resolve(workspace || '', target);
+    filePath = th.resolveToolPath(workspace || process.cwd(), target);
   }
 
   if (filePath) {

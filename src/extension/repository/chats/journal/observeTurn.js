@@ -17,7 +17,7 @@ export function observeTurn(state, type, data) {
     state.iterations.add(data.iteration);
   }
   if (type === 'tool_calls') {
-    for (var call of data.calls) state.calls.add(call.id);
+    for (var call of data.calls) state.calls.set(call.id, call);
   }
   if (type === 'permission') state.permissions.push(data);
   if (type === 'tool_result') state.results.set(data.tcId, data);
@@ -25,5 +25,5 @@ export function observeTurn(state, type, data) {
 
 // The same manifest is rebuilt from verified records after an interruption.
 export function createManifest(id) {
-  return { id, children: new Map(), iterations: new Set(), calls: new Set(), results: new Map(), permissions: [] };
+  return { id, children: new Map(), iterations: new Set(), calls: new Map(), results: new Map(), permissions: [] };
 }
