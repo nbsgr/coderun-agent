@@ -409,7 +409,7 @@ export async function getServersSummary() {
       url: s.url || '',
       env: s.env || {},
       enabled: s.enabled !== false,
-      alwaysAllow: !!s.alwaysAllow,
+      alwaysAllow: false,
       disabledTools: s.disabledTools || [],
       connected: status.connected,
       connecting: status.connecting || false,

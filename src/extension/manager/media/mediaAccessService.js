@@ -1,3 +1,4 @@
+import { readVerifiedFile } from '../../tools/shared/openVerifiedFile.js';
 // mediaAccessService.js
 // Handles saving generated/remote media to the active workspace and reading media as data URIs.
 // Pure functions, traditional function declarations only.
@@ -102,7 +103,7 @@ export async function readMediaAsDataUri(reqPath, extensionContext) {
       error: 'Media file exceeds 20 MB inline limit (' + mediaStat.size + ' bytes)'
     };
   }
-  var fileBuf = await fs.promises.readFile(resolvedFile);
+  var fileBuf = await readVerifiedFile(resolvedFile, 20971520, 'media preview');
   var mimeType = resolveMediaMimeType(resolvedFile);
   var dataUri = 'data:' + mimeType + ';base64,' + fileBuf.toString('base64');
   return {

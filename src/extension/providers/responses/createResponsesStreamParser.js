@@ -1,3 +1,5 @@
+import { appendToolArguments } from '../../tools/shared/appendToolArguments.js';
+import * as limits from '../../tools/shared/toolArgumentLimits.js';
 // ==========================================
 // PARSE RESPONSES STREAM EVENTS
 // Stateful event translator emitting standard CodeRun thinking/content/tool/usage chunks
@@ -110,6 +112,7 @@ export function createResponsesStreamParser() {
     var slot = functionCallsByOutputIdx[outIdx];
     var known = Boolean(slot);
     if (!slot) {
+      if (nextToolIndex >= limits.maxCalls) throw new RangeError('Too many tool calls');
       slot = {
         index: nextToolIndex,
         id: item.call_id || item.id || ('call_resp_' + nextToolIndex),
@@ -126,7 +129,7 @@ export function createResponsesStreamParser() {
     if (item.name) slot.name = item.name;
 
     var argText = missingSuffix(slot.args, item.arguments || '');
-    slot.args += argText;
+    slot.args = appendToolArguments(functionCallsByOutputIdx, slot, slot.args, argText, slot.name);
     var metadataChanged = slot.id !== previousId || slot.name !== previousName;
     if (isDone && known && !argText && !metadataChanged) {
       return null;
@@ -176,6 +179,7 @@ export function createResponsesStreamParser() {
       var outIdx = (typeof event.output_index === 'number') ? event.output_index : 0;
       var slot = functionCallsByOutputIdx[outIdx];
       if (!slot) {
+        if (nextToolIndex >= limits.maxCalls) throw new RangeError('Too many tool calls');
         slot = {
           index: nextToolIndex,
           id: event.item_id || ('call_resp_' + nextToolIndex),
@@ -189,7 +193,7 @@ export function createResponsesStreamParser() {
       if (!deltaArgs) {
         return null;
       }
-      slot.args += deltaArgs;
+      slot.args = appendToolArguments(functionCallsByOutputIdx, slot, slot.args, deltaArgs, slot.name);
       return {
         tool_calls: [{
           index: slot.index,

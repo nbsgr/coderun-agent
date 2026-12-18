@@ -1,3 +1,5 @@
+import * as os from 'node:os';
+import { readWorkspacePreview } from '../../repository/media/readWorkspacePreview.js';
 // mediaPathSecurity.js
 // Resolves allowed media storage roots and verifies containment for media file requests.
 // Pure functions, traditional function declarations only.
@@ -12,37 +14,19 @@ import * as ps from '../../tools/pathSecurity.js';
 // ==========================================
 
 export function getAllowedMediaRoots(extensionContext) {
-  var roots = [];
-  var mediaFolder = extensionContext && extensionContext.globalStorageUri
-    ? path.join(extensionContext.globalStorageUri.fsPath, 'media')
-    : mm.getDefaultMediaStoragePath();
+  var roots = [path.join(os.tmpdir(), 'coderun-agent', 'media')];
+  var base = mm.getDefaultMediaStoragePath();
+  var managed = base && (path.basename(base) === 'media' ? base : path.join(base, 'media'));
+  var mediaFolder = extensionContext?.globalStorageUri
+    ? path.join(extensionContext.globalStorageUri.fsPath, 'media') : managed;
   if (mediaFolder) roots.push(mediaFolder);
-  var defStorage = mm.getDefaultMediaStoragePath();
-  if (defStorage && roots.indexOf(defStorage) === -1) roots.push(defStorage);
-
-  // Include sibling extension globalStorage media folders from prior versions/profiles
-  if (extensionContext && extensionContext.globalStorageUri) {
-    try {
-      var globalStorageParent = path.dirname(extensionContext.globalStorageUri.fsPath);
-      if (globalStorageParent && fs.existsSync(globalStorageParent)) {
-        var siblings = fs.readdirSync(globalStorageParent);
-        for (var si = 0; si < siblings.length; si++) {
-          var siblingMedia = path.join(globalStorageParent, siblings[si], 'media');
-          if (fs.existsSync(siblingMedia)) {
-            roots.push(siblingMedia);
-          }
-        }
-      }
-    } catch (sibErr) {
-      console.debug('[MEDIA] Sibling media root scan skipped:', sibErr ? sibErr.message : sibErr);
-    }
-  }
-
+  if (managed && managed !== mediaFolder) roots.push(managed);
   var canonicalRoots = [];
   for (var ri = 0; ri < roots.length; ri++) {
     try {
       if (roots[ri] && fs.existsSync(roots[ri])) {
-        canonicalRoots.push(fs.realpathSync(roots[ri]));
+        var realRoot = fs.realpathSync.native(roots[ri]);
+        if (!path.relative(roots[ri], realRoot)) canonicalRoots.push(realRoot);
       }
     } catch (realErr) {
       console.debug('[MEDIA] Media root realpath skipped:', realErr ? realErr.message : realErr);
@@ -98,11 +82,8 @@ export function resolveContainedMediaFile(rawPath, extensionContext, wsFolder) {
           return realCand;
         }
       }
-      if (wsFolder) {
-        var wsCheck = ps.resolveSafePath(realCand, wsFolder);
-        if (wsCheck.safe && wsCheck.canonicalPath) {
-          return wsCheck.canonicalPath;
-        }
+      if (wsFolder && isCanonicalPathUnderRoot(realCand, wsFolder) && readWorkspacePreview(realCand)) {
+        return realCand;
       }
     } catch (candErr) {
       console.debug('[MEDIA] Media candidate check skipped:', candErr ? candErr.message : candErr);

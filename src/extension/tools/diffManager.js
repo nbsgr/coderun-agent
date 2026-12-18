@@ -131,7 +131,8 @@ export async function applyPatch(diffId, workspace, sessionId) {
     var currentDiskContent = '';
     if (fsSync.existsSync(targetPath)) {
       try {
-        currentDiskContent = await th.readBoundedUtf8File(targetPath, th.MAX_MUTABLE_TEXT_BYTES, 'diffManager');
+        var limit = patch.tool === 'write_file' ? th.MAX_REPLACE_BYTES : th.MAX_MUTABLE_TEXT_BYTES;
+        currentDiskContent = await th.readBoundedUtf8File(targetPath, limit, 'diffManager');
       } catch (err) {
         patch.status = 'pending';
         return { success: false, message: 'Failed to read current file: ' + err.message };

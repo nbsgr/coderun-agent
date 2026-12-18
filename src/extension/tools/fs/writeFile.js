@@ -17,7 +17,7 @@ export async function* writeFileTool(args, context) {
   try {
     var target = th.resolveToolPath(workspace, filePath);
     var existed = existsSync(target);
-    var originalContent = existed ? await th.readBoundedUtf8File(target, th.MAX_MUTABLE_TEXT_BYTES, 'write_file') : '';
+    var originalContent = existed ? await th.readBoundedUtf8File(target, th.MAX_REPLACE_BYTES, 'write_file') : '';
     var originalHash = th.computeSha256(originalContent);
 
     // Pause for unified diff approval before mutating disk

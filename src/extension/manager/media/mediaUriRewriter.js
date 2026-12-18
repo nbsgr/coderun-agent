@@ -2,12 +2,11 @@
 // Transforms local media paths in events and stored conversations into safe webview URIs.
 // Pure functions, traditional function declarations only.
 
-import * as vscode from 'vscode';
+import { localMediaUri } from './localMediaUri.js';
 import * as path from 'node:path';
 import * as wc from '../../context/workspace/workspaceContext.js';
 import * as ps from '../../tools/pathSecurity.js';
 import * as mr from './mediaResultRewriter.js';
-import * as mm from '../../media/mediaManager.js';
 
 // ==========================================
 // WEBVIEW MEDIA URI TRANSFORMATION
@@ -15,16 +14,8 @@ import * as mm from '../../media/mediaManager.js';
 
 export function convertPathToWebviewUri(webview, filePath) {
   if (!filePath || typeof filePath !== 'string' || !webview || !webview.asWebviewUri) return filePath;
-  var targetPath = filePath;
-  if (!path.isAbsolute(targetPath)) {
-    var mediaRoot = mm.getDefaultMediaStoragePath();
-    if (mediaRoot) {
-      var trimmed = targetPath.replace(/\\/g, '/').replace(/^media\//, '');
-      targetPath = path.join(mediaRoot, trimmed);
-    }
-  }
   try {
-    return webview.asWebviewUri(vscode.Uri.file(targetPath)).toString();
+    return localMediaUri(webview, filePath);
   } catch (err) {
     console.debug('[MEDIA] convertPathToWebviewUri error:', err ? err.message : err);
     return filePath;
@@ -58,7 +49,7 @@ export function rewriteMarkdownMediaPaths(webview, text) {
       }
     }
     var webviewUri = convertPathToWebviewUri(webview, targetPath);
-    return '![' + alt + '](' + webviewUri + ')';
+    return webviewUri ? '![' + alt + '](' + webviewUri + ')' : match;
   }
   return text.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, onMarkdownMediaMatch);
 }

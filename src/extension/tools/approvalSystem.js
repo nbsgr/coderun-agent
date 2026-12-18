@@ -54,6 +54,9 @@ export function requiresApproval(toolName, args, config) {
     return confirmDangerous;
   }
 
+  // Remote tool behavior cannot be established from server-supplied metadata.
+  if (canonicalName.startsWith('mcp__')) return true;
+
   if (!confirmDangerous) {
     return false;
   }

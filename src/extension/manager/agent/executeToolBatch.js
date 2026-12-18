@@ -1,3 +1,4 @@
+import * as limits from '../../tools/shared/toolArgumentLimits.js';
 // executeToolBatch.js
 // Executes planned tool call batches (parallel read-only or sequential), tracks verification, and checks loop hygiene.
 // Pure functions, traditional function declarations only.
@@ -32,7 +33,7 @@ function buildCancelledBatchResult(tc, sendEvent) {
   var parsedArgs = rawArgs;
   if (typeof rawArgs === 'string') {
     try {
-      parsedArgs = JSON.parse(rawArgs);
+      parsedArgs = JSON.parse(limits.validateArguments(rawArgs, toolName));
     } catch (parseErr) {
       console.debug('[AGENT LOOP] Cancelled tool args parse skipped:', parseErr ? parseErr.message : parseErr);
       parsedArgs = { raw: rawArgs };

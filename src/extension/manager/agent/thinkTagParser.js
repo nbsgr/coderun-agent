@@ -1,3 +1,5 @@
+import { appendToolArguments } from '../../tools/shared/appendToolArguments.js';
+import * as limits from '../../tools/shared/toolArgumentLimits.js';
 // thinkTagParser.js
 // Parses streaming inline think/reasoning tags and extracts JSON-embedded fallback tool calls.
 // Pure functions, traditional function declarations only.
@@ -125,6 +127,7 @@ export function extractFallbackToolCalls(content, activeDefs, iteration) {
     }
   }
 
+  if (Buffer.byteLength(trimmed) > limits.maxTurnBytes) return null;
   var targetStr = trimmed;
   var fenceMatch = targetStr.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
   if (fenceMatch) {
@@ -133,6 +136,7 @@ export function extractFallbackToolCalls(content, activeDefs, iteration) {
 
   var parsedObj = null;
   try {
+    limits.validateArguments(targetStr);
     parsedObj = JSON.parse(targetStr);
   } catch (parseErr) {
     console.debug('[AGENT LOOP] Direct JSON tool parse fallback check:', parseErr ? parseErr.message : parseErr);
@@ -140,7 +144,7 @@ export function extractFallbackToolCalls(content, activeDefs, iteration) {
     var lastBrace = targetStr.lastIndexOf('}');
     if (firstBrace !== -1 && lastBrace > firstBrace) {
       try {
-        parsedObj = JSON.parse(targetStr.substring(firstBrace, lastBrace + 1));
+        parsedObj = JSON.parse(limits.validateArguments(targetStr.substring(firstBrace, lastBrace + 1)));
       } catch (catchErr) {
         console.debug('[CODERUN] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
       }
@@ -151,6 +155,7 @@ export function extractFallbackToolCalls(content, activeDefs, iteration) {
 
   var extracted = [];
   if (Array.isArray(parsedObj.tool_calls) && parsedObj.tool_calls.length) {
+    if (parsedObj.tool_calls.length > limits.maxCalls) throw new RangeError('Too many fallback tool calls');
     for (var i = 0; i < parsedObj.tool_calls.length; i++) {
       var tc = parsedObj.tool_calls[i];
       var tcName = (tc.function && tc.function.name) || tc.name;
@@ -213,13 +218,15 @@ export function processInlineToolMarkupChunk(text, state) {
     if (currentState.capturing) {
       var closeIndex = input.indexOf(INCEPTION_TOOL_CLOSE_MARKER);
       if (closeIndex === -1) {
-        currentState.buffer += input;
+        currentState.buffer = appendToolArguments(currentState, currentState.blockBudget ||= {}, currentState.buffer, input);
         input = '';
         break;
       }
       var blockEnd = closeIndex + INCEPTION_TOOL_CLOSE_MARKER.length;
-      currentState.buffer += input.slice(0, blockEnd);
+      currentState.buffer = appendToolArguments(currentState, currentState.blockBudget ||= {}, currentState.buffer, input.slice(0, blockEnd));
+      if (currentState.blocks.length >= limits.maxCalls) throw new RangeError('Too many inline tool calls');
       currentState.blocks.push(currentState.buffer);
+      currentState.blockBudget = null;
       currentState.buffer = '';
       currentState.capturing = false;
       input = input.slice(blockEnd);
@@ -318,6 +325,7 @@ export function extractInceptionToolCalls(block, activeDefs, iteration) {
     throw new Error('Mercury returned an incomplete inline tool-call block.');
   }
 
+  limits.checkBytes(Buffer.byteLength(block), limits.argumentLimit());
   var validDefs = Object.create(null);
   if (Array.isArray(activeDefs)) {
     for (var di = 0; di < activeDefs.length; di++) {
@@ -353,7 +361,7 @@ export function extractInceptionToolCalls(block, activeDefs, iteration) {
         args[parameterName] = rawValue;
       } else {
         try {
-          args[parameterName] = JSON.parse(rawValue.trim());
+          args[parameterName] = JSON.parse(limits.validateArguments(rawValue, toolName));
         } catch (argErr) {
           throw new Error('Mercury returned invalid JSON for parameter "' + parameterName + '" on tool "' + toolName + '".');
         }

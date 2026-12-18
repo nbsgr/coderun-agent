@@ -46,30 +46,20 @@ export function safeJsonForHtml(val) {
 
 export function getWebviewLocalResourceRoots(extensionUri, ctx) {
   var roots = [
-    vscode.Uri.file(path.join(extensionUri.fsPath, 'src')),
     vscode.Uri.file(path.join(extensionUri.fsPath, 'src', 'UI')),
-    vscode.Uri.file(path.join(extensionUri.fsPath, 'icons')),
-    extensionUri
+    vscode.Uri.file(path.join(extensionUri.fsPath, 'icons'))
   ];
   if (ctx && ctx.globalStorageUri) {
-    roots.push(ctx.globalStorageUri);
     roots.push(vscode.Uri.file(path.join(ctx.globalStorageUri.fsPath, 'media')));
   }
   var defStorage = mediaManager.getDefaultMediaStoragePath();
   if (defStorage) {
-    roots.push(vscode.Uri.file(defStorage));
-    roots.push(vscode.Uri.file(path.join(defStorage, 'media')));
-  }
-  roots.push(vscode.Uri.file(path.join(os.tmpdir(), 'coderun-agent', 'media')));
-  var ws = getWorkspaceFolder();
-  if (ws) {
-    roots.push(vscode.Uri.file(ws));
-  }
-  if (vscode.workspace && vscode.workspace.workspaceFolders) {
-    for (var i = 0; i < vscode.workspace.workspaceFolders.length; i++) {
-      roots.push(vscode.workspace.workspaceFolders[i].uri);
+    var media = path.basename(defStorage) === 'media' ? defStorage : path.join(defStorage, 'media');
+    if (!ctx?.globalStorageUri || media !== path.join(ctx.globalStorageUri.fsPath, 'media')) {
+      roots.push(vscode.Uri.file(media));
     }
   }
+  roots.push(vscode.Uri.file(path.join(os.tmpdir(), 'coderun-agent', 'media')));
   return roots;
 }
 

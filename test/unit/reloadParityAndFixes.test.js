@@ -187,8 +187,7 @@ async function verifyReloadParityAndPersistence(ctx) {
   assert.strictEqual(permAttached.permissionRecord.decision, 'always-allow', 'permissionRecord preserves always-allow');
 
   // 4. Verify mediaResultRewriter rewrites nested tool result.media & markdown paths on reload
-  var shotDiskPath = path.join(testWs, 'shot_106.png');
-  fs.writeFileSync(shotDiskPath, 'pngdata');
+  var shotDiskPath = 'media/shot_106.png';
   var convForUri = JSON.stringify([
     {
       id: 'conv_media_106',
@@ -223,7 +222,14 @@ async function verifyReloadParityAndPersistence(ctx) {
       };
     }
   };
-  var rewrittenConvs = JSON.parse(mur.convertStoredConversationsToWebviewUris(mockWebview, convForUri));
+  var media106 = await import('../../src/extension/media/mediaManager.js');
+  var previousRoot106 = media106.getDefaultMediaStoragePath();
+  media106.setDefaultMediaStoragePath(path.join(testWs, 'media'));
+  try {
+    var rewrittenConvs = JSON.parse(mur.convertStoredConversationsToWebviewUris(mockWebview, convForUri));
+  } finally {
+    media106.setDefaultMediaStoragePath(previousRoot106);
+  }
   var reloadedShotTool = rewrittenConvs[0].messages[2];
   assert.strictEqual(reloadedShotTool.result.media.webviewUri, 'vscode-webview://mock/shot_106.png', 'Nested result.media.filePath converts to webviewUri on load');
   assert.ok(reloadedShotTool.result.content.indexOf('vscode-webview://mock/shot_106.png') !== -1, 'Nested result.content markdown converts to webviewUri on load');

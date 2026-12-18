@@ -574,14 +574,10 @@ function buildShell() {
                 '</div>' +
               '</details>' +
               '<div class="cr-mcp-perm-check-wrap">' +
-                '<label class="cr-mcp-checkbox-container">' +
-                  '<input type="checkbox" id="mcpAlwaysAsk" checked class="cr-mcp-real-checkbox">' +
-                  '<span class="cr-mcp-checkbox-custom"></span>' +
-                  '<span class="cr-mcp-perm-label-texts">' +
-                    '<strong class="cr-mcp-perm-title">Always ask permission before executing tools</strong>' +
-                    '<span class="cr-mcp-perm-sub">When enabled, you\'ll be prompted to approve tool executions.</span>' +
-                  '</span>' +
-                '</label>' +
+                '<div class="cr-mcp-perm-label-texts">' +
+                  '<strong class="cr-mcp-perm-title">Tool approval required</strong>' +
+                  '<span class="cr-mcp-perm-sub">You can remember approval for the same tool and arguments in this chat.</span>' +
+                '</div>' +
               '</div>' +
               '<div id="mcpModalError" class="cr-mcp-error-box" style="display:none;"></div>' +
             '</div>' +

@@ -1,7 +1,7 @@
 // gitIntelligence.js — Production-grade Git Intelligence Engine
 // Queries background Git processes to gather repository intelligence and prevent accidental overwrites.
 
-import { exec } from 'child_process';
+import { execFile } from 'node:child_process';
 import { existsSync } from 'fs';
 import * as path from 'path';
 
@@ -15,7 +15,7 @@ function runGit(args, cwd, preserveLeadingWhitespace) {
         resolve({ success: true, stdout: outStr, stderr: '' });
       }
     }
-    exec('git ' + args, { cwd: cwd, timeout: 5000, windowsHide: true }, onExecDone);
+    execFile('git', args, { cwd: cwd, shell: false, maxBuffer: 2 * 1024 * 1024, timeout: 5000, windowsHide: true }, onExecDone);
   }
   return new Promise(gitPromise);
 }
@@ -26,13 +26,13 @@ function runGit(args, cwd, preserveLeadingWhitespace) {
 
 // Get current Git branch name.
 export async function getGitBranch(cwd) {
-  var res = await runGit('rev-parse --abbrev-ref HEAD', cwd);
+  var res = await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], cwd);
   return res.success ? res.stdout : 'detached';
 }
 
 // Get detailed repository status listing new, modified, and deleted files.
 export async function getGitStatus(cwd) {
-  var res = await runGit('status --porcelain', cwd, true);
+  var res = await runGit(['status', '--porcelain'], cwd, true);
   if (!res.success) {
     return { modified: [], new: [], deleted: [], dirty: false };
   }
@@ -67,14 +67,14 @@ export async function getGitStatus(cwd) {
 
 // Get git diff for the workspace or a specific file.
 export async function getDiff(cwd, filePath) {
-  var fileArg = filePath ? ' -- "' + filePath + '"' : '';
-  var res = await runGit('diff' + fileArg, cwd);
+  var args = filePath ? ['--literal-pathspecs', 'diff', '--', filePath] : ['diff'];
+  var res = await runGit(args, cwd);
   return res.success ? res.stdout : '';
 }
 
 // Check if the workspace has merge conflicts.
 export async function checkMergeConflicts(cwd) {
-  var res = await runGit('diff --name-only --diff-filter=U', cwd);
+  var res = await runGit(['diff', '--name-only', '--diff-filter=U'], cwd);
   if (res.success && res.stdout) {
     return true;
   }

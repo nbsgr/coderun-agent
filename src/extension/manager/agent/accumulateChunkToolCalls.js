@@ -1,3 +1,5 @@
+import { appendToolArguments } from '../../tools/shared/appendToolArguments.js';
+import * as limits from '../../tools/shared/toolArgumentLimits.js';
 // ==========================================
 // STREAMED PROVIDER TOOL CALL ASSEMBLY
 // ==========================================
@@ -5,6 +7,9 @@
 export function accumulateChunkToolCalls(chunkToolCalls, toolCalls) {
   for (var tc of chunkToolCalls) {
     var tcIndex = (typeof tc.index === 'number') ? tc.index : toolCalls.length;
+    if (!Number.isSafeInteger(tcIndex) || tcIndex < 0 || tcIndex >= limits.maxCalls) {
+      throw new RangeError('Tool call index outside the supported range.');
+    }
     if (!toolCalls[tcIndex]) {
       toolCalls[tcIndex] = {
         index: tcIndex,
@@ -23,31 +28,10 @@ export function accumulateChunkToolCalls(chunkToolCalls, toolCalls) {
     }
     if (tc.id) slot.id = tc.id;
     if (tc.type) slot.type = tc.type;
-    if (tc.function) {
-      if (tc.function.name) slot.function.name = tc.function.name;
-      if (typeof tc.function.arguments === 'string') {
-        slot.function.arguments += tc.function.arguments;
-      } else if (tc.function.arguments != null) {
-        try {
-          slot.function.arguments += JSON.stringify(tc.function.arguments);
-        } catch (serErr) {
-          console.debug('[AGENT LOOP] Non-JSON tool arg serialized as string:', serErr ? serErr.message : serErr);
-          slot.function.arguments += String(tc.function.arguments);
-        }
-      }
-    } else if (tc.name) {
-      slot.function.name = slot.function.name || tc.name;
-      if (typeof tc.arguments === 'string') {
-        slot.function.arguments += tc.arguments;
-      } else if (tc.arguments != null) {
-        try {
-          slot.function.arguments += JSON.stringify(tc.arguments);
-        } catch (serErr2) {
-          console.debug('[AGENT LOOP] Non-JSON tool arg serialized as string:', serErr2 ? serErr2.message : serErr2);
-          slot.function.arguments += String(tc.arguments);
-        }
-      }
-    }
+    var source = tc.function || tc;
+    if (source.name) slot.function.name = source.name;
+    slot.function.arguments = appendToolArguments(toolCalls, slot, slot.function.arguments,
+      source.arguments ?? '', slot.function.name);
   }
 
   var streamingView = [];

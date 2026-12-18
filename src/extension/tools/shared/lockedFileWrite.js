@@ -30,7 +30,8 @@ export async function commitLockedFileWrite(opts) {
     if (currentExisted && !existed) return { success: false, conflict: true, message: 'File created during approval' };
     if (currentExisted) {
       try {
-        currentDiskContent = await th.readBoundedUtf8File(target, th.MAX_MUTABLE_TEXT_BYTES, 'lockedFileWrite');
+        var limit = allowCreate ? th.MAX_REPLACE_BYTES : th.MAX_MUTABLE_TEXT_BYTES;
+        currentDiskContent = await th.readBoundedUtf8File(target, limit, 'lockedFileWrite');
       } catch (readErr) {
         return { success: false, message: 'Failed to read file under lock: ' + readErr.message };
       }

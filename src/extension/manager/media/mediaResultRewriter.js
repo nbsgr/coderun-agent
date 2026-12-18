@@ -2,11 +2,10 @@
 // PERSISTED TOOL RESULT MEDIA URI REWRITER
 // ==========================================
 
-import * as vscode from 'vscode';
+import { localMediaUri } from './localMediaUri.js';
 import * as path from 'node:path';
 import * as wc from '../../context/workspace/workspaceContext.js';
 import * as ps from '../../tools/pathSecurity.js';
-import * as mm from '../../media/mediaManager.js';
 
 // Convert a single local or relative media file path to a safe webview URI string
 function toWebviewUriString(webview, filePath) {
@@ -18,16 +17,8 @@ function toWebviewUriString(webview, filePath) {
       low.startsWith('vscode-resource:') || low.startsWith('data:') || low.startsWith('blob:')) {
     return filePath;
   }
-  var targetPath = filePath;
-  if (!path.isAbsolute(targetPath)) {
-    var mediaRoot = mm.getDefaultMediaStoragePath();
-    if (mediaRoot) {
-      var trimmed = targetPath.replace(/\\/g, '/').replace(/^media\//, '');
-      targetPath = path.join(mediaRoot, trimmed);
-    }
-  }
   try {
-    return webview.asWebviewUri(vscode.Uri.file(targetPath)).toString();
+    return localMediaUri(webview, filePath);
   } catch (uriErr) {
     console.debug('[MEDIA RESULT] URI conversion fallback:', uriErr ? uriErr.message : uriErr);
     return filePath;
@@ -60,7 +51,8 @@ function rewriteMarkdownTextPaths(webview, text) {
         targetPath = safeRel.canonicalPath;
       }
     }
-    return '![' + alt + '](' + toWebviewUriString(webview, targetPath) + ')';
+    var webviewUri = toWebviewUriString(webview, targetPath);
+    return webviewUri ? '![' + alt + '](' + webviewUri + ')' : match;
   }
   return text.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, onResultImageMatch);
 }

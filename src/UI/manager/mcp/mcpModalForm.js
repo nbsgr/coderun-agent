@@ -223,8 +223,6 @@ export function openAddMcpModal() {
     errEl.textContent = "";
     errEl.style.display = "none";
   }
-  var permInput = document.getElementById("mcpAlwaysAsk");
-  if (permInput) permInput.checked = true;
 
   var advDetails = document.getElementById("mcpAdvancedDetails");
   if (advDetails) advDetails.open = false;
@@ -307,7 +305,6 @@ export function openEditMcpModal(server) {
   var argsInput = document.getElementById("mcpArgs");
   var urlInput = document.getElementById("mcpUrl");
   var headersInput = document.getElementById("mcpHeaders");
-  var permInput = document.getElementById("mcpAlwaysAsk");
   var cwdInput = document.getElementById("mcpCwd");
   var timeoutInput = document.getElementById("mcpTimeout");
 
@@ -327,7 +324,6 @@ export function openEditMcpModal(server) {
       headersInput.value = "";
     }
   }
-  if (permInput) permInput.checked = !server.alwaysAllow;
   if (cwdInput) cwdInput.value = server.cwd || "";
   if (timeoutInput) timeoutInput.value = server.timeout || 15;
 
@@ -391,7 +387,7 @@ export function handleSaveMcpServer() {
   var serverData = {
     name: nameVal,
     transport: isSse ? "sse" : "stdio",
-    alwaysAllow: !((document.getElementById("mcpAlwaysAsk") || {}).checked),
+    alwaysAllow: false,
     enabled: true
   };
   if (mcpModalState.currentEditingMcpServer) {

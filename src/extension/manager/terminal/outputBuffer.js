@@ -11,11 +11,13 @@ import { execFile } from 'node:child_process';
 var MAX_SESSION_OUTPUT_CHARS = 500000;
 
 export function appendCappedOutput(existing, chunk) {
-  var next = (existing || '') + (chunk || '');
-  if (next.length > MAX_SESSION_OUTPUT_CHARS) {
-    return next.substring(next.length - MAX_SESSION_OUTPUT_CHARS);
+  var incoming = String(chunk || '');
+  if (incoming.length >= MAX_SESSION_OUTPUT_CHARS) {
+    // Copy the suffix so a sliced string cannot retain the entire input buffer.
+    return Buffer.from(incoming.slice(-MAX_SESSION_OUTPUT_CHARS), 'utf16le').toString('utf16le');
   }
-  return next;
+  var remaining = MAX_SESSION_OUTPUT_CHARS - incoming.length;
+  return String(existing || '').slice(-remaining) + incoming;
 }
 
 export function sleep(ms) {

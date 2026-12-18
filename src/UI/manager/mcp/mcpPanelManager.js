@@ -226,7 +226,7 @@ export function renderMcpPanel(servers, builtinTools) {
       if (detailLine.indexOf("fetchServer.cjs") !== -1) {
         detailLine = "node ./src/mcp/builtinServers/fetchServer.cjs";
       }
-      var permBadge = s.alwaysAllow ? "ALWAYS ALLOWED" : "ASK PERMISSION";
+      var permBadge = "ASK PERMISSION";
       var typeBadge = isBuiltin ? '<span class="cr-mcp-badge-builtin cr-mcp-badge-free">Built-in</span>' : '<span class="cr-mcp-badge-local">CUSTOM</span>';
 
       html += '<div class="cr-mcp-card' + (!isEnabled ? ' disabled-server' : '') + '" data-server-id="' + ds.esc(s.id) + '" data-server-name="' + ds.esc(s.name || s.id) + '" data-server-desc="' + ds.esc(s.description || '') + '" data-server-cmd="' + ds.esc(detailLine) + '">' +

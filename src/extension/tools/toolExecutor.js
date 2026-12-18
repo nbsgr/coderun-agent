@@ -1,3 +1,4 @@
+import * as limits from './shared/toolArgumentLimits.js';
 // toolExecutor.js — Tool execution engine and result formatting
 // Responsible for argument parsing, permission verification, generator-based execution,
 // step verification, recovery actions, and trace recording.
@@ -65,6 +66,11 @@ export function formatExecutionReport(report) {
  */
 export function robustParseToolArguments(rawArgs, toolName) {
   if (!rawArgs) return { argsList: [{}] };
+  try {
+    limits.validateArguments(rawArgs, toolName);
+  } catch (error) {
+    return { argsList: [{ _jsonParseError: error.message }] };
+  }
   if (typeof rawArgs === 'object') return { argsList: [rawArgs] };
 
   var str = String(rawArgs).trim();
@@ -134,6 +140,7 @@ export function robustParseToolArguments(rawArgs, toolName) {
       }
 
       if (parsedObj && typeof parsedObj === 'object') {
+        if (extractedList.length >= limits.maxCalls) return { argsList: [{ _jsonParseError: 'Too many concatenated tool calls' }] };
         extractedList.push(parsedObj);
         remaining = remaining.substring(lastSuccessIdx);
       } else {
@@ -351,7 +358,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
   var toolName = tc.function && tc.function.name;
   var rawArgs = tc.function ? tc.function.arguments : {};
   var args = rawArgs;
-  if (typeof rawArgs === 'string') {
+  if (rawArgs) {
     var parsedArgsWrap = robustParseToolArguments(rawArgs, toolName);
     args = (parsedArgsWrap && parsedArgsWrap.argsList && parsedArgsWrap.argsList[0]) || {};
   }

@@ -503,7 +503,7 @@ export async function runMcpAndBrowserTests(ctx) {
   };
 
   var mediaHandler91 = await import('../../src/extension/manager/media/mediaUriRewriter.js');
-  var outputMedia91 = { output: 'Screenshot: ![Browser](C:\\mock\\browser screenshot 91.jpg)' };
+  var outputMedia91 = { output: 'Screenshot: ![Browser](' + screenshot91.filePath + ')' };
   var outputWebview91 = {
     asWebviewUri: function asWebviewUri91(uri) {
       return {
@@ -515,6 +515,10 @@ export async function runMcpAndBrowserTests(ctx) {
   };
   mediaHandler91.convertMediaPathsToWebviewUris(outputWebview91, outputMedia91);
   assert.ok(outputMedia91.output.includes('vscode-webview:'), 'Markdown media paths in output fields are rewritten for the webview');
+
+  var outsideMedia91 = { output: 'Screenshot: ![Browser](' + path.join(ctx.testDir, 'unmanaged.jpg') + ')' };
+  mediaHandler91.convertMediaPathsToWebviewUris(outputWebview91, outsideMedia91);
+  assert.ok(!outsideMedia91.output.includes('vscode-webview:'), 'Unmanaged local paths do not receive webview access');
 
   var refClick91 = await vscodeBrowserMgr.click('a[ref=e13]', { ref: 'e13', pageId: 'native-demo-91' });
   assert.strictEqual(nativeCalls91[nativeCalls91.length - 1].options.input.selector, 'aria-ref=e13', 'Element references are converted to the integrated browser ref selector');

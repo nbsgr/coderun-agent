@@ -310,7 +310,7 @@ export async function runExecutionAndPlanningTests(ctx) {
 
   // 3. gitIntelligence: preserves leading space on first modified line (" M file.js")
   var gitSrc103 = fs.readFileSync(path.resolve('src/extension/context/workspace/gitIntelligence.js'), 'utf-8');
-  assert.ok(gitSrc103.includes('preserveLeadingWhitespace') && gitSrc103.includes("runGit('status --porcelain', cwd, true)"), 'gitIntelligence preserves leading XY column whitespace in status lines');
+  assert.ok(gitSrc103.includes('preserveLeadingWhitespace') && gitSrc103.includes("runGit(['status', '--porcelain'], cwd, true)"), 'gitIntelligence preserves leading XY column whitespace in status lines');
 
   // 4. workspaceIntelligence & learningManager non-string getSetting + timelineManager.clearTimeline
   await pk103.setSetting('workspace_meta', { languages: ['javascript'], frameworks: ['vscode'] });

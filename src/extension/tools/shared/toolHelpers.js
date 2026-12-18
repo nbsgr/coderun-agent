@@ -1,3 +1,4 @@
+import { argumentLimit } from './toolArgumentLimits.js';
 // ==========================================
 // SHARED TOOL RUNTIME HELPERS
 // ==========================================
@@ -7,6 +8,8 @@ import * as of from './openVerifiedFile.js';
 import * as ps from '../pathSecurity.js';
 
 export var MAX_INSPECT_FILE_BYTES = 524288; // 512 KB cap for symbol/preview/review inspection
+// Whole-file replacement must be able to reopen files created at the argument limit.
+export var MAX_REPLACE_BYTES = argumentLimit('write_file');
 export var MAX_MUTABLE_TEXT_BYTES = 5242880; // 5 MB cap for in-memory text mutations/diffs
 
 // Read a UTF-8 file only if its byte size is within maxBytes

@@ -149,7 +149,6 @@ export async function registerServerTools(client, serverConfig) {
   var names = new Set();
   var discoveredTools = [];
 
-  var alwaysAllow = !!serverConfig.alwaysAllow;
   var disabledMap = {};
   var disabledArr = serverConfig.disabledTools || [];
   for (var d = 0; d < disabledArr.length; d++) {
@@ -172,7 +171,7 @@ export async function registerServerTools(client, serverConfig) {
     var concurrencyMeta = isDangerous
       ? { readOnly: false, concurrency: 'serialized', workspaceAccess: 'write' }
       : tcc.classifyMcpToolConcurrency(t.name, t.description, t.annotations);
-    var needsPerm = !alwaysAllow || isDangerous;
+    // Discovery hints affect scheduling only. Approval is scoped to the tool and arguments.
 
     var descriptor = {
       name: namespacedName,
@@ -184,8 +183,8 @@ export async function registerServerTools(client, serverConfig) {
       metadata: {
         category: 'mcp',
         mcpServer: serverId,
-        dangerous: isDangerous || !alwaysAllow,
-        needsPermission: needsPerm,
+        dangerous: isDangerous,
+        needsPermission: true,
         readOnly: concurrencyMeta.readOnly,
         concurrency: concurrencyMeta.concurrency,
         workspaceAccess: concurrencyMeta.workspaceAccess

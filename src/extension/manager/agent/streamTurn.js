@@ -1,3 +1,4 @@
+import * as limits from '../../tools/shared/toolArgumentLimits.js';
 // streamTurn.js
 // Streams one model response turn, parses think/tool_call chunks, tracks token usage, and recovers errors.
 // Pure functions, traditional function declarations only.
@@ -83,6 +84,7 @@ export async function executeStreamingModelTurn(turnCtx) {
   var iterationContent = '';
   var toolCalls = [];
   var bufferedJsonContent = '';
+  var bufferedBytes = 0;
   var isBufferingPotentialToolCall = false;
   var inlineToolMarkupState = {};
   var iterationThinkingKey = null;
@@ -168,6 +170,7 @@ export async function executeStreamingModelTurn(turnCtx) {
         if (signal && (signal.stopped || signal.aborted)) {
           break;
         }
+        var streamingView = chunk.tool_calls?.length ? ac.accumulateChunkToolCalls(chunk.tool_calls, toolCalls) : null;
         if (sessionCtx && sessionCtx.journal) {
           // Never expose a provider delta to the UI before its journal write succeeds.
           sessionCtx.journal.record('chunk', { sessionId, iteration, chunk });
@@ -222,14 +225,15 @@ export async function executeStreamingModelTurn(turnCtx) {
               isBufferingPotentialToolCall = true;
             }
             if (isBufferingPotentialToolCall) {
+              bufferedBytes += Buffer.byteLength(parsed.content);
+              limits.checkBytes(bufferedBytes, limits.maxTurnBytes);
               bufferedJsonContent += parsed.content;
             } else {
               sendEvent({ message: { role: 'assistant', content: parsed.content } });
             }
           }
         }
-        if (chunk.tool_calls && chunk.tool_calls.length) {
-          var streamingView = ac.accumulateChunkToolCalls(chunk.tool_calls, toolCalls);
+        if (streamingView) {
           sendEvent({ message: { role: 'assistant', tool_calls: streamingView } });
         }
       }
@@ -265,6 +269,8 @@ export async function executeStreamingModelTurn(turnCtx) {
     if (pendingInlineText) {
       iterationContent += pendingInlineText;
       if (isBufferingPotentialToolCall) {
+        bufferedBytes += Buffer.byteLength(pendingInlineText);
+        limits.checkBytes(bufferedBytes, limits.maxTurnBytes);
         bufferedJsonContent += pendingInlineText;
       } else {
         sendEvent({ message: { role: 'assistant', content: pendingInlineText } });
@@ -341,6 +347,8 @@ export async function executeStreamingModelTurn(turnCtx) {
     } else {
       iterationContent += streamBuffer;
       if (isBufferingPotentialToolCall) {
+        bufferedBytes += Buffer.byteLength(streamBuffer);
+        limits.checkBytes(bufferedBytes, limits.maxTurnBytes);
         bufferedJsonContent += streamBuffer;
       } else {
         sendEvent({ message: { role: 'assistant', content: streamBuffer } });
@@ -368,6 +376,7 @@ export async function executeStreamingModelTurn(turnCtx) {
       for (var ic = 0; ic < inlineCalls.length; ic++) {
         var inlineArgsRes = robustParseToolArguments(inlineCalls[ic].function.arguments, inlineCalls[ic].function.name);
         for (var iap = 0; iap < inlineArgsRes.argsList.length; iap++) {
+          if (completedToolCalls.length >= limits.maxCalls) throw new RangeError('Too many tool calls');
           completedToolCalls.push({
             providerCallId: inlineCalls[ic].id,
             originalArguments: inlineCalls[ic].function.arguments,
@@ -392,6 +401,7 @@ export async function executeStreamingModelTurn(turnCtx) {
     var parsedRes = robustParseToolArguments(rawArgs, t.function && t.function.name);
     for (var pIdx = 0; pIdx < parsedRes.argsList.length; pIdx++) {
       var callId = (parsedRes.argsList.length > 1) ? ((t.id || ('call_' + iteration + '_' + tcIndex)) + '_' + pIdx) : (t.id || ('call_' + iteration + '_' + tcIndex));
+      if (completedToolCalls.length >= limits.maxCalls) throw new RangeError('Too many tool calls');
       completedToolCalls.push({
         ...t,
         providerCallId: t.id,
@@ -415,6 +425,7 @@ export async function executeStreamingModelTurn(turnCtx) {
         var fbT = fallbackTools.toolCalls[fbIdx];
         var fbArgsRes = robustParseToolArguments(fbT.function.arguments, fbT.function.name);
         for (var fbP = 0; fbP < fbArgsRes.argsList.length; fbP++) {
+          if (completedToolCalls.length >= limits.maxCalls) throw new RangeError('Too many tool calls');
           completedToolCalls.push({
             providerCallId: fbT.id,
             originalArguments: fbT.function.arguments,
