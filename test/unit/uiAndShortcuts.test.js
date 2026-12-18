@@ -780,7 +780,7 @@ export async function runUiAndShortcutsTests(ctx) {
   shortcutsManager.clearLastSaveError();
 
   var pkg104 = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8'));
-  assert.strictEqual(pkg104.version, '2.0.5', 'package.json version is 2.0.5');
+  assert.strictEqual(pkg104.version, '2.0.6', 'package.json version is 2.0.6');
   var extVerMod104 = await import('../../src/extension/tools/shared/getExtensionVersion.js');
   assert.strictEqual(extVerMod104.getExtensionVersion(), pkg104.version, 'getExtensionVersion() matches package.json version');
   var mcpClientSrc104 = fs.readFileSync(path.resolve('src/extension/mcp/mcpClient.js'), 'utf-8');

@@ -2,6 +2,15 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.0.6] - 2026-12-18
+
+### Security and reliability
+- Pass Git arguments directly and treat workspace paths literally.
+- Require approval for MCP tools even when a server marks them as read-only.
+- Restrict webview resource access and validate workspace image previews.
+- Limit tool argument size and nesting while supporting file writes up to 8 MiB of serialized arguments.
+- Trim terminal output before combining chunks to bound memory use.
+
 ## [2.0.5] - 2026-12-18
 
 ### Chat history
