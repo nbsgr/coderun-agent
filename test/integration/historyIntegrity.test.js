@@ -18,10 +18,13 @@ async function verifyHistory() {
     for (var i = 1; i <= 1025; i++) {
       messages.push({ role: 'user', seq: i, msgId: 'm' + i, content: '  \u03bb\n' + i + '  ' });
     }
+    var revision = 0;
     for (var count of [511, 512, 513, 1024]) {
-      var base = { id: 'history', messages: messages.slice(0, count), compactCheckpoint: { compactedUpToSeq: 4 } };
+      var base = { id: 'history', revision, messages: messages.slice(0, count), compactCheckpoint: { compactedUpToSeq: 4 } };
       await js.writeFullJsonlConversation(dir, base);
       var saved = await js.applyDeltaToJsonlConversation(dir, base.id, { upsertMessages: [messages[count]] }, ds.applyConversationDeltaToRecord);
+      revision = saved.head.revision;
+      await at.rejects(js.writeFullJsonlConversation(dir, base), /Stale conversation revision/);
       var total = 0;
       for (var page of saved.index.pages) total += page.count;
       at.equal(total, count + 1);

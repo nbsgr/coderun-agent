@@ -19,7 +19,10 @@ export async function runPermissionsAndQuestionsTests(ctx) {
   assert.strictEqual(permissions.getAlwaysDecision('run_terminal', 'session_A'), 'allow');
   assert.strictEqual(permissions.getAlwaysDecision('run_terminal', 'session_B'), null);
 
+  assert.strictEqual(permissions.resolvePermission('id_1', true, { always: true, tool: 'edit_file' }, 'session_A'), false);
+  var pendingEdit = permissions.requestPermission('edit_file', {}, 'id_1', null, 'session_A');
   permissions.resolvePermission('id_1', true, { always: true, tool: 'edit_file', sessionId: 'session_A' });
+  assert.strictEqual(await pendingEdit, true);
   assert.strictEqual(permissions.getAlwaysDecision('edit_file', 'session_A'), 'allow');
   assert.strictEqual(permissions.getAlwaysDecision('edit_file', 'session_B'), null);
   console.log('✓ Vector 2 Passed: Permissions and Always-Allow decisions are isolated per session.');

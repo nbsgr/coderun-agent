@@ -3,6 +3,7 @@
 // decisions isolated per session.
 
 import * as toolRegistry from './toolRegistry.js';
+import * as sc from './permissionScope.js';
 import * as ps from '../repository/permissions/permissionDecisionStore.js';
 
 var pendingPermissions = ps.getPendingPermissionsMap(); // id -> { resolve, timer, sessionId, parentSessionId, toolName }
@@ -33,11 +34,20 @@ function getSessionDecisions(sessionId) {
 }
 
 // Remember a decision for a given tool in the specified chat session only.
-export function setAlwaysDecision(toolName, decision, sessionId) {
+export function setAlwaysDecision(toolName, decision, sessionId, args) {
   var canonicalTool = canonicalizeToolName(toolName);
   if (!canonicalTool || (decision !== 'allow' && decision !== 'deny')) return;
-  var sDecisions = getSessionDecisions(sessionId);
-  sDecisions[canonicalTool] = decision;
+  rememberDecision(canonicalTool, decision, sessionId, sc.permissionScope(args));
+}
+
+function rememberDecision(tool, decision, sessionId, scope) {
+  var decisions = getSessionDecisions(sessionId);
+  if (decision === 'deny') {
+    decisions[tool] = 'deny';
+    return;
+  }
+  if (!(decisions[tool] instanceof Set)) decisions[tool] = new Set();
+  decisions[tool].add(scope);
 }
 
 export function clearAlwaysDecision(toolName, sessionId) {
@@ -53,17 +63,25 @@ export function clearAlwaysDecision(toolName, sessionId) {
   }
 }
 
-export function getAlwaysDecision(toolName, sessionId) {
+export function getAlwaysDecision(toolName, sessionId, args) {
   var canonicalTool = canonicalizeToolName(toolName);
   var sDecisions = getSessionDecisions(sessionId);
-  return sDecisions[canonicalTool] || (toolName ? sDecisions[toolName] : null) || null;
+  var decision = sDecisions[canonicalTool];
+  if (decision === 'deny') return 'deny';
+  return decision instanceof Set && decision.has(sc.permissionScope(args)) ? 'allow' : null;
+}
+
+// Children inherit restrictions only. Grants stay with the requesting chat.
+export function getRequestDecision(toolName, args, sessionId, parentSessionId) {
+  if (parentSessionId && getAlwaysDecision(toolName, parentSessionId, args) === 'deny') return 'deny';
+  return getAlwaysDecision(toolName, sessionId, args);
 }
 
 export function listAlwaysDecisions(sessionId) {
   var sDecisions = getSessionDecisions(sessionId);
   var out = {};
   for (var k in sDecisions) {
-    out[k] = sDecisions[k];
+    out[k] = sDecisions[k] instanceof Set ? 'allow' : 'deny';
   }
   return out;
 }
@@ -74,10 +92,7 @@ export function resetChatDecisions(sessionId) {
 
 // Request user permission with a 5-minute timeout.
 export function requestPermission(toolName, args, id, sendEvent, sessionId, parentSessionId) {
-  var chatDecision = getAlwaysDecision(toolName, sessionId);
-  if (!chatDecision && parentSessionId) {
-    chatDecision = getAlwaysDecision(toolName, parentSessionId);
-  }
+  var chatDecision = getRequestDecision(toolName, args, sessionId, parentSessionId);
   if (chatDecision === 'allow') return Promise.resolve(true);
   if (chatDecision === 'deny') return Promise.resolve(false);
 
@@ -108,6 +123,7 @@ export function requestPermission(toolName, args, id, sendEvent, sessionId, pare
       timer: timer,
       sessionId: sessionId || 'default',
       parentSessionId: parentSessionId || null,
+      scope: sc.permissionScope(args),
       toolName: canonicalizeToolName(toolName)
     };
   }
@@ -153,7 +169,7 @@ export function resolvePermission(id, approved, options, sessionId) {
     delete pendingPermissions[key];
     if (options.always && toolName) {
       // Scope always-decision cleanly to entry's session without escalating to parent or siblings
-      setAlwaysDecision(toolName, approved ? 'allow' : 'deny', entry.sessionId || callerSid || 'default');
+      rememberDecision(toolName, approved ? 'allow' : 'deny', entrySid, entry.scope);
     }
     ps.recordCallOutcome(id, {
       decision: approved ? (options.always ? 'always-allow' : 'allow') : (options.always ? 'always-deny' : 'deny'),
@@ -161,10 +177,6 @@ export function resolvePermission(id, approved, options, sessionId) {
       autoResolved: false
     }, entry.sessionId);
     entry.resolve(approved);
-    return true;
-  }
-  if (options.always && toolName && callerSid) {
-    setAlwaysDecision(toolName, approved ? 'allow' : 'deny', callerSid);
     return true;
   }
   return false;

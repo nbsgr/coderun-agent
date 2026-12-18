@@ -2,6 +2,7 @@
 // ATOMIC FILE-BACKED MIGRATION BACKUP WRITER
 // ==========================================
 
+import * as fk from './conversationFileKey.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as cr from 'node:crypto';
@@ -64,7 +65,7 @@ export async function writeSingleChatBackupFile(globalStorageUri, conv) {
   if (!rootPath || !conv || !conv.id) {
     return { ok: false, error: 'Missing globalStorageUri or conversation ID for single-chat backup' };
   }
-  var safeId = String(conv.id).replace(/[^A-Za-z0-9_-]/g, '_') || 'default';
+  var safeId = fk.conversationFileKey(conv.id);
   var backupsDir = path.join(rootPath, 'backups');
   var serialized = JSON.stringify(conv);
   var timestamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -99,7 +100,7 @@ export async function writeSingleChatBackupFromFile(globalStorageUri, convId, so
   if (!rootPath || !convId || !sourcePath) {
     return { ok: false, error: 'Missing globalStorageUri, conversation ID, or source path for streamed backup' };
   }
-  var safeId = String(convId).replace(/[^A-Za-z0-9_-]/g, '_') || 'default';
+  var safeId = fk.conversationFileKey(convId);
   var backupsDir = path.join(rootPath, 'backups');
   var timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   var targetPath = path.join(backupsDir, 'conv_' + safeId + '_v3_backup_' + timestamp + '_' + process.pid + '.json');

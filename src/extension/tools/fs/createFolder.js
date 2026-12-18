@@ -2,7 +2,7 @@
 // CREATE FOLDER TOOL
 // ==========================================
 
-import * as fs from 'fs/promises';
+import * as vt from '../shared/verifyCanonicalTarget.js';
 import { existsSync } from 'fs';
 import * as cm from '../checkpointManager.js';
 import * as fl from '../fileLockManager.js';
@@ -29,7 +29,7 @@ export async function* createFolderTool(args, context) {
           console.debug('[TOOLS:MKDIR] Non-fatal checkpoint fallback:', cpErr ? cpErr.message : cpErr);
         }
       }
-      await fs.mkdir(target, { recursive: true });
+      vt.ensureCanonicalDirectory(target);
       return { success: true, checkpointId: cpId, existed: existed };
     }
 

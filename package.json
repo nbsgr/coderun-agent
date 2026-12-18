@@ -480,7 +480,7 @@
           "type": "integer",
           "default": 2621440,
           "minimum": 65536,
-          "description": "Byte threshold (default 2.5 MB) above which conversation payloads offload automatically from globalState into atomic per-chat files under globalStorageUri/chats."
+          "description": "Offload threshold for non-file storage URIs. Local VS Code windows use shared per-chat files from the first save to prevent stale globalState writes."
         },
         "coderun.storage.diffSnapshotCapBytes": {
           "type": "integer",

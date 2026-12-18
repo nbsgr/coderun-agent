@@ -9,7 +9,7 @@ import * as js from '../jsonlChatStore.js';
 export async function readRepairChat(root, id) {
   var dir = pa.join(root, 'chats');
   if (await js.hasJsonlConversationFiles(dir, id)) return await js.readFullJsonlConversation(dir, id);
-  var chat = JSON.parse(await fs.readFile(pa.join(dir, id + '.json'), 'utf8'));
+  var chat = JSON.parse(await fs.readFile(pa.join(dir, js.resolveJsonlPaths(dir, id).safeId + '.json'), 'utf8'));
   if (chat.id !== id) throw new Error('Chat identity mismatch');
   return chat;
 }

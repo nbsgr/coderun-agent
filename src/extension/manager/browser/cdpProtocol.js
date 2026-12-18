@@ -8,8 +8,11 @@ import * as cs from './cdpState.js';
 // CDP WEBSOCKET TRANSPORT & TARGET ATTACHMENT
 // ==========================================
 
+// Existing sockets can be used even when the host has no global constructor.
+const WEBSOCKET_OPEN = 1;
+
 export function sendCdpCommand(pageState, method, params, timeoutMs) {
-  if (!pageState || !pageState.ws || pageState.ws.readyState !== WebSocket.OPEN) {
+  if (pageState?.ws?.readyState !== WEBSOCKET_OPEN) {
     return Promise.reject(new Error('CDP page WebSocket is not connected.'));
   }
 
@@ -53,10 +56,13 @@ export async function attachTarget(targetInfo) {
 
   var state = cs.getCdpState();
   var pageId = targetInfo.id || ('page_' + Date.now());
-  if (state.pages[pageId] && state.pages[pageId].ws && state.pages[pageId].ws.readyState === WebSocket.OPEN) {
+  if (state.pages[pageId]?.ws?.readyState === WEBSOCKET_OPEN) {
     return state.pages[pageId];
   }
 
+  if (typeof WebSocket !== 'function') {
+    throw new Error('Opening a new CDP target requires a runtime with WebSocket support.');
+  }
   var ws = new WebSocket(targetInfo.webSocketDebuggerUrl);
   var pageState = {
     id: pageId,

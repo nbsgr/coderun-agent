@@ -2,6 +2,8 @@
 // Append-only JSONL + sparse byte-offset index repository for multi-hundred-MB chats without full-file rewrites.
 // Pure functions, traditional function declarations only.
 
+import * as sg from '../../manager/chats/merge/verifySnapshot.js';
+import * as fk from './conversationFileKey.js';
 import * as hw from './blobs/hydrateWindowFields.js';
 import * as rv from '../../manager/chats/merge/checkRevision.js';
 import * as wl from './locking/withConversationLock.js';
@@ -35,11 +37,6 @@ var WINDOWS_RENAME_BACKOFF_MS = [40, 120, 280, 600];
 var _jsonlTmpCounter = 0;
 var _jsonlOpChains = Object.create(null);
 
-function sanitizeConvId(convId) {
-  var safe = String(convId || 'default').replace(/[^A-Za-z0-9_-]/g, '_');
-  return safe || 'default';
-}
-
 function buildTempPath(targetPath) {
   _jsonlTmpCounter += 1;
   return targetPath + '.tmp.' + process.pid + '.' + _jsonlTmpCounter + '.' + Date.now();
@@ -64,17 +61,7 @@ export async function renameAtomicWithRetry(tmpPath, targetPath) {
         await waitDelayMs(WINDOWS_RENAME_BACKOFF_MS[attempt]);
         continue;
       }
-      // On Windows, copyFile + unlink succeeds even when a transient reader/AV lock blocks atomic rename
-      if (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES') {
-        console.warn('[STORAGE] Windows rename lock (' + code + '); falling back to copyFile for:', path.basename(targetPath));
-        await fs.promises.copyFile(tmpPath, targetPath);
-        try {
-          await fs.promises.unlink(tmpPath);
-        } catch (cleanErr) {
-          console.debug('[STORAGE] Post-copy temp cleanup note:', cleanErr ? cleanErr.message : cleanErr);
-        }
-        return true;
-      }
+      // Leave the committed file intact and report the failed publication.
       throw err;
     }
   }
@@ -112,7 +99,7 @@ function createPagedIndexBuilder(chatsDir, convId) {
   _jsonlTmpCounter += 1;
   return {
     chatsDir: chatsDir,
-    safeId: sanitizeConvId(convId),
+    safeId: fk.conversationFileKey(convId, chatsDir),
     convId: convId,
     generation: process.pid + '-' + Date.now() + '-' + _jsonlTmpCounter,
     entries: [],
@@ -266,7 +253,7 @@ async function finalizePagedIndexBuilder(builder, stats) {
 async function readPagedIndexPage(chatsDir, index, pageNumber) {
   var page = index && Array.isArray(index.pages) ? index.pages[pageNumber] : null;
   if (!page || typeof page.file !== 'string' || path.basename(page.file) !== page.file ||
-      page.file.indexOf(sanitizeConvId(index.convId) + '.idxp.') !== 0) {
+      page.file.indexOf(fk.conversationFileKey(index.convId, chatsDir) + '.idxp.') !== 0) {
     throw new Error('Invalid JSONL index page descriptor at page ' + pageNumber);
   }
   var rawPage = await fs.promises.readFile(path.join(chatsDir, page.file), 'utf8');
@@ -303,7 +290,8 @@ async function readPagedIndexRange(chatsDir, index, startIndex, endIndex) {
 }
 
 export function enqueueJsonlOperation(convId, taskFn, directory) {
-  var key = sanitizeConvId(convId);
+  var key = fk.conversationFileKey(convId, directory);
+  if (wl.ownsConversationLock(directory, key)) return taskFn();
   var prev = _jsonlOpChains[key] || Promise.resolve();
   var next = prev.catch(function ignorePriorJsonlErr() { return null; }).then(function runExclusive() {
     return wl.withConversationLock(directory, key, taskFn);
@@ -336,7 +324,7 @@ async function runWithIdxPageRetry(chatsDir, convId, readTaskFn) {
 }
 
 export function resolveJsonlPaths(chatsDir, convId) {
-  var safeId = sanitizeConvId(convId);
+  var safeId = fk.conversationFileKey(convId, chatsDir);
   return {
     safeId: safeId,
     headPath: path.join(chatsDir, safeId + '.head.json'),
@@ -443,6 +431,7 @@ export async function hasJsonlConversationFiles(chatsDir, convId) {
     await fs.promises.access(p.jsonlPath, fs.constants.F_OK);
     return true;
   } catch (accErr) {
+    if (accErr.code !== 'ENOENT') throw accErr;
     return false;
   }
 }
@@ -585,7 +574,7 @@ async function readJsonlIndexManifest(chatsDir, convId, jsonlStat) {
   }
   if (!idxObj ||
       idxObj.version !== INDEX_FILE_VERSION ||
-      sanitizeConvId(idxObj.convId) !== sanitizeConvId(convId) ||
+      idxObj.convId !== convId ||
       !Array.isArray(idxObj.pages) ||
       !Number.isInteger(idxObj.entryCount) ||
       idxObj.entryCount < 0 ||
@@ -613,6 +602,7 @@ async function readOrRebuildHeadAndIndex(chatsDir, convId) {
   var p = resolveJsonlPaths(chatsDir, convId);
   var headRaw = await fs.promises.readFile(p.headPath, 'utf8');
   var headObj = JSON.parse(headRaw);
+  if (headObj.id !== convId) throw new Error('Conversation file identity mismatch');
   var jsonlStat = await fs.promises.stat(p.jsonlPath);
   var idxObj = null;
   try {
@@ -1015,12 +1005,28 @@ export async function writeFullJsonlConversation(chatsDir, conv, opts) {
   async function* iterateConversationMessages() {
     for (var i = 0; i < messages.length; i++) yield messages[i];
   }
-  return await writeJsonlConversationStream(chatsDir, conv, iterateConversationMessages(), opts);
+  async function publishSnapshot() {
+    if (await hasJsonlConversationFiles(chatsDir, conv.id)) {
+      var stored = await readFullJsonlConversationUnlocked(chatsDir, conv.id, opts);
+      sg.verifySnapshot(stored, conv, opts);
+    } else {
+      var legacy = path.join(chatsDir, fk.conversationFileKey(conv.id, chatsDir) + '.json');
+      if (fs.existsSync(legacy)) sg.verifySnapshot(await readFullLegacyJsonConversation(legacy), conv, opts);
+    }
+    return await writeJsonlConversationStreamUnlocked(chatsDir, conv, iterateConversationMessages(), opts);
+  }
+  return await enqueueJsonlOperation(conv.id, publishSnapshot, chatsDir);
 }
 
 // Write a full jsonl_v1 conversation stream while caller already holds enqueueJsonlOperation(conv.id)
 async function writeJsonlConversationStreamUnlocked(chatsDir, conv, messageStream, opts, writerHeld) {
-  if (!writerHeld) await tb.beginBlobStorageWrite();
+  if (!writerHeld) {
+    async function writeUnderBlobLock() {
+      return await writeJsonlConversationStreamUnlocked(chatsDir, conv, messageStream, opts, true);
+    }
+    return await wl.withConversationLock(chatsDir, '~blob-publication', writeUnderBlobLock);
+  }
+  await tb.beginBlobStorageWrite();
   try {
     await fs.promises.mkdir(chatsDir, { recursive: true });
     var p = resolveJsonlPaths(chatsDir, conv.id);
@@ -1095,7 +1101,7 @@ async function writeJsonlConversationStreamUnlocked(chatsDir, conv, messageStrea
       meta: metaObj
     };
   } finally {
-    if (!writerHeld) tb.endBlobStorageWrite();
+    tb.endBlobStorageWrite();
   }
 }
 
@@ -1105,6 +1111,7 @@ export async function writeJsonlConversationStream(chatsDir, conv, messageStream
     return { ok: false, error: 'Missing chatsDir, conv.id, or async message stream' };
   }
   return await enqueueJsonlOperation(conv.id, async function executeFullJsonlWrite() {
+    if (await hasJsonlConversationFiles(chatsDir, conv.id)) throw new Error('Stream migration would overwrite an existing conversation');
     return await writeJsonlConversationStreamUnlocked(chatsDir, conv, messageStream, opts);
   }, chatsDir);
 }
@@ -1717,7 +1724,12 @@ export async function patchJsonlTitle(chatsDir, convId, newTitle) {
 
 // Apply an O(delta) append, in-place revision upsert, or truncateFromSeq cleanly under per-chat lock
 export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, applyDeltaFn, opts) {
-  return await enqueueJsonlOperation(convId, async function runJsonlDelta() {
+  async function lockDeltaPublication() {
+    return await wl.withConversationLock(chatsDir, '~blob-publication', runJsonlDelta);
+  }
+  return await enqueueJsonlOperation(convId, lockDeltaPublication, chatsDir);
+
+  async function runJsonlDelta() {
     await tb.beginBlobStorageWrite();
     try {
       var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
@@ -1988,7 +2000,7 @@ export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, app
     } finally {
       tb.endBlobStorageWrite();
     }
-  }, chatsDir);
+  }
 }
 
 // Compute fast O(1) snapshot fingerprint for _knownJsonByScope without reading .jsonl body

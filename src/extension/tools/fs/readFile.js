@@ -37,7 +37,7 @@ export async function* readFileTool(args, context) {
       };
       return;
     }
-    var content = await fs.readFile(target, 'utf-8');
+    var content = await th.readBoundedUtf8File(target, MAX_READ_FILE_BYTES, 'read_file');
     yield { type: 'tool_result', tool: 'read_file', success: true, file_path: filePath, content: content };
   } catch (err) {
     console.error('[TOOL_EXEC] read_file failed:', err ? err.message : err);

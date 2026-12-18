@@ -35,13 +35,13 @@ function guessShellFromEnv() {
   if (platform === 'darwin') {
     return process.env.SHELL ? path.basename(process.env.SHELL) : 'zsh';
   }
-  if (process.env.WSL_DISTRO_NAME) return 'wsl';
+  // Inside WSL the extension already runs on Linux. Use its local shell.
   return process.env.SHELL ? path.basename(process.env.SHELL) : 'bash';
 }
 
 export function detectShellName(terminal) {
   try {
-    var vscodeShell = vscode.env.shell || '';
+    var vscodeShell = vscode.env?.shell || '';
     if (vscodeShell) {
       var shellName = path.basename(vscodeShell).toLowerCase();
       if (shellName.includes('powershell') || shellName.includes('pwsh')) return 'powershell';
@@ -92,7 +92,7 @@ export function resolveShellExecutableArgs(shellName, command) {
   var shellArg = '';
   var lowerShell = String(shellName || '').toLowerCase();
   if (lowerShell.includes('powershell') || lowerShell.includes('pwsh')) {
-    shellExe = process.env.PWSH_EXE || 'powershell.exe';
+    shellExe = process.env.PWSH_EXE || (process.platform === 'win32' ? 'powershell.exe' : 'pwsh');
     shellArg = '-NoProfile -NonInteractive -Command';
   } else if (lowerShell.includes('cmd')) {
     shellExe = process.env.COMSPEC || 'cmd.exe';

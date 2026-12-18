@@ -2,6 +2,7 @@
 // Stores and restores content-addressed >64 KB tool text outputs cleanly under chats/blobs/.
 // Pure functions, traditional function declarations only.
 
+import * as wl from './locking/withConversationLock.js';
 import * as mf from './blobs/messageFields.js';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -324,6 +325,13 @@ async function collectJsonlBlobReferences(chatsDir, fileName, referenced) {
 
 // Delete unreferenced blobs only after scanning every stored conversation payload successfully.
 export async function garbageCollectUnreferencedBlobs(chatsDir) {
+  async function collectUnderLock() {
+    return await collectUnusedBlobs(chatsDir);
+  }
+  return await wl.withConversationLock(chatsDir, '~blob-publication', collectUnderLock);
+}
+
+async function collectUnusedBlobs(chatsDir) {
   var blobsDir = resolveBlobsDir(chatsDir);
   if (!blobsDir) return { deleted: 0, kept: 0 };
 

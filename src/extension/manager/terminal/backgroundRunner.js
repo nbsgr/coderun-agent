@@ -45,8 +45,12 @@ export async function runBackgroundExecution(params) {
   var sendEvent = params.sendEvent;
 
   var bgExecId = ss.nextExecutionId('term_bg_');
-  sess.activeBackgroundExecId = bgExecId;
-  sess.lastBackgroundActive = true;
+  // An isolated child must not take input ownership from a busy terminal.
+  var owner = sess.backgroundTasks[sess.activeBackgroundExecId];
+  if (!owner || (owner.status !== 'running' && owner.status !== 'submitted_to_terminal')) {
+    sess.activeBackgroundExecId = bgExecId;
+    sess.lastBackgroundActive = true;
+  }
   var detectedUrl = null;
   var bgStdout = '';
   var bgStderr = '';

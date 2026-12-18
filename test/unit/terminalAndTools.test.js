@@ -927,6 +927,7 @@ export async function runTerminalAndToolsTests(ctx) {
   var resolveInputGate119 = null;
   var sentTexts119 = [];
   var mockMainTerm119 = {
+    dispose: disposeMockTerminal119,
     name: 'CodeRun(main) (' + sid119 + ')',
     show: function show119() {},
     sendText: function sendText119(txt, nl) {
@@ -966,8 +967,8 @@ export async function runTerminalAndToolsTests(ctx) {
     command: 'python -c "name=input(\'Your name: \'); print(\'Hello, \' + name)"',
     timeout: 6,
     effectiveInteractive: true,
-    shellName: 'powershell',
-    platformName: 'windows',
+    shellName: shell,
+    platformName: platform,
     cwd: wsRoot,
     startedAt: fgStart119,
     sendEvent: null
@@ -988,6 +989,7 @@ export async function runTerminalAndToolsTests(ctx) {
   sessPath119.lastSessionActive = true;
   sessPath119.activeExecId = 'term_path_119';
   sessPath119.terminal = {
+    dispose: disposeMockTerminal119,
     name: 'CodeRun(main)',
     show: function showPath() {},
     sendText: function sendPath(txt) {
@@ -1001,7 +1003,7 @@ export async function runTerminalAndToolsTests(ctx) {
   // Guard: refuse to send input into an idle shell prompt right after a timed-out or stopped execution
   var sidTimed119 = 'sess_post_timeout_119';
   var sessTimed119 = termSess119.getSession(sidTimed119);
-  sessTimed119.terminal = { name: 'CodeRun(main)', show: function showT() {}, sendText: function sendT() { throw new Error('Must not type into idle shell after timeout'); } };
+  sessTimed119.terminal = { name: 'CodeRun(main)', dispose: disposeMockTerminal119, show: function showT() {}, sendText: function sendT() { throw new Error('Must not type into idle shell after timeout'); } };
   sessTimed119.lastSessionActive = false;
   sessTimed119.activeExecId = null;
   sessTimed119.lastMainExecution = { status: 'timed_out', endedAt: Date.now() };
@@ -1015,6 +1017,7 @@ export async function runTerminalAndToolsTests(ctx) {
   var bgSent119 = [];
   sessBg119.terminal = { name: 'CodeRun(main)', show: function showM() {}, sendText: function sendM() { throw new Error('Should target BG terminal'); } };
   sessBg119.backgroundTerminal = {
+    dispose: disposeMockTerminal119,
     name: 'CodeRun(BG)',
     show: function showB() {},
     sendText: function sendB(txt) {
@@ -1038,33 +1041,42 @@ export async function runTerminalAndToolsTests(ctx) {
   // Default stopTerminal (omitted target) stops foreground only, leaving background server running
   sessBg119.lastSessionActive = true;
   sessBg119.activeExecId = 'term_fg_119';
-  sessBg119.terminal = { name: 'CodeRun(main)', show: function showM2() {}, sendText: function sendM2() {} };
+  sessBg119.terminal = { name: 'CodeRun(main)', dispose: disposeMockTerminal119, show: function showM2() {}, sendText: function sendM2() {} };
   await terminalManager.stopTerminal(sidBg119);
   assert.strictEqual(sessBg119.backgroundTasks['term_bg_119'].status, 'running', 'stopTerminal with omitted target stops foreground only without killing background server');
 
   // Starting another background task when CodeRun(BG) is busy must not execute inside busy bgTerminal
-  sessBg119.backgroundTerminal.shellIntegration = {
-    executeCommand: function shouldNotRunInBusyBg() {
-      throw new Error('Busy CodeRun(BG) must not receive second background command');
-    }
-  };
+  var busyCalls119 = 0;
+  function shouldNotRunInBusyBg() {
+    busyCalls119++;
+    throw new Error('Busy CodeRun(BG) must not receive second background command');
+  }
+  sessBg119.backgroundTerminal.shellIntegration = { executeCommand: shouldNotRunInBusyBg };
   var secondBgRes119 = await bgRunner119.runBackgroundExecution({
     sess: sessBg119,
     command: 'node -e "console.log(\'bg2\')"',
     bgTerminal: sessBg119.backgroundTerminal,
-    shellName: 'powershell',
-    platformName: 'windows',
+    shellName: shell,
+    platformName: platform,
     cwd: wsRoot,
     sessionId: sidBg119,
     startedAt: Date.now(),
     sendEvent: null
   });
-  assert.strictEqual(secondBgRes119.success, true, 'Second background command isolates via spawned child instead of colliding in busy CodeRun(BG)');
+  assert.strictEqual(busyCalls119, 0, 'Busy terminal must never receive the second command');
+  assert.strictEqual(secondBgRes119.success, true, 'Background child failed on ' + platform + '/' + shell + ': ' + secondBgRes119.stderr);
+  assert.strictEqual(secondBgRes119.exitCode, 0, 'Isolated child must exit successfully');
+  assert.strictEqual(secondBgRes119.stdout.trim(), 'bg2', 'Isolated child must produce its own output');
+  assert.strictEqual(sessBg119.activeBackgroundExecId, 'term_bg_119', 'Input stays with the busy terminal');
+  assert.strictEqual(sessBg119.lastBackgroundActive, true, 'Child exit must leave the original terminal active');
   assert.strictEqual(sessBg119.backgroundTasks['term_bg_119'].status, 'running', 'Original CodeRun(BG) server remains undisturbed');
 
   termSess119.removeSession(sid119);
   termSess119.removeSession(sidTimed119);
   termSess119.removeSession(sidBg119);
+  function disposeMockTerminal119() {
+    // Test doubles own no VS Code terminal resources.
+  }
   console.log('✓ Vector 119 Passed: Interactive terminal Shell Integration, prompt matching, post-timeout guard, background routing & stop isolation verified.');
 
   // ============================================================================

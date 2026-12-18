@@ -53,7 +53,7 @@ var LEGACY_DEFAULT_CHORD_MIGRATIONS = [
 export var SHORTCUT_CATALOG = [
   { id: 'perm.allow', category: 'permissions', scope: 'permission', label: 'Allow Tool Call', description: 'Approve the active pending permission request once', defaultChord: 'Alt+Shift+Y', defaultBare: 'Y' },
   { id: 'perm.deny', category: 'permissions', scope: 'permission', label: 'Deny Tool Call', description: 'Deny the active pending permission request once', defaultChord: 'Alt+Shift+D', defaultBare: 'N' },
-  { id: 'perm.alwaysAllow', category: 'permissions', scope: 'permission', label: 'Always Allow Tool', description: 'Allow and remember approval for this tool in the active session', defaultChord: 'Alt+Shift+L', defaultBare: 'A' },
+  { id: 'perm.alwaysAllow', category: 'permissions', scope: 'permission', label: 'Always Allow Tool', description: 'Allow this tool with identical arguments in this chat', defaultChord: 'Alt+Shift+L', defaultBare: 'A' },
   { id: 'perm.alwaysDeny', category: 'permissions', scope: 'permission', label: 'Always Deny Tool', description: 'Deny and remember block for this tool in the active session', defaultChord: 'Alt+Shift+S', defaultBare: 'D' },
   { id: 'diff.acceptAll', category: 'permissions', scope: 'diff', label: 'Accept Pending Diff(s)', description: 'Accept all queued pending file changes (or active diff)', defaultChord: 'Alt+Shift+E', defaultBare: 'Shift+Y' },
   { id: 'diff.rejectAll', category: 'permissions', scope: 'diff', label: 'Reject Pending Diff(s)', description: 'Reject all queued pending file changes (or active diff)', defaultChord: 'Alt+Shift+J', defaultBare: 'Shift+N' },

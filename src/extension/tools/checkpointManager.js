@@ -3,6 +3,10 @@
 // Undo restores the original content from the most recent checkpoint.
 // Integrates with pathSecurity.js for complete workspace canonicalization.
 
+import * as vt from './shared/verifyCanonicalTarget.js';
+import * as rt from './shared/removeVerifiedTarget.js';
+import * as pv from './shared/publishVerifiedFile.js';
+import * as of from './shared/openVerifiedFile.js';
 import * as dr from './checkpoints/restoreDirectory.js';
 import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
@@ -133,7 +137,7 @@ export async function createCheckpoint(arg1, arg2, sessionId, labelOrAgentId, ma
         console.error('[CHECKPOINT] File too large to snapshot safely:', fullPath, fileStat.size + ' bytes');
         return null;
       }
-      var rawBytes = await fs.readFile(fullPath);
+      var rawBytes = await of.readVerifiedFile(fullPath, MAX_BINARY_SNAPSHOT_BYTES, 'checkpoint');
       var entry = bytesToSnapshotEntry(rawBytes);
       if (typeof entry === 'string') {
         content = entry;
@@ -181,6 +185,7 @@ export function deleteCheckpoint(id) {
 async function snapshotDirectoryTree(dirPath, rootDir) {
   var filesMap = Object.create(null);
   async function walk(currentDir) {
+    vt.verifyCanonicalTarget(currentDir);
     var entries = await fs.readdir(currentDir, { withFileTypes: true });
     for (var i = 0; i < entries.length; i++) {
       var entry = entries[i];
@@ -195,7 +200,7 @@ async function snapshotDirectoryTree(dirPath, rootDir) {
         if (entryStat.size > MAX_BINARY_SNAPSHOT_BYTES) {
           throw new Error('File too large to snapshot safely: ' + entryFull + ' (' + entryStat.size + ' bytes)');
         }
-        var fileBytes = await fs.readFile(entryFull);
+        var fileBytes = await of.readVerifiedFile(entryFull, MAX_BINARY_SNAPSHOT_BYTES, 'checkpoint');
         var fileEntry = bytesToSnapshotEntry(fileBytes);
         filesMap[rel] = fileEntry;
       }
@@ -284,7 +289,7 @@ export async function createFolderDeleteCheckpoint(folderPath, workspace, sessio
 // Restore missing files only. A conflicting user edit keeps its checkpoint.
 async function restoreDirectorySnapshot(fullPath, cp) {
   if (!Number(cp.existed)) {
-    if (existsSync(fullPath)) await fs.rmdir(fullPath);
+    if (existsSync(fullPath)) await rt.removeVerifiedTarget(fullPath, vt.verifyCanonicalTarget(fullPath), false);
     return;
   }
   await dr.restoreDirectory(fullPath, JSON.parse(cp.extra_data || '{}'), snapshotEntryToWritable);
@@ -321,12 +326,12 @@ export async function undoFile(filePath, workspace, sessionId) {
     } else {
       if (fileExistedBefore) {
         // Restore original content (even if empty file)
-        await fs.mkdir(path.dirname(fullPath), { recursive: true });
-        await fs.writeFile(fullPath, checkpointToWritable(cp));
+        var expected = existsSync(fullPath) ? vt.verifyCanonicalTarget(fullPath) : null;
+        await pv.publishVerifiedFile(fullPath, checkpointToWritable(cp), expected);
       } else {
         // File didn't exist before — delete it
         if (existsSync(fullPath)) {
-          await fs.unlink(fullPath);
+          await rt.removeVerifiedTarget(fullPath, vt.verifyCanonicalTarget(fullPath), false);
         }
       }
     }
@@ -401,11 +406,11 @@ export async function undoCheckpointById(checkpointId, workspace, sessionId) {
       await restoreDirectorySnapshot(fullPath, cp);
     } else {
       if (fileExistedBefore) {
-        await fs.mkdir(path.dirname(fullPath), { recursive: true });
-        await fs.writeFile(fullPath, checkpointToWritable(cp));
+        var expected = existsSync(fullPath) ? vt.verifyCanonicalTarget(fullPath) : null;
+        await pv.publishVerifiedFile(fullPath, checkpointToWritable(cp), expected);
       } else {
         if (existsSync(fullPath)) {
-          await fs.unlink(fullPath);
+          await rt.removeVerifiedTarget(fullPath, vt.verifyCanonicalTarget(fullPath), false);
         }
       }
     }

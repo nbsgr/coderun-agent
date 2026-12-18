@@ -690,7 +690,15 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
     ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
     : null;
   var serializeGlobalState = !(queueIndexState && queueIndexState.mode === 'file_offloaded' && extensionContext.globalStorageUri);
-  return await enqueueConversationDeltaWrite(convId, async function runLockedDeltaSave() {
+  return await enqueueConversationDeltaWrite(convId, runTransaction, serializeGlobalState);
+
+  async function runTransaction() {
+    if (serializeGlobalState) return await runLockedDeltaSave();
+    var directory = csa.resolveChatsDir(extensionContext.globalStorageUri);
+    return await jcs.enqueueJsonlOperation(convId, runLockedDeltaSave, directory);
+  }
+
+  async function runLockedDeltaSave() {
     try {
       var deltaObj = Object.assign({ conversationId: convId }, (message && message.delta && typeof message.delta === 'object') ? message.delta : message);
       async function invalidateRewoundCheckpoint() {
@@ -774,7 +782,9 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
       var finalConv = wcm.stripWindowingRuntimeFields(deltaResult.conversation);
 
       if (isOffloaded) {
-        await csa.saveConversationFileAtomic(chatsDir, finalConv, opts);
+        await csa.saveConversationFileAtomic(chatsDir, finalConv, Object.assign({}, opts, {
+          expectedRevision: Number(existingConv?.revision) || 0
+        }));
       } else {
         var nextList = Array.isArray(inlineList) ? inlineList.slice() : [];
         if (inlineMatchIdx !== -1) {
@@ -821,7 +831,7 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
       console.error('[STORAGE] Failed saving conversation delta for ' + convId + ':', deltaErr ? deltaErr.message : deltaErr);
       return { ok: false, error: deltaErr ? deltaErr.message : 'Delta save failed' };
     }
-  }, serializeGlobalState);
+  }
 }
 
 // Load one legacy or inline conversation cleanly for directional range slicing

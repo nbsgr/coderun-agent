@@ -50,7 +50,7 @@ export function renderUnifiedPermissionCard(chatCtx, targetParent, permRecord, o
         '<button class="cr-btn cr-btn-allow" data-action="allow" data-id="' + cx.esc(id) + '" title="Allow this single call">Allow</button>' +
         '<button class="cr-btn cr-btn-deny" data-action="deny" data-id="' + cx.esc(id) + '" title="Deny this single call">Deny</button>' +
         '<span class="cr-permission-divider"></span>' +
-        '<button class="cr-btn cr-btn-always-allow" data-action="always-allow" data-id="' + cx.esc(id) + '" title="Allow this tool for the rest of the session, and remember the choice">Always Allow</button>' +
+        '<button class="cr-btn cr-btn-always-allow" data-action="always-allow" data-id="' + cx.esc(id) + '" title="Allow this tool with identical arguments in this chat">Always Allow</button>' +
         '<button class="cr-btn cr-btn-always-deny" data-action="always-deny" data-id="' + cx.esc(id) + '" title="Deny this tool for the rest of the session, and remember the choice">Always Deny</button>'
       )
     : formatPermissionStatusHtml(permRecord.decision, permRecord.autoResolved);

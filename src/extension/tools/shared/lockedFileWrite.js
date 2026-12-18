@@ -2,9 +2,9 @@
 // LOCKED FILE WRITE AND CHECKPOINT COMMIT
 // ==========================================
 
-import * as fs from 'fs/promises';
+import * as vt from './verifyCanonicalTarget.js';
 import { existsSync } from 'fs';
-import * as path from 'path';
+import * as pv from './publishVerifiedFile.js';
 import * as cm from '../checkpointManager.js';
 import * as fl from '../fileLockManager.js';
 import * as pk from '../../context/knowledge/projectKnowledge.js';
@@ -26,6 +26,8 @@ export async function commitLockedFileWrite(opts) {
   async function performLockedCommit() {
     var currentDiskContent = '';
     var currentExisted = existsSync(target);
+    var expected = currentExisted ? vt.verifyCanonicalTarget(target) : null;
+    if (currentExisted && !existed) return { success: false, conflict: true, message: 'File created during approval' };
     if (currentExisted) {
       try {
         currentDiskContent = await th.readBoundedUtf8File(target, th.MAX_MUTABLE_TEXT_BYTES, 'lockedFileWrite');
@@ -63,10 +65,8 @@ export async function commitLockedFileWrite(opts) {
       };
     }
 
-    if (allowCreate) {
-      await fs.mkdir(path.dirname(target), { recursive: true });
-    }
-    await fs.writeFile(target, newContent, 'utf-8');
+    if (th.resolveToolPath(workspace, filePath) !== target) throw new Error('Target changed during approval');
+    await pv.publishVerifiedFile(target, newContent, expected);
 
     try {
       await pk.touchFile(filePath);

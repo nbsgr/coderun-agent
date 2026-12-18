@@ -3,7 +3,7 @@
 // ==========================================
 
 import * as crypto from 'crypto';
-import * as fs from 'fs/promises';
+import * as of from './openVerifiedFile.js';
 import * as ps from '../pathSecurity.js';
 
 export var MAX_INSPECT_FILE_BYTES = 524288; // 512 KB cap for symbol/preview/review inspection
@@ -11,14 +11,7 @@ export var MAX_MUTABLE_TEXT_BYTES = 5242880; // 5 MB cap for in-memory text muta
 
 // Read a UTF-8 file only if its byte size is within maxBytes
 export async function readBoundedUtf8File(filePath, maxBytes, label) {
-  var stat = await fs.stat(filePath);
-  if (!stat.isFile()) {
-    throw new Error('Path is not a file: ' + (label || filePath));
-  }
-  if (stat.size > maxBytes) {
-    throw new Error('File too large for ' + (label || 'operation') + ' (' + stat.size + ' bytes exceeds ' + maxBytes + ' byte limit).');
-  }
-  return await fs.readFile(filePath, 'utf-8');
+  return await of.readVerifiedFile(filePath, maxBytes, label, 'utf8');
 }
 
 // Compute SHA-256 hex digest of UTF-8 text

@@ -3,7 +3,7 @@
 // ==========================================
 
 var _pendingPermissions = {};
-var _chatDecisions = {};
+var _chatDecisions = Object.create(null);
 var _callOutcomes = {};
 
 // Return pending permission requests map
@@ -15,7 +15,7 @@ export function getPendingPermissionsMap() {
 export function getSessionDecisionMap(sessionId) {
   var sid = sessionId || 'default';
   if (!_chatDecisions[sid]) {
-    _chatDecisions[sid] = {};
+    _chatDecisions[sid] = Object.create(null);
   }
   return _chatDecisions[sid];
 }
@@ -25,7 +25,7 @@ export function clearSessionDecisionMap(sessionId) {
   if (sessionId) {
     delete _chatDecisions[sessionId];
   } else {
-    _chatDecisions = {};
+    _chatDecisions = Object.create(null);
   }
 }
 

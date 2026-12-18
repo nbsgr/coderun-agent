@@ -157,7 +157,7 @@ export async function migrateSingleChatToJsonl(extensionContext, convOrId, opts)
         return { migrated: false, alreadyCurrent: true };
       }
 
-      var safeId = String(convId).replace(/[^A-Za-z0-9_-]/g, '_') || 'default';
+      var safeId = jcs.resolveJsonlPaths(chatsDir, convId).safeId;
       var legacyJsonPath = path.join(chatsDir, safeId + '.json');
       var legacyStat = null;
       try {
@@ -256,7 +256,7 @@ export async function migrateSingleChatToJsonl(extensionContext, convOrId, opts)
     }
   }
 
-  var migPromise = executeJsonlMigration();
+  var migPromise = jcs.enqueueJsonlOperation(convId, executeJsonlMigration, csa.resolveChatsDir(extensionContext.globalStorageUri));
   _pendingJsonlMigrations[convId] = migPromise;
   return await migPromise;
 }

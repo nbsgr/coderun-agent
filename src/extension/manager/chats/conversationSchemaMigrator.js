@@ -167,7 +167,7 @@ export async function migrateSingleOffloadedConversationOnOpen(extensionContext,
   }
   var chatsDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
   if (!chatsDir) return { migrated: false };
-  var safeId = String(conv.id).replace(/[^A-Za-z0-9_-]/g, '_') || 'default';
+  var safeId = jcs.resolveJsonlPaths(chatsDir, conv.id).safeId;
   var chatFilePath = path.join(chatsDir, safeId + '.json');
   var lockKey = chatFilePath;
   if (_pendingOffloadMigrations[lockKey]) {

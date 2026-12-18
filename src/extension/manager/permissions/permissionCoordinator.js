@@ -25,10 +25,7 @@ export function handleAskPermission(webview, toolName, args, id, sessionId, pare
     console.debug('[PERMISSION] Could not query subagent record for ' + sid + ':', subErr ? subErr.message : subErr);
   }
 
-  var chatDecision = pm.getAlwaysDecision(toolName, sid);
-  if (!chatDecision && parentSid) {
-    chatDecision = pm.getAlwaysDecision(toolName, parentSid);
-  }
+  var chatDecision = pm.getRequestDecision(toolName, args, sid, parentSid);
 
   if (chatDecision) {
     ps.recordCallOutcome(id, {

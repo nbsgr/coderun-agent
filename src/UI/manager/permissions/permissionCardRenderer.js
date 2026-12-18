@@ -181,7 +181,7 @@ export function updateAgentControlsPanel(chatCtx) {
         '<div class="cr-controls-buttons">' +
           '<button class="cr-btn cr-btn-allow cr-btn-continue-all" data-action="allow" data-id="' + cx.esc(activePerm.id) + '" title="Allow this call">Allow</button>' +
           '<button class="cr-btn cr-btn-deny cr-btn-quit-all" data-action="deny" data-id="' + cx.esc(activePerm.id) + '" title="Deny this call">Deny</button>' +
-          '<button class="cr-btn cr-btn-always-allow" data-action="always-allow" data-id="' + cx.esc(activePerm.id) + '" title="Always allow this tool">Always Allow</button>' +
+          '<button class="cr-btn cr-btn-always-allow" data-action="always-allow" data-id="' + cx.esc(activePerm.id) + '" title="Allow this tool with identical arguments in this chat">Always Allow</button>' +
           '<button class="cr-btn cr-btn-always-deny" data-action="always-deny" data-id="' + cx.esc(activePerm.id) + '" title="Always deny this tool">Always Deny</button>' +
         '</div>';
     } else {

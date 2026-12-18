@@ -4,6 +4,7 @@
 
 import * as fs from 'fs';
 import * as fsp from 'fs/promises';
+import * as of from '../shared/openVerifiedFile.js';
 import * as th from '../shared/toolHelpers.js';
 
 var STREAM_CHUNK_BYTES = 65536;
@@ -35,7 +36,8 @@ function formatLineRangeSlice(selectedLines, startLine, includeNumbers) {
 
 // Stream UTF-8 chunks with exact normalizeLineBreaks().split('\n') parity while keeping only [startLine, maxWantedEnd]
 async function collectLineSliceStream(target, startLine, maxWantedEnd) {
-  var stream = fs.createReadStream(target, { encoding: 'utf8', highWaterMark: STREAM_CHUNK_BYTES });
+  var handle = await of.openVerifiedFile(target);
+  var stream = handle.createReadStream({ autoClose: false, encoding: 'utf8', highWaterMark: STREAM_CHUNK_BYTES });
   var sliceLines = [];
   var lineNumber = 1;
   var currentLine = '';
@@ -119,6 +121,7 @@ async function collectLineSliceStream(target, startLine, maxWantedEnd) {
     return { isEmpty: false, totalLines: lineNumber, sliceLines: sliceLines };
   } finally {
     stream.destroy();
+    await handle.close();
   }
 }
 

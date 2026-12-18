@@ -1,6 +1,9 @@
 // ==========================================
 // NONDESTRUCTIVE FOLDER RESTORATION
 // ==========================================
+import * as vt from '../shared/verifyCanonicalTarget.js';
+import * as pv from '../shared/publishVerifiedFile.js';
+import * as of from '../shared/openVerifiedFile.js';
 import * as fs from 'node:fs/promises';
 import * as pa from 'node:path';
 
@@ -18,11 +21,11 @@ export async function restoreDirectory(root, entries, decode) {
     if (value?.directory === true) continue;
     var expected = Buffer.from(decode(value));
     try {
-      await fs.writeFile(target, expected, { flag: 'wx' });
+      await pv.publishVerifiedFile(target, expected, null);
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
       var info = await fs.lstat(target);
-      if (!info.isFile() || !(await fs.readFile(target)).equals(expected)) {
+      if (!info.isFile() || !(await of.readVerifiedFile(target, expected.length, 'undo')).equals(expected)) {
         throw new Error('Undo conflict. Existing path preserved: ' + relative);
       }
     }
@@ -32,7 +35,7 @@ export async function restoreDirectory(root, entries, decode) {
 // Check every path segment against symbolic links before descending into it.
 async function ensureDirectory(path) {
   try {
-    await fs.mkdir(path, { recursive: true });
+    vt.ensureCanonicalDirectory(path);
     if (!(await fs.lstat(path)).isDirectory()) throw new Error('Unsafe checkpoint directory: ' + path);
   } catch (error) {
     throw new Error('Cannot restore folder: ' + error.message, { cause: error });

@@ -2,19 +2,12 @@
 // DELETE FOLDER TOOL
 // ==========================================
 
-import * as fs from 'fs/promises';
+import * as vt from '../shared/verifyCanonicalTarget.js';
+import * as rt from '../shared/removeVerifiedTarget.js';
 import { existsSync } from 'fs';
 import * as cm from '../checkpointManager.js';
 import * as fl from '../fileLockManager.js';
 import * as th from '../shared/toolHelpers.js';
-
-async function safeRmDir(target) {
-  try {
-    await fs.rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
-  } catch (err) {
-    if (existsSync(target)) throw err;
-  }
-}
 
 // Recursively delete a folder after snapshotting its subtree for undo
 export async function* deleteFolderTool(args, context) {
@@ -31,6 +24,7 @@ export async function* deleteFolderTool(args, context) {
       if (!existsSync(target)) {
         return { success: true, checkpointId: null, alreadyMissing: true };
       }
+      var expected = vt.verifyCanonicalTarget(target);
       try {
         cpId = await cm.createFolderDeleteCheckpoint(folderPath, workspace, sessionId, 'Deleted: ' + folderPath, agentId);
       } catch (cpErr) {
@@ -40,7 +34,7 @@ export async function* deleteFolderTool(args, context) {
       if (!cpId) {
         return { success: false, message: 'Checkpoint creation failed for ' + folderPath + '; folder deletion aborted for safety.' };
       }
-      await safeRmDir(target);
+      await rt.removeVerifiedTarget(target, expected, true);
       return { success: true, checkpointId: cpId };
     }
 

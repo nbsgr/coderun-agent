@@ -170,9 +170,7 @@ export function spawnSubagent(options, parentContext) {
       if (record.result) return record.result;
       function subagentAskPermission(toolName, args, tcId, sendEv, sId) {
         var sid = sId || subagentSessionId;
-        var parentDecision = pm.getAlwaysDecision(toolName, parentSessionId);
-        if (parentDecision) return Promise.resolve(parentDecision === 'allow');
-        var subDecision = pm.getAlwaysDecision(toolName, sid);
+        var subDecision = pm.getRequestDecision(toolName, args, sid, parentSessionId);
         if (subDecision) return Promise.resolve(subDecision === 'allow');
         if (typeof parentCtx.askPermission === 'function') {
           return parentCtx.askPermission(toolName, args, tcId, sendEv, sid, parentSessionId);

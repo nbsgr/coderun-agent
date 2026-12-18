@@ -5,6 +5,8 @@
 import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import * as path from 'path';
+import * as vt from '../shared/verifyCanonicalTarget.js';
+import * as rt from '../shared/removeVerifiedTarget.js';
 import * as ps from '../pathSecurity.js';
 
 // Inspect, list, or clean ~/.coderun/sandbox scratch files safely
@@ -53,7 +55,7 @@ export async function* sandboxTool(args) {
     if (action === 'list') {
       var targetDir = subpath ? path.resolve(canonicalSandbox, subpath) : canonicalSandbox;
       var secCheck = ps.resolveSafePath(targetDir, canonicalSandbox);
-      if (!secCheck.safe) {
+      if (!secCheck.safe || secCheck.canonicalPath !== targetDir) {
         yield { type: 'tool_result', tool: 'sandbox', success: false, message: 'Invalid sandbox subpath: ' + subpath };
         return;
       }
@@ -86,26 +88,22 @@ export async function* sandboxTool(args) {
     if (action === 'clean') {
       var cleanTarget = subpath ? path.resolve(canonicalSandbox, subpath) : canonicalSandbox;
       var secCheckClean = ps.resolveSafePath(cleanTarget, canonicalSandbox);
-      if (!secCheckClean.safe) {
+      if (!secCheckClean.safe || secCheckClean.canonicalPath !== cleanTarget) {
         yield { type: 'tool_result', tool: 'sandbox', success: false, message: 'Invalid sandbox clean path: ' + subpath };
         return;
       }
       var cleanCount = 0;
       if (existsSync(cleanTarget)) {
-        var cleanStat = await fs.lstat(cleanTarget);
+        var cleanStat = vt.verifyCanonicalTarget(cleanTarget);
         if (cleanStat.isFile() || cleanStat.isSymbolicLink()) {
-          await fs.rm(cleanTarget, { recursive: true, force: true });
+          await rt.removeVerifiedTarget(cleanTarget, cleanStat, false);
           cleanCount = 1;
         } else if (cleanStat.isDirectory()) {
           var toClean = await fs.readdir(cleanTarget);
           for (var c = 0; c < toClean.length; c++) {
             var itemPath = path.join(cleanTarget, toClean[c]);
-            try {
-              await fs.rm(itemPath, { recursive: true, force: true });
-              cleanCount++;
-            } catch (rmErr) {
-              console.debug('[TOOLS:SANDBOX] Clean item fallback:', rmErr ? rmErr.message : rmErr);
-            }
+            await rt.removeVerifiedTarget(itemPath, vt.verifyCanonicalTarget(itemPath), true);
+            cleanCount++;
           }
         }
       }

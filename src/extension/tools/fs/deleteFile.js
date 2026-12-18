@@ -2,29 +2,12 @@
 // DELETE FILE TOOL
 // ==========================================
 
-import * as fs from 'fs/promises';
+import * as vt from '../shared/verifyCanonicalTarget.js';
+import * as rt from '../shared/removeVerifiedTarget.js';
 import { existsSync } from 'fs';
 import * as cm from '../checkpointManager.js';
 import * as fl from '../fileLockManager.js';
 import * as th from '../shared/toolHelpers.js';
-
-async function safeUnlink(target) {
-  try {
-    try {
-      await fs.chmod(target, 0o666);
-    } catch (chmodErr) {
-      console.debug('[TOOLS:DELETE] chmod skipped:', chmodErr ? chmodErr.message : chmodErr);
-    }
-    await fs.unlink(target);
-  } catch (err) {
-    if (err.code === 'EPERM' || err.code === 'EACCES') {
-      await th.sleep(150);
-      await fs.rm(target, { force: true, maxRetries: 3, retryDelay: 100 });
-    } else if (existsSync(target)) {
-      throw err;
-    }
-  }
-}
 
 // Permanently delete a file after capturing a rollback checkpoint under lock
 export async function* deleteFileTool(args, context) {
@@ -44,6 +27,7 @@ export async function* deleteFileTool(args, context) {
         return { success: false, message: 'File already deleted or missing: ' + filePath };
       }
       var cpId = null;
+      var expected = vt.verifyCanonicalTarget(target);
       try {
         cpId = await cm.createCheckpoint(filePath, workspace, sessionId, 'Deleted: ' + filePath, context && context.agentId);
       } catch (cpErr) {
@@ -52,7 +36,7 @@ export async function* deleteFileTool(args, context) {
       if (!cpId) {
         return { success: false, message: 'Checkpoint creation failed for ' + filePath + '; deletion aborted for safety.' };
       }
-      await safeUnlink(target);
+      await rt.removeVerifiedTarget(target, expected, false);
       return { success: true, checkpointId: cpId };
     }
 
