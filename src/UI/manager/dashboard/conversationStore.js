@@ -1,3 +1,5 @@
+import { postSnapshot } from './postSnapshot.js';
+import * as hr from '../chats/historyRequests.js';
 // conversationStore.js
 // Loads, saves, compares, and synchronizes dashboard conversations and usage metadata.
 // Pure functions, traditional function declarations only.
@@ -181,7 +183,7 @@ export function enforceInactiveConversationCacheCap(activeConvId) {
   for (var i = 0; i < ds.state.conversations.length; i++) {
     var conv = ds.state.conversations[i];
     if (!conv || !conv.id || conv.id === activeId || conv.isSummaryOnly === true) continue;
-    if (ds.state.streamingConversationIds && ds.state.streamingConversationIds[conv.id]) continue;
+    if (pu.hasDraft(conv.id) || ds.state.streamingConversationIds?.[conv.id]) continue;
     var estBytes = estimateConversationHeapBytes(conv);
     totalBytes += estBytes;
     inactiveHydrated.push({
@@ -270,11 +272,11 @@ export function saveConversations(changedConvId, opts) {
           return;
         }
         var portableSingle = ms.sanitizeConversationsForStorage([stripWindowFieldsForPortableCopy(targetConv)]);
-        window.VSCODE_API.postMessage({
+        postSnapshot({
           type: "saveConversations",
           changedIds: [changedConvId],
           partialConversations: JSON.stringify(portableSingle)
-        });
+        }, portableSingle);
         return;
       }
     }
@@ -290,10 +292,10 @@ export function saveConversations(changedConvId, opts) {
     }
     if (nonWindowedLoaded.length > 0) {
       var portableAll = ms.sanitizeConversationsForStorage(nonWindowedLoaded);
-      window.VSCODE_API.postMessage({
+      postSnapshot({
         type: "saveConversations",
         conversations: JSON.stringify(portableAll)
-      });
+      }, portableAll);
     }
     return;
   }
@@ -400,6 +402,14 @@ export function loadConversationsFromExtension(conversationsJson, selectedModel,
           cleanConvs.push(c);
         }
       }
+      var incoming = new Map();
+      for (var row of cleanConvs) incoming.set(row.id, row);
+      for (var local of ds.state.conversations) {
+        if (local && !local.isSummaryOnly && (pu.hasDraft(local.id) || ds.state.streamingConversationIds?.[local.id])) {
+          incoming.set(local.id, local);
+        }
+      }
+      cleanConvs = Array.from(incoming.values());
       sortConversationsByRecentActivity(cleanConvs);
       ds.state.conversations = cleanConvs;
       saveStateToVscode();
@@ -477,7 +487,7 @@ export function handleSingleConversationLoaded(msg) {
     globalThis.window?.webviewAlert?.('Unable to load this conversation. ' + msg.error);
     return;
   }
-  if (existing && !existing.isSummaryOnly && (pu.pending.has(convId) || chat?.S?.isStreaming ||
+  if (existing && !existing.isSummaryOnly && (pu.hasDraft(convId) || chat?.S?.isStreaming ||
       (conv && (Number(conv.revision) || 0) < (Number(existing.revision) || 0)))) return;
   if (!conv || !conv.id) {
     if (convId && ds.state.activeConversationId === convId && typeof ds.hooks.selectConversation === 'function') {
@@ -522,6 +532,13 @@ export function handleSingleConversationLoaded(msg) {
 
 // Full-save receipts cannot settle unrelated streaming delta requests.
 export function handleSnapshotAck(message) {
+  for (var receipt of message.receipts || []) {
+    for (var target of receipt.ids) {
+      if (!pu.pending.get(target)?.has(receipt.token)) continue;
+      var rejected = Boolean(message.error && (!message.staleIds?.length || message.staleIds.includes(target)));
+      pu.settle(target, receipt.token, rejected);
+    }
+  }
   if (message.error) {
     // A mixed batch can include committed chats and a separate stale draft.
     globalThis.window?.webviewAlert?.('Save failed. ' + message.error);
@@ -688,6 +705,7 @@ export function handleOlderTurnsLoaded(msg) {
   var conv = findConversationById(ds.state.conversations, convId);
   if (!conv) return;
 
+  if (!hr.acceptHistory(conv, msg, 'pendingOlder')) return;
   var existing = Array.isArray(conv.messages) ? conv.messages : [];
   var existingSeqs = Object.create(null);
   var existingMsgIds = Object.create(null);
@@ -733,6 +751,8 @@ export function handleNewerTurnsLoaded(msg) {
   var conv = findConversationById(ds.state.conversations, convId);
   if (!conv) return;
 
+  var request = hr.acceptHistory(conv, msg, 'pendingNewer');
+  if (!request) return;
   var incomingNewer = Array.isArray(msg.newerMessages) ? msg.newerMessages : [];
   var uniqueNewer = [];
 
@@ -786,6 +806,7 @@ export function handleNewerTurnsLoaded(msg) {
     } else if (typeof ds.hooks.selectConversation === 'function') {
       ds.hooks.selectConversation(conv.id, { skipSidebarRender: true });
     }
+    if (msg.jumpToLatest && request.resume) request.resume();
   }
 }
 

@@ -1413,7 +1413,7 @@ async function extractOlderJsonlWindowUnlocked(chatsDir, convId, opts) {
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
   var totalCount = state.index.entryCount;
   if (totalCount === 0) {
-    return { olderMessages: [], windowStartIndex: 0, windowStartSeq: 0, hasMoreOlder: false, totalMessageCount: 0 };
+    return { revision: Number(state.head.revision) || 0, olderMessages: [], windowStartIndex: 0, windowStartSeq: 0, hasMoreOlder: false, totalMessageCount: 0 };
   }
 
   var anchorIdx = await findIndexAnchor(chatsDir, state.index, o.beforeSeq, o.windowStartIndex, false);
@@ -1421,7 +1421,7 @@ async function extractOlderJsonlWindowUnlocked(chatsDir, convId, opts) {
   if (anchorIdx <= 0) {
     var firstEntry = await readPagedIndexRange(chatsDir, state.index, 0, 1);
     var topSeq = (firstEntry[0] && typeof firstEntry[0].s === 'number') ? firstEntry[0].s : 0;
-    return { olderMessages: [], windowStartIndex: 0, windowStartSeq: topSeq, hasMoreOlder: false, totalMessageCount: totalCount };
+    return { revision: Number(state.head.revision) || 0, olderMessages: [], windowStartIndex: 0, windowStartSeq: topSeq, hasMoreOlder: false, totalMessageCount: totalCount };
   }
 
   var newStartIdx = 0;
@@ -1456,6 +1456,7 @@ async function extractOlderJsonlWindowUnlocked(chatsDir, convId, opts) {
   var nextStartSeq = (startEntry && typeof startEntry.s === 'number') ? startEntry.s : 0;
 
   return {
+    revision: Number(state.head.revision) || 0,
     olderMessages: olderMessages,
     windowStartIndex: newStartIdx,
     windowStartSeq: nextStartSeq,
@@ -1480,6 +1481,7 @@ async function extractNewerJsonlWindowUnlocked(chatsDir, convId, opts) {
   var totalCount = state.index.entryCount;
   if (totalCount === 0) {
     return {
+      revision: Number(state.head.revision) || 0,
       newerMessages: [],
       windowStartIndex: 0,
       windowStartSeq: 0,
@@ -1497,6 +1499,7 @@ async function extractNewerJsonlWindowUnlocked(chatsDir, convId, opts) {
     var wConv = winRes.conversation;
     var lastEntry = await readPagedIndexRange(chatsDir, state.index, totalCount - 1, totalCount);
     return {
+      revision: Number(state.head.revision) || 0,
       newerMessages: wConv.messages || [],
       windowStartIndex: wConv.windowStartIndex || 0,
       windowStartSeq: wConv.windowStartSeq || 0,
@@ -1515,6 +1518,7 @@ async function extractNewerJsonlWindowUnlocked(chatsDir, convId, opts) {
     var lastDone = await readPagedIndexRange(chatsDir, state.index, totalCount - 1, totalCount);
     var endSeqDone = (lastDone[0] && typeof lastDone[0].s === 'number') ? lastDone[0].s : 0;
     return {
+      revision: Number(state.head.revision) || 0,
       newerMessages: [],
       windowEndIndex: totalCount - 1,
       windowEndSeq: endSeqDone,
@@ -1539,6 +1543,7 @@ async function extractNewerJsonlWindowUnlocked(chatsDir, convId, opts) {
   var nextEndSeq = (lastAdded && typeof lastAdded.s === 'number') ? lastAdded.s : 0;
 
   return {
+    revision: Number(state.head.revision) || 0,
     newerMessages: newerMessages,
     windowEndIndex: lastIdx,
     windowEndSeq: nextEndSeq,

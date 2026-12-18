@@ -1,3 +1,4 @@
+import * as pu from './pendingMutations.js';
 // sidebarThreads.js
 // Renders conversation threads, inline renaming, empty welcome screen, and thread CRUD actions.
 // Pure functions, traditional function declarations only.
@@ -594,6 +595,8 @@ export function performDelete(id) {
 }
 
 function finishDelete(id) {
+  pu.pending.delete(id);
+  pu.failed.delete(id);
   if (window._chatCtxRegistry) delete window._chatCtxRegistry[id];
   var deletingActiveConversation = ds.state.activeConversationId === id;
   var remaining = [];
@@ -633,6 +636,8 @@ export function handleRemovalResult(message) {
 }
 
 function finishClearAll() {
+  pu.pending.clear();
+  pu.failed.clear();
   window._chatCtxRegistry = {};
   if (window.activeChatStreamCallback) window.activeChatStreamCallback = null;
   ds.state.conversations = [];

@@ -1,3 +1,5 @@
+import * as hr from './historyRequests.js';
+import * as pu from '../dashboard/pendingMutations.js';
 // slidingWindowController.js
 // Manages automatic bidirectional Reels-style scroll loading, measured spacers, and far-end chunk eviction.
 // Pure functions, traditional function declarations only.
@@ -239,8 +241,7 @@ export function requestOlderWindowSlice(chatCtx) {
   if (!conv || !conv.id || !conv.hasMoreOlder || !ws || ws.pendingOlder) return false;
   if (typeof window === 'undefined' || !window.VSCODE_API) return false;
 
-  ws.pendingOlder = true;
-  window.VSCODE_API.postMessage({
+  return hr.requestHistory(chatCtx, ws, {
     type: 'requestOlderConversationTurns',
     conversationId: conv.id,
     beforeSeq: conv.windowStartSeq || 0,
@@ -248,25 +249,22 @@ export function requestOlderWindowSlice(chatCtx) {
     maxSteps: DEFAULT_SLIDING_CHUNK_SIZE,
     allowStepSlice: true
   });
-  return true;
 }
 
-export function requestNewerWindowSlice(chatCtx, jumpToLatest) {
+export function requestNewerWindowSlice(chatCtx, jumpToLatest, resume) {
   var conv = chatCtx && chatCtx.conversation;
   var ws = ensureSlidingWindowState(chatCtx);
-  if (!conv || !conv.id || (!conv.hasMoreNewer && !jumpToLatest) || !ws || ws.pendingNewer) return false;
+  if (!conv || !conv.id || (!conv.hasMoreNewer && !jumpToLatest) || !ws || (ws.pendingNewer && !jumpToLatest)) return false;
   if (typeof window === 'undefined' || !window.VSCODE_API) return false;
 
-  ws.pendingNewer = true;
-  window.VSCODE_API.postMessage({
+  return hr.requestHistory(chatCtx, ws, {
     type: 'requestNewerConversationTurns',
     conversationId: conv.id,
     afterSeq: conv.windowEndSeq || 0,
     windowEndIndex: typeof conv.windowEndIndex === 'number' ? conv.windowEndIndex : -1,
     maxSteps: DEFAULT_SLIDING_CHUNK_SIZE,
     jumpToLatest: Boolean(jumpToLatest)
-  });
-  return true;
+  }, resume);
 }
 
 // Schedule a single rAF-throttled automatic scroll check for bidirectional Reels-style paging
@@ -335,6 +333,7 @@ export function applyDomWindowEvictionIfNeeded(chatCtx, evictFrom) {
   }
 
   var budget = getActiveStorageBudget();
+  if (pu.hasDraft(conv.id)) return 0;
   var plan = planWindowEviction({
     messages: conv.messages,
     chunks: chunkDescriptors,

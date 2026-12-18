@@ -624,14 +624,14 @@ export function doSend(chatCtx) {
 
     // If scrolled away from the live tail on a windowed chat, jump back to latest before appending a new prompt
     if (conversation && conversation.hasMoreNewer === true && typeof window !== 'undefined' && window.VSCODE_API) {
-      chatCtx._onPostJumpToLatest = function resumeDoSendAfterJump() {
-        chatCtx._onPostJumpToLatest = null;
+      var pendingImage = chatCtx.pendingImage;
+      function resumeDoSendAfterJump() {
+        if (window._activeChatCtx !== chatCtx || chatCtx.conversation !== conversation ||
+            input.value !== text || chatCtx.pendingImage !== pendingImage || conversation.hasMoreNewer) return;
         doSend(chatCtx);
-      };
-      if (sw.requestNewerWindowSlice(chatCtx, true)) {
-        return;
       }
-      chatCtx._onPostJumpToLatest = null;
+      sw.requestNewerWindowSlice(chatCtx, true, resumeDoSendAfterJump);
+      return;
     }
 
     // Stop active speech recognition before clearing composer input on Enter/Send
@@ -800,6 +800,13 @@ export function doContinue(chatCtx) {
       return;
     }
 
+    if (conversation.hasMoreNewer && window.VSCODE_API) {
+      function resumeContinuation() {
+        if (window._activeChatCtx === chatCtx && !conversation.hasMoreNewer) doContinue(chatCtx);
+      }
+      sw.requestNewerWindowSlice(chatCtx, true, resumeContinuation);
+      return;
+    }
     if (!conversation.messages) conversation.messages = [];
 
     var useHostAuthoritative = Boolean(

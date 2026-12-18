@@ -116,12 +116,12 @@ export async function getApiKey(context, provider) {
 
 // Save API key to VS Code secrets storage (encrypted).
 export async function setApiKey(context, key, provider) {
-  await sk.setSecretApiKey(context, key, provider);
+  await pp.changeProviderKey(context, provider, key);
 }
 
 // Delete API key from VS Code secrets storage.
 export async function deleteApiKey(context, provider) {
-  await sk.deleteSecretApiKey(context, provider);
+  await pp.changeProviderKey(context, provider, null);
 }
 
 export function getOllamaUrl() {

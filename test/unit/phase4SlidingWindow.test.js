@@ -456,12 +456,15 @@ export async function runPhase4SlidingWindowTests() {
     env.posted.length = 0;
     await csv.loadAndSendOlderTurns({
       conversationId: jConv.id,
+      requestId: 'older-jsonl',
       beforeSeq: singleMsg.conversation.windowStartSeq,
       windowStartIndex: singleMsg.conversation.windowStartIndex,
       maxSteps: 18,
       allowStepSlice: true
     }, env.webview, env.ctx);
     var olderLoadedMsg = env.posted.find(function isOlder(m) { return m && m.type === 'olderTurnsLoaded'; });
+    at.strictEqual(olderLoadedMsg.requestId, 'older-jsonl');
+    at.strictEqual(olderLoadedMsg.revision, Number(singleMsg.conversation.revision) || 0);
     at.ok(olderLoadedMsg && Array.isArray(olderLoadedMsg.olderMessages) && olderLoadedMsg.olderMessages.length > 0);
 
     env.posted.length = 0;
@@ -477,9 +480,12 @@ export async function runPhase4SlidingWindowTests() {
     env.posted.length = 0;
     await csv.loadAndSendNewerTurns({
       conversationId: jConv.id,
+      requestId: 'tail-jsonl',
       jumpToLatest: true
     }, env.webview, env.ctx);
     var jumpLoadedMsg = env.posted.find(function isJump(m) { return m && m.type === 'newerTurnsLoaded' && m.jumpToLatest; });
+    at.strictEqual(jumpLoadedMsg.requestId, 'tail-jsonl');
+    at.strictEqual(jumpLoadedMsg.revision, Number(singleMsg.conversation.revision) || 0);
     at.ok(jumpLoadedMsg && jumpLoadedMsg.hasMoreNewer === false);
     console.log('Phase 4 Host IPC Service Passed.');
 

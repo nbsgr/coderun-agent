@@ -34,6 +34,7 @@ var _pendingRawPayload = null;
 var _pendingPartialsById = {};
 var _pendingContext = null;
 var pendingWebview = null;
+var pendingReceipts = new Map();
 var _debounceTimer = null;
 var _knownJsonByScope = Object.create(null);
 var _deltaChainsByConvId = Object.create(null);
@@ -337,6 +338,11 @@ export async function saveConversations(message, extensionContext, opts) {
 export function scheduleHostSaveConversations(message, extensionContext, delayMs, webview) {
   if (webview) pendingWebview = webview;
   if (!message || (!message.conversations && !message.partialConversations) || !extensionContext) return;
+  if (webview && message.snapshotReceipt?.token && Array.isArray(message.snapshotReceipt.ids)) {
+    var batch = pendingReceipts.get(webview) || [];
+    batch.push(message.snapshotReceipt);
+    pendingReceipts.set(webview, batch);
+  }
   _pendingContext = extensionContext;
   _flushRetryAttempts = 0;
 
@@ -412,10 +418,13 @@ async function flushPendingConversations(extensionContext, opts) {
   await awaitPendingDeltaChains();
   var targetCtx = extensionContext || _pendingContext;
   var recipient = pendingWebview;
+  var receipts = pendingReceipts;
+  pendingReceipts = new Map();
   var dirtyKeys = Object.keys(_dirtyConversationIds);
   var pendingPartialKeys = Object.keys(_pendingPartialsById);
   if (!dirtyKeys.length && !pendingPartialKeys.length) _pendingRawPayload = null;
   if (!targetCtx || (!_pendingRawPayload && pendingPartialKeys.length === 0)) {
+    for (var [target, tokens] of receipts) reportSnapshotResult(target, { ok: true }, tokens);
     return { flushed: 0, dirtyIds: dirtyKeys };
   }
 
@@ -460,14 +469,22 @@ async function flushPendingConversations(extensionContext, opts) {
   } else {
     _flushRetryAttempts = 0;
   }
-  if (recipient) reportSnapshotResult(recipient, res);
+  for (var [view, batch] of receipts) {
+    if (!res?.ok && !res?.stale && _debounceTimer) {
+      pendingReceipts.set(view, batch.concat(pendingReceipts.get(view) || []));
+    } else {
+      reportSnapshotResult(view, res, batch);
+    }
+  }
+  if (recipient && !receipts.has(recipient)) reportSnapshotResult(recipient, res);
   return { flushed: Math.max(dirtyKeys.length, partialsToWrite.length), dirtyIds: dirtyKeys, result: res };
 }
 
-export function reportSnapshotResult(webview, result) {
+export function reportSnapshotResult(webview, result, receipts) {
   if (!webview) return;
   wr.postWebviewMessage(webview, {
     type: 'conversationSnapshotAck', revisions: result?.revisions || {},
+    receipts: receipts || [], staleIds: result?.staleIds || [],
     error: result?.ok ? null : result?.error || 'Conversation save failed'
   }, '[CHAT]');
 }
@@ -717,14 +734,22 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
   if (!extensionContext || !convId) {
     return { ok: false, error: 'Missing extensionContext or conversationId' };
   }
-  // Drain older snapshots before registering a delta. Never wait for our own queue.
-  await flushChain;
-  if (_pendingPartialsById[convId] || _pendingRawPayload) await flushDirtyConversations(extensionContext);
-  var queueIndexState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
-    ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
-    : null;
-  var serializeGlobalState = !(queueIndexState && queueIndexState.mode === 'file_offloaded' && extensionContext.globalStorageUri);
-  return await enqueueConversationDeltaWrite(convId, runTransaction, serializeGlobalState);
+  try {
+    // Drain older snapshots before registering a delta. Never wait for our own queue.
+    await flushChain;
+    if (_pendingPartialsById[convId] || _pendingRawPayload) await flushDirtyConversations(extensionContext);
+    var queueIndexState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
+      ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
+      : null;
+    var serializeGlobalState = !(queueIndexState && queueIndexState.mode === 'file_offloaded' && extensionContext.globalStorageUri);
+    return await enqueueConversationDeltaWrite(convId, runTransaction, serializeGlobalState);
+  } catch (error) {
+    if (webview) wr.postWebviewMessage(webview, {
+      type: 'conversationDeltaAck', conversationId: convId, committed: false,
+      mutationId: message.delta?.mutationId || message.mutationId, error: error.message
+    }, '[CHAT]');
+    return { ok: false, error: error.message };
+  }
 
   async function runTransaction() {
     if (serializeGlobalState) return await runLockedDeltaSave();
@@ -892,6 +917,16 @@ function rewriteSliceMediaUris(webview, convId, msgs) {
     : msgs;
 }
 
+// Complete the matching request even when no range can be read.
+function reportRangeFailure(webview, message, convId, direction, error) {
+  var reason = error ? 'History read failed. Retry loading the conversation.' : 'Conversation no longer available.';
+  wr.postWebviewMessage(webview, {
+    type: direction + 'TurnsLoaded', conversationId: convId, requestId: message.requestId,
+    jumpToLatest: Boolean(message.jumpToLatest), error: reason
+  }, '[CHAT]');
+  return { ok: false, notFound: !error, error: error?.message || reason };
+}
+
 // Load the preceding batch of older turns/steps for a windowed conversation on scroll or user request
 export async function loadAndSendOlderTurns(message, webview, extensionContext) {
   var convId = (message && (message.conversationId || message.id)) || '';
@@ -918,24 +953,16 @@ export async function loadAndSendOlderTurns(message, webview, extensionContext) 
     }
     if (!sliceRes) {
       var canonicalConv = await loadCanonicalConversationForRange(extensionContext, convId);
-      if (!canonicalConv) {
-        wr.postWebviewMessage(webview, {
-          type: 'olderTurnsLoaded',
-          conversationId: convId,
-          olderMessages: [],
-          windowStartIndex: 0,
-          windowStartSeq: 0,
-          hasMoreOlder: false,
-          totalMessageCount: 0
-        }, '[CHAT]');
-        return { ok: false, notFound: true };
-      }
+      if (!canonicalConv) return reportRangeFailure(webview, message, convId, 'older', null);
       sliceRes = wcm.extractOlderConversationWindow(canonicalConv, sliceOpts);
+      sliceRes.revision = Number(canonicalConv.revision) || 0;
     }
 
     var olderForWebview = rewriteSliceMediaUris(webview, convId, sliceRes.olderMessages);
     wr.postWebviewMessage(webview, {
       type: 'olderTurnsLoaded',
+      requestId: message.requestId,
+      revision: sliceRes.revision,
       conversationId: convId,
       olderMessages: olderForWebview,
       windowStartIndex: sliceRes.windowStartIndex,
@@ -953,7 +980,7 @@ export async function loadAndSendOlderTurns(message, webview, extensionContext) 
     };
   } catch (olderErr) {
     console.error('[CHAT] Failed loading older turns for ' + convId + ':', olderErr ? olderErr.message : olderErr);
-    return { ok: false, error: olderErr ? olderErr.message : 'Older turns load failed' };
+    return reportRangeFailure(webview, message, convId, 'older', olderErr);
   }
 }
 
@@ -982,28 +1009,16 @@ export async function loadAndSendNewerTurns(message, webview, extensionContext) 
     }
     if (!sliceRes) {
       var canonicalConv = await loadCanonicalConversationForRange(extensionContext, convId);
-      if (!canonicalConv) {
-        wr.postWebviewMessage(webview, {
-          type: 'newerTurnsLoaded',
-          conversationId: convId,
-          newerMessages: [],
-          windowStartIndex: 0,
-          windowStartSeq: 0,
-          windowEndIndex: 0,
-          windowEndSeq: 0,
-          hasMoreOlder: false,
-          hasMoreNewer: false,
-          totalMessageCount: 0,
-          jumpToLatest: Boolean(message.jumpToLatest)
-        }, '[CHAT]');
-        return { ok: false, notFound: true };
-      }
+      if (!canonicalConv) return reportRangeFailure(webview, message, convId, 'newer', null);
       sliceRes = wcm.extractNewerConversationWindow(canonicalConv, sliceOpts);
+      sliceRes.revision = Number(canonicalConv.revision) || 0;
     }
 
     var newerForWebview = rewriteSliceMediaUris(webview, convId, sliceRes.newerMessages);
     var payload = {
       type: 'newerTurnsLoaded',
+      requestId: message.requestId,
+      revision: sliceRes.revision,
       conversationId: convId,
       newerMessages: newerForWebview,
       windowEndIndex: sliceRes.windowEndIndex,
@@ -1021,7 +1036,7 @@ export async function loadAndSendNewerTurns(message, webview, extensionContext) 
     return Object.assign({ ok: true }, payload);
   } catch (newerErr) {
     console.error('[CHAT] Failed loading newer turns for ' + convId + ':', newerErr ? newerErr.message : newerErr);
-    return { ok: false, error: newerErr ? newerErr.message : 'Newer turns load failed' };
+    return reportRangeFailure(webview, message, convId, 'newer', newerErr);
   }
 }
 
@@ -1151,6 +1166,7 @@ export async function clearAllConversationsOnHost(extensionContext) {
     throw error;
   }
   if (result.ok) {
+    pendingReceipts.clear();
     _dirtyConversationIds = {};
     _pendingPartialsById = {};
     _pendingRawPayload = null;

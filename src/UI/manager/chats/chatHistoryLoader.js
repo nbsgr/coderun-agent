@@ -558,7 +558,6 @@ export function prependOlderHistoryTurns(conv, uniqueOlder, metaMsg) {
   var chatCtx = (typeof window !== 'undefined' && window._activeChatCtx) ? window._activeChatCtx : null;
   if (!chatCtx || !conv || chatCtx.convId !== conv.id || !chatCtx.msgList) return;
   var ws = sw.ensureSlidingWindowState(chatCtx);
-  if (ws) ws.pendingOlder = false;
   var msgList = chatCtx.msgList;
   var prevHeight = msgList.scrollHeight || 0;
   var prevTop = msgList.scrollTop || 0;
@@ -658,7 +657,6 @@ export function appendNewerHistoryTurns(conv, uniqueNewer, metaMsg) {
   var chatCtx = (typeof window !== 'undefined' && window._activeChatCtx) ? window._activeChatCtx : null;
   if (!chatCtx || !conv || chatCtx.convId !== conv.id || !chatCtx.msgList) return;
   var ws = sw.ensureSlidingWindowState(chatCtx);
-  if (ws) ws.pendingNewer = false;
   var msgList = chatCtx.msgList;
 
   if (metaMsg && metaMsg.jumpToLatest) {
@@ -666,11 +664,6 @@ export function appendNewerHistoryTurns(conv, uniqueNewer, metaMsg) {
     loadHistory(chatCtx, msgList, conv.messages || []);
     msgList._hasMoreNewerWindow = Boolean(conv.hasMoreNewer);
     cx.scrollBottom(msgList, true);
-    if (typeof chatCtx._onPostJumpToLatest === 'function') {
-      var pendingCb = chatCtx._onPostJumpToLatest;
-      chatCtx._onPostJumpToLatest = null;
-      pendingCb();
-    }
     return;
   }
 

@@ -17,3 +17,8 @@ export function settle(id, mutationId, rejected) {
   if (receipts && receipts.delete(mutationId) && !receipts.size) pending.delete(id);
   if (rejected) failed.add(id);
 }
+
+// A failed draft remains protected until explicit reload or removal.
+export function hasDraft(id) {
+  return pending.has(id) || failed.has(id);
+}
