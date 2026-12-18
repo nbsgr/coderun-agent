@@ -2,6 +2,16 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.0.5] - 2026-12-18
+
+### Chat history
+- Keep unsaved messages in memory while saves are pending or after a save fails.
+- Ignore outdated history replies and allow retries after a failed or timed-out request.
+- Wait for the latest history before sending a prompt or continuing a conversation.
+
+### Provider settings
+- Preserve legacy API keys for retry when VS Code SecretStorage is unavailable.
+
 ## [2.0.4] - 2026-12-18
 
 ### Chat history and recovery

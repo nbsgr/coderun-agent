@@ -7,7 +7,7 @@ import * as fs from 'fs';
 import * as pa from 'path';
 import * as ur from 'url';
 
-var DEFAULT_EXTENSION_VERSION = '2.0.4';
+var DEFAULT_EXTENSION_VERSION = '2.0.5';
 var _cachedExtensionVersion = '';
 
 // Read the active CodeRun version string from package.json once per process.
