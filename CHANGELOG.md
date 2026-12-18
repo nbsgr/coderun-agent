@@ -2,6 +2,17 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.0.4] - 2026-12-18
+
+### Chat history and recovery
+- Prevent stale subagent and terminal updates from marking completed chats as interrupted.
+- Recover missing response text, reasoning and tool arguments from provider completion events.
+- Restore interrupted chat deletions and merge execution traces across VS Code windows.
+
+### Permissions and file safety
+- Match permission decisions to individual requests and wait for host confirmation.
+- Protect later manual edits when undoing file changes recorded by this release.
+
 ## [2.0.3] - 2026-12-17
 
 ### Chat and subagent recovery
