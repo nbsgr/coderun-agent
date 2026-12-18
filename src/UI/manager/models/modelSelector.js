@@ -2,6 +2,7 @@
 // Fetches provider model catalogs, checks backend health and manages pins.
 // Pure functions, traditional function declarations only.
 
+import * as mn from './chatModelNotice.js';
 import * as mc from './modelConnectionStatus.js';
 import * as cs from '../dashboard/conversationStore.js';
 import * as ds from '../dashboard/dashboardState.js';
@@ -192,7 +193,14 @@ function createModelItemElement(modelName, providerName, isPinned) {
     else if (/(?:^|[-_])image(?:[-_]|$)|dall-?e|imagen|flux|stable-diffusion|sdxl/i.test(modelName)) mod = 'image';
     else if (/(?:^|[-_])embed(?:ding)?(?:[-_]|$)|text-similarity|bge-/i.test(modelName)) mod = 'embedding';
   }
-  if (mod === 'image') {
+  mod = ds.blockedChatModality(modelName, providerName) || mod;
+  if (mod === 'decision') {
+    var badgeDecision = document.createElement("span");
+    badgeDecision.className = "cr-model-badge cr-badge-decision";
+    badgeDecision.textContent = "\u2696\uFE0F Decision";
+    badgeDecision.title = "Decision generation only. Select a language model for chat.";
+    item.appendChild(badgeDecision);
+  } else if (mod === 'image') {
     var badgeImg = document.createElement("span");
     badgeImg.className = "cr-model-badge cr-badge-image";
     badgeImg.textContent = "🖼️ Image";
@@ -208,7 +216,7 @@ function createModelItemElement(modelName, providerName, isPinned) {
     var badgeEmb = document.createElement("span");
     badgeEmb.className = "cr-model-badge cr-badge-embedding";
     badgeEmb.textContent = "🔍 Embed";
-    badgeEmb.title = "Embedding Model";
+    badgeEmb.title = "Embedding generation only. Select a language model for chat.";
     item.appendChild(badgeEmb);
   }
 
@@ -425,24 +433,9 @@ export function updateModelSelectValue() {
       modelInput.value = ds.state.selectedModel || "";
       modelInput.placeholder = "Select model...";
       modelInput.disabled = false;
-
-      var curMod = (ds.state.modelModalities && ds.state.modelModalities[ds.modelMetadataKey(ds.state.selectedModel)]) || '';
-      if (!curMod) {
-        if (/(?:^|[-_])video(?:[-_]|$)|sora|kling/i.test(ds.state.selectedModel || '')) curMod = 'video';
-        else if (/(?:^|[-_])image(?:[-_]|$)|dall-?e|flux/i.test(ds.state.selectedModel || '')) curMod = 'image';
-      }
-      var promptTextarea = document.getElementById("promptInput");
-      if (promptTextarea) {
-        if (curMod === 'image') {
-          promptTextarea.placeholder = "Describe the image you want to generate...";
-        } else if (curMod === 'video') {
-          promptTextarea.placeholder = "Describe the video you want to generate...";
-        } else {
-          promptTextarea.placeholder = "Ask anything...";
-        }
-      }
     }
   }
+  mn.syncChatModel(window._activeChatCtx, ds.state.selectedModel);
 }
 
 export { updateModelStatus } from './modelConnectionStatus.js';

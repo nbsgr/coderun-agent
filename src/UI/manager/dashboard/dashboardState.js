@@ -143,6 +143,28 @@ export function modelMetadataKey(modelName, provider) {
   return JSON.stringify([provider || state.selectedProvider || state.provider || state.settings?.provider || 'ollama', modelName]);
 }
 
+// The provider may return only IDs or an older cached chat classification.
+export function blockedChatModality(modelName, provider) {
+  var modality = state.modelModalities?.[modelMetadataKey(modelName, provider)];
+  if (modality === 'decision' || modality === 'embedding') return modality;
+  if (modality && modality !== 'chat') return '';
+  if (/^(?:subquadratic\/)?subq-snap-1\.3(?:$|:)/i.test(modelName || '')) return 'decision';
+  if (/(?:^|[-_/])embed(?:dings?)?(?:[-_:/.]|$)|text-similarity|bge-/i.test(modelName || '')) return 'embedding';
+  return '';
+}
+
+export function getPromptPlaceholder(model, provider) {
+  if (blockedChatModality(model, provider)) return 'Select a language model for chat...';
+  var modality = state.modelModalities?.[modelMetadataKey(model, provider)];
+  if (!modality) {
+    if (/(?:^|[-_])video(?:[-_]|$)|sora|kling/i.test(model || '')) modality = 'video';
+    else if (/(?:^|[-_])image(?:[-_]|$)|dall-?e|flux/i.test(model || '')) modality = 'image';
+  }
+  if (modality === 'image') return 'Describe the image you want to generate...';
+  if (modality === 'video') return 'Describe the video you want to generate...';
+  return 'Ask anything...';
+}
+
 export function getModelContextWindow(modelName, provider) {
   if (!modelName || !state.modelContextWindows) return null;
   return state.modelContextWindows[modelMetadataKey(modelName, provider)] || null;

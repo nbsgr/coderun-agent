@@ -2,6 +2,7 @@
 // Renders welcome screen hero cards, user/bot bubbles, thinking blocks, sources, and continue bars.
 // Pure functions, traditional function declarations only.
 
+import * as mn from '../models/chatModelNotice.js';
 import * as cx from './chatContextState.js';
 
 // ==========================================
@@ -529,7 +530,10 @@ export function appendContinueButton(chatCtx, parent) {
 }
 
 function handleContinueClick(btnContainer, chatCtx) {
+  if (mn.syncChatModel(chatCtx, window.getDashboardModel?.() || chatCtx.model, window.getDashboardProvider?.(), true)) return;
   var parent = btnContainer ? btnContainer.parentNode : null;
+  // History replay replaces the live bubble. Resume in the mounted one.
+  if (parent && chatCtx.S) chatCtx.S.botBody = parent;
   var statusBadge = cx.mk('div', 'cr-continue-status');
   statusBadge.innerHTML = '<span class="cr-continue-status-icon">↻</span><span>Continue</span>';
   if (parent) {

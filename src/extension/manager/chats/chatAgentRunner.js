@@ -2,6 +2,8 @@
 // Manages active agent runs, abort controllers, streaming agent events, and stop controls.
 // Pure functions, traditional function declarations only.
 
+import * as redactor from '../traces/traceRedactor.js';
+import * as classifier from '../../providers/modelClassifier.js';
 import * as vt from './commit/verifyTurn.js';
 import * as cr from 'node:crypto';
 import * as oj from '../../repository/chats/journal/openTurnJournal.js';
@@ -192,6 +194,20 @@ export async function startChatSession(message, webview, extensionContext) {
       return;
     }
 
+    var modality = classifier.extractModelModality(providerConfig.model);
+    var modelError = classifier.chatModelError(providerConfig.model, modality);
+    if (modelError) {
+      wr.postWebviewMessage(webview, {
+        type: 'agentEvent',
+        event: {
+          type: 'stream_error', sessionId: convSessionId, runId, nonRetryable: true,
+          blockedModel: providerConfig.model, blockedModality: modality, provider: providerConfig.provider,
+          error: modelError
+        }
+      }, '[CHAT]');
+      return;
+    }
+
     if (cf.needsApiKey(providerConfig.provider) && !providerConfig.apiKey) {
       wr.postWebviewMessage(webview, {
         type: 'agentEvent',
@@ -266,6 +282,8 @@ export async function startChatSession(message, webview, extensionContext) {
       compactCheckpoint: message.compactCheckpoint || null
     });
 
+    // Failure notices belong to the transcript only, never to the provider conversation.
+    if (Array.isArray(history)) history = history.filter(isProviderMessage);
     var archivePruneInFlight = false;
     async function flushLiveArchiveAndPrune(liveSessionCtx, nextRec) {
       if (archivePruneInFlight || !liveSessionCtx || !extensionContext || !extensionContext.globalStorageUri || !convSessionId) {
@@ -390,7 +408,17 @@ export async function startChatSession(message, webview, extensionContext) {
     }, '[CHAT]');
   } catch (err) {
     console.error('[EXTENSION] Agent error:', err);
-    var errMsg = err ? (err.message || String(err)) : 'Unknown error';
+    var errMsg = redactor.redactSensitiveData(String(err?.message || err || 'Unknown error'));
+    var mismatch = /is an? (decision|embedding) model|use the (decision|embedding) generation api/i.exec(errMsg);
+    var blockedModality = mismatch ? (mismatch[1] || mismatch[2]).toLowerCase() : '';
+    var nonRetryable = Boolean(blockedModality) || err?.status === 400;
+    if (journal && !savingTurn && !abortCtrl?.stopped) {
+      try {
+        journal.record('turn_error', { error: errMsg, nonRetryable });
+      } catch (recordError) {
+        console.warn('[CHAT] Could not record turn error:', recordError.message);
+      }
+    }
     if (convSessionId) {
       try {
         var failedTrace = et.finishRun(convSessionId, 'failed', { error: errMsg });
@@ -408,7 +436,8 @@ export async function startChatSession(message, webview, extensionContext) {
       type: 'agentEvent',
       event: {
         type: 'stream_error', sessionId: convSessionId, runId,
-        error: errMsg, saveFailed: savingTurn, stopped: Boolean(abortCtrl?.stopped),
+        error: errMsg, nonRetryable, blockedModality, blockedModel: blockedModality ? providerConfig?.model : undefined,
+        provider: providerConfig?.provider, saveFailed: savingTurn, stopped: Boolean(abortCtrl?.stopped),
         isAuthError: Boolean(err && err.isAuthError),
         isCaptcha: Boolean(err && err.isCaptcha),
         captchaUrl: (err && err.captchaUrl) || ''
@@ -441,6 +470,10 @@ export async function startChatSession(message, webview, extensionContext) {
       resolveRunDone();
     }
   }
+}
+
+function isProviderMessage(message) {
+  return !message?.turnError;
 }
 
 export function stopChatSession(message) {

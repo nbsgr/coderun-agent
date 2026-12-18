@@ -2,6 +2,8 @@
 // Builds the chat workspace DOM, mounts conversation contexts, and registers chat hooks.
 // Pure functions, traditional function declarations only.
 
+import * as mn from '../models/chatModelNotice.js';
+import * as ds from '../dashboard/dashboardState.js';
 import * as sc from './showCommitState.js';
 import * as cb from './chatBubbles.js';
 import * as cx from './chatContextState.js';
@@ -43,6 +45,10 @@ function buildShell() {
         '<div class="cr-img-preview" style="display:none">' +
           '<img class="cr-preview-img" src="" alt=""/>' +
           '<button type="button" class="cr-clear-img-btn" title="Remove">' + cx.I.close + '</button>' +
+        '</div>' +
+        '<div class="cr-model-notice" hidden>' +
+          '<span class="cr-model-notice-text" role="status" aria-live="polite"></span>' +
+          '<button type="button" class="cr-model-notice-action">Choose a language model</button>' +
         '</div>' +
         '<div class="cr-composer-row">' +
           '<button type="button" class="cr-attach-btn" title="Attach image">' + cx.I.attach + '</button>' +
@@ -215,6 +221,7 @@ export function renderChatSpace(container, conversation, options) {
       onStreamError: onStreamError,
       msgList: msgList,
       input: input,
+      modelNotice: container.querySelector('.cr-model-notice'),
       sendBtn: sendBtn,
       attachBtn: attachBtn,
       fileInput: fileInput,
@@ -563,6 +570,7 @@ export function renderChatSpace(container, conversation, options) {
     }
     window._chatCtxRegistry[convId] = chatCtx;
     window._activeChatCtx = chatCtx;
+    mn.syncChatModel(chatCtx, ds.getDashboardModel() || chatCtx.model);
     sc.showCommitState(chatCtx, chatCtx.S.commitState);
     cx.syncShortcutHints(container);
   } catch (e) {

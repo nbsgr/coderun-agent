@@ -17,7 +17,7 @@ import * as cs from '../../src/extension/manager/chats/conversationsService.js';
 tl.registerAllTools();
 
 // Supply deterministic provider chunks and capture only outbound IPC events.
-async function runOfflineTurn(suffix, echo) {
+async function runOfflineTurn(suffix, echo, failureModel) {
   var root = await fs.mkdtemp(pa.join(os.tmpdir(), 'coderun-offline-'));
   var previous = globalThis.fetch;
   var values = {};
@@ -29,6 +29,7 @@ async function runOfflineTurn(suffix, echo) {
   async function update(key, value) { values[key] = value; }
   async function postMessage(message) {
     if (message.event) events.push(message.event);
+    if (message.type === 'recoveredTurn') events.push(message);
     if (message.event?.type === 'requestPermission') {
       function acceptFixtureRead() {
         pm.resolvePermission(message.event.id, true, { requestId: message.event.requestId }, 'offline');
@@ -38,6 +39,11 @@ async function runOfflineTurn(suffix, echo) {
     return true;
   }
   async function provider() {
+    if (failureModel) {
+      calls++;
+      var label = failureModel === 'opaque-vector' ? 'an embedding' : 'a decision';
+      return Response.json({ error: { message: 'This is ' + label + ' model, not a language model.', type: 'invalid_request_error' } }, { status: 400 });
+    }
     var body = '';
     var chunks = [{ reasoning_content: 'first ' }, { reasoning_content: 'second' }, { content: 'answer' }];
     if (suffix) chunks.push({ reasoning_content: suffix, content: suffix });
@@ -63,8 +69,37 @@ async function runOfflineTurn(suffix, echo) {
   globalThis.fetch = provider;
   try {
     await ar.startChatSession({ conversationId: 'offline', promptId: 'prompt-1', provider: 'ollama',
-      workspaceFolder: root, model: 'fixture', contextWindow: 32768, history: [], message: '  hi\n' }, { postMessage }, context);
+      workspaceFolder: root, model: failureModel || 'fixture', contextWindow: 32768, history: [], message: '  hi\n' }, { postMessage }, context);
     var end = events.at(-1);
+    if (failureModel) {
+      var expected = failureModel === 'opaque-vector' || failureModel === 'alibaba/qwen3-embedding-0.6b' ? 'embedding' : 'decision';
+      if (failureModel === 'subquadratic/subq-snap-1.3' || failureModel === 'alibaba/qwen3-embedding-0.6b') {
+        at.equal(end.blockedModality, expected);
+        at.equal(calls, 0);
+        at.equal(end.type, 'stream_error');
+        at.equal(end.nonRetryable, true);
+        return;
+      }
+      at.equal(calls, 1);
+      at.equal(events.at(-2).type, 'stream_error');
+      at.equal(events.at(-2).blockedModel, failureModel);
+      at.equal(events.at(-2).blockedModality, expected);
+      at.equal(events.at(-2).nonRetryable, true);
+      at.equal(end.type, 'recoveredTurn');
+      var transcript = (await ca.loadSingleOffloadedConversation(context, 'offline')).messages;
+      at.equal(transcript.length, 2);
+      at.equal(transcript[0].content, '  hi\n');
+      at.equal(transcript[1].turnError, true);
+      at.ok(transcript[1].error.includes(expected + ' model'));
+      at.equal(transcript[1].nonRetryable, true);
+      var recovered = { conversation: { id: 'offline', messages: [transcript[0]] } };
+      ad.applyTurnDelta(recovered, end);
+      ad.applyTurnDelta(recovered, end);
+      at.equal(recovered.conversation.messages.length, 2);
+      at.equal(recovered.conversation.messages[1].error, transcript[1].error);
+      await cs.deleteConversationOnHost(context, 'offline');
+      return;
+    }
     at.equal(end?.type, 'stream_end', end?.error);
     at.equal(end.sessionId, 'offline');
     at.equal(end.committed, true);
@@ -122,3 +157,15 @@ async function checkLateSnapshot() {
   await runOfflineTurn('', true);
 }
 ts.test('stale child completion snapshots cannot interrupt a verified host turn', checkLateSnapshot);
+
+async function checkFailedTurn() {
+  await runOfflineTurn('', true, 'subquadratic/subq-snap-1.3');
+  await runOfflineTurn('', true, 'unknown-fixture');
+}
+ts.test('decision model preflight blocks requests and unexpected HTTP 400 survives recovery', checkFailedTurn);
+
+async function checkEmbeddingTurn() {
+  await runOfflineTurn('', true, 'alibaba/qwen3-embedding-0.6b');
+  await runOfflineTurn('', true, 'opaque-vector');
+}
+ts.test('embedding preflight blocks chat and unknown embedding errors survive recovery', checkEmbeddingTurn);

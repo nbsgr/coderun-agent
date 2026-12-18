@@ -6,6 +6,7 @@ import * as ad from './applyTurnDelta.js';
 import * as sc from './showCommitState.js';
 import * as sp from './scheduleThinkingPaint.js';
 import * as cb from './chatBubbles.js';
+import * as mn from '../models/chatModelNotice.js';
 import * as cx from './chatContextState.js';
 import * as ck from '../diffs/checkpointRenderer.js';
 import * as df from '../diffs/diffCardRenderer.js';
@@ -343,7 +344,7 @@ function handleStreamError(chatCtx, err, ev) {
   }
   if (S && S.botBody) {
     cb.appendBotCopyButton(S.botBody, S.fullResponse || errMsg, Date.now());
-    cb.appendContinueButton(chatCtx, S.botBody);
+    if (!ev?.nonRetryable) cb.appendContinueButton(chatCtx, S.botBody);
   }
   qb.clearQuestionBanner(chatCtx);
   pm.clearAllPendingControls(chatCtx, '✗ Cancelled');
@@ -609,6 +610,7 @@ export function doSend(chatCtx) {
     var currentWorkspace = (window.getDashboardWorkspace ? window.getDashboardWorkspace() : '') || workspace;
     var currentBaseUrl = (window.getDashboardBaseUrl ? window.getDashboardBaseUrl() : '') || baseUrl;
 
+    if (mn.syncChatModel(chatCtx, currentModel, currentProvider, true)) return;
     chatCtx.model = currentModel;
     window.currentModel = currentModel;
     if (conversation) conversation.model = currentModel;
@@ -684,6 +686,7 @@ export function doSend(chatCtx) {
       var sliceLen = conversation.messages.length - 1;
       for (var hi = 0; hi < sliceLen; hi++) {
         var m = conversation.messages[hi];
+        if (m.turnError) continue;
         var h = { 
           role: m.role, 
           content: m.content || '',
@@ -787,6 +790,7 @@ export function doContinue(chatCtx) {
     var currentWorkspace = (window.getDashboardWorkspace ? window.getDashboardWorkspace() : '') || workspace;
     var currentBaseUrl = (window.getDashboardBaseUrl ? window.getDashboardBaseUrl() : '') || baseUrl;
 
+    if (mn.syncChatModel(chatCtx, currentModel, currentProvider, true)) return;
     chatCtx.model = currentModel;
     window.currentModel = currentModel;
     if (conversation) conversation.model = currentModel;
@@ -843,6 +847,7 @@ export function doContinue(chatCtx) {
     if (conversation.messages && conversation.messages.length && !useHostAuthoritative) {
       for (var hi = 0; hi < conversation.messages.length; hi++) {
         var m = conversation.messages[hi];
+        if (m.turnError) continue;
         var h = { 
           role: m.role, 
           content: m.content || '',

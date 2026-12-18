@@ -23,6 +23,8 @@ import * as tv from '../../manager/traces/tracesView.js';
 // ==========================================
 
 var _healthUiFlushTimer = null;
+// Some catalogs only return IDs. Keep explicit provider rejections through later refreshes.
+var reportedModalities = new Map();
 
 function flushHealthUiUpdates() {
   if (_healthUiFlushTimer) {
@@ -201,14 +203,15 @@ export function handleWindowMessage(event) {
             ds.state.modelContextWindows[ds.modelMetadataKey(mId, currentProv)] = ctx;
           }
           if (mId) {
-            var modVal = item.modality || '';
+            var modVal = item.modality || (item.type === 'decision' || item.type === 'embedding' ? item.type : '');
             if (!modVal) {
               if (/(?:^|[-_])video(?:[-_]|$)|sora|kling|runway|cogvideo|luma|pika/i.test(mId)) modVal = 'video';
               else if (/(?:^|[-_])image(?:[-_]|$)|dall-?e|imagen|flux|stable-diffusion|sdxl/i.test(mId)) modVal = 'image';
               else if (/(?:^|[-_])embed(?:ding)?(?:[-_]|$)|text-similarity|bge-/i.test(mId)) modVal = 'embedding';
               else modVal = 'chat';
             }
-            ds.state.modelModalities[ds.modelMetadataKey(mId, currentProv)] = modVal;
+            var modelKey = ds.modelMetadataKey(mId, currentProv);
+            ds.state.modelModalities[modelKey] = reportedModalities.get(modelKey) || modVal;
           }
         } else if (item) {
           var itemStr = String(item);
@@ -217,7 +220,8 @@ export function handleWindowMessage(event) {
           if (/(?:^|[-_])video(?:[-_]|$)|sora|kling|runway|cogvideo|luma|pika/i.test(itemStr)) modVal2 = 'video';
           else if (/(?:^|[-_])image(?:[-_]|$)|dall-?e|imagen|flux|stable-diffusion|sdxl/i.test(itemStr)) modVal2 = 'image';
           else if (/(?:^|[-_])embed(?:ding)?(?:[-_]|$)|text-similarity|bge-/i.test(itemStr)) modVal2 = 'embedding';
-          ds.state.modelModalities[ds.modelMetadataKey(itemStr, currentProv)] = modVal2;
+          var stringKey = ds.modelMetadataKey(itemStr, currentProv);
+          ds.state.modelModalities[stringKey] = reportedModalities.get(stringKey) || modVal2;
         }
       }
       ds.state.modelsByProvider[currentProv] = parsedModels;
@@ -308,7 +312,14 @@ export function handleWindowMessage(event) {
     }
   }
   if (message.type === "agentEvent" && message.event && message.event.type === "stream_error") {
-    var activeId = ds.state.activeConversationId;
+    var activeId = message.event.sessionId || ds.state.activeConversationId;
+    var blocked = message.event.blockedModality;
+    if (message.event.blockedModel && (blocked === 'decision' || blocked === 'embedding')) {
+      var blockedKey = ds.modelMetadataKey(message.event.blockedModel, message.event.provider);
+      reportedModalities.set(blockedKey, blocked);
+      ds.state.modelModalities[blockedKey] = blocked;
+      scheduleHealthUiFlush();
+    }
     var rawErr = message.event.error;
     var errMsg = rawErr
       ? (typeof rawErr === "string" ? rawErr : (rawErr.message || JSON.stringify(rawErr)))

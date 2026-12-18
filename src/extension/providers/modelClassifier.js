@@ -1,10 +1,27 @@
-// modelClassifier.js — Classifies model modalities (chat, image, video, embedding, audio)
+// modelClassifier.js — Classifies model modalities (chat, image, video, embedding, audio, decision)
 // Implements Strategy 1 (Provider metadata inspection) with deterministic token fallbacks.
 
 export function extractModelModality(rawModelOrId) {
   if (!rawModelOrId) return 'chat';
   var m = typeof rawModelOrId === 'object' ? rawModelOrId : { id: String(rawModelOrId) };
   var id = String(m.id || m.name || '').toLowerCase();
+
+  // Decision and embedding endpoints cannot serve language-model turns, even with text inputs.
+  var outputs = m.architecture?.output_modalities || m.output_modalities;
+  var fields = [m.type, m.modality, m.task, m.architecture?.modality];
+  for (var list of [m.modalities, outputs]) {
+    if (!Array.isArray(list)) continue;
+    for (var output of list) {
+      var kind = String(output).toLowerCase();
+      if (kind === 'decision') return kind;
+      if (kind === 'embedding' || kind === 'embeddings') return 'embedding';
+    }
+  }
+  for (var field of fields) {
+    if (/(?:^|->|^text-to-)embeddings?$/i.test(String(field || '').trim())) return 'embedding';
+    if (/(?:^|->|^text-to-)decision(?:[-_]generation)?$/i.test(String(field || '').trim())) return 'decision';
+  }
+  if (/^(?:subquadratic\/)?subq-snap-1\.3(?:$|:)/i.test(id)) return 'decision';
 
   // 1. Direct type field from provider (Strategy 1)
   if (m.type) {
@@ -48,7 +65,7 @@ export function extractModelModality(rawModelOrId) {
   if (/(?:^|[-_])image(?:[-_]|$)|dall-?e|imagen|flux|stable-diffusion|sdxl/i.test(id)) {
     return 'image';
   }
-  if (/(?:^|[-_])embed(?:ding)?(?:[-_]|$)|text-similarity|bge-/i.test(id)) {
+  if (/(?:^|[-_/])embed(?:dings?)?(?:[-_:/.]|$)|text-similarity|bge-/i.test(id)) {
     return 'embedding';
   }
   if (/(?:^|[-_])whisper(?:[-_]|$)|tts|audio|speech/i.test(id)) {
@@ -56,6 +73,12 @@ export function extractModelModality(rawModelOrId) {
   }
 
   return 'chat';
+}
+
+export function chatModelError(model, modality) {
+  if (modality !== 'decision' && modality !== 'embedding') return '';
+  var label = modality === 'embedding' ? 'an embedding' : 'a decision';
+  return model + ' is ' + label + ' model. Select a language model for chat.';
 }
 
 export function isLocalEndpoint(config) {

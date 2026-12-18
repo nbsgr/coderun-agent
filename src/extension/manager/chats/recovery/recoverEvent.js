@@ -55,5 +55,12 @@ export function recoverEvent(state, event) {
     if (!state.messages.has(partial.msgId)) state.messages.set(partial.msgId, partial);
   }
   if (event.type === 'tool_calls') state.batches.push(data);
+  if (event.type === 'turn_error' && data?.error) {
+    state.failure = {
+      role: 'assistant', kind: 'assistant', turnError: true, status: 'failed', msgId: state.run + '-error',
+      runId: state.run, timestamp: event.time, content: '', error: data.error,
+      nonRetryable: Boolean(data.nonRetryable)
+    };
+  }
   if (event.type === 'committed') state.finished = true;
 }

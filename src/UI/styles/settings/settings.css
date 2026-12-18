@@ -245,6 +245,12 @@
   border: 1px solid rgba(236, 72, 153, 0.3);
 }
 
+.cr-badge-decision {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
 .cr-badge-embedding {
   background: rgba(59, 130, 246, 0.15);
   color: #60a5fa;

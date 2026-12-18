@@ -867,6 +867,34 @@
 
 .cr-clear-img-btn:hover { color: #f48771; background: rgba(244,71,71,0.12); }
 
+.cr-model-notice {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-inline-start: 3px solid var(--vscode-editorWarning-foreground, #e5ac42);
+  border-radius: 4px;
+  background: var(--vscode-textBlockQuote-background, rgba(128, 128, 128, 0.1));
+  color: var(--vscode-foreground, inherit);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.cr-model-notice-action {
+  display: block;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vscode-textLink-foreground, #54b5fa);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cr-model-notice-action:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, currentColor);
+}
+
 .cr-composer-row {
   display: flex;
   align-items: flex-end;

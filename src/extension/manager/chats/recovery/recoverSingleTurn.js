@@ -19,6 +19,8 @@ export async function recoverSingleTurn(context, save, file) {
   var records = [];
   if (!state.finished) {
     rt.reconcileRecoveredTools(state);
+    // Append after reconciliation so a failed turn never owns pending tool results.
+    if (state.failure) state.messages.set(state.failure.msgId, state.failure);
     records = Array.from(state.messages.values());
     if (records.length) {
       var result = await save({ conversationId: state.id, delta: { upsertMessages: records } }, null, context);

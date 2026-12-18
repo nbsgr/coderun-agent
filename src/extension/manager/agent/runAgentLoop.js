@@ -12,7 +12,7 @@ import * as events from '../../agents/state/events.js';
 import * as agentState from '../../agents/state/agentState.js';
 import * as runtime from '../../agents/state/runtime.js';
 import * as executionTrace from '../../execution/executionTrace.js';
-import { extractModelModality } from '../../providers/modelClassifier.js';
+import { chatModelError, extractModelModality } from '../../providers/modelClassifier.js';
 import { createTokenManager } from '../../agents/state/tokenManager.js';
 import * as contextEngine from '../../agents/prompt/contextEngine.js';
 import * as mediaRuntime from '../../agents/orchestration/mediaRuntime.js';
@@ -305,6 +305,8 @@ export async function runAgentLoop(userPrompt, config, options) {
 
   // Note: mediaRuntime.handleDirectGeneration handles messages.push(assistantMediaMsg); and sendHistoryUpdate();
   var selectedModality = extractModelModality(config.model);
+  var modelError = chatModelError(config.model, selectedModality);
+  if (modelError) throw new Error(modelError);
   if (selectedModality === 'image') {
     console.log('[AGENT LOOP] Direct Image Generation triggered for model: ' + config.model);
   } else if (selectedModality === 'video') {
