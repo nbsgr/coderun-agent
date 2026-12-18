@@ -2,6 +2,13 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.0.7] - 2026-12-18
+
+### Model selection and chat recovery
+- Label decision and embedding models in the dropdown and block chat requests to them.
+- Show an inline warning with a model picker and keep the draft intact when switching models.
+- Preserve provider errors when chat history reloads and show retry controls only for retryable failures.
+
 ## [2.0.6] - 2026-12-18
 
 ### Security and reliability
