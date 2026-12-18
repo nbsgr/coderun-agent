@@ -1,6 +1,8 @@
 // ==========================================
 // DURABLE TURN EVENT WRITER
 // ==========================================
+import * as gb from '../locking/storageBarrier.js';
+import * as rc from './removeConversation.js';
 import * as ot from './observeTurn.js';
 import * as fs from 'node:fs/promises';
 import * as pa from 'node:path';
@@ -14,6 +16,14 @@ var active = new Map();
 export async function openTurnJournal(context, conversationId, runId, child = false) {
   var root = ca.resolveChatsDir(context && context.globalStorageUri);
   if (!root) return null;
+  async function openWhileProtected() {
+    await rc.assertWritable(root, conversationId);
+    return createWriter(root, context, conversationId, runId, child);
+  }
+  return gb.withChatLane(root, conversationId, openWhileProtected);
+}
+
+async function createWriter(root, context, conversationId, runId, child) {
   var prefix = cr.createHash('sha256').update(conversationId).digest('hex');
   var dir = pa.join(root, 'journal');
   await fs.mkdir(dir, { recursive: true });

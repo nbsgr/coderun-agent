@@ -451,6 +451,9 @@ export async function runSubagentTests(ctx) {
 
   // --- TEST 59: Multi-Location Execution Trace Persistence, Subagent Trace Integration & Dropdown Rendering ---
   console.log('--- TEST 59: Multi-Location Execution Trace Persistence, Subagent Trace Integration & Dropdown Rendering ---');
+  // Fallback storage deliberately survives restarts. Use a separate identity per test run.
+  var session59 = 'sess_suite_59_' + path.basename(path.dirname(testDir));
+  var child59 = 'child_' + session59;
   var testStorageDir59 = path.join(testDir, 'global_storage_59');
   if (fs.existsSync(testStorageDir59)) {
     fs.rmSync(testStorageDir59, { recursive: true, force: true });
@@ -458,17 +461,17 @@ export async function runSubagentTests(ctx) {
   executionTrace.setDefaultStoragePath(testStorageDir59);
 
   // 1. Main agent execution trace lifecycle & multi-location disk save
-  var mainTrace59 = executionTrace.startRun('sess_suite_59', null, 'Build feature architecture', {}, 'qwen2.5-coder', 'ollama', false, { agentId: 'root', role: 'architect', name: 'Root Architect' });
+  var mainTrace59 = executionTrace.startRun(session59, null, 'Build feature architecture', {}, 'qwen2.5-coder', 'ollama', false, { agentId: 'root', role: 'architect', name: 'Root Architect' });
   assert.strictEqual(mainTrace59.status, 'running');
-  assert.strictEqual(mainTrace59.sessionId, 'sess_suite_59');
+  assert.strictEqual(mainTrace59.sessionId, session59);
 
-  executionTrace.recordLLMCall('sess_suite_59', 1, {
+  executionTrace.recordLLMCall(session59, 1, {
     thinking: 'Planning module architecture and dependencies',
     decision: 'Call list_directory',
     tokens: { input: 60, output: 30 }
   });
 
-  executionTrace.recordToolCall('sess_suite_59', 1, {
+  executionTrace.recordToolCall(session59, 1, {
     toolName: 'list_directory',
     input: { path: 'src/' },
     output: 'agentLoop.js\nsubagentManager.js\nexecutionTrace.js',
@@ -476,18 +479,18 @@ export async function runSubagentTests(ctx) {
     durationMs: 18
   });
 
-  executionTrace.recordFinalResponse('sess_suite_59', {
+  executionTrace.recordFinalResponse(session59, {
     text: 'Architecture plan finalized successfully.'
   });
 
-  var finishedMain59 = executionTrace.finishRun('sess_suite_59', 'completed');
+  var finishedMain59 = executionTrace.finishRun(session59, 'completed');
   assert.strictEqual(finishedMain59.status, 'completed');
   assert.strictEqual(finishedMain59.finalResponse.text, 'Architecture plan finalized successfully.');
 
-  var savedPath59 = await executionTrace.saveTraceToDisk(testStorageDir59, 'sess_suite_59');
+  var savedPath59 = await executionTrace.saveTraceToDisk(testStorageDir59, session59);
   assert.ok(savedPath59 && fs.existsSync(savedPath59), 'Trace must be saved to disk');
 
-  var loadedTraces59 = await executionTrace.loadTracesFromDisk(testStorageDir59, 'sess_suite_59');
+  var loadedTraces59 = await executionTrace.loadTracesFromDisk(testStorageDir59, session59);
   assert.strictEqual(loadedTraces59.length, 1);
   assert.strictEqual(loadedTraces59[0].steps.length, 1);
   assert.strictEqual(loadedTraces59[0].steps[0].llmCall.thinking, 'Planning module architecture and dependencies');
@@ -497,24 +500,24 @@ export async function runSubagentTests(ctx) {
   // 2. Subagent execution trace with hierarchical parentSessionId linkage
   var subIdentity59 = {
     agentId: 'subagent_tester_59',
-    parentSessionId: 'sess_suite_59',
+    parentSessionId: session59,
     parentAgentId: 'root',
     agentType: 'subagent',
     role: 'debugger',
     name: 'Security Tester'
   };
 
-  var subRun59 = executionTrace.startRun('sub_sess_59', null, 'Fuzz test inputs and report vulnerabilities', {}, 'qwen2.5-coder', 'ollama', false, subIdentity59);
-  assert.strictEqual(subRun59.parentSessionId, 'sess_suite_59');
+  var subRun59 = executionTrace.startRun(child59, null, 'Fuzz test inputs and report vulnerabilities', {}, 'qwen2.5-coder', 'ollama', false, subIdentity59);
+  assert.strictEqual(subRun59.parentSessionId, session59);
   assert.strictEqual(subRun59.agentType, 'subagent');
 
-  executionTrace.recordLLMCall('sub_sess_59', 1, {
+  executionTrace.recordLLMCall(child59, 1, {
     thinking: 'Generating adversarial payloads for boundary inspection',
     decision: 'Call run_command',
     tokens: { input: 120, output: 45 }
   });
 
-  executionTrace.recordToolCall('sub_sess_59', 1, {
+  executionTrace.recordToolCall(child59, 1, {
     toolName: 'run_command',
     command: 'npm test -- --grep "security"',
     input: { command: 'npm test -- --grep "security"' },
@@ -523,22 +526,22 @@ export async function runSubagentTests(ctx) {
     durationMs: 95
   });
 
-  executionTrace.recordFinalResponse('sub_sess_59', {
+  executionTrace.recordFinalResponse(child59, {
     text: 'All boundary assertions passed with zero vulnerabilities.'
   });
 
-  var finishedSub59 = executionTrace.finishRun('sub_sess_59', 'completed');
+  var finishedSub59 = executionTrace.finishRun(child59, 'completed');
   assert.strictEqual(finishedSub59.status, 'completed');
 
-  var savedSubPath59 = await executionTrace.saveTraceToDisk(testStorageDir59, 'sub_sess_59');
+  var savedSubPath59 = await executionTrace.saveTraceToDisk(testStorageDir59, child59);
   assert.ok(savedSubPath59 && fs.existsSync(savedSubPath59), 'Subagent trace must be persisted to disk');
 
   // 3. Hierarchical subagent trace lookup by parentSessionId
-  var inMemSubTraces59 = executionTrace.getSubagentTraces('sess_suite_59');
+  var inMemSubTraces59 = executionTrace.getSubagentTraces(session59);
   assert.strictEqual(inMemSubTraces59.length, 1);
   assert.strictEqual(inMemSubTraces59[0].agentId, 'subagent_tester_59');
 
-  var diskSubTraces59 = await executionTrace.loadSubagentTracesFromDisk(testStorageDir59, 'sess_suite_59');
+  var diskSubTraces59 = await executionTrace.loadSubagentTracesFromDisk(testStorageDir59, session59);
   assert.strictEqual(diskSubTraces59.length, 1);
   assert.strictEqual(diskSubTraces59[0].agentId, 'subagent_tester_59');
   assert.strictEqual(diskSubTraces59[0].steps[0].llmCall.thinking, 'Generating adversarial payloads for boundary inspection');

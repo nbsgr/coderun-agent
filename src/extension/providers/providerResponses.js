@@ -85,6 +85,7 @@ export async function* chat(config, messages, tools, reqOpts) {
         throw streamFailErr;
       }
       yield chunk;
+      if (chunk.incompleteReason) throw new Error('Incomplete provider response: ' + chunk.incompleteReason);
     }
   } catch (streamErr) {
     if (streamErr) {

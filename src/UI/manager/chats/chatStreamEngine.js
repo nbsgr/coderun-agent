@@ -439,7 +439,7 @@ export function handleActiveChatStream(chatCtx, ev) {
     lm.logChatEventMeta({ type: 'content_message', message: ev.message });
   }
   if (ev.type === 'stream_end') {
-    if (ev.runId) sc.showCommitState(chatCtx, ev.committed ? 'Saved' : 'Interrupted');
+    if (ev.runId) sc.showCommitState(chatCtx, ev.committed ? 'Saved' : (ev.stopped ? 'Stopped' : 'Interrupted'));
     // The host commits transcript data. Persist only the final cumulative counters.
     if (ev.runId && S.sessionUsage && typeof window.updateConversationUsage === 'function') {
       window.updateConversationUsage(chatCtx.convId, S.sessionUsage);
@@ -493,7 +493,7 @@ export function handleActiveChatStream(chatCtx, ev) {
     return;
   }
   if (ev.type === 'stream_error' || ev.type === 'agent_error' || ev.type === 'error') {
-    if (ev.runId) sc.showCommitState(chatCtx, 'Interrupted');
+    if (ev.runId) sc.showCommitState(chatCtx, ev.saveFailed ? 'Save failed' : (ev.stopped ? 'Stopped' : 'Error'));
     var streamErr = ev.error || ev.message;
     handleStreamError(chatCtx, streamErr, ev);
     chatCtx.onStreamError(streamErr);
@@ -1529,7 +1529,7 @@ export function handleEvent(chatCtx, ev, S) {
         }
 
         if (ev.type === 'subagent_stopped') {
-          if (window.saveConversationMessageBatch && chatCtx.conversation) {
+          if (!ev.runId && window.saveConversationMessageBatch && chatCtx.conversation) {
             window.saveConversationMessageBatch(chatCtx.convId, chatCtx.conversation.messages, chatCtx.conversation.plan);
           }
           break;
@@ -1609,7 +1609,8 @@ export function handleEvent(chatCtx, ev, S) {
           }
         }
 
-        if (chatCtx.conversation && Array.isArray(chatCtx.conversation.messages)) {
+        // The host publishes canonical child rows. A synthetic copy would race its revision.
+        if (!ev.runId && chatCtx.conversation && Array.isArray(chatCtx.conversation.messages)) {
           var msgExists = false;
           for (var mIdx = chatCtx.conversation.messages.length - 1; mIdx >= 0; mIdx--) {
             var msg = chatCtx.conversation.messages[mIdx];
@@ -2186,7 +2187,8 @@ export function handleEvent(chatCtx, ev, S) {
               break;
             }
           }
-          if (window.saveConversationMessageBatch) {
+          // Host terminal history is reconciled by the session exit callback.
+          if (!ev.runId && window.saveConversationMessageBatch) {
             window.saveConversationMessageBatch(chatCtx.convId, chatCtx.conversation.messages, chatCtx.conversation.plan);
           }
         }

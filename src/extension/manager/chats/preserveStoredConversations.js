@@ -2,6 +2,7 @@
 // VS CODE GLOBAL STATE TOOL DATA PROTECTOR
 // ==========================================
 
+import * as ut from 'node:util';
 import * as rb from './merge/rebaseSnapshot.js';
 import * as vm from './merge/validateMessageMutation.js';
 import * as wg from '../agent/wireCompactionMarkerGuard.js';
@@ -132,7 +133,7 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
       var aligned = oldMsgs[alignedIdx];
       if (!msg.msgId && aligned?.msgId && aligned.role === msg.role && (!msg.seq || msg.seq === aligned.seq)) {
         var sameTool = msg.role === 'tool' && msg.tool_call_id && msg.tool_call_id === aligned.tool_call_id;
-        if (sameTool || (msg.role !== 'tool' && msg.content === aligned.content)) {
+        if (sameTool || (msg.role !== 'tool' && ut.isDeepStrictEqual(msg.content, aligned.content))) {
           msg = Object.assign({}, msg, { msgId: aligned.msgId, seq: aligned.seq });
         }
       }

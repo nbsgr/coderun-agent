@@ -1164,6 +1164,7 @@ export async function transformFullJsonlConversation(chatsDir, convId, transform
     if (!nextConv || nextConv === existing) {
       return { ok: true, updated: false, conversation: existing };
     }
+    if (nextConv.id !== convId) throw new Error('Conversation file identity mismatch');
     nextConv.revision = (Number(existing.revision) || 0) + 1;
     var nextMessages = Array.isArray(nextConv.messages) ? nextConv.messages : [];
     async function* iterateTransformedMessages() {

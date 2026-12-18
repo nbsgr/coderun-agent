@@ -409,6 +409,8 @@ Install **"CodeRun AI Agent"** via the Extensions view (`Ctrl+Shift+X`) in VS Co
 ```bash
 code --install-extension Bala-Siva-Ganesh.ai-agent
 # Or install from local VSIX:
+# From the source checkout, verify the locally packaged archive before installing it.
+npm run verify:vsix -- ai-agent-2.0.3.vsix
 code --install-extension ai-agent-2.0.3.vsix
 ```
 

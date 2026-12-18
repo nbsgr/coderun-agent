@@ -132,6 +132,7 @@ export async function startChatSession(message, webview, extensionContext) {
   var sequence = 0;
   var journal;
   var committed = false;
+  var savingTurn = false;
   var capture;
   var runPromise = null;
   var resolveRunDone = null;
@@ -241,16 +242,18 @@ export async function startChatSession(message, webview, extensionContext) {
       });
     }
     // Ensure any queued UI delta or dirty conversation write commits before reading authoritative disk history
+    savingTurn = true;
     var initialSave = await csv.flushDirtyConversations(extensionContext);
-    if (initialSave.result && !initialSave.result.ok) throw new Error('Could not save prompt');
+    if (initialSave.result && !initialSave.result.ok && !(journal && initialSave.result.stale)) throw new Error('Could not save prompt');
     if (abortCtrl.stopped) return;
     // An idempotent prompt upsert covers a lost webview save without duplicating history.
     if (prompt) {
       var promptSave = await csv.saveConversationDeltaOnHost({
         conversationId: convSessionId, delta: { upsertMessages: [prompt] }
-      }, null, extensionContext);
+      }, webview, extensionContext);
       if (!promptSave.ok || promptSave.conflicts?.length) throw new Error('Prompt commit failed');
     }
+    savingTurn = false;
     var v2CompactionRecord = ccs.loadCompactionCheckpoint(extensionContext, convSessionId);
     var skipBlobsUpToSeq = (v2CompactionRecord && v2CompactionRecord.stepFoldUpToSeq) ||
       (message.compactCheckpoint && message.compactCheckpoint.compactedUpToSeq) ||
@@ -352,8 +355,11 @@ export async function startChatSession(message, webview, extensionContext) {
         console.warn('[CHAT] Trace save error on runAgent complete:', trSaveErr ? trSaveErr.message : trSaveErr);
       }
     }
+    savingTurn = true;
+    // Snapshot receipts belong to the originating view. Only the verified journal
+    // and its own delta determine whether this host turn is durable.
     var finalSave = await csv.flushDirtyConversations(extensionContext);
-    if (finalSave.result && !finalSave.result.ok) throw new Error('Failed to commit chat history');
+    if (!journal && finalSave.result && !finalSave.result.ok) throw new Error('Failed to commit chat history');
     if (journal) {
       await journal.flush();
       if (outcome?.done && !abortCtrl.stopped) {
@@ -402,7 +408,7 @@ export async function startChatSession(message, webview, extensionContext) {
       type: 'agentEvent',
       event: {
         type: 'stream_error', sessionId: convSessionId, runId,
-        error: errMsg,
+        error: errMsg, saveFailed: savingTurn, stopped: Boolean(abortCtrl?.stopped),
         isAuthError: Boolean(err && err.isAuthError),
         isCaptcha: Boolean(err && err.isCaptcha),
         captchaUrl: (err && err.captchaUrl) || ''
@@ -422,7 +428,7 @@ export async function startChatSession(message, webview, extensionContext) {
       } catch (error) {
         console.error('[CHAT] Journal close failed:', error.message);
         wr.postWebviewMessage(webview, { type: 'agentEvent', event: { type: 'stream_error',
-          sessionId: convSessionId, runId, error: 'Chat journal could not be saved: ' + error.message } }, '[CHAT]');
+          sessionId: convSessionId, runId, saveFailed: true, error: 'Chat journal could not be saved: ' + error.message } }, '[CHAT]');
       }
     }
     if (convSessionId && abortCtrl && abortControllers[convSessionId] === abortCtrl) {

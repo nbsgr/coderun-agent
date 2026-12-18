@@ -12,8 +12,8 @@ export function handleAskPermission(webview, toolName, args, id, sessionId, pare
   return pc.handleAskPermission(webview, toolName, args, id, sessionId, parentSessionId);
 }
 
-export function handlePermissionResponse(message) {
-  return pc.resolvePermissionDecision(message);
+export function handlePermissionResponse(message, webview) {
+  return pc.respondToPermission(message, webview);
 }
 
 export function handleClearPermissionDecision(message, webview) {

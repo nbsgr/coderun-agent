@@ -2,6 +2,7 @@
 // Subscribes to extension host IPC messages and dispatches dashboard updates to managers.
 // Pure functions, traditional function declarations only.
 
+import * as ar from '../../manager/permissions/applyPermissionReceipt.js';
 import * as ad from '../../manager/chats/applyTurnDelta.js';
 import * as cv from '../../manager/dashboard/conversationStore.js';
 import * as ds from '../../manager/dashboard/dashboardState.js';
@@ -43,6 +44,7 @@ function scheduleHealthUiFlush() {
 
 export function handleWindowMessage(event) {
   var message = event.data || {};
+  if (message.type === 'permissionSettled') return ar.applyPermissionReceipt(message, window._chatCtxRegistry);
   if (message.type === 'recoveredTurn') {
     var registry = window._chatCtxRegistry || null;
     var recoveredChat = (registry && registry[message.conversationId]) || null;

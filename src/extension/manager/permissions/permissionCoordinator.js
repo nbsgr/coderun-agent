@@ -73,7 +73,23 @@ export function handleAskPermission(webview, toolName, args, id, sessionId, pare
       agentType: subagentRec ? 'subagent' : 'main'
     }
   }, '[PERMISSION]');
-  return pending;
+  // Only the original host promise can settle the matching card, including timeouts.
+  function acknowledgePermission(approved) {
+    wr.postWebviewMessage(webview, {
+      type: 'permissionSettled', requestId, sessionId: sid, toolCallId: id, approved
+    }, '[PERMISSION]');
+    return approved;
+  }
+  return pending.then(acknowledgePermission);
+}
+
+export function respondToPermission(message, webview) {
+  var accepted = resolvePermissionDecision(message);
+  if (!accepted && webview) wr.postWebviewMessage(webview, {
+    type: 'permissionSettled', requestId: message.requestId, sessionId: message.sessionId,
+    toolCallId: message.toolCallId, rejected: true
+  }, '[PERMISSION]');
+  return accepted;
 }
 
 export function resolvePermissionDecision(message) {
@@ -109,6 +125,7 @@ export function resolvePermissionDecision(message) {
   csv.flushDirtyConversations().catch(function onPermFlushErr(err) {
     console.debug('[PERMISSION] Immediate conversation flush skipped:', err ? err.message : err);
   });
+  return true;
 }
 
 export function clearPermissionDecisions(message, webview) {

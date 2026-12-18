@@ -39,6 +39,7 @@ export async function listTurnJournals(context, conversationId, remove) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
+  if (remove === 'plan') return removals;
   for (var target of removals) await fs.unlink(target);
   return pending;
 }

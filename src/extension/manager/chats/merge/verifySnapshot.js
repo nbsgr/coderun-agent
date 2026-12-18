@@ -1,6 +1,8 @@
 // ==========================================
 // REJECT STALE OR DESTRUCTIVE CHAT SNAPSHOTS
 // ==========================================
+import * as sq from './checkSequence.js';
+import * as ut from 'node:util';
 import * as rb from './rebaseSnapshot.js';
 import * as vm from './validateMessageMutation.js';
 
@@ -19,8 +21,12 @@ export function verifySnapshot(stored, incoming, options) {
   }
   if ((Number(incoming.revision) || 0) !== revision) throw new Error('Unexpected conversation revision');
   var rows = incoming.messages || [];
+  var last = 0;
   var ids = new Map();
-  for (var row of rows) {
+  // Legacy interleaved sequences are stable anchors. Only new rows must exceed their maximum.
+  for (var [position, row] of rows.entries()) {
+    if (position < stored.messages.length) last = Math.max(last, Number(stored.messages[position]?.seq) || 0);
+    else last = sq.checkSequence(last, row);
     if (!row?.msgId) continue;
     if (ids.has(row.msgId)) throw new Error('Duplicate message identity in conversation snapshot');
     ids.set(row.msgId, row);
@@ -30,14 +36,14 @@ export function verifySnapshot(stored, incoming, options) {
     var next = previous?.msgId ? ids.get(previous.msgId) : rows[index];
     // Older windows can send the same row without the ID assigned during migration.
     if (!next && !rows[index]?.msgId && previous.seq === rows[index]?.seq &&
-        previous.content === rows[index]?.content) {
+        ut.isDeepStrictEqual(previous.content, rows[index]?.content)) {
       next = rows[index] = Object.assign({}, rows[index], { msgId: previous.msgId });
     }
     if (next && (next !== rows[index] || (previous.seq && next.seq && previous.seq !== next.seq))) {
       throw new Error('Conversation message order changed');
     }
     if (!next || next.role !== previous.role || vm.validateMessageMutation(previous, next) ||
-        (previous.role === 'user' && JSON.stringify(previous.content) !== JSON.stringify(next.content))) {
+        (previous.role === 'user' && !ut.isDeepStrictEqual(previous.content, next.content))) {
       throw new Error('Conflicting conversation snapshot. Reload before saving changes.');
     }
     if (previous.role === 'tool' && previous.result && next.result) {

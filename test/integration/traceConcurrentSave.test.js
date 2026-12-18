@@ -120,7 +120,9 @@ async function runTraceConcurrencyTests() {
     assert.strictEqual(backupContent, corruptRawPayload, 'Backup file preserves exact corrupt content for inspection');
 
     var recovered = await executionTrace.loadTracesFromDisk(tempRoot, sessionCorrupt);
-    assert.strictEqual(recovered.length, 1, 'Valid trace file written after backing up corrupt file');
+    assert.strictEqual(JSON.parse(fs.readFileSync(corruptFilePath, 'utf8')).length, 1, 'New primary trace is valid');
+    assert.strictEqual(recovered.length, 2, 'Recovery also includes the verified fallback run');
+    assert.strictEqual(recovered[1].id, 'run_seed_corrupt', 'Fallback retains the original run');
     assert.strictEqual(recovered[0].id, 'run_after_corrupt', 'Recovered file holds the clean trace');
 
     // 4. Conditional eviction: evict excess completed runs ONLY after confirmed disk flush; never evict on write failure

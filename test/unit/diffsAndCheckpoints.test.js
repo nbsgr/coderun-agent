@@ -198,6 +198,18 @@ export async function runDiffsAndCheckpointsTests(ctx) {
   console.log('✓ Vector 36 Passed: Directory creation checkpoint and undo verified.');
 
 
+  // Undo must leave manual changes and the pending checkpoint intact.
+  var guardedPath = path.join(testDir, 'manual.txt');
+  fs.writeFileSync(guardedPath, 'original');
+  var guarded = await checkpointManager.createCheckpoint('manual.txt', testDir, 'manual', 'Edit', null, 'agent');
+  fs.writeFileSync(guardedPath, 'human');
+  var blocked = await checkpointManager.undoCheckpointById(guarded.id, testDir, 'manual');
+  assert.strictEqual(blocked.success, false);
+  assert.strictEqual(fs.readFileSync(guardedPath, 'utf8'), 'human');
+  fs.writeFileSync(guardedPath, 'agent');
+  assert.strictEqual((await checkpointManager.undoFile('manual.txt', testDir, 'manual')).success, true);
+  assert.strictEqual(fs.readFileSync(guardedPath, 'utf8'), 'original');
+
   // 37. Directory Deletion Checkpoint & Subtree Restoration
   console.log('--- TEST 37: Directory Deletion Checkpoint & Subtree Restoration ---');
   var delFolderRel = 'deleted_test_folder';
@@ -215,7 +227,7 @@ export async function runDiffsAndCheckpointsTests(ctx) {
 
   // Undo folder deletion
   var undoDelFolderRes = await checkpointManager.undoFile(delFolderRel, testDir, 'session_dir_del_undo');
-  assert.strictEqual(undoDelFolderRes.success, true, 'Folder deletion undone');
+  assert.strictEqual(undoDelFolderRes.success, true, 'Folder deletion undone. ' + undoDelFolderRes.message);
   assert.strictEqual(fs.existsSync(delFolderFull), true, 'Folder recreated');
   assert.strictEqual(fs.readFileSync(path.join(delFolderFull, 'file1.txt'), 'utf-8'), 'FILE 1 CONTENT', 'file1.txt restored');
   assert.strictEqual(fs.readFileSync(path.join(delFolderFull, 'file2.txt'), 'utf-8'), 'FILE 2 CONTENT', 'file2.txt restored');

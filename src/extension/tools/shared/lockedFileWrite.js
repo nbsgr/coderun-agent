@@ -53,7 +53,7 @@ export async function commitLockedFileWrite(opts) {
 
     var cpId = null;
     try {
-      cpId = await cm.createCheckpoint(filePath, workspace, sessionId, checkpointLabel, agentId);
+      cpId = await cm.createCheckpoint(filePath, workspace, sessionId, checkpointLabel, agentId, newContent);
     } catch (cpErr) {
       return { success: false, message: 'Checkpoint creation error: ' + cpErr.message };
     }

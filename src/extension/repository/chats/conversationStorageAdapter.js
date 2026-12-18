@@ -5,7 +5,7 @@
 import * as vi from '../../manager/chats/merge/verifyInlineSnapshots.js';
 import * as sg from '../../manager/chats/merge/verifySnapshot.js';
 import * as rc from './journal/removeConversation.js';
-import * as cl from './journal/clearStorage.js';
+import * as rh from './journal/removeHistory.js';
 import * as gb from './locking/storageBarrier.js';
 import * as rg from './journal/restoreGeneration.js';
 import * as wg from './journal/withGeneration.js';
@@ -248,7 +248,7 @@ export async function reconcileChatDirectoryMeta(globalStorageUri) {
     return { metas: [], rebuilt: 0, orphanedMetas: 0 };
   }
 
-  if (entries.some(isPendingGeneration)) {
+  if (entries.includes('.pending-removal') || entries.some(isPendingGeneration)) {
     await gb.withExclusiveStorage(chatsDir, recoverPending);
     entries = await fs.promises.readdir(chatsDir);
   }
@@ -576,6 +576,10 @@ export async function saveStoredConversationsUnified(context, conversationsPaylo
 
   if (!alreadyOffloaded) {
     var previous = JSON.parse(cs.loadStoredConversations(context));
+    var deleted = new Set(context.globalState.get('coderun_deleted_chats', []) || []);
+    for (var candidate of parsedList) {
+      if (deleted.has(candidate.id)) throw new Error('Conversation was deleted. Start a new conversation before saving.');
+    }
     var checked = vi.verifyInlineSnapshots(previous, parsedList, o);
     parsedList = checked.records;
     if (!shouldOffload) {
@@ -624,55 +628,18 @@ export async function saveStoredConversationsUnified(context, conversationsPaylo
 export async function deleteOffloadedConversationFile(context, convId) {
   if (!context || !convId) return { ok: false };
   var chatsDir = context.globalStorageUri ? resolveChatsDir(context.globalStorageUri) : '';
+  var result = await rh.removeHistory(context, chatsDir, convId);
   if (chatsDir) {
-    await jcs.enqueueJsonlOperation(convId, async function runLockedDeleteOffload() {
-      var safeId = await ak.resolveConversationKey(convId, chatsDir);
-      var owner = await ak.readOwner(chatsDir, safeId);
-      if (owner && owner !== convId) throw new Error('Refusing to delete a different conversation');
-      if (!owner && (fs.existsSync(path.join(chatsDir, safeId + '.json')) ||
-          fs.existsSync(path.join(chatsDir, safeId + '.jsonl')))) {
-        throw new Error('Unable to verify conversation ownership before deletion');
-      }
-      await rc.removeConversation(chatsDir, safeId, convId);
-    }, chatsDir);
     try {
       await tb.garbageCollectUnreferencedBlobs(chatsDir);
-    } catch (gcErr) {
-      console.warn('[STORAGE] Blob GC notice after delete:', gcErr ? gcErr.message : gcErr);
+    } catch (error) {
+      console.warn('[STORAGE] Blob collection deferred after deletion', error.message);
     }
   }
-  if (context.globalState && typeof context.globalState.get === 'function') {
-    try {
-      var cpMap = context.globalState.get('coderun_compaction_checkpoints', null);
-      if (cpMap && typeof cpMap === 'object' && Object.prototype.hasOwnProperty.call(cpMap, convId)) {
-        var nextMap = Object.assign({}, cpMap);
-        delete nextMap[convId];
-        await context.globalState.update('coderun_compaction_checkpoints', nextMap);
-      }
-    } catch (cpDelErr) {
-      throw new Error('Chat removed but checkpoint cleanup failed', { cause: cpDelErr });
-    }
-  }
-  return { ok: true };
+  return result;
 }
 
-// Remove all offloaded per-chat files and external compaction checkpoints when user clears all chats
 export async function clearAllOffloadedConversationFiles(context) {
   if (!context) return { ok: false };
-  var chatsDir = context.globalStorageUri ? resolveChatsDir(context.globalStorageUri) : '';
-  async function clearLocked() {
-    if (chatsDir) await cl.clearStorage(chatsDir);
-    await resetIndex(context);
-    return { ok: true };
-  }
-  return chatsDir ? gb.withExclusiveStorage(chatsDir, clearLocked) : clearLocked();
-}
-
-async function resetIndex(context) {
-  if (context.globalState && typeof context.globalState.update === 'function') {
-    await context.globalState.update('coderun_compaction_checkpoints', {});
-    await context.globalState.update(STORAGE_INDEX_KEY, null);
-    await context.globalState.update('coderun_conversations', '[]');
-  }
-  return { ok: true };
+  return rh.removeHistory(context, resolveChatsDir(context.globalStorageUri), null);
 }

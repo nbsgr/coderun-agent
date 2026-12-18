@@ -5,12 +5,15 @@ import * as ts from 'node:test';
 import * as at from 'node:assert/strict';
 import * as pm from '../../src/extension/tools/permissions.js';
 import * as pc from '../../src/extension/manager/permissions/permissionCoordinator.js';
+import * as ar from '../../src/UI/manager/permissions/applyPermissionReceipt.js';
 import * as ui from '../../src/UI/manager/permissions/permissionCardRenderer.js';
 
 async function verifyChallenge() {
   var events = [];
+  var receipts = [];
   function postMessage(message) {
-    events.push(message.event);
+    if (message.event) events.push(message.event);
+    else receipts.push(message);
     return Promise.resolve(true);
   }
   var view = { postMessage };
@@ -28,11 +31,17 @@ async function verifyChallenge() {
       ui.appendPermissionRequestBlock(chat, null, event.tool, event.arguments, event.id, event.sessionId, event.requestId);
     }
     at.equal(chat.permissionQueue.length, 2);
+    ui.settlePendingPermissionById(chat, 'same', 'Denied', 'one');
+    ar.applyPermissionReceipt(receipts[0], { parent: chat });
+    at.equal(chat.permissionQueue.length, 2, 'Late results cannot settle replacement prompts');
     globalThis.window = { VSCODE_API: { postMessage: respond } };
     function respond(message) { pc.resolvePermissionDecision(message); }
     ui.resolvePermissionItem(chat, events[2].requestId, 'deny');
     ui.resolvePermissionItem(chat, events[1].requestId, 'allow');
+    at.equal(chat.permissionQueue.length, 2, 'Wait for host confirmation');
     at.deepEqual(await Promise.all([replacement, sibling]), [true, false]);
+    for (var receipt of receipts) ar.applyPermissionReceipt(receipt, { parent: chat });
+    at.equal(chat.permissionQueue.length, 0);
   } finally {
     globalThis.window = previous;
     pm.cancelAllPending();

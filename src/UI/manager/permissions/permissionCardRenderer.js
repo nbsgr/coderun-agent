@@ -17,6 +17,7 @@ export function settlePendingPermissionById(chatCtx, id, statusLabel, owner) {
   if (chatCtx.permissionQueue && chatCtx.permissionQueue.length) {
     for (var pending of chatCtx.permissionQueue) {
       if (pending.toolCallId === id && pending.ownerSessionId === owner) {
+        if (pending.requestId) return;
         id = pending.id;
         break;
       }
@@ -31,7 +32,7 @@ export function settlePendingPermissionById(chatCtx, id, statusLabel, owner) {
   }
   var actionsEl = chatCtx.msgList ? chatCtx.msgList.querySelector(cx.escapeIdSelector('actions-', id)) : null;
   if (actionsEl && actionsEl.querySelector('button[data-action]')) {
-    actionsEl.innerHTML = '<span class="cr-permission-status denied">' + cx.esc(statusLabel || '✗ Denied') + '</span>';
+    actionsEl.innerHTML = '<span class="cr-permission-status ' + (statusLabel?.startsWith('✓') ? 'allowed' : 'denied') + '">' + cx.esc(statusLabel || '✗ Denied') + '</span>';
   }
   updateAgentControlsPanel(chatCtx);
 }
@@ -89,7 +90,12 @@ export function resolvePermissionItem(chatCtx, id, act, toolFallback) {
   if (id && !item && !actionsEl) {
     return;
   }
-  if (qIndex !== -1) {
+  var awaitingHost = Boolean(item?.requestId && window.VSCODE_API);
+  if (awaitingHost) {
+    if (item.submitted) return;
+    item.submitted = act;
+  }
+  if (!awaitingHost && qIndex !== -1) {
     chatCtx.permissionQueue.splice(qIndex, 1);
   }
   var isAllow = act === 'allow' || act === 'always-allow';
@@ -98,7 +104,7 @@ export function resolvePermissionItem(chatCtx, id, act, toolFallback) {
     ? (isAllow ? '✓ Always Allowed' : '✗ Always Denied')
     : (isAllow ? '✓ Allowed' : '✗ Denied');
 
-  if (actionsEl) {
+  if (actionsEl && !awaitingHost) {
     actionsEl.innerHTML = '<span class="cr-permission-status ' + (isAllow ? 'allowed' : 'denied') + '">' + label + '</span>';
   }
 

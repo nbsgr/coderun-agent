@@ -3,6 +3,16 @@
 // Stateful event translator emitting standard CodeRun thinking/content/tool/usage chunks
 // ==========================================
 
+import * as rp from './readTextPart.js';
+import * as rc from './completeResponse.js';
+
+// Never splice incompatible snapshots into already emitted provider data.
+function missingSuffix(previous, complete) {
+  if (!complete || previous.startsWith(complete)) return '';
+  if (!complete.startsWith(previous)) throw new Error('Conflicting provider output during stream recovery');
+  return complete.slice(previous.length);
+}
+
 // Map OpenAI Responses usage fields to CodeRun standard prompt/completion/reasoning totals
 function mapUsageTotals(rawUsage) {
   if (!rawUsage || typeof rawUsage !== 'object') {
@@ -53,7 +63,7 @@ function extractCompletedReasoningText(item) {
       }
     }
   }
-  return parts.join('\n').trim();
+  return parts.join('\n');
 }
 
 // Recover completed output text when a gateway omits output_text.delta events.
@@ -75,36 +85,36 @@ export function createResponsesStreamParser() {
   var reasoningStreamedByOutIdx = {};
   var outputTextStreamedByOutIdx = {};
   var nextToolIndex = 0;
+  var textParts = new Map();
+  var reasoningParts = new Map();
 
   // Handle function_call and reasoning item addition/completion without duplicating streamed deltas
   function parseOutputItemEvent(event, isDone) {
     var item = event && event.item;
     var outIdx = (typeof event.output_index === 'number') ? event.output_index : 0;
-    if (isDone && item && item.type === 'message' && !outputTextStreamedByOutIdx[outIdx]) {
-      var completedText = extractCompletedOutputText(item);
-      if (completedText) {
-        outputTextStreamedByOutIdx[outIdx] = true;
-        return { content: completedText };
-      }
+    if (isDone && item?.type === 'message') {
+      var tail = missingSuffix(outputTextStreamedByOutIdx[outIdx] || '', extractCompletedOutputText(item));
+      if (!tail) return null;
+      outputTextStreamedByOutIdx[outIdx] = (outputTextStreamedByOutIdx[outIdx] || '') + tail;
+      return { content: tail };
     }
-    if (isDone && item && item.type === 'reasoning' && !reasoningStreamedByOutIdx[outIdx]) {
-      var doneReasonText = extractCompletedReasoningText(item);
-      if (doneReasonText) {
-        reasoningStreamedByOutIdx[outIdx] = true;
-        return { thinking: doneReasonText, thinkingKey: 'reasoning' };
-      }
-      return null;
+    if (isDone && item?.type === 'reasoning') {
+      var thought = missingSuffix(reasoningStreamedByOutIdx[outIdx] || '', extractCompletedReasoningText(item));
+      if (!thought) return null;
+      reasoningStreamedByOutIdx[outIdx] = (reasoningStreamedByOutIdx[outIdx] || '') + thought;
+      return { thinking: thought, thinkingKey: 'reasoning' };
     }
     if (!item || item.type !== 'function_call') {
       return null;
     }
     var slot = functionCallsByOutputIdx[outIdx];
+    var known = Boolean(slot);
     if (!slot) {
       slot = {
         index: nextToolIndex,
         id: item.call_id || item.id || ('call_resp_' + nextToolIndex),
         name: item.name || '',
-        hasStreamedArgs: false
+        args: ''
       };
       nextToolIndex += 1;
       functionCallsByOutputIdx[outIdx] = slot;
@@ -115,14 +125,10 @@ export function createResponsesStreamParser() {
     else if (item.id && !slot.id) slot.id = item.id;
     if (item.name) slot.name = item.name;
 
-    var argText = '';
-    if (typeof item.arguments === 'string' && item.arguments.length > 0 && !slot.hasStreamedArgs) {
-      argText = item.arguments;
-      slot.hasStreamedArgs = true;
-    }
-
+    var argText = missingSuffix(slot.args, item.arguments || '');
+    slot.args += argText;
     var metadataChanged = slot.id !== previousId || slot.name !== previousName;
-    if (isDone && !argText && slot.hasStreamedArgs && !metadataChanged) {
+    if (isDone && known && !argText && !metadataChanged) {
       return null;
     }
 
@@ -146,19 +152,20 @@ export function createResponsesStreamParser() {
     }
     var evType = event.type || '';
 
-    if (evType === 'response.output_text.delta') {
-      if (!event.delta) return null;
-      outputTextStreamedByOutIdx[typeof event.output_index === 'number' ? event.output_index : 0] = true;
-      return { content: String(event.delta) };
+    if (evType === 'response.output_text.delta' || evType === 'response.output_text.done') {
+      var text = rp.readTextPart(textParts, event, false);
+      if (!text) return null;
+      var index = event.output_index ?? 0;
+      outputTextStreamedByOutIdx[index] = (outputTextStreamedByOutIdx[index] || '') + text;
+      return { content: text };
     }
 
-    if (evType === 'response.reasoning_summary_text.delta' || evType === 'response.reasoning_text.delta') {
-      var rIdx = (typeof event.output_index === 'number') ? event.output_index : 0;
-      if (event.delta) {
-        reasoningStreamedByOutIdx[rIdx] = true;
-        return { thinking: String(event.delta), thinkingKey: 'reasoning' };
-      }
-      return null;
+    if (/^response\.reasoning(?:_summary)?_text\.(delta|done)$/.test(evType)) {
+      var thought = rp.readTextPart(reasoningParts, event, true);
+      if (!thought) return null;
+      var rIdx = event.output_index ?? 0;
+      reasoningStreamedByOutIdx[rIdx] = (reasoningStreamedByOutIdx[rIdx] || '') + thought;
+      return { thinking: thought, thinkingKey: 'reasoning' };
     }
 
     if (evType === 'response.output_item.added') {
@@ -173,7 +180,7 @@ export function createResponsesStreamParser() {
           index: nextToolIndex,
           id: event.item_id || ('call_resp_' + nextToolIndex),
           name: '',
-          hasStreamedArgs: false
+          args: ''
         };
         nextToolIndex += 1;
         functionCallsByOutputIdx[outIdx] = slot;
@@ -182,7 +189,7 @@ export function createResponsesStreamParser() {
       if (!deltaArgs) {
         return null;
       }
-      slot.hasStreamedArgs = true;
+      slot.args += deltaArgs;
       return {
         tool_calls: [{
           index: slot.index,
@@ -196,13 +203,18 @@ export function createResponsesStreamParser() {
       };
     }
 
+    if (evType === 'response.function_call_arguments.done') {
+      return parseOutputItemEvent({ output_index: event.output_index, item: {
+        type: 'function_call', arguments: event.arguments, name: event.name, id: event.item_id, call_id: event.call_id
+      } }, true);
+    }
     if (evType === 'response.output_item.done') {
       return parseOutputItemEvent(event, true);
     }
 
     if (evType === 'response.completed' || evType === 'response.incomplete') {
       var mappedUsage = mapUsageTotals(event.response && event.response.usage);
-      return mappedUsage ? { usage: mappedUsage } : null;
+      return rc.completeResponse(event, parseOutputItemEvent, mappedUsage);
     }
 
     if (evType === 'response.failed' || evType === 'response.error') {

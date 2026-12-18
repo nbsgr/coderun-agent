@@ -29,7 +29,7 @@ export async function* deleteFileTool(args, context) {
       var cpId = null;
       var expected = vt.verifyCanonicalTarget(target);
       try {
-        cpId = await cm.createCheckpoint(filePath, workspace, sessionId, 'Deleted: ' + filePath, context && context.agentId);
+        cpId = await cm.createCheckpoint(filePath, workspace, sessionId, 'Deleted: ' + filePath, context && context.agentId, null);
       } catch (cpErr) {
         return { success: false, message: 'Checkpoint creation error: ' + cpErr.message };
       }

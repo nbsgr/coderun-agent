@@ -54,7 +54,7 @@ function routeQuestionResponse(ctx) {
 }
 
 function routePermissionResponse(ctx) {
-  pc.handlePermissionResponse(ctx.message);
+  pc.handlePermissionResponse(ctx.message, ctx.webview);
 }
 
 function routeClearPermissionDecision(ctx) {

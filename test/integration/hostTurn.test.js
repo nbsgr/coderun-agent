@@ -9,6 +9,7 @@ import * as os from 'node:os';
 import * as ad from '../../src/UI/manager/chats/applyTurnDelta.js';
 import * as tl from '../../src/extension/tools/tools.js';
 import * as pm from '../../src/extension/tools/permissions.js';
+import * as ca from '../../src/extension/repository/chats/conversationStorageAdapter.js';
 import * as ar from '../../src/extension/manager/chats/chatAgentRunner.js';
 import * as cs from '../../src/extension/manager/chats/conversationsService.js';
 
@@ -16,7 +17,7 @@ import * as cs from '../../src/extension/manager/chats/conversationsService.js';
 tl.registerAllTools();
 
 // Supply deterministic provider chunks and capture only outbound IPC events.
-async function runOfflineTurn(suffix) {
+async function runOfflineTurn(suffix, echo) {
   var root = await fs.mkdtemp(pa.join(os.tmpdir(), 'coderun-offline-'));
   var previous = globalThis.fetch;
   var values = {};
@@ -44,12 +45,21 @@ async function runOfflineTurn(suffix) {
       chunks = [{ reasoning_content: 'read' }, { tool_calls: [{ index: 0, id: 'read1', type: 'function',
         thoughtSignature: 'original', function: { name: 'read_file', arguments: rawArgs } }] }];
     }
+    if (echo && calls === 2) {
+      // An older webview posts its local transcript when a background worker finishes.
+      var stale = { id: 'offline', revision: 0, messages: [
+        { role: 'user', msgId: 'prompt-1', content: '  hi\n' },
+        { role: 'tool', tool_name: 'subagent_response', tool_call_id: 'local', content: 'local copy' }
+      ] };
+      cs.scheduleHostSaveConversations({ partialConversations: [stale] }, context, 60000, { postMessage });
+    }
     for (var delta of chunks) {
       body += 'data: ' + JSON.stringify({ choices: [{ index: 0, delta }] }) + '\n\n';
     }
     return new Response(body + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
   }
   var context = { globalStorageUri: { fsPath: root }, globalState: { get, update } };
+  if (echo) values.coderun_conversations_storage_index = { mode: 'file_offloaded' };
   globalThis.fetch = provider;
   try {
     await ar.startChatSession({ conversationId: 'offline', promptId: 'prompt-1', provider: 'ollama',
@@ -58,7 +68,13 @@ async function runOfflineTurn(suffix) {
     at.equal(end?.type, 'stream_end', end?.error);
     at.equal(end.sessionId, 'offline');
     at.equal(end.committed, true);
-    var records = JSON.parse(values.coderun_conversations)[0].messages;
+    var records = echo ? (await ca.loadSingleOffloadedConversation(context, 'offline')).messages
+      : JSON.parse(values.coderun_conversations)[0].messages;
+    if (echo) {
+      at.equal((await cs.flushDirtyConversations(context)).flushed, 0);
+      var journals = await fs.readdir(pa.join(root, 'chats', 'journal'));
+      at.ok(journals.some(function committed(name) { return name.endsWith('.events'); }));
+    }
     at.equal(records.length, 4);
     at.equal(records[0].content, '  hi\n');
     at.equal(records[1].iteration, 1);
@@ -101,3 +117,8 @@ async function checkLargeTurn() {
 
 ts.test('extension manager commits provider text with no UI echo', checkNormalTurn);
 ts.test('compaction cannot replace the saved answer with a shortened wire message', checkLargeTurn);
+
+async function checkLateSnapshot() {
+  await runOfflineTurn('', true);
+}
+ts.test('stale child completion snapshots cannot interrupt a verified host turn', checkLateSnapshot);

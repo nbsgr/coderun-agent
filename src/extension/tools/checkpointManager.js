@@ -3,6 +3,8 @@
 // Undo restores the original content from the most recent checkpoint.
 // Integrates with pathSecurity.js for complete workspace canonicalization.
 
+import * as vu from './checkpoints/verifyUndoContent.js';
+import * as ch from 'node:crypto';
 import * as vt from './shared/verifyCanonicalTarget.js';
 import * as rt from './shared/removeVerifiedTarget.js';
 import * as pv from './shared/publishVerifiedFile.js';
@@ -78,7 +80,7 @@ function computeRelPath(fullPath, canonicalWs) {
 
 // Create a checkpoint before modifying a file.
 // Captures the file's current content in SQLite.
-export async function createCheckpoint(arg1, arg2, sessionId, labelOrAgentId, maybeAgentId) {
+export async function createCheckpoint(arg1, arg2, sessionId, labelOrAgentId, maybeAgentId, afterContent) {
   if (!arg1 || !arg2) return null;
 
   var filePath, workspace, label, agentId;
@@ -150,6 +152,12 @@ export async function createCheckpoint(arg1, arg2, sessionId, labelOrAgentId, ma
     }
   }
 
+  if (afterContent !== undefined) {
+    var metadata = JSON.parse(extraData || '{}');
+    metadata.afterHash = afterContent === null ? null : ch.createHash('sha256').update(afterContent).digest('hex');
+    metadata.afterBytes = afterContent === null ? 0 : Buffer.byteLength(afterContent);
+    extraData = JSON.stringify(metadata);
+  }
   var id = 'cp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
 
   projectKnowledge.addCheckpoint({
@@ -329,14 +337,14 @@ export async function undoFile(filePath, workspace, sessionId) {
     if (isDir) {
       await restoreDirectorySnapshot(fullPath, cp);
     } else {
+      var expected = existsSync(fullPath) ? vt.verifyCanonicalTarget(fullPath) : null;
+      await vu.verifyUndoContent(fullPath, cp, expected);
       if (fileExistedBefore) {
-        // Restore original content (even if empty file)
-        var expected = existsSync(fullPath) ? vt.verifyCanonicalTarget(fullPath) : null;
         await pv.publishVerifiedFile(fullPath, checkpointToWritable(cp), expected);
       } else {
         // File didn't exist before — delete it
-        if (existsSync(fullPath)) {
-          await rt.removeVerifiedTarget(fullPath, vt.verifyCanonicalTarget(fullPath), false);
+        if (expected) {
+          await rt.removeVerifiedTarget(fullPath, expected, false);
         }
       }
     }
@@ -410,12 +418,13 @@ export async function undoCheckpointById(checkpointId, workspace, sessionId) {
     if (isDir) {
       await restoreDirectorySnapshot(fullPath, cp);
     } else {
+      var expected = existsSync(fullPath) ? vt.verifyCanonicalTarget(fullPath) : null;
+      await vu.verifyUndoContent(fullPath, cp, expected);
       if (fileExistedBefore) {
-        var expected = existsSync(fullPath) ? vt.verifyCanonicalTarget(fullPath) : null;
         await pv.publishVerifiedFile(fullPath, checkpointToWritable(cp), expected);
       } else {
-        if (existsSync(fullPath)) {
-          await rt.removeVerifiedTarget(fullPath, vt.verifyCanonicalTarget(fullPath), false);
+        if (expected) {
+          await rt.removeVerifiedTarget(fullPath, expected, false);
         }
       }
     }

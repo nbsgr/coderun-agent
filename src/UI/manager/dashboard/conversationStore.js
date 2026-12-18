@@ -523,8 +523,8 @@ export function handleSingleConversationLoaded(msg) {
 // Full-save receipts cannot settle unrelated streaming delta requests.
 export function handleSnapshotAck(message) {
   if (message.error) {
+    // A mixed batch can include committed chats and a separate stale draft.
     globalThis.window?.webviewAlert?.('Save failed. ' + message.error);
-    return;
   }
   for (var [id, revision] of Object.entries(message.revisions || {})) {
     var conversation = findConversationById(ds.state.conversations, id);
@@ -573,6 +573,8 @@ export function handleConversationDeltaAck(msg) {
     return;
   }
   if (pu.pending.has(conv.id) || pu.failed.has(conv.id)) return;
+  // A usage-only receipt cannot certify a failed or interrupted turn.
+  if (!msg.mutationId && !assigns.length && ['Save failed', 'Interrupted', 'Stopped', 'Error'].includes(ackChatCtx?.S?.commitState)) return;
   if (ackChatCtx && (!ackChatCtx.S || !ackChatCtx.S.isStreaming)) {
     sc.showCommitState(ackChatCtx, 'Saved');
   }

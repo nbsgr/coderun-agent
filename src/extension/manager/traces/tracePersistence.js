@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import * as crypto from 'node:crypto';
+import * as wl from '../../repository/chats/locking/withConversationLock.js';
 import * as mt from '../subagents/mergeChildTrace.js';
 import * as ro from '../../repository/subagents/readTraceForParent.js';
 import * as rf from '../../repository/traces/traceFileRepo.js';
@@ -55,7 +56,12 @@ function mergeDiskAndMemoryTraces(diskParsed, memTraces) {
     if (foundIdx >= 0) {
       var existingDisk = merged[foundIdx];
       if (!(Boolean(existingDisk && existingDisk.completedAt) && !Boolean(currT && currT.completedAt))) {
-        merged[foundIdx] = currT;
+        // Retain evidence from another process even for a shared run ID.
+        if (Array.isArray(existingDisk.steps) && Array.isArray(currT.steps)) {
+          merged[foundIdx] = mt.mergeChildTrace(currT, existingDisk);
+        } else {
+          merged[foundIdx] = Object.assign({}, existingDisk, currT);
+        }
       }
     } else if (currT) {
       merged.push(currT);
@@ -87,6 +93,7 @@ function needsDiskMerge(diskParsed, sharedSnapshot) {
     if (!entry || !entry.id) return true;
     if (!sharedSnapshot.memIds[entry.id]) return true;
     if (entry.completedAt && !sharedSnapshot.memCompletedIds[entry.id]) return true;
+    if (entry.steps?.length) return true;
   }
   return false;
 }
@@ -125,7 +132,11 @@ async function writeTraceDirectorySafe(targetDir, filename, sharedSnapshot) {
     return filePath;
   }
 
-  return await enqueueTraceFileWrite(filePath, performSerializedWrite);
+  // Hold the same cross-process lock for the entire read/merge/rename cycle.
+  async function writeUnderLock() {
+    return wl.withConversationLock(targetDir, filename, performSerializedWrite);
+  }
+  return await enqueueTraceFileWrite(filePath, writeUnderLock);
 }
 
 export async function saveTraceToDisk(globalStoragePath, sessionId, opts) {
@@ -184,6 +195,7 @@ export async function loadTracesFromDisk(globalStoragePath, sessionId) {
 
   var filename = getSafeTraceFilename(sessionId);
   var refs = ts.getStateRefs();
+  var combined = new Map();
   for (var i = 0; i < searchDirs.length; i++) {
     var filePath = path.join(searchDirs[i], filename);
     try {
@@ -191,15 +203,25 @@ export async function loadTracesFromDisk(globalStoragePath, sessionId) {
         var content = await fs.readFile(filePath, 'utf-8');
         var parsed = JSON.parse(content);
         if (Array.isArray(parsed)) {
-          refs.completedTracesBySession[sessionId] = parsed.slice(-ts.MAX_COMPLETED_TRACES_PER_SESSION);
-          return parsed;
+          for (var trace of parsed) {
+            if (!trace || (trace.sessionId && trace.sessionId !== sessionId)) continue;
+            var key = trace.id || Symbol();
+            var previous = combined.get(key);
+            if (!previous) combined.set(key, trace);
+            else if (JSON.stringify(previous) !== JSON.stringify(trace)) {
+              var later = (trace.completedAt || trace.updatedAt || 0) > (previous.completedAt || previous.updatedAt || 0);
+              combined.set(key, later ? mt.mergeChildTrace(trace, previous) : mt.mergeChildTrace(previous, trace));
+            }
+          }
         }
       }
     } catch (err) {
       console.warn('[EXECUTION TRACE] Failed to read trace from disk at ' + filePath + ':', err.message);
     }
   }
-  return [];
+  var merged = Array.from(combined.values());
+  if (merged.length) refs.completedTracesBySession[sessionId] = merged.slice(-ts.MAX_COMPLETED_TRACES_PER_SESSION);
+  return merged;
 }
 
 export async function loadSubagentTracesFromDisk(globalStoragePath, parentSessionId, knownSubagentSessionIds) {

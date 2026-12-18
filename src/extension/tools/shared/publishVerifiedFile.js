@@ -1,6 +1,7 @@
 // ==========================================
 // PUBLISH APPROVED CONTENT WITHOUT FOLLOWING LINKS
 // ==========================================
+import * as ef from './createExclusiveFile.js';
 import * as fs from 'node:fs';
 import * as pa from 'node:path';
 import * as cr from 'node:crypto';
@@ -40,7 +41,12 @@ export async function publishVerifiedFile(target, content, expected) {
         fs.renameSync(temp, destination);
         published = true;
       } else {
-        fs.linkSync(temp, destination);
+        try {
+          fs.linkSync(temp, destination);
+        } catch (error) {
+          if (!['EPERM', 'ENOTSUP', 'EXDEV', 'EMLINK'].includes(error.code)) throw error;
+          await ef.createExclusiveFile(destination, content, recheck);
+        }
       }
     } finally {
       if (!published) {

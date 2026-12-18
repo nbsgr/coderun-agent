@@ -47,6 +47,7 @@
     "pretest": "node scripts/ensure-vscode-mock.js",
     "test": "node test/runAllTests.js",
     "test:integration": "node --test --test-concurrency=1 test/integration/*.test.js",
+    "verify:vsix": "node scripts/verifyVsix.js",
     "test:all": "npm run lint && npm test && npm run test:integration"
   },
   "main": "./src/extension/main/extension.js",
@@ -529,6 +530,7 @@
   },
   "devDependencies": {
     "@vscode/vsce": "^3.9.2",
+    "adm-zip": "^0.6.1",
     "eslint": "^10.11.0",
     "vscode": "file:./test/mocks/vscode"
   },
