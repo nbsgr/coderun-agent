@@ -36,6 +36,7 @@ export async function* deleteFileTool(args, context) {
       if (!cpId) {
         return { success: false, message: 'Checkpoint creation failed for ' + filePath + '; deletion aborted for safety.' };
       }
+      if (!expected.isFile() || th.resolveToolPath(workspace, filePath) !== target) throw new Error('Delete target changed');
       await rt.removeVerifiedTarget(target, expected, false);
       return { success: true, checkpointId: cpId };
     }

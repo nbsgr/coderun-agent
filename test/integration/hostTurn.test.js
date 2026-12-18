@@ -30,7 +30,7 @@ async function runOfflineTurn(suffix) {
     if (message.event) events.push(message.event);
     if (message.event?.type === 'requestPermission') {
       function acceptFixtureRead() {
-        pm.resolvePermission(message.event.id, true, {}, 'offline');
+        pm.resolvePermission(message.event.id, true, { requestId: message.event.requestId }, 'offline');
       }
       queueMicrotask(acceptFixtureRead);
     }

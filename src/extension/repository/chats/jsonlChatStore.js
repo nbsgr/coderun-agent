@@ -3,9 +3,14 @@
 // Pure functions, traditional function declarations only.
 
 import * as sg from '../../manager/chats/merge/verifySnapshot.js';
+import * as ak from './resolveConversationKey.js';
 import * as fk from './conversationFileKey.js';
 import * as hw from './blobs/hydrateWindowFields.js';
 import * as rv from '../../manager/chats/merge/checkRevision.js';
+import * as rc from './journal/removeConversation.js';
+import * as gb from './locking/storageBarrier.js';
+import * as rg from './journal/restoreGeneration.js';
+import * as wg from './journal/withGeneration.js';
 import * as wl from './locking/withConversationLock.js';
 import * as jt from './indexing/validateJsonlTail.js';
 import * as fs from 'fs';
@@ -218,22 +223,26 @@ async function commitPagedIndexManifest(chatsDir, safeId, convId, generation, pa
   var idxPath = resolveJsonlPaths(chatsDir, convId).idxPath;
   await writeJsonAtomic(idxPath, manifest);
 
-  var currentFiles = Object.create(null);
-  for (var i = 0; i < pages.length; i++) {
-    currentFiles[pages[i].file] = true;
-  }
-  var existingFiles = await listPagedIndexFiles(chatsDir, safeId);
-  for (var j = 0; j < existingFiles.length; j++) {
-    if (currentFiles[existingFiles[j]]) continue;
-    try {
-      await fs.promises.unlink(path.join(chatsDir, existingFiles[j]));
-    } catch (unlinkErr) {
-      if (!unlinkErr || unlinkErr.code !== 'ENOENT') {
-        console.warn('[JSONL] Obsolete index page cleanup deferred:', unlinkErr ? unlinkErr.message : unlinkErr);
+  if (!wg.deferPageCleanup(cleanupPages)) await cleanupPages();
+  return manifest;
+
+  async function cleanupPages() {
+    var currentFiles = Object.create(null);
+    for (var i = 0; i < pages.length; i++) {
+      currentFiles[pages[i].file] = true;
+    }
+    var existingFiles = await listPagedIndexFiles(chatsDir, safeId);
+    for (var j = 0; j < existingFiles.length; j++) {
+      if (currentFiles[existingFiles[j]]) continue;
+      try {
+        await fs.promises.unlink(path.join(chatsDir, existingFiles[j]));
+      } catch (unlinkErr) {
+        if (!unlinkErr || unlinkErr.code !== 'ENOENT') {
+          console.warn('[JSONL] Obsolete index page cleanup deferred:', unlinkErr ? unlinkErr.message : unlinkErr);
+        }
       }
     }
   }
-  return manifest;
 }
 
 async function finalizePagedIndexBuilder(builder, stats) {
@@ -290,12 +299,29 @@ async function readPagedIndexRange(chatsDir, index, startIndex, endIndex) {
 }
 
 export function enqueueJsonlOperation(convId, taskFn, directory) {
-  var key = fk.conversationFileKey(convId, directory);
-  if (wl.ownsConversationLock(directory, key)) return taskFn();
+  var stem = fk.currentKey(directory, convId);
+  if (stem && wl.ownsConversationLock(directory, stem)) return taskFn();
+  var key = JSON.stringify([directory, convId]);
   var prev = _jsonlOpChains[key] || Promise.resolve();
   var next = prev.catch(function ignorePriorJsonlErr() { return null; }).then(function runExclusive() {
-    return wl.withConversationLock(directory, key, taskFn);
+    if (!directory) return taskFn();
+    return resolveIdentity();
   });
+  async function resolveIdentity() {
+    var resolved = await ak.resolveConversationKey(convId, directory);
+    return fk.withKey(directory, convId, resolved, enterLane);
+  }
+  function enterLane() {
+    return gb.withChatLane(directory, fk.currentKey(directory, convId), lockConversation);
+  }
+  function lockConversation() {
+    return wl.withConversationLock(directory, fk.currentKey(directory, convId), recoverBeforeUse);
+  }
+  async function recoverBeforeUse() {
+    await rg.restoreGeneration(directory, fk.currentKey(directory, convId));
+    return taskFn();
+  }
+
   function releaseJsonlChain() {
     if (_jsonlOpChains[key] === tracked) {
       delete _jsonlOpChains[key];
@@ -425,6 +451,10 @@ function buildMetaFromHeaderAndStats(headObj, messageCount, sizeBytes, previewTe
 // Determine whether jsonl_v1 files exist on disk for a conversation
 export async function hasJsonlConversationFiles(chatsDir, convId) {
   if (!chatsDir || !convId) return false;
+  if (!fk.currentKey(chatsDir, convId)) {
+    async function checkLocked() { return hasJsonlConversationFiles(chatsDir, convId); }
+    return enqueueJsonlOperation(convId, checkLocked, chatsDir);
+  }
   var p = resolveJsonlPaths(chatsDir, convId);
   try {
     await fs.promises.access(p.headPath, fs.constants.F_OK);
@@ -1001,8 +1031,8 @@ export async function readLegacyJsonConversationWindow(filePath, opts) {
 // Write a complete conversation atomically into jsonl_v1 layout with external >64 KB tool blobs
 export async function writeFullJsonlConversation(chatsDir, conv, opts) {
   if (!chatsDir || !conv || !conv.id) return { ok: false, error: 'Missing chatsDir or conv.id' };
-  var messages = Array.isArray(conv.messages) ? conv.messages : [];
   async function* iterateConversationMessages() {
+    var messages = Array.isArray(conv.messages) ? conv.messages : [];
     for (var i = 0; i < messages.length; i++) yield messages[i];
   }
   async function publishSnapshot() {
@@ -1021,10 +1051,11 @@ export async function writeFullJsonlConversation(chatsDir, conv, opts) {
 // Write a full jsonl_v1 conversation stream while caller already holds enqueueJsonlOperation(conv.id)
 async function writeJsonlConversationStreamUnlocked(chatsDir, conv, messageStream, opts, writerHeld) {
   if (!writerHeld) {
+    await rc.assertWritable(chatsDir, conv.id);
     async function writeUnderBlobLock() {
       return await writeJsonlConversationStreamUnlocked(chatsDir, conv, messageStream, opts, true);
     }
-    return await wl.withConversationLock(chatsDir, '~blob-publication', writeUnderBlobLock);
+    return await wg.withGeneration(chatsDir, fk.conversationFileKey(conv.id, chatsDir), writeUnderBlobLock);
   }
   await tb.beginBlobStorageWrite();
   try {
@@ -1133,6 +1164,7 @@ export async function transformFullJsonlConversation(chatsDir, convId, transform
     if (!nextConv || nextConv === existing) {
       return { ok: true, updated: false, conversation: existing };
     }
+    nextConv.revision = (Number(existing.revision) || 0) + 1;
     var nextMessages = Array.isArray(nextConv.messages) ? nextConv.messages : [];
     async function* iterateTransformedMessages() {
       for (var i = 0; i < nextMessages.length; i++) {
@@ -1697,7 +1729,11 @@ export async function readFullJsonlConversation(chatsDir, convId, opts) {
 
 // Update only .head.json and .meta.json for a fast rename without scanning .jsonl messages
 export async function patchJsonlTitle(chatsDir, convId, newTitle) {
-  return await enqueueJsonlOperation(convId, async function runJsonlRename() {
+  async function publishTitle() {
+    return wg.withGeneration(chatsDir, fk.conversationFileKey(convId, chatsDir), runJsonlRename);
+  }
+  return await enqueueJsonlOperation(convId, publishTitle, chatsDir);
+  async function runJsonlRename() {
     var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
     var nextHead = Object.assign({}, state.head, {
       revision: (Number(state.head.revision) || 0) + 1,
@@ -1719,13 +1755,13 @@ export async function patchJsonlTitle(chatsDir, convId, newTitle) {
     await writeJsonAtomic(state.paths.headPath, nextHead);
     await writeJsonAtomic(state.paths.metaPath, nextMeta);
     return { ok: true, head: nextHead, meta: nextMeta };
-  }, chatsDir);
+  }
 }
 
 // Apply an O(delta) append, in-place revision upsert, or truncateFromSeq cleanly under per-chat lock
 export async function applyDeltaToJsonlConversation(chatsDir, convId, delta, applyDeltaFn, opts) {
   async function lockDeltaPublication() {
-    return await wl.withConversationLock(chatsDir, '~blob-publication', runJsonlDelta);
+    return await wg.withGeneration(chatsDir, fk.conversationFileKey(convId, chatsDir), runJsonlDelta);
   }
   return await enqueueJsonlOperation(convId, lockDeltaPublication, chatsDir);
 

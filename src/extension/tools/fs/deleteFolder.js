@@ -2,6 +2,7 @@
 // DELETE FOLDER TOOL
 // ==========================================
 
+import * as ps from '../pathSecurity.js';
 import * as vt from '../shared/verifyCanonicalTarget.js';
 import * as rt from '../shared/removeVerifiedTarget.js';
 import { existsSync } from 'fs';
@@ -18,6 +19,10 @@ export async function* deleteFolderTool(args, context) {
   yield { type: 'action', action: 'delete_folder', message: 'Deleting folder: ' + folderPath };
   try {
     var target = th.resolveToolPath(workspace, folderPath);
+    if (target === ps.getCanonicalWorkspace(workspace) || target === ps.getCanonicalSandboxRoot()) {
+      throw new Error('Cannot delete a workspace or sandbox root');
+    }
+    var identities = new Map();
     var cpId = null;
 
     async function performLockedDeleteFolder() {
@@ -26,7 +31,7 @@ export async function* deleteFolderTool(args, context) {
       }
       var expected = vt.verifyCanonicalTarget(target);
       try {
-        cpId = await cm.createFolderDeleteCheckpoint(folderPath, workspace, sessionId, 'Deleted: ' + folderPath, agentId);
+        cpId = await cm.createFolderDeleteCheckpoint(folderPath, workspace, sessionId, 'Deleted: ' + folderPath, agentId, identities);
       } catch (cpErr) {
         console.error('[TOOLS:RMDIR] Folder checkpoint creation failed:', cpErr.message);
         return { success: false, message: 'Checkpoint creation failed for ' + folderPath + '; folder deletion aborted for safety.' };
@@ -34,7 +39,8 @@ export async function* deleteFolderTool(args, context) {
       if (!cpId) {
         return { success: false, message: 'Checkpoint creation failed for ' + folderPath + '; folder deletion aborted for safety.' };
       }
-      await rt.removeVerifiedTarget(target, expected, true);
+      if (th.resolveToolPath(workspace, folderPath) !== target) throw new Error('Delete target changed');
+      await rt.removeVerifiedTarget(target, expected, true, identities);
       return { success: true, checkpointId: cpId };
     }
 

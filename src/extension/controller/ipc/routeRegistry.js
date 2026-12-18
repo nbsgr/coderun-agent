@@ -82,7 +82,7 @@ function routeRequestWorkspaceFolder(ctx) {
 }
 
 function routeSaveConversations(ctx) {
-  cc.handleSaveConversations(ctx.message, ctx.context);
+  return cc.handleSaveConversations(ctx.message, ctx.context, ctx.webview);
 }
 
 function routeRequestSingleConversation(ctx) {
@@ -106,15 +106,15 @@ function routeRequestToolOutputBlob(ctx) {
 }
 
 function routeRenameConversation(ctx) {
-  cc.handleRenameConversation(ctx.message, ctx.context);
+  return cc.handleRenameConversation(ctx.message, ctx.context, ctx.webview);
 }
 
 function routeDeleteConversation(ctx) {
-  cc.handleDeleteConversation(ctx.message, ctx.context);
+  return cc.handleDeleteConversation(ctx.message, ctx.context, ctx.webview);
 }
 
 function routeClearAllConversations(ctx) {
-  cc.handleClearAllConversations(ctx.context);
+  return cc.handleClearAllConversations(ctx.context, ctx.webview);
 }
 
 function routeCompactConversation(ctx) {

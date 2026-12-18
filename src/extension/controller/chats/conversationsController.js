@@ -2,18 +2,19 @@
 // Pure controller routing saveConversations and requestConversations IPC messages to conversationsService.
 // Pure functions, traditional function declarations only.
 
-import * as sd from '../../manager/chats/stopAndDrainRuns.js';
 import * as cs from '../../manager/chats/conversationsService.js';
 
 // ==========================================
 // CONVERSATION SYNC CONTROLLER
 // ==========================================
 
-export function handleSaveConversations(message, extensionContext) {
+export async function handleSaveConversations(message, extensionContext, webview) {
   if (message && message.immediate === true) {
-    return cs.saveConversations(message, extensionContext);
+    var result = await cs.saveConversations(message, extensionContext);
+    cs.reportSnapshotResult(webview, result);
+    return result;
   }
-  cs.scheduleHostSaveConversations(message, extensionContext);
+  cs.scheduleHostSaveConversations(message, extensionContext, undefined, webview);
   return Promise.resolve({ ok: true, scheduled: true });
 }
 
@@ -42,20 +43,20 @@ export function handleRequestToolOutputBlob(message, webview, extensionContext) 
   return cs.loadAndSendToolOutputBlob(message, webview, extensionContext);
 }
 
-export function handleRenameConversation(message, extensionContext) {
+export async function handleRenameConversation(message, extensionContext, webview) {
   var convId = message && (message.conversationId || message.id);
   var nextTitle = message && message.title;
-  return cs.renameConversationOnHost(extensionContext, convId, nextTitle);
+  var result = await cs.renameConversationOnHost(extensionContext, convId, nextTitle);
+  cs.reportSnapshotResult(webview, result);
+  return result;
 }
 
-export async function handleDeleteConversation(message, extensionContext) {
+export async function handleDeleteConversation(message, extensionContext, webview) {
   var convId = message && (message.conversationId || message.id);
   if (!convId) return { ok: false };
-  await sd.stopAndDrainRuns(convId);
-  return cs.deleteConversationOnHost(extensionContext, convId);
+  return cs.removeAndReport(extensionContext, webview, convId);
 }
 
-export async function handleClearAllConversations(extensionContext) {
-  await sd.stopAndDrainRuns();
-  return cs.clearAllConversationsOnHost(extensionContext);
+export async function handleClearAllConversations(extensionContext, webview) {
+  return cs.removeAndReport(extensionContext, webview, null);
 }

@@ -26,8 +26,17 @@ export async function openVerifiedFile(target, limit, label) {
 export async function readVerifiedFile(target, limit, label, encoding) {
   var handle = await openVerifiedFile(target, limit, label);
   try {
-    var result = await handle.readFile(encoding);
-    vt.verifyCanonicalTarget(target, await handle.stat({ bigint: true }));
+    var before = await handle.stat({ bigint: true });
+    if (limit && before.size > limit) throw new Error('File grew beyond the read limit');
+    var bytes = Buffer.alloc(Number(before.size));
+    var offset = 0;
+    while (offset < bytes.length) {
+      var read = await handle.read(bytes, offset, bytes.length - offset, offset);
+      if (!read.bytesRead) throw new Error('File shortened during read');
+      offset += read.bytesRead;
+    }
+    vt.verifyCanonicalTarget(target, before);
+    var result = encoding ? bytes.toString(encoding) : bytes;
     return result;
   } finally {
     await handle.close();

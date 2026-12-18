@@ -520,6 +520,20 @@ export function handleSingleConversationLoaded(msg) {
   }
 }
 
+// Full-save receipts cannot settle unrelated streaming delta requests.
+export function handleSnapshotAck(message) {
+  if (message.error) {
+    globalThis.window?.webviewAlert?.('Save failed. ' + message.error);
+    return;
+  }
+  for (var [id, revision] of Object.entries(message.revisions || {})) {
+    var conversation = findConversationById(ds.state.conversations, id);
+    if (conversation && Number.isInteger(revision) && revision > (conversation.revision || 0)) {
+      conversation.revision = revision;
+    }
+  }
+}
+
 // Reconcile host-assigned seq values onto UI messages after a delta upsert
 export function handleConversationDeltaAck(msg) {
   if (!msg || !msg.conversationId) return;

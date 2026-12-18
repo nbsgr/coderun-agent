@@ -2,6 +2,7 @@
 // VS CODE GLOBAL STATE TOOL DATA PROTECTOR
 // ==========================================
 
+import * as rb from './merge/rebaseSnapshot.js';
 import * as vm from './merge/validateMessageMutation.js';
 import * as wg from '../agent/wireCompactionMarkerGuard.js';
 import * as mtr from './merge/mergePreservedToolResult.js';
@@ -75,7 +76,7 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
     return wasString ? JSON.stringify(incomingList) : incomingList;
   }
 
-  var existingById = {};
+  var existingById = Object.create(null);
   for (var ei = 0; ei < existingList.length; ei++) {
     var eConv = existingList[ei];
     if (eConv && eConv.id) {
@@ -94,8 +95,8 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
     var oldConv = existingById[conv.id];
     var oldMsgs = Array.isArray(oldConv.messages) ? oldConv.messages : [];
     // Rewinds use the revision-checked delta path. An empty UI snapshot is not a deletion.
-    if (oldConv.revision > (conv.revision || 0) && oldMsgs.length) {
-      protectedList.push(oldConv);
+    if (oldConv.revision > (conv.revision || 0)) {
+      protectedList.push(rb.rebaseSnapshot(oldConv, conv));
       continue;
     }
     if (conv.messages.length === 0 && oldMsgs.length > 0) {
@@ -108,9 +109,6 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
       windowOffset = Math.floor(conv.windowStartIndex);
     }
 
-    if (oldConv.revision > (conv.revision || 0)) {
-      conv = Object.assign({}, conv, { revision: oldConv.revision, recentMutations: oldConv.recentMutations });
-    }
     var oldById = new Map();
     var oldToolById = {};
     for (var omi = 0; omi < oldMsgs.length; omi++) {
@@ -130,6 +128,14 @@ export function preserveStoredConversationToolData(existingRawOrList, incomingRa
         continue;
       }
 
+      // Older webviews can omit host IDs. Anchor identical rows before migration creates new IDs.
+      var aligned = oldMsgs[alignedIdx];
+      if (!msg.msgId && aligned?.msgId && aligned.role === msg.role && (!msg.seq || msg.seq === aligned.seq)) {
+        var sameTool = msg.role === 'tool' && msg.tool_call_id && msg.tool_call_id === aligned.tool_call_id;
+        if (sameTool || (msg.role !== 'tool' && msg.content === aligned.content)) {
+          msg = Object.assign({}, msg, { msgId: aligned.msgId, seq: aligned.seq });
+        }
+      }
       var original = oldById.get(msg.msgId);
       if (original && (original.role !== msg.role || vm.validateMessageMutation(original, msg))) {
         nextMessages.push(original);

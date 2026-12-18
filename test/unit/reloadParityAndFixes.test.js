@@ -1020,7 +1020,7 @@ async function verifyMultiTurnUiToolOutputAndDiffPreservation(ctx) {
   }, mockExtCtx113);
 
   // Attempt to overwrite VS Code globalState with compacted stubs & result-stripped edit message
-  await convSvc113.saveConversations({
+  var compactedSave = await convSvc113.saveConversations({
     conversations: JSON.stringify([{
       id: 'conv_gs_113',
       messages: [
@@ -1033,6 +1033,7 @@ async function verifyMultiTurnUiToolOutputAndDiffPreservation(ctx) {
     }])
   }, mockExtCtx113);
 
+  assert.strictEqual(compactedSave.ok, true, 'A protected legacy snapshot must still save successfully');
   var savedAfterOverwrite = JSON.parse(globalStoreMap113.coderun_conversations);
   var savedMsgs113 = savedAfterOverwrite[0].messages;
   assert.strictEqual(savedMsgs113[2].content, fullListContent, 'VS Code globalState preserves full list_directory output against stub overwrite');

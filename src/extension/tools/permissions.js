@@ -91,7 +91,7 @@ export function resetChatDecisions(sessionId) {
 }
 
 // Request user permission with a 5-minute timeout.
-export function requestPermission(toolName, args, id, sendEvent, sessionId, parentSessionId) {
+export function requestPermission(toolName, args, id, sendEvent, sessionId, parentSessionId, requestId) {
   var chatDecision = getRequestDecision(toolName, args, sessionId, parentSessionId);
   if (chatDecision === 'allow') return Promise.resolve(true);
   if (chatDecision === 'deny') return Promise.resolve(false);
@@ -106,6 +106,11 @@ export function requestPermission(toolName, args, id, sendEvent, sessionId, pare
         console.debug('[PERMISSIONS] Cleared duplicate pending permission:', dupErr ? dupErr.message : dupErr);
       }
       delete pendingPermissions[key];
+      // A legacy caller without a fresh challenge cannot safely replace a prompt.
+      if (!requestId) {
+        resolve(false);
+        return;
+      }
     }
 
     var timer = setTimeout(function onPermissionTimeout() {
@@ -119,6 +124,7 @@ export function requestPermission(toolName, args, id, sendEvent, sessionId, pare
 
     pendingPermissions[key] = {
       id: id,
+      requestId,
       resolve: resolve,
       timer: timer,
       sessionId: sessionId || 'default',
@@ -157,6 +163,8 @@ export function resolvePermission(id, approved, options, sessionId) {
   }
   var toolName = canonicalizeToolName((entry && entry.toolName) || options.toolName || options.tool);
   if (entry) {
+    if (entry.requestId !== options.requestId) return false;
+    if (entry.requestId && callerSid && entry.sessionId !== callerSid) return false;
     var entrySid = entry.sessionId || 'default';
     var isMatchingSession = entrySid === (callerSid || 'default')
       || (callerSid && entry.parentSessionId && entry.parentSessionId === callerSid)

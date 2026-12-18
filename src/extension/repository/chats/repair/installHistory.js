@@ -7,13 +7,13 @@ import * as ut from 'node:util';
 import * as cr from 'node:crypto';
 import * as bh from './backupHistory.js';
 import * as rc from './readRepairChat.js';
-import * as fk from '../conversationFileKey.js';
+import * as ak from '../resolveConversationKey.js';
 import * as ca from '../conversationStorageAdapter.js';
 
 // Check the source immediately before publication and verify again through normal readers.
 export async function installHistory(root, backup, changes) {
   for (var change of changes) {
-    var prefix = change.id ? pa.join('chats', fk.conversationFileKey(change.id, pa.join(root, 'chats')) + '.') : change.relative;
+    var prefix = change.id ? pa.join('chats', await ak.resolveConversationKey(change.id, pa.join(root, 'chats')) + '.') : change.relative;
     for (var [file, hash] of Object.entries(backup.hashes)) {
       if (file.startsWith(prefix) && hash !== await bh.digest(pa.join(root, file))) throw new Error('Source changed ' + file);
     }

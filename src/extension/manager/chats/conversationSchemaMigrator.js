@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as cs from '../../repository/chats/conversationStore.js';
 import * as csa from '../../repository/chats/conversationStorageAdapter.js';
+import * as ak from '../../repository/chats/resolveConversationKey.js';
 import * as jcs from '../../repository/chats/jsonlChatStore.js';
 import * as wbf from '../../repository/chats/writeMigrationBackupFile.js';
 import * as pbm from '../../repository/chats/pruneExpiredMigrationBackups.js';
@@ -167,7 +168,7 @@ export async function migrateSingleOffloadedConversationOnOpen(extensionContext,
   }
   var chatsDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
   if (!chatsDir) return { migrated: false };
-  var safeId = jcs.resolveJsonlPaths(chatsDir, conv.id).safeId;
+  var safeId = await ak.resolveConversationKey(conv.id, chatsDir);
   var chatFilePath = path.join(chatsDir, safeId + '.json');
   var lockKey = chatFilePath;
   if (_pendingOffloadMigrations[lockKey]) {
@@ -204,6 +205,7 @@ export async function migrateSingleOffloadedConversationOnOpen(extensionContext,
       }
       return {
         migrated: true,
+        revision: jsonlUpdate.conversation?.revision,
         schemaVersion: jsonlUpdate.conversation ? jsonlUpdate.conversation.schemaVersion : CURRENT_CHAT_SCHEMA_VERSION
       };
     }
@@ -221,6 +223,7 @@ export async function migrateSingleOffloadedConversationOnOpen(extensionContext,
     }
     return {
       migrated: true,
+      revision: legacyUpdate.conversation?.revision,
       schemaVersion: legacyUpdate.conversation ? legacyUpdate.conversation.schemaVersion : CURRENT_CHAT_SCHEMA_VERSION
     };
   } catch (err) {

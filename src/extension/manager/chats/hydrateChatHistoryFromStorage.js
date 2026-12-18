@@ -125,6 +125,7 @@ function applyStoredConversationToHistory(targetConv, conversationId, rawHistory
 
   var protectedList = ps.preserveStoredConversationToolData([sliceConv], [{
     id: conversationId,
+    revision: sliceConv.revision,
     messages: alignedRaw
   }]);
   var protectedTail = (Array.isArray(protectedList) && protectedList[0] && Array.isArray(protectedList[0].messages))

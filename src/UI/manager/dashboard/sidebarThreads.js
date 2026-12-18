@@ -586,6 +586,14 @@ function deleteConversation(id) {
 }
 
 export function performDelete(id) {
+  if (ds.state.isVsCode && window.VSCODE_API) {
+    window.VSCODE_API.postMessage({ type: "deleteConversation", id: id });
+    return;
+  }
+  finishDelete(id);
+}
+
+function finishDelete(id) {
   if (window._chatCtxRegistry) delete window._chatCtxRegistry[id];
   var deletingActiveConversation = ds.state.activeConversationId === id;
   var remaining = [];
@@ -596,17 +604,10 @@ export function performDelete(id) {
   }
   ds.state.conversations = remaining;
   if (deletingActiveConversation) {
-    if (ds.state.isVsCode && window.VSCODE_API) {
-      window.VSCODE_API.postMessage({ type: "stopChat", sessionId: id, conversationId: id });
-    }
     if (!Object.keys(window._chatCtxRegistry || {}).length) window.activeChatStreamCallback = null;
     ds.state.activeConversationId = ds.state.conversations[0] ? ds.state.conversations[0].id : null;
   }
-  if (ds.state.isVsCode && window.VSCODE_API) {
-    window.VSCODE_API.postMessage({ type: "deleteConversation", id: id });
-  } else {
-    cs.saveConversations();
-  }
+  if (!ds.state.isVsCode) cs.saveConversations();
   renderSidebar();
   if (deletingActiveConversation) {
     selectConversation(ds.state.activeConversationId, { skipSidebarRender: true });
@@ -614,18 +615,29 @@ export function performDelete(id) {
 }
 
 export function performClearAll() {
-  window._chatCtxRegistry = {};
   if (ds.state.isVsCode && window.VSCODE_API) {
     window.VSCODE_API.postMessage({ type: "stopChat" });
+    window.VSCODE_API.postMessage({ type: "clearAllConversations" });
+    return;
   }
+  finishClearAll();
+}
+
+export function handleRemovalResult(message) {
+  if (!message.ok) {
+    window.webviewAlert?.(message.error || 'Conversation removal failed');
+    return;
+  }
+  if (message.id) finishDelete(message.id);
+  else finishClearAll();
+}
+
+function finishClearAll() {
+  window._chatCtxRegistry = {};
   if (window.activeChatStreamCallback) window.activeChatStreamCallback = null;
   ds.state.conversations = [];
   ds.state.activeConversationId = null;
-  if (ds.state.isVsCode && window.VSCODE_API) {
-    window.VSCODE_API.postMessage({ type: "clearAllConversations" });
-  } else {
-    cs.saveConversations();
-  }
+  if (!ds.state.isVsCode) cs.saveConversations();
   renderSidebar();
   selectConversation(null, { skipSidebarRender: true });
 }

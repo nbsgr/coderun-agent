@@ -12,9 +12,15 @@ import * as up from './unifiedPermissionCardRenderer.js';
 // PERMISSION REQUEST & GLOBAL CONTROLS RENDERER
 // ==========================================
 
-export function settlePendingPermissionById(chatCtx, id, statusLabel) {
+export function settlePendingPermissionById(chatCtx, id, statusLabel, owner) {
   if (!chatCtx || !id) return;
   if (chatCtx.permissionQueue && chatCtx.permissionQueue.length) {
+    for (var pending of chatCtx.permissionQueue) {
+      if (pending.toolCallId === id && pending.ownerSessionId === owner) {
+        id = pending.id;
+        break;
+      }
+    }
     var nextQueue = [];
     for (var qi = 0; qi < chatCtx.permissionQueue.length; qi++) {
       if (chatCtx.permissionQueue[qi].id !== id) {
@@ -102,7 +108,8 @@ export function resolvePermissionItem(chatCtx, id, act, toolFallback) {
     window.VSCODE_API.postMessage({
       type: 'permissionResponse',
       approved: isAllow,
-      toolCallId: lookupId,
+      requestId: item?.requestId,
+      toolCallId: item?.toolCallId || lookupId,
       always: isAlways,
       tool: resolvedTool,
       sessionId: resolvedOwner
@@ -252,13 +259,20 @@ function handleRejectAllDiffsClick(chatCtx) {
   updateAgentControlsPanel(chatCtx);
 }
 
-export function appendPermissionRequestBlock(chatCtx, body, tool, args, id, ownerSessionId) {
+export function appendPermissionRequestBlock(chatCtx, body, tool, args, toolCallId, ownerSessionId, requestId) {
+  var id = requestId || toolCallId;
   if (!chatCtx) return null;
   var sanitizedArgs = tx.sanitizeToolArgs(args);
   var isSubagentTool = !!(args && (args._subagentName || args._subagentRole || args.agentType === 'subagent')) ||
     (ownerSessionId && ownerSessionId !== chatCtx.convId);
 
   if (!chatCtx.permissionQueue) chatCtx.permissionQueue = [];
+  // Retire only a replaced request from this owner, never a sibling's card.
+  for (var previous of chatCtx.permissionQueue.slice()) {
+    if (previous.toolCallId === toolCallId && previous.ownerSessionId === ownerSessionId && previous.id !== id) {
+      settlePendingPermissionById(chatCtx, previous.id, 'Replaced');
+    }
+  }
   var alreadyInQueue = false;
   for (var qi = 0; qi < chatCtx.permissionQueue.length; qi++) {
     if (chatCtx.permissionQueue[qi].id === id) {
@@ -271,6 +285,8 @@ export function appendPermissionRequestBlock(chatCtx, body, tool, args, id, owne
       id: id,
       tool: tool,
       args: sanitizedArgs,
+      requestId,
+      toolCallId,
       ownerSessionId: ownerSessionId || chatCtx.convId,
       isSubagentTool: isSubagentTool,
       subagentName: (args && args._subagentName) || null,
@@ -289,34 +305,34 @@ export function appendPermissionRequestBlock(chatCtx, body, tool, args, id, owne
   if (!effectiveBody) return null;
   var subtitle = tx.getToolSubtitle(tool, sanitizedArgs);
 
-  var pendingCard = tx.findPendingCardByToolName(chatCtx.S, tool, id);
+  var pendingCard = tx.findPendingCardByToolName(chatCtx.S, tool, toolCallId);
 
   if (!pendingCard) {
     var cardKey = tool + '_' + (++chatCtx.S._toolIdCounter) + '_' + Date.now();
     if (tool === 'run_terminal') {
       pendingCard = tr.appendTerminalCard(chatCtx.S, chatCtx.msgList, effectiveBody, cardKey, tool, sanitizedArgs, 'pending', null);
-      pendingCard.dataset.toolCallId = id;
+      pendingCard.dataset.toolCallId = toolCallId;
       pendingCard.dataset.permissionId = id;
       pendingCard.dataset.terminalId = '';
       chatCtx.S.toolCards[cardKey] = pendingCard;
-      chatCtx.S.toolCards[id] = pendingCard;
-      chatCtx.S._toolQueue.push({ key: cardKey, toolName: tool, id: id });
+      chatCtx.S.toolCards[toolCallId] = pendingCard;
+      chatCtx.S._toolQueue.push({ key: cardKey, toolName: tool, id: toolCallId });
     } else {
       pendingCard = tx.appendToolCard(chatCtx.S, chatCtx.msgList, effectiveBody, cardKey, tool, sanitizedArgs, 'running', null);
-      pendingCard.dataset.toolCallId = id;
+      pendingCard.dataset.toolCallId = toolCallId;
       pendingCard.dataset.permissionId = id;
       chatCtx.S.toolCards[cardKey] = pendingCard;
-      chatCtx.S.toolCards[id] = pendingCard;
+      chatCtx.S.toolCards[toolCallId] = pendingCard;
       chatCtx.S.toolCards[tool + '_idx_' + chatCtx.S._toolIdCounter] = pendingCard;
-      chatCtx.S._toolQueue.push({ key: cardKey, toolName: tool, id: id });
+      chatCtx.S._toolQueue.push({ key: cardKey, toolName: tool, id: toolCallId });
     }
   } else {
     if (id) {
       if (!pendingCard.dataset.toolCallId) {
-        pendingCard.dataset.toolCallId = id;
+        pendingCard.dataset.toolCallId = toolCallId;
       }
       pendingCard.dataset.permissionId = id;
-      chatCtx.S.toolCards[id] = pendingCard;
+      chatCtx.S.toolCards[toolCallId] = pendingCard;
     }
   }
 

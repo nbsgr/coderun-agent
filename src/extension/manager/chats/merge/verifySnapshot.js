@@ -1,6 +1,7 @@
 // ==========================================
 // REJECT STALE OR DESTRUCTIVE CHAT SNAPSHOTS
 // ==========================================
+import * as rb from './rebaseSnapshot.js';
 import * as vm from './validateMessageMutation.js';
 
 // Only a revision-checked delta may intentionally rewind history.
@@ -11,7 +12,12 @@ export function verifySnapshot(stored, incoming, options) {
     if (options.expectedRevision !== revision) throw new Error('Stale conversation revision');
     return;
   }
-  if (revision > (Number(incoming.revision) || 0)) throw new Error('Stale conversation revision');
+  if (revision > (Number(incoming.revision) || 0)) {
+    var rebased = rb.rebaseSnapshot(stored, incoming);
+    for (var key of Object.keys(incoming)) delete incoming[key];
+    Object.assign(incoming, rebased);
+  }
+  if ((Number(incoming.revision) || 0) !== revision) throw new Error('Unexpected conversation revision');
   var rows = incoming.messages || [];
   var ids = new Map();
   for (var row of rows) {
@@ -27,6 +33,9 @@ export function verifySnapshot(stored, incoming, options) {
         previous.content === rows[index]?.content) {
       next = rows[index] = Object.assign({}, rows[index], { msgId: previous.msgId });
     }
+    if (next && (next !== rows[index] || (previous.seq && next.seq && previous.seq !== next.seq))) {
+      throw new Error('Conversation message order changed');
+    }
     if (!next || next.role !== previous.role || vm.validateMessageMutation(previous, next) ||
         (previous.role === 'user' && JSON.stringify(previous.content) !== JSON.stringify(next.content))) {
       throw new Error('Conflicting conversation snapshot. Reload before saving changes.');
@@ -38,4 +47,6 @@ export function verifySnapshot(stored, incoming, options) {
       if (!Object.hasOwn(next, field)) next[field] = previous[field];
     }
   }
+  incoming.revision = revision + 1;
+  if (stored.recentMutations) incoming.recentMutations = stored.recentMutations;
 }

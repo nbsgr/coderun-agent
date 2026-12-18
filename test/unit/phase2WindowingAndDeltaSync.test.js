@@ -487,7 +487,7 @@ async function verifyWindowedUiBatchMergeAndLockedJsonReads() {
       await csa.saveConversationFileAtomic(lockChatsDir, legacyConv);
       var rwOps = [];
       for (var rwi = 0; rwi < 6; rwi++) {
-        rwOps.push(csa.saveConversationFileAtomic(lockChatsDir, Object.assign({}, legacyConv, { updatedAt: 2000 + rwi })));
+        rwOps.push(csa.saveConversationFileAtomic(lockChatsDir, Object.assign({}, legacyConv, { revision: rwi, updatedAt: 2000 + rwi })));
         rwOps.push(csa.loadSingleOffloadedConversation(lockEnv.ctx, 'conv_legacy_race', { windowOnly: true }));
       }
       var rwRes = await Promise.all(rwOps);

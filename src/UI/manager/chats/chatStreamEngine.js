@@ -1152,7 +1152,7 @@ export function handleEvent(chatCtx, ev, S) {
             permArgs._subagentName = ev.subagentName;
             permArgs._subagentRole = ev.subagentRole || 'subagent';
           }
-          pm.appendPermissionRequestBlock(chatCtx, S.botBody, ev.tool, permArgs, ev.id, ev.sessionId || chatCtx.convId);
+          pm.appendPermissionRequestBlock(chatCtx, S.botBody, ev.tool, permArgs, ev.id, ev.sessionId || chatCtx.convId, ev.requestId);
           pm.updateAgentControlsPanel(chatCtx);
         }
         cx.closeCurrentContentBlock(S);
@@ -1243,7 +1243,7 @@ export function handleEvent(chatCtx, ev, S) {
           var permSettlement = resStatus === 'denied'
             ? '✗ Denied'
             : (resSuccess ? '✓ Allowed' : '✗ Timed out / Denied');
-          pm.settlePendingPermissionById(chatCtx, ev.toolCallId, permSettlement);
+          pm.settlePendingPermissionById(chatCtx, ev.toolCallId, permSettlement, ev.sessionId || chatCtx.convId);
         }
         
         if (resTool === 'run_terminal') {

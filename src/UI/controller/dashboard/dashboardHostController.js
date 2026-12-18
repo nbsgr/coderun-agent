@@ -81,6 +81,7 @@ export function handleWindowMessage(event) {
   if (message.type === "newerTurnsLoaded") {
     cv.handleNewerTurnsLoaded(message);
   }
+  if (message.type === "conversationSnapshotAck") cv.handleSnapshotAck(message);
   if (message.type === "conversationDeltaAck") {
     cv.handleConversationDeltaAck(message);
   }
@@ -134,6 +135,7 @@ export function handleWindowMessage(event) {
   if (message.type === "workspaceFolder") {
     window.setDashboardWorkspace(message.path);
   }
+  if (message.type === "conversationRemovalResult") sb.handleRemovalResult(message);
   if (message.type === "deleteConversationConfirmed") {
     sb.performDelete(message.id);
   }

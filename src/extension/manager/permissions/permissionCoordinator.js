@@ -2,6 +2,7 @@
 // Coordinates interactive tool permission prompts, responses, and session decision state.
 // Pure functions, traditional function declarations only.
 
+import * as cr from 'node:crypto';
 import * as pm from '../../tools/permissions.js';
 import * as ps from '../../repository/permissions/permissionDecisionStore.js';
 import * as sb from '../../agents/subagents/subagentManager.js';
@@ -54,10 +55,14 @@ export function handleAskPermission(webview, toolName, args, id, sessionId, pare
     return Promise.resolve(chatDecision === 'allow');
   }
 
+  // Register before dispatch so an immediate response cannot outrun registration.
+  var requestId = cr.randomUUID();
+  var pending = pm.requestPermission(toolName, args, id, null, sid, parentSid, requestId);
   wr.postWebviewMessage(webview, {
     type: 'agentEvent',
     event: {
       type: 'requestPermission',
+      requestId,
       tool: toolName,
       arguments: args,
       id: id,
@@ -68,7 +73,7 @@ export function handleAskPermission(webview, toolName, args, id, sessionId, pare
       agentType: subagentRec ? 'subagent' : 'main'
     }
   }, '[PERMISSION]');
-  return pm.requestPermission(toolName, args, id, null, sid, parentSid);
+  return pending;
 }
 
 export function resolvePermissionDecision(message) {
@@ -83,11 +88,13 @@ export function resolvePermissionDecision(message) {
     console.debug('[PERMISSION] Subagent lookup error on permission response:', subErr ? subErr.message : subErr);
   }
 
-  pm.resolvePermission(
+  if (!message.requestId) return false;
+  var accepted = pm.resolvePermission(
     message.toolCallId,
-    Boolean(message.approved),
+    message.approved === true,
     {
-      always: Boolean(message.always),
+      requestId: message.requestId,
+      always: message.always === true,
       tool: message.tool,
       toolName: message.tool,
       sessionId: respSessionId,
@@ -96,6 +103,7 @@ export function resolvePermissionDecision(message) {
     respSessionId
   );
 
+  if (!accepted) return false;
   // Flush dirty chat state immediately upon permission decision so crashes cannot lose approved/denied side-effects (A8)
   csv.markConversationDirty(respSessionId);
   csv.flushDirtyConversations().catch(function onPermFlushErr(err) {

@@ -114,9 +114,11 @@ async function verifyAtomicPerChatOffloadAndDirtyFlush() {
     assert.strictEqual(afterPartialB.title, 'Partial B Update', 'Partial flush persists updated conversation cleanly');
 
     // Verify concurrent atomic writes on the same conversation ID serialize cleanly with unique .tmp paths (zero ENOENT rename races)
+    var current = await jcs.readFullJsonlConversation(chatsDir, convA.id);
+    await assert.rejects(csa.saveConversationFileAtomic(chatsDir, convA), /Stale conversation revision/);
     var concurrentWrites = [];
     for (var cw = 1; cw <= 6; cw++) {
-      var raceConv = Object.assign({}, convA, { updatedAt: 4000 + cw, title: 'Concurrent Revision ' + cw });
+      var raceConv = Object.assign({}, current, { revision: current.revision + cw - 1, updatedAt: 4000 + cw, title: 'Concurrent Revision ' + cw });
       concurrentWrites.push(csa.saveConversationFileAtomic(chatsDir, raceConv));
     }
     var raceResults = await Promise.all(concurrentWrites);

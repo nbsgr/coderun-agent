@@ -182,7 +182,7 @@ export function deleteCheckpoint(id) {
   }
 }
 
-async function snapshotDirectoryTree(dirPath, rootDir) {
+async function snapshotDirectoryTree(dirPath, rootDir, identities) {
   var filesMap = Object.create(null);
   async function walk(currentDir) {
     vt.verifyCanonicalTarget(currentDir);
@@ -191,6 +191,8 @@ async function snapshotDirectoryTree(dirPath, rootDir) {
       var entry = entries[i];
       var entryFull = path.join(currentDir, entry.name);
       if (entry.isSymbolicLink()) throw new Error('Cannot snapshot a linked path: ' + entryFull);
+      var identity = vt.verifyCanonicalTarget(entryFull);
+      if (identities) identities.set(entryFull, identity);
       if (entry.isDirectory()) {
         filesMap[normalizePathSlashes(path.relative(rootDir, entryFull))] = { directory: true };
         await walk(entryFull);
@@ -203,7 +205,10 @@ async function snapshotDirectoryTree(dirPath, rootDir) {
         var fileBytes = await of.readVerifiedFile(entryFull, MAX_BINARY_SNAPSHOT_BYTES, 'checkpoint');
         var fileEntry = bytesToSnapshotEntry(fileBytes);
         filesMap[rel] = fileEntry;
+      } else {
+        throw new Error('Unsupported checkpoint member');
       }
+      vt.verifyCanonicalTarget(entryFull, identity);
     }
   }
   if (existsSync(dirPath)) {
@@ -246,7 +251,7 @@ export async function createFolderCheckpoint(folderPath, workspace, sessionId, l
 }
 
 // Create a checkpoint before deleting a folder, capturing all contained files.
-export async function createFolderDeleteCheckpoint(folderPath, workspace, sessionId, label, agentId) {
+export async function createFolderDeleteCheckpoint(folderPath, workspace, sessionId, label, agentId, identities) {
   if (!folderPath || !workspace) return null;
 
   var safeCheck = pathSecurity.resolveSafePath(folderPath, workspace);
@@ -261,7 +266,7 @@ export async function createFolderDeleteCheckpoint(folderPath, workspace, sessio
 
   var snapshot = {};
   try {
-    snapshot = await snapshotDirectoryTree(fullPath, fullPath);
+    snapshot = await snapshotDirectoryTree(fullPath, fullPath, identities);
   } catch (err) {
     console.error('[CHECKPOINT] Failed to snapshot directory before deletion:', fullPath, err.message);
     return null;

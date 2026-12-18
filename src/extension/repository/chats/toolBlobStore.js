@@ -2,7 +2,7 @@
 // Stores and restores content-addressed >64 KB tool text outputs cleanly under chats/blobs/.
 // Pure functions, traditional function declarations only.
 
-import * as wl from './locking/withConversationLock.js';
+import * as gb from './locking/storageBarrier.js';
 import * as mf from './blobs/messageFields.js';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -328,7 +328,7 @@ export async function garbageCollectUnreferencedBlobs(chatsDir) {
   async function collectUnderLock() {
     return await collectUnusedBlobs(chatsDir);
   }
-  return await wl.withConversationLock(chatsDir, '~blob-publication', collectUnderLock);
+  return await gb.withExclusiveStorage(chatsDir, collectUnderLock);
 }
 
 async function collectUnusedBlobs(chatsDir) {
@@ -343,6 +343,10 @@ async function collectUnusedBlobs(chatsDir) {
       var chatEntries = await fs.promises.readdir(chatsDir);
       for (var i = 0; i < chatEntries.length; i++) {
         var fname = chatEntries[i];
+        if (fname.endsWith('.pending-generation')) {
+          scanError = 'Pending conversation recovery';
+          break;
+        }
         if (fname.endsWith('.jsonl')) {
           try {
             await collectJsonlBlobReferences(chatsDir, fname, referenced);

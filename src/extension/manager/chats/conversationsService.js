@@ -20,6 +20,7 @@ import * as ps from './preserveStoredConversations.js';
 import * as wcm from './windowConversationMessages.js';
 import * as cds from './conversationDeltaSync.js';
 import * as jms from './jsonlMigrationService.js';
+import * as sd from './stopAndDrainRuns.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
 import * as vs from 'vscode';
 
@@ -32,6 +33,7 @@ var _dirtyConversationIds = {};
 var _pendingRawPayload = null;
 var _pendingPartialsById = {};
 var _pendingContext = null;
+var pendingWebview = null;
 var _debounceTimer = null;
 var _knownJsonByScope = Object.create(null);
 var _deltaChainsByConvId = Object.create(null);
@@ -248,27 +250,30 @@ export async function saveConversations(message, extensionContext, opts) {
     // Fast path: when already offloaded and only partial conversations arrived, touch ONLY those chat files on disk
     if (message.partialConversations && !message.conversations && idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
       var partialList = filterOutSummaryOnlyStubs(parseConversationArraySafe(message.partialConversations));
-      var stampedPartials = cm.migrateConversationsPayload(partialList);
+
       var chatsDir = csa.resolveChatsDir(extensionContext.globalStorageUri);
       var snapPartial = getScopeSnapshotMap(extensionContext);
       var partialWritten = 0;
-      for (var pi = 0; pi < stampedPartials.length; pi++) {
-        var nextConv = stampedPartials[pi];
+      var revisions = Object.create(null);
+      for (var pi = 0; pi < partialList.length; pi++) {
+        var nextConv = partialList[pi];
         if (!nextConv || !nextConv.id) continue;
         var existingSingle = await readSingleOffloadedConversation(extensionContext, nextConv.id);
         var protectedArr = existingSingle
           ? ps.preserveStoredConversationToolData([existingSingle], [nextConv])
           : [nextConv];
-        var finalConv = wcm.stripWindowingRuntimeFields(protectedArr[0] || nextConv);
+        var migrated = cm.migrateConversationsPayload(protectedArr);
+        var finalConv = wcm.stripWindowingRuntimeFields(migrated[0] || nextConv);
         await csa.saveConversationFileAtomic(chatsDir, finalConv);
         snapPartial[finalConv.id] = computeConversationDigest(finalConv);
         delete _dirtyConversationIds[finalConv.id];
+        revisions[finalConv.id] = Number(finalConv.revision) || 0;
         partialWritten++;
       }
       if (partialWritten > 0) {
         console.log('[STORAGE] Saved ' + partialWritten + ' dirty conversation file(s) atomically under ' + chatsDir);
       }
-      return { ok: true, mode: 'file_offloaded', writtenCount: partialWritten };
+      return { ok: true, mode: 'file_offloaded', writtenCount: partialWritten, revisions };
     }
 
     var existingRaw = '[]';
@@ -300,8 +305,9 @@ export async function saveConversations(message, extensionContext, opts) {
       incomingPayload = restoreExistingRecordsOverSummaryStubs(existingList, incomingPayload);
     }
 
-    var stampedPayload = cm.migrateConversationsPayload(incomingPayload);
-    var protectedPayload = ps.preserveStoredConversationToolData(existingRaw, stampedPayload);
+    // Rebase before migration assigns sequence numbers to unsaved prompts.
+    var reconciled = ps.preserveStoredConversationToolData(existingRaw, incomingPayload);
+    var protectedPayload = cm.migrateConversationsPayload(reconciled);
     var cleanedPayloadList = parseConversationArraySafe(protectedPayload).map(wcm.stripWindowingRuntimeFields);
     var cleanedPayloadStr = typeof protectedPayload === 'string' ? JSON.stringify(cleanedPayloadList) : cleanedPayloadList;
     if (!dirtyMap) {
@@ -317,6 +323,7 @@ export async function saveConversations(message, extensionContext, opts) {
     var thresholdBytes = (opts && opts.thresholdBytes) || (configuredThreshold >= 65536 ? configuredThreshold : csa.DEFAULT_PER_CHAT_OFFLOAD_BYTES);
     var result = await csa.saveStoredConversationsUnified(extensionContext, cleanedPayloadStr, {
       dirtyIds: dirtyMap,
+      snapshot: true,
       thresholdBytes: thresholdBytes
     });
     updateScopeSnapshotFromList(extensionContext, cleanedPayloadList);
@@ -331,7 +338,8 @@ export async function saveConversations(message, extensionContext, opts) {
 }
 
 // Schedule a host-owned 500ms debounced save (tracks only changed conversation IDs)
-export function scheduleHostSaveConversations(message, extensionContext, delayMs) {
+export function scheduleHostSaveConversations(message, extensionContext, delayMs, webview) {
+  if (webview) pendingWebview = webview;
   if (!message || (!message.conversations && !message.partialConversations) || !extensionContext) return;
   _pendingContext = extensionContext;
   _flushRetryAttempts = 0;
@@ -400,6 +408,7 @@ async function flushPendingConversations(extensionContext, opts) {
   }
   await awaitPendingDeltaChains();
   var targetCtx = extensionContext || _pendingContext;
+  var recipient = pendingWebview;
   var dirtyKeys = Object.keys(_dirtyConversationIds);
   var pendingPartialKeys = Object.keys(_pendingPartialsById);
   if (!targetCtx || (dirtyKeys.length === 0 && pendingPartialKeys.length === 0) || (!_pendingRawPayload && pendingPartialKeys.length === 0)) {
@@ -441,7 +450,16 @@ async function flushPendingConversations(extensionContext, opts) {
   } else {
     _flushRetryAttempts = 0;
   }
+  if (recipient) reportSnapshotResult(recipient, res);
   return { flushed: Math.max(dirtyKeys.length, partialsToWrite.length), dirtyIds: dirtyKeys, result: res };
+}
+
+export function reportSnapshotResult(webview, result) {
+  if (!webview) return;
+  wr.postWebviewMessage(webview, {
+    type: 'conversationSnapshotAck', revisions: result?.revisions || {},
+    error: result?.ok ? null : result?.error || 'Conversation save failed'
+  }, '[CHAT]');
 }
 
 var _flushRetryAttempts = 0;
@@ -654,7 +672,10 @@ export async function loadAndSendSingleConversation(webview, extensionContext, c
     }
     if (idxState && idxState.mode === 'file_offloaded') {
       if ((Number(targetConv.schemaVersion) || 0) < cm.CURRENT_CHAT_SCHEMA_VERSION) {
-        cm.migrateSingleOffloadedConversationOnOpen(extensionContext, targetConv).catch(function onSingleMigErr(migErr) {
+        function reportMigration(migration) {
+          if (migration.migrated) reportSnapshotResult(webview, { ok: true, revisions: { [targetConv.id]: migration.revision } });
+        }
+        cm.migrateSingleOffloadedConversationOnOpen(extensionContext, targetConv).then(reportMigration).catch(function onSingleMigErr(migErr) {
           console.debug('[CHAT SCHEMA] Background v4 migration skipped:', migErr ? migErr.message : migErr);
         });
       }
@@ -1030,6 +1051,7 @@ export async function renameConversationOnHost(extensionContext, conversationId,
       var patchRes = await csa.patchOffloadedConversationTitle(extensionContext, conversationId, title);
       if (patchRes && patchRes.ok && patchRes.conversation) {
         updateScopeSnapshotFromList(extensionContext, [patchRes.conversation]);
+        patchRes.revisions = { [conversationId]: patchRes.conversation.revision };
       }
       return patchRes;
     }
@@ -1038,6 +1060,7 @@ export async function renameConversationOnHost(extensionContext, conversationId,
     for (var i = 0; i < inlineList.length; i++) {
       if (inlineList[i] && inlineList[i].id === conversationId) {
         inlineList[i] = Object.assign({}, inlineList[i], {
+          revision: (Number(inlineList[i].revision) || 0) + 1,
           title: String(title),
           updatedAt: Math.max(Number(inlineList[i].updatedAt) || 0, Date.now())
         });
@@ -1049,11 +1072,27 @@ export async function renameConversationOnHost(extensionContext, conversationId,
       await cs.saveStoredConversations(extensionContext, JSON.stringify(inlineList));
       updateScopeSnapshotFromList(extensionContext, inlineList);
     }
-    return { ok: changed };
+    return { ok: changed, revisions: changed ? { [conversationId]: inlineList[i].revision } : {} };
   } catch (renameErr) {
     console.error('[CHAT] Failed renaming conversation ' + conversationId + ':', renameErr ? renameErr.message : renameErr);
     return { ok: false, error: renameErr ? renameErr.message : 'Rename failed' };
   }
+}
+
+// The sidebar retains its current rows until the storage operation succeeds.
+export async function removeAndReport(context, webview, id) {
+  var result;
+  try {
+    await sd.stopAndDrainRuns(id || undefined);
+    result = id ? await deleteConversationOnHost(context, id) : await clearAllConversationsOnHost(context);
+  } catch (error) {
+    console.error('[CHAT] Removal failed', error.message);
+    result = { ok: false, error: error.message };
+  }
+  if (webview) wr.postWebviewMessage(webview, {
+    type: 'conversationRemovalResult', id, ok: result.ok, error: result.error
+  }, '[CHAT]');
+  return result;
 }
 
 // Delete a single conversation safely on host without rewriting surviving threads
@@ -1080,18 +1119,15 @@ export async function deleteConversationOnHost(extensionContext, conversationId)
     stripPendingConversationQueue();
     await flushChain;
     await awaitPendingDeltaChains();
-    await lj.listTurnJournals(extensionContext, conversationId, true);
-    await ccs.deleteCompactionCheckpoint(extensionContext, conversationId);
-    // Drain again in case a queued debounce fired while cleaning journals.
-    stripPendingConversationQueue();
-    await flushChain;
-    await awaitPendingDeltaChains();
-
     var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
       ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
       : null;
     if (idxState && idxState.mode === 'file_offloaded' && extensionContext.globalStorageUri) {
-      return await csa.deleteOffloadedConversationFile(extensionContext, conversationId);
+      var deletion = await csa.deleteOffloadedConversationFile(extensionContext, conversationId);
+      if (!deletion.ok) return deletion;
+      await lj.listTurnJournals(extensionContext, conversationId, true);
+      await ccs.deleteCompactionCheckpoint(extensionContext, conversationId);
+      return deletion;
     }
     var inlineList = parseConversationArraySafe(cs.loadStoredConversations(extensionContext));
     var remaining = [];
@@ -1101,6 +1137,8 @@ export async function deleteConversationOnHost(extensionContext, conversationId)
       }
     }
     await cs.saveStoredConversations(extensionContext, JSON.stringify(remaining));
+    await lj.listTurnJournals(extensionContext, conversationId, true);
+    await ccs.deleteCompactionCheckpoint(extensionContext, conversationId);
     return { ok: true };
   } catch (delErr) {
     console.error('[CHAT] Failed deleting conversation ' + conversationId + ':', delErr ? delErr.message : delErr);
@@ -1121,11 +1159,9 @@ export async function clearAllConversationsOnHost(extensionContext) {
   _knownJsonByScope[resolveStorageScopeKey(extensionContext)] = Object.create(null);
   await awaitPendingDeltaChains();
   await flushChain;
-  await lj.listTurnJournals(extensionContext, null, true);
-  if (cs.loadStoredConversations(extensionContext)) {
-    await cs.saveStoredConversations(extensionContext, '[]');
-  }
-  return await csa.clearAllOffloadedConversationFiles(extensionContext);
+  var result = await csa.clearAllOffloadedConversationFiles(extensionContext);
+  if (result.ok) await lj.listTurnJournals(extensionContext, null, true);
+  return result;
 }
 
 export async function requestConversations(webview, extensionContext) {

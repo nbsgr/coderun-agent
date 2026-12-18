@@ -85,7 +85,10 @@ async function bootstrapConversationsTask(webview, extensionContext, preferredAc
             jms.maybeScheduleLazyJsonlMigration(extensionContext, activeRaw);
           }
           if ((Number(activeRaw.schemaVersion) || 0) < cm.CURRENT_CHAT_SCHEMA_VERSION) {
-            cm.migrateSingleOffloadedConversationOnOpen(extensionContext, activeRaw).catch(function onBootMigErr(migErr) {
+            function reportMigration(migration) {
+              if (migration.migrated) csv.reportSnapshotResult(webview, { ok: true, revisions: { [activeRaw.id]: migration.revision } });
+            }
+            cm.migrateSingleOffloadedConversationOnOpen(extensionContext, activeRaw).then(reportMigration).catch(function onBootMigErr(migErr) {
               console.debug('[CHAT SCHEMA] Background startup v4 migration skipped:', migErr ? migErr.message : migErr);
             });
           }

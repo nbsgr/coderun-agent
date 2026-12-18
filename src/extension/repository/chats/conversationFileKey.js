@@ -1,13 +1,27 @@
 // ==========================================
 // COLLISION SAFE CONVERSATION FILE KEYS
 // ==========================================
+import * as ah from 'node:async_hooks';
 import * as fs from 'node:fs';
 import * as pa from 'node:path';
 import * as cr from 'node:crypto';
 
+var pinned = new ah.AsyncLocalStorage();
+
+export function currentKey(directory, id) {
+  var active = pinned.getStore();
+  return active && active.directory === directory && active.id === id ? active.key : null;
+}
+
+export function withKey(directory, id, key, operation) {
+  return pinned.run({ directory, id, key }, operation);
+}
+
 // The tilde namespace cannot be produced by the old underscore sanitizer.
 export function conversationFileKey(id, directory) {
   var raw = String(id || 'default');
+  var active = currentKey(directory, raw);
+  if (directory && active) return active;
   var legacy = raw.replace(/[^A-Za-z0-9_-]/g, '_');
   var ordinary = raw === legacy && raw.length <= 140 && !/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(raw);
   if (ordinary && !raw.includes('_') && raw === raw.toLowerCase() && process.platform === 'linux') return raw;
