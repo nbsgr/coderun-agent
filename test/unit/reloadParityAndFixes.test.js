@@ -381,7 +381,13 @@ async function verifyToolAndAgentRemediation(ctx) {
 
   // 4. Verify spawn_subagent schema + legacy sync alias acceptance
   var spawnDef = tr.get('spawn_subagent');
-  assert.deepStrictEqual(spawnDef.parameters.execution.enum, ['background', 'async', 'parallel', 'wait'], 'spawn_subagent schema uses background/async/parallel/wait');
+  assert.deepStrictEqual(spawnDef.parameters.execution.enum, ['background', 'async', 'parallel', 'wait', 'sync'], 'spawn_subagent accepts the documented legacy sync alias');
+
+  var launch = { id: 'worker', name: 'Worker', task: 'Review' };
+  for (var mode of spawnDef.parameters.execution.enum) {
+    assert.strictEqual(tr.validate('spawn_subagent', { ...launch, execution: mode }).valid, true);
+  }
+  assert.strictEqual(tr.validate('spawn_subagent', { ...launch, execution: 'invalid' }).valid, false);
 
   // 5. Verify MCP memory isolation and reset repo
   var memCfg = { id: 'memory', env: {} };

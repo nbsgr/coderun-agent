@@ -52,7 +52,7 @@ export function createSubagentIdentity(options) {
     role: opt.role || opt.name || 'Subagent',
     task: opt.task || '',
     context: opt.context || '',
-    execution: opt.execution === 'wait' ? 'wait' : 'async',
+    execution: ['wait', 'background', 'parallel'].includes(opt.execution) ? opt.execution : 'async',
     parentAgentId: opt.parentAgentId || null,
     sessionId: opt.sessionId || ('session_sub_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8)),
     parentSessionId: opt.parentSessionId || null,

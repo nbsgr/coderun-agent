@@ -11,7 +11,7 @@ export async function* waitForSubagentTool(args, context) {
   var agentId = (args && (args.agentId || args.subagent_id || args.id))
     ? String(args.agentId || args.subagent_id || args.id).trim()
     : '';
-  var parentSessionId = context ? context.sessionId : 'default';
+  var parentSessionId = context?.sessionId || 'default';
 
   if (!agentId) {
     yield {
@@ -37,7 +37,9 @@ export async function* waitForSubagentTool(args, context) {
 
   try {
     var sub = await fc.findChildSession(agentId, parentSessionId, context?.extensionContext);
-    var result = sub?.result || await sm.waitForSubagent(agentId, parentSessionId);
+    var result = sub?.promise ? await sub.promise : sub?.result || await sm.waitForSubagent(agentId, parentSessionId);
+    if (!result) throw new Error('Subagent has no available result.');
+    agentId = sub?.identity?.id || sub?.agentId || agentId;
     var subName = sub?.identity?.name || sub?.name || agentId;
     var subRole = (sub && (sub.role || (sub.identity && sub.identity.role))) || 'coder';
     var subTask = sub?.identity?.task || sub?.task || '';
@@ -48,6 +50,7 @@ export async function* waitForSubagentTool(args, context) {
       role: subRole,
       task: subTask,
       result: result,
+      execution: sub?.identity?.execution || sub?.execution,
       sendEvent: context ? context.sendEvent : null
     });
 
@@ -59,6 +62,8 @@ export async function* waitForSubagentTool(args, context) {
       success: result && result.success !== false,
       agentId: agentId,
       subagent_id: agentId,
+      subagentSessionId: result.sessionId || sub?.sessionId,
+      execution: sub?.identity?.execution || sub?.execution,
       status: formatted.wsStatus,
       output: formatted.finalOutputText,
       summary: formatted.subSummary,

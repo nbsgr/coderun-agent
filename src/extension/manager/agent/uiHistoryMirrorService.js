@@ -448,10 +448,12 @@ export function syncImmutableUiHistory(sessionCtx, cleanMessages, sourceRefs) {
         }
       }
     }
-    if (clonedEntry.role === 'tool' && clonedEntry.tool_name === 'subagent_response' && clonedEntry.result) {
+    if (clonedEntry.role === 'tool' && clonedEntry.result && (clonedEntry.tool_name === 'subagent_response' ||
+        (clonedEntry.tool_name === 'wait_for_subagent' && clonedEntry.result.subagentSessionId))) {
       var srSubId = clonedEntry.result.subagent_id || clonedEntry.result.agentId || clonedEntry.result.id || '';
       if (srSubId) {
         shu.markSubagentLaunchMessageSettled(mirror, srSubId, {
+          subagentSessionId: clonedEntry.result.subagentSessionId || clonedEntry.result.args?.subagentSessionId,
           status: clonedEntry.result.status,
           output: clonedEntry.result.output,
           success: clonedEntry.result.status === 'completed'

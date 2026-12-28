@@ -153,13 +153,18 @@ export function blockedChatModality(modelName, provider) {
   return '';
 }
 
-export function getPromptPlaceholder(model, provider) {
-  if (blockedChatModality(model, provider)) return 'Select a language model for chat...';
+export function getPromptModality(model, provider) {
   var modality = state.modelModalities?.[modelMetadataKey(model, provider)];
   if (!modality) {
     if (/(?:^|[-_])video(?:[-_]|$)|sora|kling/i.test(model || '')) modality = 'video';
-    else if (/(?:^|[-_])image(?:[-_]|$)|dall-?e|flux/i.test(model || '')) modality = 'image';
+    else if (/(?:^|[-_])image(?:[-_]|$)|dall-?e|imagen|flux|stable-diffusion|sdxl/i.test(model || '')) modality = 'image';
   }
+  return modality || 'chat';
+}
+
+export function getPromptPlaceholder(model, provider) {
+  if (blockedChatModality(model, provider)) return 'Select a language model for chat...';
+  var modality = getPromptModality(model, provider);
   if (modality === 'image') return 'Describe the image you want to generate...';
   if (modality === 'video') return 'Describe the video you want to generate...';
   return 'Ask anything...';

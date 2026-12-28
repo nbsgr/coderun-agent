@@ -15,7 +15,7 @@ import * as ss from '../../repository/subagents/subagentStateStore.js';
 // ==========================================
 
 var subagents = {};
-var subagentsByParent = {};
+var subagentsByParent = Object.create(null);
 var persistedSubagents = {};
 var storageContext = null;
 var agentRunner = null;
@@ -86,7 +86,7 @@ export function initializePersistence(context) {
   persistedSubagents = ss.readPersistedSubagents(storageContext);
   for (var key in persistedSubagents) {
     var saved = persistedSubagents[key];
-    if (saved && (saved.status === 'running' || saved.status === 'starting' || saved.status === 'paused' || saved.status === 'pausing')) {
+    if (saved && (saved.status === 'running' || saved.status === 'starting' || saved.status === 'paused' || saved.status === 'pausing' || saved.status === 'waiting')) {
       saved.status = 'interrupted';
       saved.completedAt ||= Date.now();
     }
@@ -127,7 +127,7 @@ export function getSubagentDefaults() {
 export function getSubagent(subagentId, parentSessionId) {
   var sid = parentSessionId || 'default';
   var exact = subagents[sid + ':' + subagentId];
-  if (exact) return exact;
+  if (exact && (!exact.parentSessionId || exact.parentSessionId === sid)) return exact;
   for (var key in subagents) {
     var rec = subagents[key];
     if (rec && (rec.agentId === subagentId || (rec.identity && rec.identity.id === subagentId) || rec.sessionId === subagentId)) {
@@ -282,7 +282,7 @@ export function reconcileOnStartup(parentSessionId) {
     var rec = subagents[key];
     if (!rec) continue;
     if (sid && rec.parentSessionId !== sid) continue;
-    if (rec.status === 'running' || rec.status === 'starting' || rec.status === 'paused' || rec.status === 'pausing') {
+    if (rec.status === 'running' || rec.status === 'starting' || rec.status === 'paused' || rec.status === 'pausing' || rec.status === 'waiting') {
       // Fence off late runner callbacks before releasing a recovered pause or timeout.
       rec.status = 'interrupted';
       rec.abortController.stopped = true;
@@ -295,7 +295,7 @@ export function reconcileOnStartup(parentSessionId) {
     var pRec = persistedSubagents[pKey];
     if (!pRec) continue;
     if (sid && pRec.parentSessionId !== sid) continue;
-    if (pRec.status === 'running' || pRec.status === 'starting' || pRec.status === 'paused' || pRec.status === 'pausing') {
+    if (pRec.status === 'running' || pRec.status === 'starting' || pRec.status === 'paused' || pRec.status === 'pausing' || pRec.status === 'waiting') {
       pRec.status = 'interrupted';
       pRec.completedAt = pRec.completedAt || Date.now();
       changed++;

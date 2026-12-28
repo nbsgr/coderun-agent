@@ -30,11 +30,14 @@ function findSubsequentSettlement(turnBotMessages, currentIndex, toolName, toolA
     if (!targetSubId) return null;
     for (var si = currentIndex + 1; si < turnBotMessages.length; si++) {
       var m = turnBotMessages[si];
-      if (!m || m.role !== 'tool' || !['spawn_subagent', 'subagent_response'].includes(m.tool_name)) continue;
+      if (!m || m.role !== 'tool' || !['spawn_subagent', 'subagent_response', 'wait_for_subagent'].includes(m.tool_name)) continue;
       var sRes = m.result && typeof m.result === 'object' ? m.result : {};
       var sArgs = m.args && typeof m.args === 'object' ? m.args : {};
       var mSubId = sRes.subagent_id || sRes.agentId || sRes.id || sArgs.subagent_id || sArgs.agentId || sArgs.id || '';
       if (mSubId === targetSubId) {
+        var session = sRes.subagentSessionId || sRes.args?.subagentSessionId;
+        if (m.tool_name === 'wait_for_subagent' && !session) continue;
+        if (resultObj?.subagentSessionId && session && resultObj.subagentSessionId !== session) continue;
         if (m.tool_name === 'spawn_subagent') break;
         var rawSr = String(sRes.status || '').toLowerCase();
         if (['stopped', 'cancelled', 'interrupted', 'max_iterations'].includes(rawSr)) return rawSr;
@@ -102,6 +105,7 @@ export function resolveHistoryToolStatus(turnBotMessages, currentIndex, toolName
       return 'running';
     }
     if (toolName === 'spawn_subagent' || toolName === 'resume_subagent') {
+      if (resultObj.subagentSessionId && resultObj.success !== false) return 'interrupted';
       return resultObj.success === false ? 'error' : 'success';
     }
     var hasCommand = Boolean(resultObj.command || (toolArgs && (toolArgs.command || toolArgs.cmd || toolArgs.commandLine)) || resultObj.background === true);

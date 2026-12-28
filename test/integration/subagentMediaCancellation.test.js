@@ -27,6 +27,8 @@ async function checkMediaCancellation() {
     at.equal(result.stopped, true);
     at.equal(as.getState(sid), 'stopped');
     at.equal(events.length, 1);
+    at.equal(events[0].status, 'generating_' + type);
+    events.length = 0;
     as.reset(sid);
     as.transition('thinking', sid);
     var message = 'model is a video model';
@@ -34,6 +36,7 @@ async function checkMediaCancellation() {
     at.equal(await ae.attemptMediaAutoRecovery(message, provider, {}, 'prompt', sid, sendEvent), null);
     at.equal(as.getState(sid), 'stopped');
     at.equal(events.length, 1);
+    at.equal(events[0].status, 'generating_' + type);
   }
 }
 

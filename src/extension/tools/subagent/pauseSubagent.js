@@ -9,7 +9,7 @@ export async function* pauseSubagentTool(args, context) {
   var agentId = (args && (args.agentId || args.subagent_id || args.id))
     ? String(args.agentId || args.subagent_id || args.id).trim()
     : '';
-  var parentSessionId = context ? context.sessionId : 'default';
+  var parentSessionId = context?.sessionId || 'default';
 
   if (!agentId) {
     yield {

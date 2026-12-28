@@ -312,20 +312,12 @@ export async function runToolCallBatch(batchCtx) {
     });
   }
 
-  delegationEngine.trackSpawnedSubagents(completedToolCalls, pendingSyncSubagents, results);
+  delegationEngine.trackSpawnedSubagents(completedToolCalls, pendingSyncSubagents, results, sessionId);
   var finishedSubagents = delegationEngine.collectFinishedSubagents(pendingSyncSubagents, sessionId, sendEvent);
   for (var faIdx = 0; faIdx < finishedSubagents.additionalToolCalls.length; faIdx++) {
     assistantToolCalls.push(finishedSubagents.additionalToolCalls[faIdx]);
     var finResMsg = finishedSubagents.additionalToolResults[faIdx];
     toolResults.push(finResMsg);
-    var finSubId = (finResMsg && finResMsg.result && (finResMsg.result.subagent_id || finResMsg.result.agentId)) || '';
-    if (finSubId) {
-      shu.markSubagentLaunchMessageSettled(messages, finSubId, {
-        status: finResMsg.result.status,
-        output: finResMsg.result.output,
-        success: finResMsg.result.status === 'completed'
-      });
-    }
   }
 
   var assistantMsg = { role: 'assistant', content: iterationContent || (assistantToolCalls.length ? null : '') };
@@ -347,6 +339,13 @@ export async function runToolCallBatch(batchCtx) {
     }));
   }
 
+  // Include launches from this batch when a fast child already finished.
+  for (var response of toolResults) {
+    if (response.tool_name === 'subagent_response' ||
+        (response.tool_name === 'wait_for_subagent' && response.result?.subagentSessionId)) {
+      shu.markSubagentLaunchMessageSettled(messages, response.result?.subagent_id, response.result);
+    }
+  }
   sendHistoryUpdate();
   var visualObsMsg = await voh.buildScreenshotObservationMessage(toolResults);
   if (visualObsMsg) {

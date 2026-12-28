@@ -336,6 +336,17 @@ function replaceMarkdownImage(match, alt, src) {
   var rawSrc = String(src || '').replace(/&amp;/g, '&').trim();
   var safeSrc = sanitizeUrl(rawSrc);
   var safeRawAttr = safeSrc === '#' ? '#' : rawSrc;
+  var managedRoot = typeof window !== 'undefined' && window.CODERUN_MEDIA_ROOT_URI;
+  var managedDir = typeof window !== 'undefined' && window.CODERUN_MEDIA_DIR_PATH;
+  var copyPath = safeSrc;
+  if (managedRoot && managedDir && safeSrc.startsWith(managedRoot + '/')) {
+    var filename = safeSrc.slice(managedRoot.length + 1);
+    if (/^[\w.-]+\.(png|jpe?g|gif|webp|mp4|webm|mov|mkv)$/i.test(filename)) {
+      copyPath = managedDir + (managedDir.includes('\\') ? '\\' : '/') + filename;
+    }
+  }
+  var copyAction = '<button type="button" class="cr-btn-copy-media" data-media-path="' + esc(copyPath) +
+    '" data-media-raw-path="' + esc(safeRawAttr) + '">📋 ' + (copyPath === safeSrc ? 'Copy URL' : 'Copy Path') + '</button>';
   var isVideo = /\.(mp4|webm|mov|mkv)(\?.*)?$/i.test(safeSrc) || safeSrc.startsWith('data:video/');
   if (isVideo) {
     return '<div class="cr-media-card cr-video-card" data-video-card="1">' +
@@ -362,7 +373,7 @@ function replaceMarkdownImage(match, alt, src) {
       '</div>' +
       '<div class="cr-media-actions">' +
         '<button type="button" class="cr-btn-save-media" data-media-path="' + esc(safeSrc) + '" data-media-raw-path="' + esc(safeRawAttr) + '">📥 Save to Project</button>' +
-        '<button type="button" class="cr-btn-copy-media" data-media-path="' + esc(safeSrc) + '" data-media-raw-path="' + esc(safeRawAttr) + '">📋 Copy URL</button>' +
+        copyAction +
       '</div>' +
     '</div>';
   }
@@ -373,11 +384,11 @@ function replaceMarkdownImage(match, alt, src) {
       (alt ? '<span class="cr-media-alt">' + esc(alt) + '</span>' : '') +
     '</div>' +
     '<div class="cr-media-preview">' +
-      '<img src="' + esc(safeSrc) + '" alt="' + esc(alt.replace(/&amp;/g, '&')) + '" class="md-img" data-media-src="' + esc(safeSrc) + '" data-media-raw-src="' + esc(safeRawAttr) + '" loading="lazy" />' +
+      '<img src="' + esc(safeSrc) + '" alt="' + esc(alt.replace(/&amp;/g, '&')) + '" class="md-img" role="button" tabindex="0" title="Open image" data-media-src="' + esc(safeSrc) + '" data-media-raw-src="' + esc(safeRawAttr) + '" loading="lazy" />' +
     '</div>' +
     '<div class="cr-media-actions">' +
       '<button type="button" class="cr-btn-save-media" data-media-path="' + esc(safeSrc) + '" data-media-raw-path="' + esc(safeRawAttr) + '">📥 Save to Project</button>' +
-      '<button type="button" class="cr-btn-copy-media" data-media-path="' + esc(safeSrc) + '" data-media-raw-path="' + esc(safeRawAttr) + '">📋 Copy URL</button>' +
+      copyAction +
     '</div>' +
   '</div>';
 }

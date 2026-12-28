@@ -512,7 +512,7 @@ export function getBuiltinToolDescriptors() {
         task: { type: 'string', description: 'The objective to delegate' },
         role: { type: 'string', description: 'Role specialization for the subagent (e.g. coder, architect, reviewer, debugger, researcher)' },
         context: { type: 'string', description: 'Additional instructions or context for the subagent' },
-        execution: { type: 'string', enum: ['background', 'async', 'parallel', 'wait'], description: 'background / async / parallel (default) = non-blocking background launch returning immediately; wait = block until completion and return final response' }
+        execution: { type: 'string', enum: ['background', 'async', 'parallel', 'wait', 'sync'], description: 'Use async (default), background or parallel for a non-blocking launch. Legacy sync is an alias for async. Only wait blocks until completion.' }
       },
       required: ['id', 'name', 'task']
     },

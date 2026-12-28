@@ -33,7 +33,7 @@ export function formatAndEmitSubagentCompletion(opts) {
     name: name,
     role: role,
     task: task,
-    execution: 'wait'
+    execution: opts.execution || 'wait'
   };
 
   if (typeof sendEvent === 'function') {
@@ -54,6 +54,8 @@ export function formatAndEmitSubagentCompletion(opts) {
         name: name,
         role: role,
         status: wsStatus,
+        success: wsStatus === 'completed',
+        subagentSessionId: result?.sessionId,
         output: finalOutputText,
         result: result,
         args: wsRespArgs

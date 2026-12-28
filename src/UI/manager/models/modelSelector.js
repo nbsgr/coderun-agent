@@ -204,7 +204,7 @@ function createModelItemElement(modelName, providerName, isPinned) {
     var badgeImg = document.createElement("span");
     badgeImg.className = "cr-model-badge cr-badge-image";
     badgeImg.textContent = "🖼️ Image";
-    badgeImg.title = "Image Generation Model (uses /v1/images/generations)";
+    badgeImg.title = "Image Generation Model";
     item.appendChild(badgeImg);
   } else if (mod === 'video') {
     var badgeVid = document.createElement("span");

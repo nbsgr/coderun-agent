@@ -13,7 +13,7 @@ export async function* subagentStatusTool(args, context) {
   var agentId = (args && (args.agentId || args.subagent_id || args.id))
     ? String(args.agentId || args.subagent_id || args.id).trim()
     : '';
-  var parentSessionId = context ? context.sessionId : 'default';
+  var parentSessionId = context?.sessionId || 'default';
 
   if (!agentId) {
     yield {
@@ -73,10 +73,11 @@ export async function* subagentStatusTool(args, context) {
     name: sub.identity?.name || sub.name || agentId,
     role: sub.role || (sub.identity && sub.identity.role) || 'coder',
     task: sub.identity?.task || sub.task || '',
+    execution: sub.identity?.execution || sub.execution,
     lifecycle_status: sub.status || 'running',
     status: sub.status || liveState,
     current_agent_state: liveState,
-    progress: sl.canStop(sub.status) ? 'in_progress' : 'completed',
+    progress: sl.canStop(sub.status) ? 'in_progress' : sub.status,
     current_activity: liveState,
     started_at: sub.startedAt,
     elapsed_time_ms: elapsed,

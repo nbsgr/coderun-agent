@@ -13,14 +13,15 @@ function formatSubagentsSummary(list) {
   for (var i = 0; i < list.length; i++) {
     var item = list[i];
     if (!item) continue;
-    lines.push('- [' + String(item.role || 'coder').toUpperCase() + '] ' + (item.name || item.id) + ' (' + item.id + '): ' + (item.status || 'unknown'));
+    lines.push('- [' + String(item.role || 'coder').toUpperCase() + '] ' + (item.name || item.id) + ' (' + item.id + '): ' + (item.status || 'unknown') +
+      ' (mode: ' + (item.execution || 'unknown') + ', session: ' + item.sessionId + ')');
   }
   return lines.join('\n');
 }
 
 // List all child subagents created in the active parent session
 export async function* subagentsListTool(args, context) {
-  var parentSessionId = context ? context.sessionId : 'default';
+  var parentSessionId = context?.sessionId || 'default';
 
   yield {
     type: 'action',

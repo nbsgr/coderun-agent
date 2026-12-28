@@ -21,6 +21,7 @@ export async function runAgent(message, model, workspace, history, config, sendE
     journal: options.journal,
     promptId: options.promptId,
     historyTailHydrated: options.historyTailHydrated,
+    nextHistorySeq: options.nextHistorySeq,
     flushLiveArchiveAndPrune: options.flushLiveArchiveAndPrune,
     history: history,
     compactCheckpoint: options.compactCheckpoint || null,

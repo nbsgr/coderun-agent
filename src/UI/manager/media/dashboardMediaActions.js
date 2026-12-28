@@ -183,9 +183,44 @@ function handleMediaElementLoadError(ev) {
   }
 }
 
+function openChatImage(event) {
+  var image = event.target;
+  if (image?.tagName !== "IMG" || !image.classList.contains("md-img") || !image.src) return;
+  event.preventDefault();
+  event.stopPropagation();
+  var api = window.VSCODE_API || window.vscode;
+  var source = image.dataset.mediaRawSrc || image.src;
+  if (api?.postMessage && !source.startsWith("data:")) {
+    var external = /^https?:\/\//i.test(source) && !/vscode-resource|vscode-cdn/i.test(source);
+    if (external) api.postMessage({ type: "openExternal", url: source });
+    else api.postMessage({ type: "openMediaImage", filePath: source });
+    return;
+  }
+
+  // Inline images have no file on the extension host.
+  var dialog = document.createElement("dialog");
+  dialog.className = "cr-inline-image-dialog";
+  dialog.setAttribute("aria-label", image.alt || "Image preview");
+  var preview = document.createElement("img");
+  preview.src = image.src;
+  preview.alt = image.alt || "";
+  dialog.appendChild(preview);
+  function closePreview() { dialog.close(); }
+  function discardPreview() { dialog.remove(); }
+  dialog.addEventListener("click", closePreview);
+  dialog.addEventListener("close", discardPreview);
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
+function handleImageKey(event) {
+  if (!event.repeat && (event.key === "Enter" || event.key === " ")) openChatImage(event);
+}
+
 export function registerDashboardMediaListeners() {
   if (typeof document === "undefined") return;
   // Use capture phase because img/video load errors do not bubble
+  document.addEventListener('keydown', handleImageKey);
   document.addEventListener("error", handleMediaElementLoadError, true);
   document.addEventListener("click", function handleMediaClick(e) {
     var card = e.target.closest(".cr-video-card");
@@ -220,12 +255,6 @@ export function registerDashboardMediaListeners() {
       }
       return;
     }
-    var imgTarget = e.target;
-    if (imgTarget && imgTarget.tagName === "IMG" && imgTarget.classList.contains("md-img") && imgTarget.src) {
-      var apiOpen = window.VSCODE_API || window.vscode;
-      if (apiOpen && apiOpen.postMessage) {
-        apiOpen.postMessage({ type: "openExternal", url: imgTarget.src });
-      }
-    }
+    openChatImage(e);
   });
 }

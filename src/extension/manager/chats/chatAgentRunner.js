@@ -276,14 +276,23 @@ export async function startChatSession(message, webview, extensionContext) {
       0;
     var hydrationWindow = hh.resolveHostHydrationWindow(v2CompactionRecord, message.compactCheckpoint || null, null);
     history = await hh.hydrateHistoryFromStorageAsync(extensionContext, convSessionId, history, {
-      historyMode: message.historyMode || '',
+      // An empty client history can still belong to a saved conversation.
+      // Reuse its sequence numbers after the host has committed the new prompt.
+      historyMode: (prompt && !history?.length) || (journal && message.isContinuation) ? 'host_authoritative' : (message.historyMode || ''),
       skipBlobsUpToSeq: skipBlobsUpToSeq,
       v2CompactionRecord: v2CompactionRecord,
       compactCheckpoint: message.compactCheckpoint || null
     });
 
     // Failure notices belong to the transcript only, never to the provider conversation.
-    if (Array.isArray(history)) history = history.filter(isProviderMessage);
+    var nextHistorySeq = 1;
+    if (Array.isArray(history)) {
+      // Continue must not reuse the sequence occupied by a hidden failure notice.
+      for (var entry of history) {
+        if (Number.isSafeInteger(entry?.seq)) nextHistorySeq = Math.max(nextHistorySeq, entry.seq + 1);
+      }
+      history = history.filter(isProviderMessage);
+    }
     var archivePruneInFlight = false;
     async function flushLiveArchiveAndPrune(liveSessionCtx, nextRec) {
       if (archivePruneInFlight || !liveSessionCtx || !extensionContext || !extensionContext.globalStorageUri || !convSessionId) {
@@ -363,6 +372,7 @@ export async function startChatSession(message, webview, extensionContext) {
       compactionEngine: compactionEngineSetting,
       compactionSettings: { workingCeiling: workingCeilingSetting, tokenSaver: tokenSaverSetting },
       historyTailHydrated: hydrationWindow.isTailHydrated,
+      nextHistorySeq,
       flushLiveArchiveAndPrune: flushLiveArchiveAndPrune
     });
 

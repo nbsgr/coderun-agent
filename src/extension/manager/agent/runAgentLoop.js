@@ -175,6 +175,8 @@ export async function runAgentLoop(userPrompt, config, options) {
   var pauseSignal = options.pauseSignal || null;
   var maxIterations = config.maxIterations || MAX_ITERATIONS;
   var provider = createProvider(config);
+  var selectedModality = extractModelModality(config.model);
+  var directMedia = selectedModality === 'image' || selectedModality === 'video';
 
   var startupCtx = await contextEngine.gatherStartupContext(
     effectivePrompt, userPrompt, workspace, sessionId,
@@ -189,7 +191,7 @@ export async function runAgentLoop(userPrompt, config, options) {
   if (config.ttsVoice === undefined) config.ttsVoice = liveStartupCfg.ttsVoice || '';
 
   // Compute initial tool schemas BEFORE buildMessages so startup budget includes toolSchemaTokens (Bug 1)
-  var initialToolDefinitions = (config && config.enableTools === false)
+  var initialToolDefinitions = directMedia || (config && config.enableTools === false)
     ? []
     : getDefinitions({
         agentType: (agentIdentity ? agentIdentity.agentType : 'root'),
@@ -205,7 +207,9 @@ export async function runAgentLoop(userPrompt, config, options) {
   var compactionSettings = options.compactionSettings || {};
   var latestV2Projection = null;
 
-  var messages = await buildMessages(userPrompt, {
+  // Media receives its own prompt and syncs new results into the original
+  // transcript. Do not project or compact it using a chat model token budget.
+  var messages = directMedia ? [] : await buildMessages(userPrompt, {
     workspace: workspace,
     history: history,
     isContinuation: Boolean(isContinuation),
@@ -255,6 +259,7 @@ export async function runAgentLoop(userPrompt, config, options) {
     contextCompacted: Boolean(latestV2Projection && latestV2Projection.status !== 'below_trigger'),
     extensionContext: options.extensionContext || null,
     _isTailHydratedHistory: Boolean(options.historyTailHydrated),
+    _hostSeqState: { _nextSeq: options.nextHistorySeq || 1 },
     flushLiveArchiveAndPrune: typeof options.flushLiveArchiveAndPrune === 'function' ? options.flushLiveArchiveAndPrune : null,
     systemPromptMessage: (messages && messages[0] && messages[0].role === 'system') ? messages[0] : null,
     config: config,
@@ -304,7 +309,7 @@ export async function runAgentLoop(userPrompt, config, options) {
   var pendingSyncSubagents = [];
 
   // Note: mediaRuntime.handleDirectGeneration handles messages.push(assistantMediaMsg); and sendHistoryUpdate();
-  var selectedModality = extractModelModality(config.model);
+
   var modelError = chatModelError(config.model, selectedModality);
   if (modelError) throw new Error(modelError);
   if (selectedModality === 'image') {
@@ -313,10 +318,15 @@ export async function runAgentLoop(userPrompt, config, options) {
     console.log('[AGENT LOOP] Direct Video Generation triggered for model: ' + config.model);
   }
   if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
+  // Direct generation bypasses the chat loop's transition out of the previous turn.
+  if (directMedia) {
+    agentState.transitionWithTrace('thinking', sessionId, executionTrace);
+  }
   var directMediaResult = await mediaRuntime.handleDirectGeneration(
     selectedModality, provider, config, effectivePrompt,
-    sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate
+    sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate, { signal, history, promptId: options.promptId }
   );
+  if (directMediaResult?.stopped) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
   if (directMediaResult) return directMediaResult;
 
   try {
@@ -389,6 +399,7 @@ export async function runAgentLoop(userPrompt, config, options) {
       });
 
       if (turnOutcome.terminalResult) {
+        loopExitReason = agentState.getState(sessionId);
         return turnOutcome.terminalResult;
       }
 

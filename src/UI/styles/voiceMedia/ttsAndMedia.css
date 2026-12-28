@@ -554,3 +554,9 @@ body.vscode-light .cr-media-header {
 body.vscode-light .cr-media-preview {
   background: var(--vscode-editor-background, #ffffff);
 }
+
+.cr-media-preview img.md-img { cursor: zoom-in; }
+.cr-media-preview img.md-img:focus-visible { outline: 2px solid var(--vscode-focusBorder, #75beff); }
+.cr-inline-image-dialog { padding: 0; border: 0; background: transparent; cursor: zoom-out; }
+.cr-inline-image-dialog::backdrop { background: rgb(0 0 0 / 75%); }
+.cr-inline-image-dialog img { display: block; max-width: 92vw; max-height: 92vh; }

@@ -16,11 +16,12 @@ export async function* spawnSubagentTool(args, context) {
   var subContext = (args && args.context) ? String(args.context) : '';
   var rawExec = (args && args.execution) ? String(args.execution).trim().toLowerCase() : 'async';
   if (rawExec === 'sync') {
+    rawExec = 'async';
     console.debug('[SUBAGENT] Deprecated execution="sync" alias normalized to background/async mode.');
   }
   var execution = rawExec === 'wait'
     ? 'wait'
-    : ((rawExec === 'background' || rawExec === 'async' || rawExec === 'parallel' || rawExec === 'sync') ? rawExec : 'async');
+    : ((rawExec === 'background' || rawExec === 'async' || rawExec === 'parallel') ? rawExec : 'async');
   var isWait = execution === 'wait';
 
   if (!task) {
@@ -53,7 +54,7 @@ export async function* spawnSubagentTool(args, context) {
     var parentCtx = {
       journal: context?.journal,
       workspace: context ? context.workspace : '',
-      sessionId: context ? context.sessionId : 'default',
+      sessionId: context?.sessionId || 'default',
       config: context ? context.config : {},
       sendEvent: context ? context.sendEvent : null,
       askPermission: context ? context.askPermission : null,
@@ -64,7 +65,7 @@ export async function* spawnSubagentTool(args, context) {
       images: context ? context.images : []
     };
 
-    sm.spawnSubagent({
+    var launched = sm.spawnSubagent({
       id: id,
       agentId: id,
       subagent_id: id,
@@ -76,7 +77,7 @@ export async function* spawnSubagentTool(args, context) {
     }, parentCtx);
 
     if (isWait) {
-      var waitResult = await sm.waitForSubagent(id, parentCtx.sessionId);
+      var waitResult = await launched.promise;
       var formatted = sr.formatAndEmitSubagentCompletion({
         id: id,
         name: name,
@@ -99,6 +100,7 @@ export async function* spawnSubagentTool(args, context) {
         name: name,
         task: task,
         execution: execution,
+        subagentSessionId: launched.sessionId,
         status: formatted.wsStatus,
         result: waitResult,
         output: formatted.finalOutputText,
@@ -110,7 +112,7 @@ export async function* spawnSubagentTool(args, context) {
       return;
     }
 
-    var startedAt = Date.now();
+    var startedAt = launched.startedAt;
     yield {
       type: 'tool_result',
       tool: 'spawn_subagent',
@@ -124,6 +126,7 @@ export async function* spawnSubagentTool(args, context) {
       name: name,
       task: task,
       execution: execution,
+      subagentSessionId: launched.sessionId,
       status: 'running',
       started_at: startedAt,
       output: "Subagent '" + name + "' is running on the assigned task and will return the response (id: " + id + ", mode: " + execution + ", started_at: " + startedAt + ").",

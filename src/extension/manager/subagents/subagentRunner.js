@@ -23,6 +23,8 @@ import * as lc from './subagentLifecycleControl.js';
 export function spawnSubagent(options, parentContext) {
   var opt = options || {};
   var parentCtx = parentContext || {};
+  var parentSignal = parentCtx.signal?.signal || parentCtx.signal;
+  if (parentCtx.signal?.stopped || parentSignal?.aborted) throw new Error('Parent session stopped before delegation.');
   var parentSessionId = opt.parentSessionId || parentCtx.sessionId || 'default';
   var role = opt.role || 'coder';
   var agentId = opt.agentId || opt.id || opt.subagent_id || ('subagent_' + role + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
@@ -57,7 +59,7 @@ export function spawnSubagent(options, parentContext) {
     task: task,
     role: role,
     context: opt.context || '',
-    execution: opt.execution || 'wait',
+    execution: opt.execution || 'async',
     parentAgentId: parentRuntime ? parentRuntime.agentId : (parentCtx.agentId || null),
     parentSessionId: parentSessionId,
     rootSessionId: parentCtx.rootSessionId || parentSessionId,
@@ -195,11 +197,11 @@ export function spawnSubagent(options, parentContext) {
             if (provCfg.needsKey !== undefined) childConfig.needsKey = provCfg.needsKey;
             if (provCfg.model && !targetModel) targetModel = provCfg.model;
           } else {
-            childConfig.provider = targetProvider;
+            throw new Error('Missing provider configuration for ' + targetProvider);
           }
         } catch (provErr) {
           console.error('[SUBAGENT MGR] Failed to resolve subagent provider config:', provErr);
-          childConfig.provider = targetProvider;
+          throw provErr;
         }
       }
       if (record.result) return record.result;
@@ -246,7 +248,16 @@ export function spawnSubagent(options, parentContext) {
   }
   // Wake existing waiters even if an external runner ignores its abort signal.
   var stopped = new Promise(registerStopResolver);
+  function stopWithParent() {
+    if (!record.detached && !record.result && !as.isTerminal(record.sessionId)) {
+      lc.stopSubagent(record.sessionId, parentSessionId, 'Parent session stopped');
+    }
+  }
+  if (parentSignal?.aborted) stopWithParent();
+  else parentSignal?.addEventListener?.('abort', stopWithParent, { once: true });
+
   async function waitForCommit(result) {
+    parentSignal?.removeEventListener?.('abort', stopWithParent);
     await record.durable;
     return result;
   }

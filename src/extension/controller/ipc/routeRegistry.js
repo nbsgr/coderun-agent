@@ -157,6 +157,10 @@ function routeGetMediaData(ctx) {
   mc.handleGetMediaData(ctx.message, ctx.webview, ctx.context);
 }
 
+function routeOpenMediaImage(ctx) {
+  return mc.handleOpenMediaImage(ctx.message, ctx.context);
+}
+
 function routeSaveSelectedModel(ctx) {
   ms.handleSaveSelectedModel(ctx.message, ctx.webview, ctx.context);
 }
@@ -370,6 +374,7 @@ var IPC_ROUTE_TABLE = {
   stopSubagent: routeStopSubagent,
   saveMediaToWorkspace: routeSaveMediaToWorkspace,
   getMediaData: routeGetMediaData,
+  openMediaImage: routeOpenMediaImage,
   saveSelectedModel: routeSaveSelectedModel,
   savePinnedModels: routeSavePinnedModels,
   saveSettings: routeSaveSettings,

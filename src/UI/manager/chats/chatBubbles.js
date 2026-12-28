@@ -3,6 +3,7 @@
 // Pure functions, traditional function declarations only.
 
 import * as mn from '../models/chatModelNotice.js';
+import * as ds from '../dashboard/dashboardState.js';
 import * as cx from './chatContextState.js';
 
 // ==========================================
@@ -376,10 +377,46 @@ export function resolveCurrentModel(chatCtx, ev) {
   return 'model';
 }
 
+export function showRequestIndicator(S, modelName, provider) {
+  if (ds.getPromptModality(modelName, provider) === 'image') {
+    showImageIndicator(S);
+    return;
+  }
+  showCallingIndicator(S, modelName);
+}
+
+// Reuse the turn's indicator slot so stop, errors and chat cleanup remove it.
+export function showImageIndicator(S) {
+  if (!S?.botBody || S.botBody.querySelector('.cr-image-pending')) return;
+  removeTyping(S.botBody);
+  removeCallingIndicator(S);
+  cx.clearStatusLines(S);
+  var panel = cx.mk('div', 'cr-image-pending');
+  panel.setAttribute('role', 'status');
+  panel.innerHTML =
+    '<svg aria-hidden="true" width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6">' +
+    '<path d="M17 7H9a5 5 0 0 0-5 5v14a5 5 0 0 0 5 5h15a5 5 0 0 0 5-5v-8"/>' +
+    '<circle cx="12" cy="15" r="2.5"/><path d="m5 28 6-5a3 3 0 0 1 4 0l2 2 5-5a3 3 0 0 1 4 0l3 3"/>' +
+    '<path class="cr-image-spark" fill="currentColor" stroke="none" d="M26 1Q27 8 34 9Q27 10 26 17Q25 10 18 9Q25 8 26 1Z"/></svg>' +
+    '<span>Creating image</span>';
+  var mosaic = cx.mk('div', 'cr-image-mosaic');
+  mosaic.setAttribute('aria-hidden', 'true');
+  for (var tile = 0; tile < 60; tile++) {
+    var pixel = cx.mk('i');
+    var column = tile % 10;
+    var row = Math.floor(tile / 10);
+    pixel.style.animationDelay = (column * 120 + row * 85 + (tile * 137 % 260) - 2600) + 'ms';
+    mosaic.appendChild(pixel);
+  }
+  panel.appendChild(mosaic);
+  S.botBody.appendChild(panel);
+  S.callingIndicator = panel;
+}
+
 export function showCallingIndicator(S, modelName) {
   if (!S || !S.botBody) return;
   removeTyping(S.botBody);
-  if (S.callingIndicator && S.botBody.contains(S.callingIndicator)) return;
+  if (S.callingIndicator?.parentNode === S.botBody) return;
   var d = cx.mk('div', 'cr-calling-indicator');
   var displayName = modelName || 'model';
   d.innerHTML =

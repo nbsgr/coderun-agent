@@ -10,6 +10,14 @@ import * as wr from '../ipc/webviewResponder.js';
 // MEDIA ACCESS CONTROLLER
 // ==========================================
 
+export async function handleOpenMediaImage(message, extensionContext) {
+  try {
+    await ma.openMediaImage(message.filePath, extensionContext);
+  } catch (error) {
+    vscode.window.showErrorMessage('Could not open image: ' + error.message);
+  }
+}
+
 export async function handleSaveMediaToWorkspace(message, webview, extensionContext) {
   if (!message) return;
   var rawPath = message.sourcePath || message.filePath || '';

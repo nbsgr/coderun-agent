@@ -45,6 +45,8 @@ export function markSubagentLaunchMessageSettled(messages, subagentId, outcome) 
     if (String(msgSubId).trim() !== normId) continue;
 
     var res = msg.result && typeof msg.result === 'object' ? msg.result : {};
+    if (res.success === false && !res.status) continue;
+    if (res.subagentSessionId && outcome?.subagentSessionId && res.subagentSessionId !== outcome.subagentSessionId) continue;
     var currentStatus = String(res.status || '').toLowerCase();
     if (!ACTIVE_LAUNCH_STATUS_MAP[currentStatus] && res.status) continue;
 

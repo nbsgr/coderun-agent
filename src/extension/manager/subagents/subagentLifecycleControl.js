@@ -77,23 +77,13 @@ export function resumeSubagent(subagentId, parentSessionId) {
 
 export function stopSubagent(subagentId, parentSessionId, reason) {
   var rec = sr.getSubagent(subagentId, parentSessionId);
-  var stopReason = reason;
-  if (!rec && arguments.length === 2 && parentSessionId) {
-    // Legacy two-argument calls supply a reason. Never guess between parents.
-    for (var child of Object.values(sr.getRegistryState().subagents)) {
-      if (child.agentId !== subagentId && child.identity.id !== subagentId) continue;
-      if (rec) throw new Error('Ambiguous subagent ID. Specify the parent session.');
-      rec = child;
-    }
-    stopReason = parentSessionId;
-  }
   if (!rec) throw new Error("Subagent '" + subagentId + "' not found.");
   if (rec.result || as.isTerminal(rec.sessionId)) {
     var terminal = rec.result?.status || as.getState(rec.sessionId);
     if (terminal !== 'stopped') throw new Error("Subagent '" + subagentId + "' has already finished.");
     return { success: true, status: terminal, agentId: subagentId };
   }
-  rec.stopReason = stopReason || 'Stopped by user';
+  rec.stopReason = reason || 'Stopped by user';
   rec.abortController.stopped = true;
   rec.abortController.abort();
   fn.settleSubagent(rec, null, null);
@@ -118,7 +108,7 @@ export function stopSubagents(parentSessionId, reason) {
     var rec = state.subagents[sid + ':' + ids[i]];
     if (!rec) continue;
     if (rec.result || as.isTerminal(rec.sessionId) || !sl.canStop(rec.status)) continue;
-    results.push(stopSubagent(rec.identity.id, sid, reason || 'Parent agent stopped'));
+    results.push(stopSubagent(rec.sessionId, sid, reason || 'Parent agent stopped'));
   }
   return results;
 }

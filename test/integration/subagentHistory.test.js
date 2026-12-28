@@ -6,6 +6,24 @@ import * as at from 'node:assert/strict';
 import * as hr from '../../src/UI/manager/tools/historyStatusReconciler.js';
 import * as hu from '../../src/extension/agents/subagents/subagentHistoryUpdater.js';
 
+// Reload must match an explicit wait to the correct execution of a reusable name.
+function checkWaitHistory() {
+  var launch = { agentId: 'worker', status: 'running', subagentSessionId: 'new' };
+  var messages = [
+    { role: 'tool', tool_name: 'spawn_subagent', result: launch },
+    { role: 'tool', tool_name: 'wait_for_subagent', result: { agentId: 'worker', success: false } },
+    { role: 'tool', tool_name: 'subagent_response', result: { agentId: 'worker', subagentSessionId: 'old', status: 'completed' } }
+  ];
+  at.equal(hr.resolveHistoryToolStatus(messages, 0, 'spawn_subagent', {}, launch, true), 'running');
+  at.equal(hr.resolveHistoryToolStatus(messages, 0, 'spawn_subagent', {}, launch, false), 'interrupted');
+  messages.push({ role: 'tool', tool_name: 'wait_for_subagent', result: {
+    agentId: 'worker', subagentSessionId: 'new', status: 'cancelled'
+  } });
+  at.equal(hr.resolveHistoryToolStatus(messages, 0, 'spawn_subagent', {}, launch, false), 'cancelled');
+}
+
+ts.test('history ignores stale sessions and invalid waits', checkWaitHistory);
+
 // A prefix match or a reused ID must not rewrite another launch.
 function checkLaunchHistory() {
   var messages = [

@@ -21,12 +21,18 @@ export async function streamChild(url, request) {
     } : { content: 'after tool', reasoning_content: 'last thought' };
   } else {
     parentCount++;
+    var mode = process.argv[2];
     delta = parentCount === 1 ? {
       content: 'delegating',
       tool_calls: [{ index: 0, id: 'spawn', type: 'function', function: { name: 'spawn_subagent',
         arguments: JSON.stringify({ id: 'worker', name: 'Worker', role: 'coder', task: 'child task',
-          context: 'exact context', execution: 'async' }) } }]
+          context: 'exact context', execution: ['sync', 'wait', 'parallel', 'background'].includes(mode) ? mode : 'async' }) } }]
     } : { content: 'answer ' + parentCount, reasoning_content: 'thought ' + parentCount };
+    if (mode === 'explicit' && parentCount === 2) {
+      delta = { tool_calls: [{ index: 0, id: 'wait', type: 'function', function: {
+        name: 'wait_for_subagent', arguments: '{"subagent_id":"worker"}'
+      } }] };
+    }
   }
   var chunk = { choices: [{ index: 0, delta, finish_reason: delta.tool_calls ? 'tool_calls' : 'stop' }] };
   return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });

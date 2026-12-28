@@ -7,6 +7,27 @@ import * as sm from '../../src/extension/agents/subagents/subagentManager.js';
 import * as as from '../../src/extension/agents/state/agentState.js';
 import * as fx from '../fixtures/subagents/runChild.js';
 
+// Some providers only return a status and never transition the runtime.
+async function checkStatusOnly() {
+  var parent = 'status-only';
+  async function runner() {
+    return { status: target };
+  }
+  try {
+    for (var target of ['interrupted', 'error']) {
+      var child = fx.runChild(parent, runner).child;
+      var result = await child.promise;
+      at.equal(result.status, target === 'error' ? 'failed' : target);
+      at.equal(result.success, false);
+      at.equal(child.identity.execution, 'async');
+    }
+  } finally {
+    sm.disposeSubagents(parent);
+  }
+}
+
+ts.test('status-only failures never become successful child results', checkStatusOnly);
+
 // The actual agent loop publishes its terminal state before returning to the runner.
 async function checkTerminalPaths() {
   var parent = 'settlement-parent';

@@ -55,6 +55,7 @@ export function setStreaming(chatCtx, on) {
 }
 
 function clearStreamTurn(chatCtx) {
+  chatCtx.isUserStopped = false;
   var S = chatCtx.S;
   if (cx.renderState._renderTimer) { clearTimeout(cx.renderState._renderTimer); cx.renderState._renderTimer = null; }
   if (cx.scrollState._scrollRAF) { cancelAnimationFrame(cx.scrollState._scrollRAF); cx.scrollState._scrollRAF = null; cx.scrollState._scrollTargetEl = null; }
@@ -671,7 +672,7 @@ export function doSend(chatCtx) {
     clearStreamTurn(chatCtx);
     S.fullResponse = '';
     S.botBody = cb.appendBotWrapper(msgList);
-    cb.showCallingIndicator(S, currentModel);
+    cb.showRequestIndicator(S, currentModel, currentProvider);
     setStreaming(chatCtx, true);
     cx.scrollBottom(msgList, true);
 
@@ -839,7 +840,7 @@ export function doContinue(chatCtx) {
         prevStoppedTag.parentNode.removeChild(prevStoppedTag);
       }
     }
-    cb.showCallingIndicator(S, currentModel);
+    cb.showRequestIndicator(S, currentModel, currentProvider);
     setStreaming(chatCtx, true);
     cx.scrollBottom(msgList, true);
 
@@ -1018,6 +1019,7 @@ export function handleEvent(chatCtx, ev, S) {
       }
       cb.removeTyping(S.botBody);
       if (!S.contentDiv) { S.contentDiv = cb.appendContentBlock(S.botBody); S.contentText = ''; }
+      if (msg.media?.type === 'image') S.contentDiv.classList.add('cr-image-arrival');
       S.contentText += msg.content;
       S.fullResponse += msg.content;
       cx.scheduleContentRender(S, chatCtx.msgList);
@@ -1054,11 +1056,13 @@ export function handleEvent(chatCtx, ev, S) {
   if (ev.type) {
     switch (ev.type) {
       case 'media_generated': {
+        cb.removeCallingIndicator(S);
         cb.removeTyping(S.botBody);
         if (!S.media) {
           S.media = {
             type: ev.mediaType || 'image',
             filePath: ev.filePath,
+            webviewUri: ev.webviewUri,
             filename: ev.filename,
             model: ev.model
           };
@@ -1731,6 +1735,10 @@ export function handleEvent(chatCtx, ev, S) {
       case 'agent_status': {
         cb.removeTyping(S.botBody);
         var rawStatus = ev.status || '';
+        if (rawStatus === 'generating_image') {
+          if (S.isStreaming && !chatCtx.isUserStopped && !S.media) cb.showImageIndicator(S);
+          break;
+        }
         if (rawStatus === 'waiting' || (typeof rawStatus === 'string' && rawStatus.toLowerCase().indexOf('waiting') !== -1)) {
           break;
         }

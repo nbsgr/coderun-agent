@@ -2,10 +2,7 @@
 // Formats user-readable API errors and handles self-healing image/video endpoint auto-recovery.
 // Pure functions, traditional function declarations only.
 
-import { EVENT_TYPES } from '../../agents/config/constants.js';
-import * as agentState from '../../agents/state/agentState.js';
-import * as executionTrace from '../../execution/executionTrace.js';
-import * as mediaManager from '../../media/mediaManager.js';
+import * as mediaRuntime from '../../agents/orchestration/mediaRuntime.js';
 import * as te from './tokenEstimator.js';
 
 // ==========================================
@@ -112,59 +109,20 @@ export function formatAgentApiError(err, config, currentTokens) {
   return combined;
 }
 
-export async function attemptMediaAutoRecovery(errMsg, provider, config, effectivePrompt, sessionId, sendEvent, signal) {
-  if (errMsg.indexOf('is an image model') !== -1 || errMsg.indexOf('/v1/images/generations') !== -1) {
-    console.log('[AGENT LOOP] 400 error caught: model is an image model. Auto-recovering via provider.images...');
-    try {
-      var recImg = await provider.images(config, effectivePrompt);
-      if (signal?.aborted || signal?.stopped || agentState.isTerminal(sessionId)) return null;
-      if (recImg) {
-        var recSaved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, recImg, 'png');
-        if (signal?.aborted || signal?.stopped || agentState.isTerminal(sessionId)) return null;
-        var recPath = recSaved ? recSaved.filePath : (typeof recImg === 'string' ? recImg : 'image.png');
-        var recMd = '![Generated Image](' + recPath + ')\n\n*Auto-routed to /v1/images/generations for ' + config.model + '*';
-        sendEvent({
-          message: {
-            role: 'assistant',
-            content: recMd,
-            media: { type: 'image', filePath: recPath, filename: recSaved ? recSaved.filename : 'image.png' }
-          }
-        });
-        agentState.transitionWithTrace('completed', sessionId, executionTrace);
-        executionTrace.finishRun(sessionId, 'completed');
-        sendEvent({ type: EVENT_TYPES.AGENT_DONE, reason: 'completed', content: recMd, thinking: '' });
-        return { content: recMd, thinking: '', done: true, stopped: false };
-      }
-    } catch (recErr) {
-      console.warn('[AGENT LOOP] Image auto-recovery failed:', recErr.message);
-    }
+export async function attemptMediaAutoRecovery(errMsg, provider, config, effectivePrompt, sessionId, sendEvent, signal, turn) {
+  var modality;
+  if (errMsg.includes('is an image model') || errMsg.includes('/v1/images/generations')) {
+    modality = 'image';
+  } else if (errMsg.includes('is a video model') || errMsg.includes('/v1/videos')) {
+    modality = 'video';
+  } else {
+    return null;
   }
 
-  if (errMsg.indexOf('is a video model') !== -1 || errMsg.indexOf('/v1/videos') !== -1) {
-    console.log('[AGENT LOOP] 400 error caught: model is a video model. Auto-recovering via provider.videos...');
-    try {
-      var recVid = await provider.videos(config, effectivePrompt);
-      if (signal?.aborted || signal?.stopped || agentState.isTerminal(sessionId)) return null;
-      if (recVid) {
-        var recVidSaved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, recVid, 'mp4');
-        if (signal?.aborted || signal?.stopped || agentState.isTerminal(sessionId)) return null;
-        var recVidPath = recVidSaved ? recVidSaved.filePath : (typeof recVid === 'string' ? recVid : 'video.mp4');
-        var recVidMd = '![Generated Video](' + recVidPath + ')\n\n*Generated with ' + config.model + ' (Auto-routed to /v1/videos)*';
-        sendEvent({
-          message: {
-            role: 'assistant',
-            content: recVidMd,
-            media: { type: 'video', filePath: recVidPath, filename: recVidSaved ? recVidSaved.filename : 'video.mp4' }
-          }
-        });
-        agentState.transitionWithTrace('completed', sessionId, executionTrace);
-        executionTrace.finishRun(sessionId, 'completed');
-        sendEvent({ type: EVENT_TYPES.AGENT_DONE, reason: 'completed', content: recVidMd, thinking: '' });
-        return { content: recVidMd, thinking: '', done: true, stopped: false };
-      }
-    } catch (recVidErr) {
-      console.warn('[AGENT LOOP] Video auto-recovery failed:', recVidErr.message);
-    }
-  }
-  return null;
+  // Recovered media must enter the same journal and history as direct generation.
+  var result = await mediaRuntime.handleDirectGeneration(
+    modality, provider, config, effectivePrompt, sessionId, null, sendEvent,
+    turn?.messages, turn?.sendHistoryUpdate, { signal, history: turn?.sessionCtx?.immutableUiMessages }
+  );
+  return result?.stopped ? null : result;
 }

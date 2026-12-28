@@ -1,3 +1,4 @@
+import * as cf from './cloudflareImages.js';
 import * as mf from './modelDiscoveryFailure.js';
 import OpenAI from 'openai';
 import { safeReadJson } from '../agents/config/utils.js';
@@ -361,40 +362,20 @@ async function pollVideoTask(baseUrl, taskId, modelName, headers, explicitPollUr
   throw new Error('Video generation timed out after 180 seconds. Task ID: ' + taskId);
 }
 
-export async function images(config, prompt) {
+export async function images(config, prompt, options) {
+  var endpoint = cf.workersImageEndpoint(config);
+  if (endpoint) return cf.generateWorkersImage(endpoint, config, prompt, options);
   var imgBody = {
     model: config.model || 'dall-e-3',
     prompt: prompt,
     n: 1
   };
   if (config.size) imgBody.size = config.size;
-  try {
-    var client = createClient(config);
-    var response = await client.images.generate(imgBody);
-    var clientUrl = extractMediaUrl(response);
-    if (clientUrl) return clientUrl;
-  } catch (sdkErr) {
-    console.debug('[PROVIDER] Images SDK fallback to direct fetch:', sdkErr ? sdkErr.message : sdkErr);
-  }
-
-  var baseUrl = normalizeCompatibleBaseUrl(config.baseUrl, 'https://api.openai.com/v1');
-  var url = baseUrl + '/images/generations';
-  var headers = { 'Content-Type': 'application/json' };
-  if (config.apiKey) headers['Authorization'] = 'Bearer ' + config.apiKey;
-  var res = await fetch(url, {
-    method: 'POST',
-    headers: headers,
-    body: JSON.stringify(imgBody),
-    signal: AbortSignal.timeout(60000)
-  });
-  if (!res.ok) {
-    var errText = await res.text();
-    throw new Error('Image generation failed (' + res.status + '): ' + errText);
-  }
-  var data = await res.json();
-  var extracted = extractMediaUrl(data);
-  if (extracted) return extracted;
-  return null;
+  // A timeout or an unexpected response can follow a successful, billable POST.
+  // Only an explicit new user request should submit another generation.
+  var client = createClient(config);
+  var response = await client.images.generate(imgBody, { maxRetries: 0, signal: options?.signal });
+  return extractMediaUrl(response);
 }
 
 function formatVideoErrorMessage(status, rawText) {

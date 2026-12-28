@@ -143,7 +143,7 @@ export async function runSubagentTests(ctx) {
   assert.strictEqual(subagentManager.getSubagent(spawnedSub.agentId).status, 'running');
 
   // Stop subagent
-  var stopRes = await subagentManager.stopSubagent(spawnedSub.agentId, 'Completed early');
+  var stopRes = await subagentManager.stopSubagent(spawnedSub.agentId, 'sess_test_53', 'Completed early');
   assert.strictEqual(stopRes.success, true);
   assert.strictEqual(subagentManager.getSubagent(spawnedSub.agentId).status, 'stopped');
 

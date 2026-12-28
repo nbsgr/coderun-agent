@@ -10,7 +10,7 @@ export async function* stopSubagentTool(args, context) {
     ? String(args.agentId || args.subagent_id || args.id).trim()
     : '';
   var reason = (args && args.reason) ? String(args.reason).trim() : 'Stopped by user';
-  var parentSessionId = context ? context.sessionId : 'default';
+  var parentSessionId = context?.sessionId || 'default';
 
   if (!agentId) {
     yield {

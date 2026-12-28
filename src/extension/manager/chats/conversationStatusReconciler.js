@@ -22,13 +22,13 @@ var TRANSIENT_LAUNCH_STATUS_SET = {
 // Collect deterministic settlements from later subagent_response and stop_terminal entries
 function collectConversationSettlements(messages) {
   var stopIndices = [];
-  var subagentOutcomes = {};
+  var subagentOutcomes = Object.create(null);
 
   for (var i = 0; i < messages.length; i++) {
     var msg = messages[i];
     if (!msg || msg.role !== 'tool') continue;
 
-    if (msg.tool_name === 'subagent_response') {
+    if (msg.tool_name === 'subagent_response' || (msg.tool_name === 'wait_for_subagent' && msg.result?.subagentSessionId)) {
       var res = msg.result && typeof msg.result === 'object' ? msg.result : null;
       var args = msg.args && typeof msg.args === 'object' ? msg.args : null;
       var subId = (res && (res.subagent_id || res.agentId || res.id)) ||
@@ -40,8 +40,11 @@ function collectConversationSettlements(messages) {
           : (rawSr === 'failed' || rawSr === 'error' || (res && res.success === false))
             ? 'failed'
             : 'completed';
-        subagentOutcomes[subId] = {
-          status: settledSr,
+        var childSession = res?.subagentSessionId || res?.args?.subagentSessionId;
+        subagentOutcomes[childSession || subId] = {
+          subagent_id: subId,
+          subagentSessionId: childSession,
+          status: ['interrupted', 'max_iterations', 'cancelled'].includes(rawSr) ? rawSr : settledSr,
           output: (res && (res.summary || res.output)) || '',
           success: settledSr === 'completed'
         };
@@ -98,8 +101,8 @@ function reconcileSingleToolMessage(msg, msgIndex, convId, settlements, liveStat
   if (msg.tool_name === 'spawn_subagent' || msg.tool_name === 'resume_subagent') {
     var launchArgs = msg.args && typeof msg.args === 'object' ? msg.args : {};
     var launchSubId = res.subagent_id || res.agentId || res.id || launchArgs.subagent_id || launchArgs.agentId || launchArgs.id || '';
-    if (launchSubId && settlements.subagentOutcomes[launchSubId]) {
-      var matchedOutcome = settlements.subagentOutcomes[launchSubId];
+    var matchedOutcome = settlements.subagentOutcomes[res.subagentSessionId || launchSubId];
+    if (launchSubId && matchedOutcome && matchedOutcome.subagent_id === launchSubId) {
       return Object.assign({}, msg, {
         result: Object.assign({}, res, {
           status: matchedOutcome.status,
@@ -113,7 +116,7 @@ function reconcileSingleToolMessage(msg, msgIndex, convId, settlements, liveStat
     if (subLive) {
       return msg;
     }
-    var launchFinal = res.success === false ? 'failed' : 'completed';
+    var launchFinal = res.success === false ? 'failed' : (res.subagentSessionId ? 'interrupted' : 'completed');
     return Object.assign({}, msg, {
       result: Object.assign({}, res, {
         status: launchFinal,
@@ -226,7 +229,8 @@ export function reconcileOrphanedToolStatuses(rawOrList, liveStateHooks) {
     if (hasSubagentSettlements) {
       for (var sKey in settlements.subagentOutcomes) {
         if (Object.prototype.hasOwnProperty.call(settlements.subagentOutcomes, sKey)) {
-          shu.markSubagentLaunchMessageSettled(copyMsgs, sKey, settlements.subagentOutcomes[sKey]);
+          var outcome = settlements.subagentOutcomes[sKey];
+          shu.markSubagentLaunchMessageSettled(copyMsgs, outcome.subagent_id, outcome);
         }
       }
     }

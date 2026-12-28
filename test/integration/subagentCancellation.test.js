@@ -1,6 +1,7 @@
 // ==========================================
 // STOP, PAUSE, TIMEOUT AND DISPOSAL RACES
 // ==========================================
+import * as stop from '../../src/extension/tools/subagent/stopSubagent.js';
 import * as ts from 'node:test';
 import * as at from 'node:assert/strict';
 import * as tm from 'node:timers/promises';
@@ -8,6 +9,45 @@ import * as sm from '../../src/extension/agents/subagents/subagentManager.js';
 import * as as from '../../src/extension/agents/state/agentState.js';
 import * as gt from '../fixtures/subagents/createGate.js';
 import * as fx from '../fixtures/subagents/runChild.js';
+
+// A parent cancellation must release paused workers without crossing chat boundaries.
+async function checkParentAbort() {
+  var parent = 'abort-parent';
+  var starts = 0;
+  async function runner() {
+    starts++;
+    return { done: true };
+  }
+  function wrongParent() {
+    sm.stopSubagent('worker', 'other-chat');
+  }
+  function launch() {
+    return sm.spawnSubagent({ id: 'worker', task: 'cancel', execution: mode },
+      { sessionId: parent, agentRunner: runner, signal: controller });
+  }
+  try {
+    for (var mode of ['wait', 'sync', 'parallel', 'async', 'background']) {
+      var controller = new AbortController();
+      var child = launch();
+      sm.pauseSubagent('worker', parent);
+      at.throws(wrongParent, /not found/);
+      var outcome;
+      for await (var event of stop.stopSubagentTool({ agentId: 'worker' }, {})) {
+        if (event.type === 'tool_result') outcome = event;
+      }
+      at.equal(outcome.success, false);
+      at.equal(child.status, 'paused');
+      controller.abort();
+      at.equal((await child.promise).status, 'stopped');
+      at.throws(launch, /Parent session stopped/);
+    }
+    at.equal(starts, 0);
+  } finally {
+    sm.disposeSubagents(parent);
+  }
+}
+
+ts.test('parent abort releases all modes and an unrelated parent cannot stop the child', checkParentAbort);
 
 // Never start a child after a stop during prompt setup or while waiting for resume.
 async function checkEarlyStop() {

@@ -10,6 +10,16 @@ import * as wc from '../../context/workspace/workspaceContext.js';
 import * as mm from '../../media/mediaManager.js';
 import * as mps from './mediaPathSecurity.js';
 
+// Webview resource URLs only work in their originating webview. Resolve the
+// managed file on the host before handing it to the native editor.
+export async function openMediaImage(rawPath, extensionContext) {
+  var file = mps.resolveContainedMediaFile(rawPath, extensionContext, wc.getWorkspaceFolder());
+  if (!file || !/\.(png|jpe?g|gif|webp)$/i.test(file)) {
+    throw new Error('Image unavailable or outside the permitted media folders.');
+  }
+  await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file), { preview: true });
+}
+
 // ==========================================
 // SAVE MEDIA TO WORKSPACE
 // ==========================================

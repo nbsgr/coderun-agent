@@ -18,7 +18,9 @@ var parent = 'cr_restart';
 var context = { globalStorageUri: { fsPath: root } };
 var journal = await oj.openTurnJournal(context, parent, cr.randomUUID());
 var capture = { id: parent, journal, messages: new Map() };
+var responses = 0;
 function sendEvent(event) {
+  if (event.type === 'tool_result' && event.tool === 'subagent_response') responses++;
   if (event.type === 'chat_history_update' && event.sessionId === parent) th.trackTurnHistory(capture, { ...event });
 }
 async function allow() {
@@ -39,10 +41,11 @@ await ar.runAgent(prompt.content, 'fixture', root, [], {
 await journal.flush();
 var rows = [prompt, ...capture.messages.values()];
 vt.verifyTurn(rows, journal.manifest);
+at.equal(responses, 1);
 var iterations = [];
 for (var row of rows) {
   if (row.role === 'assistant' && row.iteration) iterations.push(row.iteration);
 }
-at.deepEqual(iterations, [1, 2, 3]);
+at.deepEqual(iterations, process.argv[2] === 'wait' ? [1, 2] : [1, 2, 3]);
 await js.writeFullJsonlConversation(root, { id: parent, title: 'test', messages: rows });
 await journal.close(true);

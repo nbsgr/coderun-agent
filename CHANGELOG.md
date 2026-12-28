@@ -2,6 +2,18 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.0.8] - 2026-12-29
+
+### Image generation
+- Preserve context across repeated image requests and switches between chat and image models.
+- Fix Cloudflare Workers AI image requests and open generated images inside VS Code.
+- Show an animated placeholder while an image is being generated.
+
+### Subagents
+- Preserve execution modes across restarts and accept the legacy `sync` alias for non-blocking launches.
+- Match results to individual child sessions and prevent duplicate responses after an explicit wait.
+- Keep cancellation scoped to the parent chat and report interrupted or failed runs accurately.
+
 ## [2.0.7] - 2026-12-18
 
 ### Model selection and chat recovery
