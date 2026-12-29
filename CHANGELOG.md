@@ -2,6 +2,19 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.0.9] - 2026-12-29
+
+### Chat permissions and shortcuts
+- Add Ask First, Auto Read, Auto Edit and Full Access. Lock the selected mode while the chat or its subagents are running.
+- Scope remembered grants to the requesting session and arguments. Invalidate MCP grants after reconnects and reject stale approvals.
+- Use Enter for Allow by default. Keep custom bindings and protect focused controls, text composition and repeated keystrokes.
+- Wrap permission buttons on narrow panels and move the generation animation around the whole composer.
+
+### Context and provider support
+- Show base tokens, context usage, session totals and provider-reported cache hits. Distinguish missing reports from zero reuse.
+- Show progress during manual and automatic compaction and preserve the original chat history.
+- Support Gemini native and Chat Completions routes and handle incompatible attachments when switching models.
+
 ## [2.0.8] - 2026-12-29
 
 ### Image generation

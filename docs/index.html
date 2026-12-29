@@ -1776,10 +1776,10 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
       </button>
       <a href="#introduction" class="nav-brand">
-        <img src="logo.png?v=2.0.8" alt="CodeRun AI Agent" class="nav-logo-img">
+        <img src="logo.png?v=2.0.9" alt="CodeRun AI Agent" class="nav-logo-img">
         <div class="nav-title">
           CodeRun AI Agent
-          <span class="nav-badge">v2.0.8</span>
+          <span class="nav-badge">v2.0.9</span>
         </div>
       </a>
     </div>
@@ -1903,7 +1903,7 @@
           The comprehensive developer reference manual and architecture specification for <strong>CodeRun AI Agent</strong> (<code>AI-AGENT</code>) — Visual Studio Code's multi-provider autonomous software engineer.
         </p>
         <div class="hero-logo-banner-wrap" style="margin: 28px 0 12px 0; text-align: center;">
-          <img src="logo.png?v=2.0.8" alt="CodeRun: AI Agent for Software Engineering" style="max-width: 620px; width: 100%; height: auto; aspect-ratio: 1536 / 1024; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(56, 189, 248, 0.25); display: inline-block;" />
+          <img src="logo.png?v=2.0.9" alt="CodeRun: AI Agent for Software Engineering" style="max-width: 620px; width: 100%; height: auto; aspect-ratio: 1536 / 1024; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(56, 189, 248, 0.25); display: inline-block;" />
         </div>
       </section>
 
@@ -1941,7 +1941,7 @@
         <div class="callout info">
           <div class="callout-header">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-            Pure Local 0ms Context Compaction
+            Local context compaction
           </div>
           CodeRun features deterministic local context compaction. When conversation history grows, old tool calls and large listings are compacted into chronological checkpoint summaries with zero external API calls or token costs.
         </div>
@@ -2291,7 +2291,7 @@
               <span>VSIX Installation</span>
               <button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button>
             </div>
-            <pre><code>code --install-extension ai-agent-2.0.8.vsix</code></pre>
+            <pre><code>code --install-extension ai-agent-2.0.9.vsix</code></pre>
           </div>
           <p style="font-size: 13px; color: var(--text-muted); margin-top: 6px;">Or in VS Code: open the Extensions view &rarr; click the <strong>···</strong> (More Actions) menu &rarr; select <strong>Install from VSIX...</strong>.</p>
         </div>
@@ -2491,8 +2491,10 @@
                 <li><strong>API Type:</strong> Select the underlying API flavor:
                   <ul>
                     <li><code>OpenAI Compatible</code> — Standard <code>/chat/completions</code> format.</li>
+                    <li><code>OpenAI Responses</code> uses <code>/v1/responses</code>.</li>
                     <li><code>Anthropic Compatible</code> — Formats headers with <code>x-api-key</code> and <code>anthropic-version</code>.</li>
-                    <li><code>Google Gemini Compatible</code> — Formats Google Protobuf contents structure.</li>
+                    <li><code>Gemini Native</code> uses <code>streamGenerateContent</code>. Choose <code>Gemini Chat Completions</code> for the OpenAI-compatible route.</li>
+                    <li>Both the model and endpoint must support the selected attachments. Check warnings when switching models. Original attachments stay in chat. CodeRun performs no local PDF extraction or OCR.</li>
                   </ul>
                 </li>
               </ul>
@@ -2821,7 +2823,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
         <div class="feature-card" style="margin-top: 16px; margin-bottom: 24px; border-left: 3px solid var(--accent-blue);">
           <div style="font-weight: 700; color: var(--accent-blue); font-size: 15px; margin-bottom: 6px;">🐍 Multi-Runtime Architecture: Node.js (npx) &amp; Python (uvx / python)</div>
           <p style="color: var(--text-secondary); margin-bottom: 8px;">
-            CodeRun v2.0.8 supports Python and Node.js as <strong>execution runtimes</strong>. You can switch between them when adding or editing an MCP server (GitHub, PostgreSQL, MySQL, Web Fetch, Memory, or Custom).
+            CodeRun v2.0.9 supports Python and Node.js as <strong>execution runtimes</strong>. You can switch between them when adding or editing an MCP server (GitHub, PostgreSQL, MySQL, Web Fetch, Memory, or Custom).
           </p>
           <ul style="color: var(--text-secondary); font-size: 13.5px; margin-left: 20px; line-height: 1.6;">
             <li><strong>Node.js (npx / node):</strong> Spawns MCP packages directly via <code>npx -y &lt;package&gt;</code> or local scripts via <code>node script.js</code>.</li>
@@ -3005,9 +3007,9 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
                       <td><code>C:/projects/my-mcp-server</code></td>
                     </tr>
                     <tr>
-                      <td><strong>Always Ask Permission</strong></td>
-                      <td>Safety approval prompt toggle</td>
-                      <td>Checked (Recommended)</td>
+                      <td><strong>Tool permissions</strong></td>
+                      <td>Choose a chat mode in the composer</td>
+                      <td>Ask First</td>
                     </tr>
                   </tbody>
                 </table>
@@ -3231,7 +3233,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
           <li><strong>Connection Status Indicator:</strong> The server card shows a bright green dot (<code>Connected</code>) and a pill badge indicating transport (<code>STDIO</code> or <code>SSE</code>).</li>
           <li><strong>Discovered Tools Accordion:</strong> Expand the <strong>Tools (X/Y active)</strong> dropdown to inspect every tool discovered from the server. Each tool has its own toggle switch so you can enable or disable specific tools individually.</li>
           <li><strong>Namespaced Registration:</strong> Tools are registered into the agent loop with namespaced identifiers: <code>mcp__&lt;server&gt;__&lt;tool&gt;</code> (e.g. <code>mcp__puppeteer__navigate</code>, <code>mcp__github__create_pull_request</code>).</li>
-          <li><strong>Permission Prompting:</strong> When the model requests an MCP tool, CodeRun displays an interactive permission prompt in the chat card with arguments preview, allowing you to <strong>Allow Once</strong>, <strong>Always Allow</strong>, or <strong>Deny</strong>.</li>
+          <li><strong>MCP permissions</strong> follow the <a href="#chat-permissions">chat mode</a>. Server hints and legacy settings cannot grant approval. Reconnecting a server invalidates remembered grants for its previous tools.</li>
         </ul>
       </section>
 
@@ -4379,10 +4381,27 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
       </section>
 
       <!-- Keyboard Shortcuts -->
+      <section id="chat-permissions">
+        <h2 class="section-heading">Chat permissions and the input box</h2>
+        <p>Choose a mode beside the attachment button before sending. The picker locks until the agent and its background subagents finish. You can then change modes in the same chat.</p>
+        <ul>
+          <li><strong>Ask First (default)</strong> asks before each tool call except spoken updates.</li>
+          <li><strong>Auto Read</strong> also allows ordinary workspace reads.</li>
+          <li><strong>Auto Edit</strong> adds ordinary file writes, edits, patches and folder creation. Deletions, sensitive paths, commands and MCP calls still require approval.</li>
+          <li><strong>Full Access</strong> allows all enabled tools, including terminal commands and MCP calls, in a trusted workspace. Explicit denials and separate VS Code or operating system prompts still apply.</li>
+        </ul>
+        <p>Subagents inherit the mode and restrictions. <strong>Always Allow</strong> covers the exact tool and arguments in the requesting session only. <strong>Always Deny</strong> blocks that tool for the session and its children. Choose <strong>Reset remembered decisions</strong> in the mode menu to clear these choices.</p>
+        <p>The animated border surrounds the message and its controls. On narrow panels the permission buttons wrap so shortcuts stay visible. <strong>Allow ↵</strong> approves one request. Enter in the message field sends, Shift+Enter adds a line break, and Enter on a focused button activates that button. Holding Enter cannot approve a queue of requests.</p>
+        <h3>Reading the usage bar</h3>
+        <p><strong>Base</strong> counts the agent instructions and available tool definitions, including MCP tools, before your message. A tilde (~) marks an estimate. <strong>Context</strong> shows the share of the model window in use. <strong>Session</strong> adds usage across requests, so it can exceed the window size.</p>
+        <p><strong>Cache-hit</strong> shows the share of input tokens the provider reported as reused. <code>NONE</code> means no report. A previous percentage marked <strong>Last</strong> belongs to the same provider in this chat. Only a reported zero appears as <code>0%</code>.</p>
+        <p>Open the usage bar and choose <strong>Compact Conversation</strong> to reduce the context sent on future requests. The progress indicator also appears during automatic compaction. Expand the result to review what changed. The saved chat stays intact.</p>
+      </section>
+
       <section id="keyboard-shortcuts">
         <h2 class="section-heading">⌨️ Customizable Keyboard Shortcuts</h2>
         <p>
-          Open the dedicated <strong>Keyboard Shortcuts</strong> panel (<code>#rail-shortcuts</code> in the left navigation rail, or <code>Ctrl/Cmd+Alt+6</code>) to inspect, search, customize, conflict-check, or reset keybindings persistently via <code>extensionContext.globalState</code>. Toggle optional bare single-key approvals (<code>Enter</code>/<code>N</code>/<code>A</code>/<code>D</code>, <code>1–9</code> when not typing) and inline <code>&lt;kbd&gt;</code> button badges directly from the UI.
+          Open the dedicated <strong>Keyboard Shortcuts</strong> panel (<code>#rail-shortcuts</code> in the left navigation rail, or <code>Ctrl+Shift+6</code>) to inspect, search, customize, conflict-check, or reset keybindings persistently via <code>extensionContext.globalState</code>. Toggle optional bare single-key approvals (<code>Enter</code>/<code>N</code>/<code>A</code>/<code>D</code>, <code>1–9</code> when not typing) and inline <code>&lt;kbd&gt;</code> button badges directly from the UI.
         </p>
         <div class="table-wrap">
           <table>
@@ -4523,6 +4542,7 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
         <li class="toc-item"><a href="#context-optimization" class="toc-link">Context Optimization</a></li>
         <li class="toc-item"><a href="#rules-engine" class="toc-link">Rules Engine</a></li>
         <li class="toc-item"><a href="#engineering-contract" class="toc-link">Engineering Contract</a></li>
+        <li class="toc-item"><a href="#chat-permissions" class="toc-link">Chat Permissions</a></li>
         <li class="toc-item"><a href="#keyboard-shortcuts" class="toc-link">Keyboard Shortcuts</a></li>
         <li class="toc-item"><a href="#test-suite" class="toc-link">Regression tests</a></li>
         <li class="toc-item"><a href="#troubleshooting" class="toc-link">Troubleshooting &amp; FAQ</a></li>

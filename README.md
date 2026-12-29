@@ -1,10 +1,10 @@
-# CodeRun AI Agent v2.0.8 🚀
+# CodeRun AI Agent v2.0.9 🚀
 
 <p align="center">
   <img src="./icons/logo.png" width="480" alt="CodeRun Logo"/>
 </p>
 
-[![Version](https://img.shields.io/badge/version-v2.0.8-blue.svg)](https://github.com/nbsgr/coderun-agent)
+[![Version](https://img.shields.io/badge/version-v2.0.9-blue.svg)](https://github.com/nbsgr/coderun-agent)
 [![VS Code Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code&label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![VS Code Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![Documentation](https://img.shields.io/badge/Documentation-GitHub%20Pages-blue?logo=github&logoColor=white)](https://nbsgr.github.io/coderun-agent/)
@@ -49,7 +49,7 @@ Press `F5` in VS Code to launch the Extension Development Host, open CodeRun fro
 *   **Mercury Inline Tool-Call Recovery:** For Mercury responses that stream `<|inc_tool_call_ml|...>` markup as text, CodeRun buffers and parses complete calls, validates the tool name and argument shape against active tool definitions, then routes accepted calls through the usual permission and execution flow. Incomplete, malformed, or unavailable tool calls are rejected instead of executed.
 *   **Saved Provider Configurations:** Save credentials (API keys, base URLs, default models) for multiple endpoints. Switch models on the fly in the middle of a chat session without resetting settings.
 *   **Unified Model Dropdown:** All models from your active and saved providers are dynamically retrieved and presented in a single, clean dropdown, grouped logically by provider.
-*   **API Type Selection:** Custom compatible providers support setting the underlying **API Type** (**OpenAI Compatible**, **Anthropic Compatible**, or **Google Gemini Compatible**) to correctly format request bodies, endpoint paths, and API headers.
+*   **API type and attachments:** Choose OpenAI Chat Completions or Responses, Anthropic Compatible, Gemini Native or Gemini Chat Completions to match the endpoint. The model and endpoint must both support each attachment type. When switching models, check any attachment warnings. CodeRun keeps the original chat files and does not run local PDF extraction or OCR.
 *   **Cloudflare Workers AI Support:** Dynamically parses Cloudflare base URLs to extract your Account ID and retrieve model lists using Cloudflare's search API.
 *   **Google Gemini Protobuf & Schema Sanitization:** Automatic schema normalization recursively strips unsupported JSON Schema keywords (`additionalProperties`, `$schema`, `title`, `$defs`, `definitions`) before submitting to Gemini endpoints, preventing HTTP 400 rejection on complex schemas (such as Puppeteer browser tools). Automatically normalizes model names to prevent HTTP 404 lookup failures.
 
@@ -137,9 +137,23 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 *   **Top-Aligned Status Icons:** The error icon is neatly pinned to the top-left of multi-line error blocks rather than floating vertically in the center.
 *   **Deduplicated Error Pipeline:** Webview error handling unifies internal agent loop events and terminal stream failures, stripping redundant `"Error: "` prefixes and preventing duplicate stacked error cards.
 
+### Chat permissions and the input box
+
+Choose a mode beside the attachment button before sending a message. The mode stays locked while the agent or a background subagent is running. Once they finish, you can change it for the next message in the same chat.
+
+| Mode | What runs without a prompt | What asks first |
+| --- | --- | --- |
+| Ask First (default) | Spoken updates | Other tools, including file reads |
+| Auto Read | Spoken updates and ordinary workspace reads | Edits, commands, MCP calls and sensitive paths |
+| Auto Edit | Auto Read actions plus ordinary file writes, edits, patches and folder creation | Deletions, commands, MCP calls and sensitive paths |
+| Full Access | All enabled tools, including terminal commands and MCP calls | Separate VS Code and operating system prompts can still appear |
+
+Full Access requires a trusted workspace. Explicit denials still apply. Subagents inherit the chat’s mode and restrictions. **Always Allow** remembers the exact tool and arguments for the requesting session only. **Always Deny** blocks that tool for the session and its children. Use **Reset remembered decisions** in the mode menu to clear those choices.
+
+The animated border surrounds the message and its controls while the agent works. Permission buttons wrap on narrow panels. **Allow ↵** approves once when the quick shortcut is active. In the message field, Enter sends and Shift+Enter inserts a line break. On a focused button, Enter activates that button. Holding the key won’t approve a queue of requests.
+
 ### 🔍 Diff Management & Approval Pipeline
-*   **Granular Tool Permission Gating:** Sensitive filesystem and execution tools (`read_file`, `read_file_lines`, `create_folder`, `write_file`, `edit_file`, `patch_file`, `delete_file`, `delete_folder`, `run_terminal`, `terminal_input`) require explicit user confirmation before executing.
-*   **Centralized Single-Line Confirmation Bar:** `Always Allow` applies to the same tool and arguments in this chat only. Subagents request their own approvals. `Always Deny` blocks the tool for this chat and its subagents. Permission actions (`Allow`, `Deny`, `Always Allow`, `Always Deny`) are cleanly anchored in a single, non-wrapping row within the sticky controls panel above the chat input. Designed with a cohesive Blue & Red palette with crisp white typography, matching the active Send button (`#0e639c`) and Stop button (`#d43d36`) aesthetics and hover border-highlights.
+*   **Permission review:** Check the pending tool and its arguments before deciding. The buttons pause while the extension confirms the decision.
 *   **Clean Dropdown Tool Cards:** Embedded tool cards display tool inputs and parameters cleanly with an active "Permission Required" status badge, automatically updating to `✓ Allowed` or `✗ Denied` once resolved without redundant nested buttons.
 *   **SHA-256 Optimistic Concurrency:** Stages proposed file changes in memory with baseline SHA-256 hashing to prevent overwriting external disk edits.
 *   **Auto-Open Inline Webview Diffs:** Diffs (`<details class="cr-diff-details">`) open by default during permission checks and tool executions so users immediately review file changes before approving/rejecting, automatically collapsing upon resolution.
@@ -182,12 +196,15 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 *   **Integrated Code-Style Editor:** In-app editor with dynamic line number gutters, synchronized scrolling, one-click open in VS Code, and instant `Ctrl + S` saving.
 
 ### 🔄 Tool Lifecycle State Sync
-*   **Reliable Lifecycle Transitions:** Every tool follows the exact lifecycle: PENDING → WAITING_FOR_PERMISSION → RUNNING → COMPLETED/FAILED/CANCELLED. No tool card remains stuck in RUNNING.
+*   **Tool status:** Tools that need approval show a pending decision before execution. The card then shows the result, denial or cancellation.
 *   **Provider-Compatible Card Linking:** Cards are stored under multiple key aliases (toolCallId, index key, toolName key), ensuring `tool_result` events find the correct card regardless of whether the LLM provider emits tool call IDs or not.
 *   **Backwards DOM Fallback:** When lookup keys fail, the DOM search iterates backwards to find the most recently created card — fixing issues where multiple calls of the same tool (e.g., two `update_plan` invocations) would update the wrong card.
 
 ### 📊 Monotonic Token Tracking & Context Budgeting
-*   **Monotonic Cumulative Token Accumulation:** Token counts strictly accumulate across all conversational turns and tool iterations. Total Consumed never decrements or resets when continuing conversations.
+*   **Base** includes agent instructions and tool definitions, including MCP tools, before your message. CodeRun uses provider token counts where available and marks estimates with ~.
+*   **Context** shows the share of the current model window in use. **Session** adds usage across requests, so it can exceed the window size.
+*   **Cache-hit** shows the share of input tokens the provider reported as reused. **NONE** means no report. **Last** shows an earlier report from this provider in this chat. A reported zero appears as **0%**.
+*   Open the usage bar and select **Compact Conversation** to reduce what goes into future requests. A progress indicator runs during manual and automatic compaction. Expand the result to review the changes. The saved transcript stays intact.
 *   **Dynamic Context Limit Discovery & Conservative `32K` Fallback:** Automatically reads `contextLength`, `num_ctx`, `maxInputTokens`, and provider metadata (`context_length`, `context_window`, `input_token_limit`, `max_input_tokens`, plus Ollama live `/api/ps` and `/api/show` lookup) alongside ordered family rules (`8K`–`1M`). Unknown named models without explicit window metadata log a one-time `[CONTEXT]` warning and default to a conservative **`32768`-token (`32K`) window** (override by setting `contextLength` / `num_ctx` in model settings). Pre-flight budgeting drives turn-boundary auto-compaction (`80%` → `50%`) and emergency in-loop protection (`92%`).
 *   **Clean Session Info Popover:** Click the token badge anytime to inspect **Total Consumed**, **Input Consumed**, **Output Consumed**, **API Requests**, **Session Duration**, and trigger 1-click **Compact Conversation** (the cumulative Context Window bar/percentage UI section is intentionally hidden via `.cr-usage-context-section` while underlying state & pre-flight budgeting remain active).
 
@@ -202,7 +219,7 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 *   **Share existing tabs with consent:** For a page you opened yourself, select **Share with Agent** in the browser toolbar and confirm the VS Code prompt. CodeRun can then use that tab and its current sign-in state. VS Code intentionally requires this explicit approval; CodeRun does not silently share tabs or bypass that consent.
 *   **Agent-opened pages:** When the agent opens a URL, VS Code may offer to reuse and share a matching tab. Otherwise, it opens an isolated browser session. An agent-opened isolated page does not inherit your other tabs' cookies or storage.
 *   **Explicit alternative backend:** Set `coderun.browserBackend` to `cdp` to use CodeRun's separate Chromium automation session. The `coderun.browserHeadless` setting only affects that CDP session; showing its window does not connect it to the integrated browser. A VS Code preview opened for a CDP page is not the page being automated.
-*   **MCP permissions** — Discovered tools require approval even when general dangerous-action prompts are disabled or a legacy server profile contains `alwaysAllow`. Remembered approvals apply to the same tool and arguments in the current chat. Server hints affect scheduling only.
+*   **MCP permissions** follow the chat mode. Server hints and legacy settings cannot grant approval. Reconnecting a server invalidates remembered grants for its previous tools.
 *   **Tool input limits** — Use at most 1 MiB of UTF-8 JSON per ordinary call or 8 MiB for `write_file`, `edit_file` and `patch_file`. The same limits apply to aliases. Whole-file replacement can reopen files up to 8 MiB. In-place edits and patches retain a 5 MiB existing-file limit. Structured streaming allows 16 MiB across a turn, 256 tool calls and 64 nesting levels. Split larger operations into smaller requests.
 *   **Local previews** — The webview loads extension UI assets, icons and managed media. The host can preview verified workspace PNG, JPEG, GIF and WebP files up to 5 MiB without exposing workspace folders.
 *   **Browser tool setup:** On first activation, CodeRun enables `workbench.browser.enableChatTools` only when unset; it does not change VS Code's global tool-approval policy. `chat.tools.global.autoApprove` is a boolean affecting ordinary tool approvals across all workspaces. Enabling it does not bypass the explicit **Share with Agent** consent for user-owned tabs or organization policy. CodeRun's own dangerous-action permissions continue to apply.
@@ -413,8 +430,8 @@ Install **"CodeRun AI Agent"** via the Extensions view (`Ctrl+Shift+X`) in VS Co
 code --install-extension Bala-Siva-Ganesh.ai-agent
 # Or install from local VSIX:
 # From the source checkout, verify the locally packaged archive before installing it.
-npm run verify:vsix -- ai-agent-2.0.8.vsix
-code --install-extension ai-agent-2.0.8.vsix
+npm run verify:vsix -- ai-agent-2.0.9.vsix
+code --install-extension ai-agent-2.0.9.vsix
 ```
 
 ### 2. Development Setup (From Source)
@@ -565,7 +582,7 @@ coderun-ollama/
 
 ## ⌨️ Customizable Keyboard Shortcuts
 
-Open the **Keyboard Shortcuts** panel (`⌨️` icon `#rail-shortcuts` in the left navigation rail, or press `Ctrl + Alt + 6` / `Cmd + Alt + 6`) to view, search, customize, conflict-check, or reset shortcuts persistently (`extensionContext.globalState`). Toggle single-key bare approvals (`Enter`/`N`/`A`/`D`, `1–9` when not typing in an input) and inline `<kbd>` button badges directly in the panel.
+Open the **Keyboard Shortcuts** panel (`⌨️` icon `#rail-shortcuts` in the left navigation rail, or press `Ctrl + Shift + 6`) to view, search, customize, conflict-check, or reset shortcuts persistently (`extensionContext.globalState`). Toggle single-key bare approvals (`Enter`/`N`/`A`/`D`, `1–9` when not typing in an input) and inline `<kbd>` button badges directly in the panel.
 
 | Shortcut (Chord / Quick) | Action |
 | :--- | :--- |
