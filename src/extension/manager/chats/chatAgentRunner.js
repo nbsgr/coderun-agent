@@ -234,10 +234,12 @@ export async function startChatSession(message, webview, extensionContext) {
       return;
     }
 
-    if (cf.needsApiKey(providerConfig.provider) && !providerConfig.apiKey) {
+    if (cf.needsApiKey(providerConfig.provider, providerConfig.apiType) && !providerConfig.apiKey) {
       wr.postWebviewMessage(webview, {
         type: 'agentEvent',
-        event: { type: 'stream_error', sessionId: convSessionId, runId, error: 'API key required for ' + providerConfig.provider + '. Please set it in CodeRun settings.' }
+        event: { type: 'stream_error', sessionId: convSessionId, runId, error: providerConfig.provider === 'bedrock'
+          ? 'Enter a Bedrock API key or select AWS credentials in CodeRun settings.'
+          : 'API key required for ' + providerConfig.provider + '. Please set it in CodeRun settings.' }
       }, '[CHAT]');
       return;
     }

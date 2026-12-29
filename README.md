@@ -31,7 +31,7 @@ Press `F5` in VS Code to launch the Extension Development Host, open CodeRun fro
 ## 🌟 Key Highlights & Features
 
 ### 🤖 Multi-Provider Model Orchestration
-*   **8 Native Providers Supported:** Ollama, OpenAI, Anthropic Claude, Google Gemini, Groq, OpenRouter, xAI (Grok), and custom OpenAI Compatible endpoints.
+*   **Nine provider options** include Ollama, OpenAI, Anthropic Claude, Google Gemini, [AWS Bedrock](#aws-bedrock), Groq, OpenRouter, xAI (Grok) and compatible endpoints.
 *   **Intelligent Media Routing & Persistent Storage:** Automatically classifies image and video models (such as `agnes-image-*`, `dall-e-*`, `flux`, `sdxl`, `agnes-video-*`, `sora`, `kling`, `runway`, `minimax`) using provider metadata inspection and keyword heuristics. Routes media generation requests directly to `/v1/images/generations` and `/v1/videos` instead of chat completions to prevent HTTP 400 errors.
 *   **Native Zero-Dependency HTML5 Video Player:** Generated videos render with a built-in interactive HTML5 player:
     *   **Play / Pause Toggle:** Click the player button or click directly on the video screen.
@@ -86,7 +86,7 @@ Press `F5` in VS Code to launch the Extension Development Host, open CodeRun fro
 
 ### 💬 Interactive User Questions (`ask_question`)
 *   **Proactive Clarification Prompts:** When encountering ambiguous architectural decisions or missing configuration values, CodeRun pauses and presents interactive question banners directly in the chat.
-*   **Clickable Option Chips & Write-In:** Choose from pre-configured single or multi-select chips with real-time visual selection indicators, or type custom freeform answers.
+*   Choose one option or type a reply. The built-in aliases `ask_user` and `ask_user_question` open the same question directly in all four modes. Simultaneous questions from the agent and its subagents appear one at a time. Answering or timing out clears only the matching question.
 *   **Non-Blocking & Session-Isolated:** Question lifecycles are strictly session-isolated in `questionManager.js`, with seamless auto-focus and keyboard submission.
 
 ### 📋 Message Copy Buttons & Clipboard Fidelity
@@ -147,6 +147,8 @@ Choose a mode beside the attachment button before sending a message. The mode st
 | Auto Read | Ask First actions plus ordinary workspace reads | Edits, commands, MCP calls and sensitive paths |
 | Auto Edit | Auto Read actions plus ordinary file writes, edits, patches and folder creation | Deletions, commands, MCP calls and sensitive paths |
 | Full Access | All enabled tools, including terminal commands and MCP calls | Separate VS Code and operating system prompts can still appear |
+
+For example, Auto Edit can update `src/app.js` without asking. Editing `package.json`, reading `.env`, running tests and starting a subagent still require approval. Checking an existing subagent’s status runs directly.
 
 Answering a question does not grant permission for a follow-up action. Full Access requires a trusted workspace. Explicit denials still apply. Subagents inherit the chat’s mode and restrictions. **Always Allow** remembers the exact tool and arguments for the requesting session only. **Always Deny** blocks that tool for the session and its children. Use **Reset remembered decisions** in the mode menu to clear those choices.
 
@@ -223,7 +225,8 @@ The animated border surrounds the message and its controls while the agent works
 *   **Tool input limits** — Use at most 1 MiB of UTF-8 JSON per ordinary call or 8 MiB for `write_file`, `edit_file` and `patch_file`. The same limits apply to aliases. Whole-file replacement can reopen files up to 8 MiB. In-place edits and patches retain a 5 MiB existing-file limit. Structured streaming allows 16 MiB across a turn, 256 tool calls and 64 nesting levels. Split larger operations into smaller requests.
 *   **Local previews** — The webview loads extension UI assets, icons and managed media. The host can preview verified workspace PNG, JPEG, GIF and WebP files up to 5 MiB without exposing workspace folders.
 *   **Browser tool setup:** On first activation, CodeRun enables `workbench.browser.enableChatTools` only when unset; it does not change VS Code's global tool-approval policy. `chat.tools.global.autoApprove` is a boolean affecting ordinary tool approvals across all workspaces. Enabling it does not bypass the explicit **Share with Agent** consent for user-owned tabs or organization policy. CodeRun's own dangerous-action permissions continue to apply.
-*   **11 Integrated Browser Tools:**
+*   **12 Integrated Browser Tools:**
+    *   `listBrowserPages` (`list_browser_pages`): List browser pages visible to the agent.
     *   `openBrowserPage` (`open_browser_page`, `open_browser`): Open a URL or tab in the integrated browser with reuse support.
     *   `readPage` (`read_page`, `read_browser`): Read rendered DOM content, visible text, form inputs, button states, and console logs.
     *   `clickElement` (`click_element`, `browser_click`): Click buttons, links, dropdowns, and form targets using numeric element references (`ref`) or CSS selectors.
@@ -254,7 +257,7 @@ The animated border surrounds the message and its controls while the agent works
 ### 🤖 Autonomous Subagent Workers & Multi-Agent Delegation
 *   **Hierarchical Task Delegation:** Spawn child AI agents with `spawn_subagent` to tackle independent subtasks (architecture planning, code generation, test verification, security review) concurrently or synchronously.
 *   **Dual Execution Modes:**
-    *   `sync` / `parallel` / `async`: Launches subagents in the background non-blocking, immediately returning confirmation while the child agent works in parallel with the main agent. The main agent can concurrently run terminal commands or perform inspections while the subagent runs.
+    *   `async` (default), `background`, `parallel` and legacy `sync`: Launches subagents in the background non-blocking, immediately returning confirmation while the child agent works in parallel with the main agent. The main agent can concurrently run terminal commands or perform inspections while the subagent runs.
     *   `wait`: Synchronously blocks until the subagent completes its full loop and delivers verified final results back to the parent session.
 *   **Tool Isolation & Anti-Recursion Safety:** Subagents are provisioned with full workspace manipulation tools (`create_folder`, `write_file`, `edit_file`, `read_file`, `read_file_lines`, `run_terminal`, etc.) while subagent delegation tools are filtered out, strictly preventing runaway recursive spawning loops.
 * **Per-Action Checkpointing & Instant Undo Rollback (`↩ Undo`):** File creation, writing, editing, and deletion operations generate automatic snapshot checkpoints with single dedicated `↩ Undo` buttons under approved diff cards.
@@ -289,7 +292,7 @@ The animated border surrounds the message and its controls while the agent works
     *   Images and videos render inside `.cr-media-card` components with subtle border styling, responsive aspect ratios, and full playback controls for videos.
     *   **Zero-Dependency HTML5 Video Player:** Includes ▶/⏸ play/pause, ⏪ -10s rewind, ⏩ +10s forward, a draggable range progress scrubber with real-time fill tracking, current/duration timestamps (`0:05 / 0:30`), volume mute, and fullscreen toggle.
     *   **"Save to Project" Button:** Copies the asset from isolated global storage into `<workspace>/assets/<fileName>` on demand with a notification and "Open File" action.
-    *   **"Copy URL" Button:** Copies the resource URI or path directly to your clipboard for quick sharing.
+    *   Generate another image or switch back to a chat model in the same conversation. An animated **Creating image** card appears during generation. Click a stored image to open it in VS Code. **Copy Path** copies a local path and **Copy URL** copies a remote URL.
 *   **Visual Modality Badges & Adaptive Input:**
     *   The model dropdown visually tags models with modality icons (`🖼️ Image`, `🎬 Video`, `🔍 Embed`).
     *   Selecting an image or video model dynamically adapts the chat composer placeholder (e.g., `"Describe the image you want to generate..."`), guiding user interaction.
@@ -305,7 +308,7 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | Feature / Capability | Architectural Design | Implementation & Highlights |
 | :--- | :--- | :--- |
 | **Modular Engine Architecture** | Decomposed coordinator/orchestrator runtime across 7 specialized engines (Context, Delegation, Tool Execution, Media, Decision, ContextBuilder, StateMachine) | ✅ **Failure Containment** isolating loop orchestration (`agentLoop.js`) from provider streaming & tool execution helpers |
-| **Multi-Provider Support** | Modular provider adapters in `src/extension/providers/` with unified normalization & streaming | **8 Providers** (Ollama, Gemini, OpenAI, Claude, Groq, OpenRouter, xAI, Custom) |
+| **Multi-Provider Support** | Modular provider adapters in `src/extension/providers/` with unified normalization & streaming | **9 Providers** (Ollama, Gemini, OpenAI, Claude, Groq, OpenRouter, xAI, AWS Bedrock, Custom) |
 | **100% Free & Local (Ollama)** | Native Ollama streaming adapter with model context length discovery | ✅ **Native** streaming, vision & context autodiscovery |
 | **Transparent User Sandbox** | Dedicated user sandbox directory (`~/.coderun/sandbox/`) with automatic CWD sync | ✅ **Native** isolated execution without polluting workspace git repo |
 | **On-Install Browser & Puppeteer MCP** | Embedded browser discovery in `src/extension/mcp/mcpManager.js` + Puppeteer MCP server | ✅ **Auto-detects Chrome/Edge/Brave** or installs Chromium with screenshot capture |
@@ -323,74 +326,80 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 | **Zero-Latency Reasoning & UI State** | Synchronous thinking stream & persistent user toggles in `src/UI/manager/chats/chatStreamEngine.js` | ✅ **Instant auto-scroll** for reasoning models + dropdown state preservation + non-blocking startup hydration |
 | **Non-Blocking Startup & Two-Phase Chat Loading** | Immediate webview mount (`extension.js`), concurrent bootstrap + `SecretStorage` 2.5s timeout & legacy key migration, enriched `.meta.json` sidecars + on-demand single-chat hydration (`conversationStorageAdapter.js`, `chatBootstrapService.js`) | ✅ **Two-phase bootstrap** loads lightweight metadata summaries + active chat + `subagentCounts` together, hydrating other threads on demand with overwrite-safe `isSummaryOnly` guards & deferred `>32 KB` collapsed tool bodies |
 | **Opt-In On-Device STT & Responsive Overlay Sidebar** | Consent-gated STT (`sttControlService.js`, `enableStt: false` default, immediate RAM unload) & capture-phase narrow-drawer dismiss (`sidebarThreads.js`) | ✅ **Zero idle RAM & hidden mic** until opted in; `<= 520px` overlay sidebar closes on chat-area click while wide mode stays pinned |
-| **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagents/subagentManager.js` with dedicated tools | ✅ **Background (`sync`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
+| **Autonomous Subagent Workers** | Hierarchical subagent runner in `src/extension/agents/subagents/subagentManager.js` with dedicated tools | ✅ **Background (`async`) & Synchronous (`wait`) delegation** with checkpoints, undo reflection & dedicated 🤖 settings |
 | **Reels-Style Sliding Window & `jsonl_v1` Storage** | Indexed `jsonl_v1` + `blobs/` (`>= 64 KB`), `4 MB` / `60` direct gate, auto `18`-step scroll paging, `8 MB` / `60`-step eviction (steady `~5.75 MB` / `42` steps), `<= 2` / `<= 10 MB` LRU cache, and snapshot-backed `O(Active)` LLM tail hydration | ✅ **Bounded Chat UI Caches & Streaming Readers** Handles large chats cleanly (`read_file_lines` heap delta `+6.37 MB -> -3.28 MB` on 200 MB slice vs legacy full-read); cache thresholds are not a process-wide RAM cap |
 | **Adversarial & Integration Tests** | Modular unit & integration test harness (`test/runAllTests.js`, `test/unit/`, `test/integration/`) + `scripts/verifyChatDedupeDryRun.js` with 0 external dependencies | ✅ **22 unit suites** (plus standalone integration specs including the **5-group MCP suite** & live dry-run audit) |
 
 
 ---
 
-## 🧰 Complete Tool Matrix (55 Core, Browser & MCP Tools)
+## 🧰 Complete Tool Matrix (59 Core, Browser & MCP Tools)
 
-CodeRun exposes **55 registered tools** organized across **10 operational categories** (`query_project_db` is internal/hidden, and `generate_image`/`generate_video` are filtered out for chat-only models). Heavy index operations (such as SQLite indexing) run deterministically in the background.
+CodeRun exposes **59 registered tools** organized across **10 operational categories** (`query_project_db` is internal/hidden, and `generate_image`/`generate_video` are filtered out for chat-only models). Heavy index operations (such as SQLite indexing) run deterministically in the background.
 
-| Category | Tool | Description | Dangerous / Permissions |
+The last column shows the first mode that skips a prompt for an ordinary request. Higher modes include lower ones. Direct tools run in every mode. Internal entries are hidden from the model. Sensitive paths, workspace trust, tool restrictions and explicit denials still apply. See [Chat permissions](#chat-permissions-and-the-input-box).
+
+| Category | Tool | Description | Automatic from |
 | :--- | :--- | :--- | :--- |
-| **📁 File Operations** | `read_file` | Read files at a relative path or inside sandbox (`256 KB` cap; directs larger files to `read_file_lines`) | ⚠️ Yes |
-| | `read_file_lines` (`read_lines`, `read_file_range`) | Streaming 1-based inclusive line-range reader (`readline` + early `stream.destroy()`, max 500 lines per call) | ⚠️ Yes |
-| | `write_file` | Create or overwrite a file with full diff preview | ⚠️ Yes |
-| | `edit_file` | Find and replace a single exact string occurrence | ⚠️ Yes |
-| | `patch_file` | Apply multiple search-and-replace edit blocks | ⚠️ Yes |
-| | `delete_file` | Permanently delete a specified file | ⚠️ Yes |
-| | `create_folder` | Create directory structure including parents | ⚠️ Yes |
-| | `delete_folder` | Recursively delete a directory and its contents | ⚠️ Yes |
-| | `list_directory` | List folder contents with recursive depth controls | No |
-| | `get_file_info` | Get file metadata (size, lines, modified date, MIME) | No |
-| **🔍 Search & Navigation** | `search_files` | Find files matching glob patterns (e.g. `*.js`, `src/**`) | No |
-| | `find_in_files` | Search workspace file contents for text queries | No |
-| | `list_symbols` | Parse classes, functions, and symbols with line numbers | No |
-| | `get_definition` | Native VS Code LSP: Jump directly to symbol definition | No |
-| | `find_references` | Native VS Code LSP: Find all references and call sites | No |
-| | `document_symbols` | Native VS Code LSP: Extract complete file symbol hierarchy | No |
-| **💻 Terminal Execution** | `run_terminal` | Execute shell commands in VS Code terminal (`CodeRun(main)` or background `CodeRun(BG)` with auto CWD sync for sandbox) | ⚠️ Yes |
-| | `terminal_input` | Send raw input text to an active interactive session (`background` option for `CodeRun(BG)`, `add_newline`, idle-shell guard after timeout) | ⚠️ Yes |
-| | `stop_terminal` | Send `Ctrl+C` interrupt to abort a running command (`target: 'foreground' \| 'background' \| 'all'`) | No |
-| | `check_terminal_state` | Inspect command execution state, exit code (`exit_code_zero`), output, and working directory of main or background terminal | No |
-| **🌐 VS Code Integrated Browser** | `openBrowserPage` (`open_browser_page`) | Open a URL in VS Code's integrated browser, or connect to a tab explicitly shared with the agent | No |
-| | `readPage` (`read_page`) | Read rendered page text, DOM elements, and console errors/warnings | No |
-| | `clickElement` (`click_element`) | Click an element by numeric element ref or CSS selector | ⚠️ Yes |
-| | `typeInPage` (`type_in_page`) | Type text into an input field or textarea with optional `submit` | ⚠️ Yes |
-| | `navigatePage` (`navigate_page`) | Navigate active tab (`type`: `'url' \| 'back' \| 'forward' \| 'reload'`, plus `url` and `pageId`) | ⚠️ Yes |
-| | `selectOption` (`select_option`) | Select an option cleanly on a `<select>` element in the active integrated browser tab with DOM verification | ⚠️ Yes |
-| | `screenshotPage` (`screenshot_page`) | Capture a visual PNG screenshot of the current browser tab | No |
-| | `hoverElement` (`hover_element`) | Hover over an element to reveal tooltips or flyout submenus | No |
-| | `dragElement` (`drag_element`) | Drag an element from source to target coordinates or refs | ⚠️ Yes |
-| | `handleDialog` (`handle_dialog`) | Handle JS alert/confirm/prompt/file dialogs (`action` or `acceptModal`, `promptText`, `selectFiles`, `pageId`) | ⚠️ Yes |
-| | `runPlaywrightCode` (`run_playwright_code`) | Execute multi-step Playwright automation scripts on the shared tab | ⚠️ Yes |
-| **💬 Interaction** | `ask_question` | Ask user clarification questions with clickable choice chips or custom write-in | No |
-| | `speak` | Proactively speak a natural conversational update aloud via OS built-in TTS (non-blocking FIFO queue) | No |
-| **📋 Planning & Progress** | `create_plan` | Initialize a structured task checklist | No |
-| | `update_plan` | Update task statuses (`[ ]` pending, `[/]` in progress, `[x]` done) | No |
-| **🤖 Subagents** | `spawn_subagent` | Launch an autonomous child agent in `sync` (background) or `wait` mode | ⚠️ Yes |
-| | `subagent_status` | Inspect a child subagent's state, progress, and files read/modified | No |
-| | `subagents_list` | List all active and completed child subagents in the session | No |
-| | `stop_subagent` | Terminate a running or paused child subagent cleanly | ⚠️ Yes |
-| | `wait_for_subagent` | Await an async background subagent until terminal completion | No |
-| | `pause_subagent` | Temporarily suspend a running child subagent at the next iteration boundary | No |
-| | `resume_subagent` | Resume execution of a suspended child subagent | No |
-| | `subagent_response` | Received subagent execution response and results | No |
-| **🎨 Media Generation** | `generate_image` | Generate images via `/v1/images/generations` and save to persistent storage | No |
-| | `generate_video` | Generate videos via `/v1/videos` and save to persistent storage | No |
-| **🌐 Utilities & Web** | `web_request` | Perform HTTP requests (GET, POST, PUT, DELETE) | No |
-| | `get_current_datetime` | Retrieve current date and time in ISO format | No |
-| **📦 Utilities & Sandbox** | `sandbox` | Inspect, list, or clean the transparent user sandbox directory (`~/.coderun/sandbox/`) | No |
-| **🔌 MCP Management** | `add_mcp_server` | Add, persist, and connect a stdio, SSE, or HTTP MCP server | ⚠️ Yes |
-| | `list_mcp_servers` | List all configured MCP servers, status, and tools (secrets masked) | No |
-| | `check_mcp_package` | Read-only preflight check for local/global/PyPI/npm MCP packages | No |
-| | `install_mcp_package` | Install a missing Python or npm MCP package (`global` or `isolated` with user confirmation) | ⚠️ Yes |
-| | `remove_mcp_server` | Stop and remove a custom MCP server configuration | ⚠️ Yes |
-| **📜 History Recall** | `recall_tool_result` | Retrieve full uncompacted historical tool output by message `seq` or `tool_call_id` (`startChar`/`endChar` range) | No |
-| **🗄️ Database** | `query_project_db` | Execute safe read-only SQL queries on indexed file metadata, symbols, and checkpoint metadata | No |
+| **📁 File Operations** | `read_file` | Read files at a relative path or inside sandbox (`256 KB` cap; directs larger files to `read_file_lines`) | Auto Read |
+| | `read_file_lines` (`read_lines`, `read_file_range`) | Streaming 1-based inclusive line-range reader (`readline` + early `stream.destroy()`, max 500 lines per call) | Auto Read |
+| | `write_file` | Create or overwrite a file with full diff preview | Auto Edit |
+| | `edit_file` | Find and replace a single exact string occurrence | Auto Edit |
+| | `patch_file` | Apply multiple search-and-replace edit blocks | Auto Edit |
+| | `delete_file` | Permanently delete a specified file | Full Access |
+| | `create_folder` | Create directory structure including parents | Auto Edit |
+| | `delete_folder` | Recursively delete a directory and its contents | Full Access |
+| | `list_directory` | List folder contents with recursive depth controls | Auto Read |
+| | `get_file_info` | Get file metadata (size, lines, modified date, MIME) | Auto Read |
+| **🔍 Search & Navigation** | `search_files` | Find files matching glob patterns (e.g. `*.js`, `src/**`) | Auto Read |
+| | `find_in_files` | Search workspace file contents for text queries | Auto Read |
+| | `list_symbols` | Parse classes, functions, and symbols with line numbers | Auto Read |
+| | `get_definition` | Native VS Code LSP: Jump directly to symbol definition | Auto Read |
+| | `find_references` | Native VS Code LSP: Find all references and call sites | Auto Read |
+| | `document_symbols` | Native VS Code LSP: Extract complete file symbol hierarchy | Auto Read |
+| **💻 Terminal Execution** | `run_terminal` | Execute shell commands in VS Code terminal (`CodeRun(main)` or background `CodeRun(BG)` with auto CWD sync for sandbox) | Full Access |
+| | `terminal_input` | Send raw input text to an active interactive session (`background` option for `CodeRun(BG)`, `add_newline`, idle-shell guard after timeout) | Full Access |
+| | `stop_terminal` | Send `Ctrl+C` interrupt to abort a running command (`target: 'foreground' \| 'background' \| 'all'`) | Full Access |
+| | `check_terminal_state` | Inspect command execution state, exit code (`exit_code_zero`), output, and working directory of main or background terminal | Full Access |
+| **🌐 VS Code Integrated Browser** | `listBrowserPages` (`list_browser_pages`) | List shared browser pages and their IDs | Full Access |
+| | `openBrowserPage` (`open_browser_page`) | Open a URL in VS Code's integrated browser, or connect to a tab explicitly shared with the agent | Full Access |
+| | `readPage` (`read_page`) | Read rendered page text, DOM elements, and console errors/warnings | Full Access |
+| | `clickElement` (`click_element`) | Click an element by numeric element ref or CSS selector | Full Access |
+| | `typeInPage` (`type_in_page`) | Type text into an input field or textarea with optional `submit` | Full Access |
+| | `navigatePage` (`navigate_page`) | Navigate active tab (`type`: `'url' \| 'back' \| 'forward' \| 'reload'`, plus `url` and `pageId`) | Full Access |
+| | `selectOption` (`select_option`) | Select an option cleanly on a `<select>` element in the active integrated browser tab with DOM verification | Full Access |
+| | `screenshotPage` (`screenshot_page`) | Capture a visual PNG screenshot of the current browser tab | Full Access |
+| | `hoverElement` (`hover_element`) | Hover over an element to reveal tooltips or flyout submenus | Full Access |
+| | `dragElement` (`drag_element`) | Drag an element from source to target coordinates or refs | Full Access |
+| | `handleDialog` (`handle_dialog`) | Handle JS alert/confirm/prompt/file dialogs (`action` or `acceptModal`, `promptText`, `selectFiles`, `pageId`) | Full Access |
+| | `runPlaywrightCode` (`run_playwright_code`) | Execute multi-step Playwright automation scripts on the shared tab | Full Access |
+| **💬 Interaction** | `ask_question` | Ask user clarification questions with clickable choice chips or custom write-in | Direct |
+| | `speak` | Proactively speak a natural conversational update aloud via OS built-in TTS (non-blocking FIFO queue) | Direct |
+| **📋 Planning & Progress** | `create_plan` | Initialize a structured task checklist | Direct |
+| | `update_plan` | Update task statuses (`[ ]` pending, `[/]` in progress, `[x]` done) | Direct |
+| **🤖 Subagents** | `spawn_subagent` | Launch an autonomous child agent in `background` or `wait` mode | Full Access |
+| | `subagent_status` | Inspect a child subagent's state, progress, and files read/modified | Direct |
+| | `subagents_list` | List all active and completed child subagents in the session | Direct |
+| | `stop_subagent` | Terminate a running or paused child subagent cleanly | Full Access |
+| | `wait_for_subagent` | Await an async background subagent until terminal completion | Direct |
+| | `pause_subagent` | Temporarily suspend a running child subagent at the next iteration boundary | Full Access |
+| | `resume_subagent` | Resume execution of a suspended child subagent | Full Access |
+| | `subagent_response` | Received subagent execution response and results | Internal |
+| **🎨 Media Generation** | `generate_image` | Generate images via `/v1/images/generations` and save to persistent storage | Full Access |
+| | `generate_video` | Generate videos via `/v1/videos` and save to persistent storage | Full Access |
+| **🌐 Utilities & Web** | `web_request` | Perform HTTP requests (GET, POST, PUT, DELETE) | Full Access |
+| | `get_current_datetime` | Retrieve current date and time in ISO format | Direct |
+| **📦 Utilities & Sandbox** | `sandbox` | Inspect, list, or clean the transparent user sandbox directory (`~/.coderun/sandbox/`) | Full Access |
+| **🔌 MCP Management** | `add_mcp_server` | Add, persist, and connect a stdio, SSE, or HTTP MCP server | Full Access |
+| | `list_mcp_servers` | List all configured MCP servers, status, and tools (secrets masked) | Full Access |
+| | `check_mcp_package` | Read-only preflight check for local/global/PyPI/npm MCP packages | Full Access |
+| | `install_mcp_package` | Install a missing Python or npm MCP package (`global` or `isolated` with user confirmation) | Full Access |
+| | `remove_mcp_server` | Stop and remove a custom MCP server configuration | Full Access |
+| | `discover_tools` | Search permitted tools by keyword and load matching schemas on the next request. | Direct |
+| | `list_attachments` | List saved attachments for this conversation and provider. Main agent only. | Full Access |
+| | `recall_attachment` | Retrieve a saved attachment by ID for the next request to the same provider. Main agent only. | Full Access |
+| **📜 History Recall** | `recall_tool_result` | Retrieve full uncompacted historical tool output by message `seq` or `tool_call_id` (`startChar`/`endChar` range) | Full Access |
+| **🗄️ Database** | `query_project_db` | Execute safe read-only SQL queries on indexed file metadata, symbols, and checkpoint metadata | Internal |
 
 ### 🔌 Model Context Protocol (MCP) Dynamic Tools
 When MCP servers are enabled in Settings, their tools dynamically register into the agent's active schema with namespaced IDs and direct aliases:
@@ -415,12 +424,38 @@ When MCP servers are enabled in Settings, their tools dynamically register into 
 | **Groq** | `https://api.groq.com/openai/v1` | Yes | ✅ `image_url` Blocks | `llama-3.3-70b-versatile`, `deepseek-r1-distill-llama-70b` |
 | **OpenRouter** | `https://openrouter.ai/api/v1` | Yes | ✅ `image_url` Blocks | 200+ vision & reasoning models |
 | **xAI (Grok)** | `https://api.x.ai/v1` | Yes | ✅ `image_url` Blocks | `grok-2`, `grok-2-vision` |
-| **OpenAI Compatible** | Custom | Optional | ✅ `image_url` Blocks | LM Studio, vLLM, LocalAI, Cloudflare |
+| **[AWS Bedrock](#aws-bedrock)** | AWS Region or Runtime / Mantle URL | Bedrock key or AWS credentials | Model and route dependent | Claude, Ergo, Kimi |
+| **Compatible Endpoints** | Custom | Optional | Depends on model and API type | LM Studio, vLLM, LocalAI, Cloudflare |
 
 > [!TIP]
 > **Ollama Local Context Requirement (`>= 64K`):** CodeRun includes built-in tool schemas and connected MCP server schemas in every agent request (plus output headroom). If using local **Ollama**, configure Ollama's context window to **at least `64K` (`65536` tokens)** (set *Context Length* in Ollama Desktop Settings or `OLLAMA_CONTEXT_LENGTH=65536` and match `coderun.ollama.numCtx` in VS Code Settings). Smaller default windows like `4K`/`8K`/`16K` can overflow on Turn 1 when MCP tools are enabled.
 
 ---
+
+### AWS Bedrock
+
+1. In CodeRun Settings, select **AWS Bedrock**. Choose an **AWS Region** such as `ap-southeast-2` (Sydney), or choose **Enter a region or Bedrock URL...** and paste a Runtime or Mantle endpoint.
+2. Under **Authentication**, select **Bedrock API key** and enter the key, or select **AWS credentials** to use `AWS_PROFILE` or the default AWS credential chain available to the extension host. The second option needs no pasted key.
+3. Refresh models, choose a model or inference profile and save the settings. CodeRun checks both catalogs where available. Discovery uses metadata requests and sends no inference prompts. Sending a chat request can use credits.
+
+| Sydney endpoint | Example URL |
+| --- | --- |
+| Runtime | `https://bedrock-runtime.ap-southeast-2.amazonaws.com` |
+| Mantle | `https://bedrock-mantle.ap-southeast-2.api.aws/v1` |
+
+**Choosing a route**
+
+Keep the ID shown in the picker. `mantle/` selects Mantle, `runtime/` selects Runtime, and inference profiles such as `global.` use Runtime. Global profiles can process data outside your region. CodeRun chooses Converse, Anthropic Messages, OpenAI Chat Completions or Responses according to the model, endpoint and authentication method. Tool calls and attachments depend on the selected model and route.
+
+For Ergo and Kimi K3.1, choose a Runtime profile such as `global.amazon.ergo-1.0` or `global.moonshotai.kimi-k3.1` when offered. CodeRun uses Responses for these profiles and carries reasoning and tool results through follow-up requests. A bare model ID or Mantle selection will fail for these two models.
+
+**Reading the model picker**
+
+- **Available** models appear by default based on AWS metadata or a successful request. Access can change.
+- **Unverified** means CodeRun could not confirm access. Expand the group to see the reason or select a model. A count of zero with unverified entries can mean metadata checks were restricted.
+- **Unavailable** entries are disabled. Check the selected region, credentials and account access before refreshing. A catalog listing alone does not guarantee access.
+
+If all models are unverified, check the reported error. Runtime discovery uses `ListFoundationModels`, `ListInferenceProfiles` and `GetInferenceProfile`. CodeRun checks `GetFoundationModelAvailability` when it can identify the foundation model and queries Mantle's `/v1/models` separately. A failed check can leave other results usable. CodeRun remembers request outcomes separately for each credential identity, region and route.
 
 ## 🚀 Quick Start
 
@@ -458,7 +493,7 @@ node scripts/compareCompactionEngines.js
 1. Open the CodeRun panel by clicking the robot icon in the Activity Bar.
 2. Click the **⚙️ Settings** button.
 3. Select your desired **Provider** (e.g. Ollama, Gemini, OpenAI, Anthropic).
-4. Enter the **Base URL** (or use defaults) and paste your **API Key**.
+4. Enter the base URL and key if required. For [AWS Bedrock](#aws-bedrock), choose a region and authentication method instead.
 5. Click **Refresh Models** to fetch your model list.
 6. Select a model and click **Save Settings**.
 
@@ -548,7 +583,7 @@ coderun-ollama/
 │   │   ├── execution/                ← Execution trace, multiAgentRuntime, observation, recovery, review, timeline & verification engines
 │   │   ├── mcp/                      ← mcpClient, mcpManager, pythonMcpManager, pythonMcpTemplate & builtinServers/fetchServer.cjs
 │   │   ├── media/                    ← mediaManager.js
-│   │   ├── providers/                ← 8 native LLM providers, modelClassifier.js & providerUtils.js
+│   │   ├── providers/                ← 9 provider options, modelClassifier.js & providerUtils.js
 │   │   └── tools/                    ← Tool facades, security guards & category modules
 │   │       ├── browser/              ← 10 integrated browser tool modules + helpers
 │   │       ├── fs/                   ← 10 filesystem tool modules (read, edit, patch, write, delete, folders, info)

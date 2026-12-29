@@ -140,7 +140,7 @@ function buildShell() {
               '<div class="cr-input-group"><label>Workspace Folder</label><div id="cfgWorkspaceDisplay" class="cr-workspace-display">' + ds.esc(ds.state.workspaceFolder || "(not detected)") + '</div></div>' +
               '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgStreaming" checked> Enable Streaming</label></div>' +
               '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgShowThinking" checked> Show Thinking</label></div>' +
-              '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgConfirmDangerous" checked> Confirm Dangerous Actions</label></div>' +
+              '<small>Choose tool permissions in the chat composer before sending a message.</small>' +
               '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgEnableTts" checked> Enable Voice Output (OS TTS speak tool)</label></div>' +
               '<div class="cr-input-group"><label>TTS Speech Rate (0.5 - 2.0)</label><input type="number" id="cfgTtsRate" value="1.0" min="0.5" max="2.0" step="0.1"></div>' +
               '<div class="cr-input-group"><label>TTS Voice Name (Optional)</label><input type="text" id="cfgTtsVoice" value="" placeholder="System default voice"></div>' +

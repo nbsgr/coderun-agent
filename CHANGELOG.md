@@ -8,6 +8,11 @@ All notable changes to **CodeRun AI Agent** are documented in this file.
 - Add Bedrock Runtime and Mantle model discovery, routing and account availability checks.
 - Support Responses API reasoning and tool continuations for Ergo and Kimi.
 
+### Provider settings and reliability
+- Keep subagent defaults and limits when saving unrelated settings. Clear the previous model when changing providers without a model selection.
+- Keep API keys separate by provider. If you used an old unassigned key, save it under the intended provider. The legacy secret stays in storage.
+- Ignore stale model discovery after credentials are cleared. Respect the streaming preference for Bedrock Converse and avoid resending empty streams.
+
 ### Chat and subagent permissions
 - Show clarification questions directly in all four modes, including questions sent through aliases.
 - Queue simultaneous questions and keep late results from dismissing another agent's question.

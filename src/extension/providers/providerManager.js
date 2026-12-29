@@ -106,21 +106,6 @@ export function getProviderName(config) {
   return config.provider || PROVIDERS.OLLAMA;
 }
 
-export function needsApiKey(provider) {
-  if (provider && provider.startsWith('compatible')) {
-    return true;
-  }
-  var needs = {
-    ollama: false,
-    openai: true,
-    anthropic: true,
-    gemini: true,
-    openrouter: true,
-    xai: true,
-    groq: true,
-    compatible: true
-  };
-  return needs[provider] || false;
-}
+export { needsApiKey } from '../agents/config/constants.js';
 
 export { extractModelModality, isLocalEndpoint, getProviderTimeout } from './modelClassifier.js';

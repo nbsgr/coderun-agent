@@ -353,7 +353,7 @@
         "coderun.confirmDangerous": {
           "type": "boolean",
           "default": true,
-          "description": "Confirm dangerous actions (delete, terminal, etc.)"
+          "description": "Legacy approval setting for callers without a chat mode. For chats and subagents, choose permissions in the composer."
         },
         "coderun.subagentProvider": {
           "type": "string",

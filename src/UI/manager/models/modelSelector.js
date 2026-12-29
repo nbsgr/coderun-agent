@@ -446,7 +446,7 @@ export function renderModelOptions() {
     var foundModel = "";
     var foundProvider = "";
     for (var p = 0; p < providers.length; p++) {
-      if (ds.state.selectedProvider === 'bedrock' && providers[p] !== 'bedrock') continue;
+      if (ds.state.selectedProvider && providers[p] !== ds.state.selectedProvider) continue;
       var mList = ds.state.modelsByProvider[providers[p]];
       if (mList && mList.length) {
         foundModel = mList[0];

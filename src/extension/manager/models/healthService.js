@@ -115,6 +115,7 @@ export async function checkProviderHealth(webview, overrideConfig, extensionCont
 
   if (forceRefresh && cfg.provider && cfg.provider !== requested) hc.invalidateHealthCache(cfg.provider);
   if (!cfg.baseUrl) {
+    if (cfg.provider) hc.invalidateHealthCache(cfg.provider);
     console.error('[CODERUN] Missing provider URL', safeProviderName(cfg.provider));
     var noUrlResult = {
       statusBar: {
@@ -133,7 +134,9 @@ export async function checkProviderHealth(webview, overrideConfig, extensionCont
     return noUrlResult;
   }
 
-  if (cf.needsApiKey(cfg.provider) && !cfg.apiKey) {
+  var needsKey = cf.needsApiKey(cfg.provider, cfg.apiType);
+  if (needsKey && !cfg.apiKey) {
+    hc.invalidateHealthCache(cfg.provider);
     console.error('[CODERUN] Missing provider key', safeProviderName(cfg.provider));
     var noKeyResult = {
       statusBar: {
@@ -144,7 +147,9 @@ export async function checkProviderHealth(webview, overrideConfig, extensionCont
         type: 'healthStatus',
         online: false,
         provider: cfg.provider || 'none',
-        error: 'API key required. Please enter your API key in settings and click Save.',
+        error: cfg.provider === 'bedrock'
+          ? 'Enter a Bedrock API key or select AWS credentials in settings and click Save.'
+          : 'API key required. Please enter your API key in settings and click Save.',
         models: []
       }
     };

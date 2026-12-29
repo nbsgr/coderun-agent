@@ -53,7 +53,7 @@ export async function sendCurrentSettings(webview, extensionContext) {
       provider: activeProvider,
       baseUrl: saved.baseUrl || defaults.baseUrl,
       model: modelToUse,
-      apiType: saved.apiType || (baseCfg.provider === activeProvider && baseCfg.apiType) || (activeProvider === 'gemini' ? 'gemini' : 'openai'),
+      apiType: saved.apiType || (activeProvider !== 'bedrock' && baseCfg.provider === activeProvider && baseCfg.apiType) || (activeProvider === 'gemini' ? 'gemini' : 'openai'),
       reasoningEffort: (saved.reasoningEffort !== undefined ? saved.reasoningEffort : baseCfg.reasoningEffort) || '',
       maxIterations: baseCfg.maxIterations,
       streaming: baseCfg.streaming,
@@ -65,24 +65,10 @@ export async function sendCurrentSettings(webview, extensionContext) {
     cfg = cf.getConfig();
   }
 
-  var hasKey = false;
-  try {
-    if (activeProvider) {
-      var key = await readApiKeyWithTimeout(extensionContext, activeProvider);
-      var savedEntry = cf.getSavedProviderConfig(extensionContext, activeProvider);
-      hasKey = (Boolean(key) && key.length > 0) || (Boolean(savedEntry) && Boolean(savedEntry.apiKey));
-    } else {
-      var defaultKey = await readApiKeyWithTimeout(extensionContext);
-      hasKey = Boolean(defaultKey) && defaultKey.length > 0;
-    }
-  } catch (err) {
-    console.debug('[SETTINGS] Error checking API key:', err ? err.message : err);
-    hasKey = false;
-  }
-
   var providerConfigs = cf.getAllProviderConfigs(extensionContext);
   var hasKeyMap = {};
   var providerKeys = Object.keys(providerConfigs);
+  if (cfg.provider && !providerKeys.includes(cfg.provider)) providerKeys.push(cfg.provider);
 
   function checkOneKey(pk) {
     function resolveOneKey(pkKey) {
@@ -118,7 +104,7 @@ export async function sendCurrentSettings(webview, extensionContext) {
       enableTts: globalCfg.enableTts !== false,
       ttsRate: globalCfg.ttsRate || 1.0,
       ttsVoice: globalCfg.ttsVoice || '',
-      hasApiKey: hasKey,
+      hasApiKey: Boolean(hasKeyMap[cfg.provider]),
       subagentProvider: globalCfg.subagentProvider || '',
       subagentModel: globalCfg.subagentModel || '',
       subagentMaxConcurrent: globalCfg.subagentMaxConcurrent || 10,

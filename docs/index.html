@@ -607,6 +607,19 @@
     }
 
     /* Tables */
+    #aws-bedrock li, #chat-permissions li {
+      margin: 0 0 8px 1.4em;
+      line-height: 1.6;
+    }
+
+    #aws-bedrock h3, #chat-permissions h3 {
+      margin: 22px 0 10px;
+    }
+
+    #aws-bedrock code {
+      overflow-wrap: anywhere;
+    }
+
     .table-wrap {
       width: 100%;
       overflow-x: auto;
@@ -1825,6 +1838,8 @@
         <div class="sidebar-group-title">Providers & Models</div>
         <ul class="sidebar-menu">
           <li><a href="#providers-overview" class="sidebar-link">Supported Providers</a></li>
+          <li><a href="#aws-bedrock" class="sidebar-link">AWS Bedrock</a></li>
+          <li><a href="#chat-permissions" class="sidebar-link">Chat Permissions</a></li>
           <li><a href="#saving-providers" class="sidebar-link">How to Save Providers</a></li>
           <li><a href="#provider-reflection" class="sidebar-link">How Providers Reflect</a></li>
           <li><a href="#gemini-sanitization" class="sidebar-link">Gemini Schema Sanitization</a></li>
@@ -1859,7 +1874,7 @@
         <div class="sidebar-group-title">Tools & Execution</div>
         <ul class="sidebar-menu">
           <li><a href="#lsp-intelligence" class="sidebar-link">Native LSP &amp; Diagnostics</a></li>
-          <li><a href="#tools-matrix" class="sidebar-link">Complete 55-Tool Matrix</a></li>
+          <li><a href="#tools-matrix" class="sidebar-link">Complete 59-Tool Matrix</a></li>
           <li><a href="#ask-question" class="sidebar-link">Interactive User Questions</a></li>
           <li><a href="#copy-actions" class="sidebar-link">Message Copy Buttons</a></li>
           <li><a href="#terminal-repl" class="sidebar-link">Interactive Terminal REPLs</a></li>
@@ -2032,8 +2047,8 @@
 │   │   ├── execution/                ← Diagnostics, review, recovery, verification &amp; trace engines
 │   │   ├── mcp/                      ← MCP clients, Python venv manager &amp; builtinServers/fetchServer.cjs
 │   │   ├── media/                    ← Media extraction, formatting &amp; disk persistence
-│   │   ├── providers/                ← 8 native LLM providers, providerUtils &amp; modelClassifier
-│   │   └── tools/                    ← 55 registered tools across 10 categories (browser/, fs/, interaction/, media/, planning/, registry/, search/, shared/, subagent/, terminal/, utility/)
+│   │   ├── providers/                ← 9 provider options, providerUtils &amp; modelClassifier
+│   │   └── tools/                    ← 59 registered tools across 10 categories (browser/, fs/, interaction/, media/, planning/, registry/, search/, shared/, subagent/, terminal/, utility/)
 │   │
 │   └── UI/                           ← 100% Frontend Webview ES Modules &amp; Modular CSS
 │       ├── main.js                   ← Unified ES module webview bootstrap
@@ -2069,7 +2084,7 @@
               <tr>
                 <td><strong>Multi-Provider Engine</strong></td>
                 <td>Modular provider adapters in <code>src/extension/providers/</code> with unified streaming &amp; normalization</td>
-                <td><span class="pill-badge green">8 Providers</span> (Ollama, Gemini, Claude, OpenAI, Groq, OpenRouter, xAI, Custom)</td>
+                <td><span class="pill-badge green">9 Providers</span> (Ollama, Gemini, Claude, OpenAI, Groq, OpenRouter, xAI, AWS Bedrock, Custom)</td>
               </tr>
               <tr>
                 <td><strong>100% Free &amp; Offline (Ollama)</strong></td>
@@ -2093,8 +2108,8 @@
               </tr>
               <tr>
                 <td><strong>VS Code Integrated Browser ("Sharing with Agent")</strong></td>
-                <td>11 integrated browser tools (<code>tools/browser/</code>) with <code>activePageId</code> binding &amp; in-chat approvals</td>
-                <td><span class="pill-badge green">✅ 11 Browser Tools</span> Authenticated portal sharing, zero session loss, Playwright scripts</td>
+                <td>12 integrated browser tools (<code>tools/browser/</code>) with <code>activePageId</code> binding &amp; in-chat approvals</td>
+                <td><span class="pill-badge green">✅ 12 Browser Tools</span> Authenticated portal sharing, zero session loss, Playwright scripts</td>
               </tr>
               <tr>
                 <td><strong>Persistent Memory Graph MCP</strong></td>
@@ -2154,7 +2169,7 @@
               <tr>
                 <td><strong>Autonomous Subagent Workers</strong></td>
                 <td>Hierarchical subagent runner in <code>src/extension/agents/subagents/subagentManager.js</code> with dedicated tools</td>
-                <td><span class="pill-badge green">✅ Dual-Mode</span> Background (<code>sync</code>) &amp; Synchronous (<code>wait</code>) delegation with undo reflection</td>
+                <td><span class="pill-badge green">✅ Dual-Mode</span> Background (<code>async</code>) &amp; Synchronous (<code>wait</code>) delegation with undo reflection</td>
               </tr>
               <tr>
                 <td><strong>Non-Blocking Startup &amp; Two-Phase Chat Hydration</strong></td>
@@ -2381,7 +2396,7 @@
       <section id="providers-overview">
         <h2 class="section-heading">🤖 Supported Providers</h2>
         <p>
-          CodeRun supports 9 native provider backends. Each backend communicates natively with its respective protocol and leverages vision capabilities, system prompt structures, and function calling mechanisms:
+          Choose from nine provider options. Vision, reasoning and tool support vary by model and endpoint.
         </p>
 
         <div class="table-wrap">
@@ -2419,7 +2434,7 @@
               </tr>
               <tr>
                 <td><strong>OpenAI</strong></td>
-                <td>Chat Completions v1</td>
+                <td>Chat Completions or Responses</td>
                 <td><code>https://api.openai.com/v1</code></td>
                 <td>Yes</td>
                 <td>✅ <code>image_url</code> Objects</td>
@@ -2446,6 +2461,13 @@
                 <td>✅ <code>grok-2-vision</code></td>
               </tr>
               <tr>
+                <td><strong><a href="#aws-bedrock">AWS Bedrock</a></strong></td>
+                <td>Automatic API routing</td>
+                <td>AWS Region or Runtime / Mantle URL</td>
+                <td>Bedrock API key or AWS credentials</td>
+                <td>Depends on model and route</td>
+              </tr>
+              <tr>
                 <td><strong>Compatible Endpoints</strong></td>
                 <td>Custom API Selection</td>
                 <td>Custom URL (LM Studio, vLLM, Cloudflare)</td>
@@ -2455,6 +2477,32 @@
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section id="aws-bedrock">
+        <h2 class="section-heading">AWS Bedrock</h2>
+        <ol>
+          <li>In CodeRun Settings, select <strong>AWS Bedrock</strong>. Choose an <strong>AWS Region</strong> such as <code>ap-southeast-2</code> (Sydney), or choose <strong>Enter a region or Bedrock URL...</strong> and paste a Runtime or Mantle endpoint.</li>
+          <li>Under <strong>Authentication</strong>, select <strong>Bedrock API key</strong> and enter the key, or select <strong>AWS credentials</strong> to use <code>AWS_PROFILE</code> or the default AWS credential chain available to the extension host. The second option needs no pasted key.</li>
+          <li>Refresh models, choose a model or inference profile and save the settings. CodeRun checks both catalogs where available. Discovery uses metadata requests and sends no inference prompts. Sending a chat request can use credits.</li>
+        </ol>
+        <div class="table-wrap">
+          <table>
+            <tr><th>Sydney endpoint</th><th>Example URL</th></tr>
+            <tr><td>Runtime</td><td><code>https://bedrock-runtime.ap-southeast-2.amazonaws.com</code></td></tr>
+            <tr><td>Mantle</td><td><code>https://bedrock-mantle.ap-southeast-2.api.aws/v1</code></td></tr>
+          </table>
+        </div>
+        <h3>Choosing a route</h3>
+        <p>Keep the ID shown in the picker. <code>mantle/</code> selects Mantle, <code>runtime/</code> selects Runtime, and inference profiles such as <code>global.</code> use Runtime. Global profiles can process data outside your region. CodeRun chooses Converse, Anthropic Messages, OpenAI Chat Completions or Responses according to the model, endpoint and authentication method. Tool calls and attachments depend on the selected model and route.</p>
+        <p>For Ergo and Kimi K3.1, choose a Runtime profile such as <code>global.amazon.ergo-1.0</code> or <code>global.moonshotai.kimi-k3.1</code> when offered. CodeRun uses Responses for these profiles and carries reasoning and tool results through follow-up requests. A bare model ID or Mantle selection will fail for these two models.</p>
+        <h3>Reading the model picker</h3>
+        <ul>
+          <li><strong>Available</strong> models appear by default based on AWS metadata or a successful request. Access can change.</li>
+          <li><strong>Unverified</strong> means CodeRun could not confirm access. Expand the group to see the reason or select a model. A count of zero with unverified entries can mean metadata checks were restricted.</li>
+          <li><strong>Unavailable</strong> entries are disabled. Check the selected region, credentials and account access before refreshing. A catalog listing alone does not guarantee access.</li>
+        </ul>
+        <p>If all models are unverified, check the reported error. Runtime discovery uses <code>ListFoundationModels</code>, <code>ListInferenceProfiles</code> and <code>GetInferenceProfile</code>. CodeRun checks <code>GetFoundationModelAvailability</code> when it can identify the foundation model and queries Mantle's <code>/v1/models</code> separately. A failed check can leave other results usable. CodeRun remembers request outcomes separately for each credential identity, region and route.</p>
       </section>
 
       <!-- How to Save Providers -->
@@ -2505,7 +2553,7 @@
             <div class="step-num">4</div>
             <div class="step-body">
               <div class="step-title">Enter Base URL & API Key</div>
-              <p>Paste your endpoint URL into <strong>Base URL</strong> (e.g. <code>https://api.openai.com/v1</code> or <code>http://localhost:11434</code>). Enter your secret token in <strong>API Key</strong> (stored securely in VS Code SecretStorage).</p>
+              <p>For <a href="#aws-bedrock">AWS Bedrock</a>, select a region and authentication method. For other providers, paste your endpoint URL into <strong>Base URL</strong> (e.g. <code>https://api.openai.com/v1</code> or <code>http://localhost:11434</code>). Enter your secret token in <strong>API Key</strong> (stored securely in VS Code SecretStorage).</p>
             </div>
           </div>
 
@@ -2551,6 +2599,7 @@
             <!-- Tab 1: Interactive Form -->
             <div id="simSettingsInteractiveView">
               <div class="cr-sim-form-group">
+                <p>This demo uses sample data and makes no provider requests. Never enter real credentials.</p>
                 <label for="simCfgProvider">Provider</label>
                 <select id="simCfgProvider" class="cr-sim-select">
                   <option value="ollama">Ollama</option>
@@ -2560,6 +2609,7 @@
                   <option value="openrouter">OpenRouter</option>
                   <option value="xai">xAI (Grok)</option>
                   <option value="groq">Groq</option>
+                  <option value="bedrock">AWS Bedrock</option>
                   <option value="compatible" selected>OpenAI Compatible</option>
                 </select>
               </div>
@@ -2573,19 +2623,29 @@
                 <label for="simCfgCompatibleApiType">API Type</label>
                 <select id="simCfgCompatibleApiType" class="cr-sim-select">
                   <option value="openai" selected>OpenAI Compatible</option>
+                  <option value="openai-responses">OpenAI Responses</option>
                   <option value="anthropic">Anthropic Compatible</option>
-                  <option value="gemini">Google Gemini Compatible</option>
+                  <option value="gemini">Gemini Native</option>
+                  <option value="gemini-chat">Gemini Chat Completions</option>
                 </select>
               </div>
 
               <div class="cr-sim-form-group">
+                <div id="simBedrockAuthGroup" hidden>
+                  <label for="simBedrockAuth">Authentication</label>
+                  <select id="simBedrockAuth" class="cr-sim-select">
+                    <option value="openai">Bedrock API key</option>
+                    <option value="aws-iam">AWS credentials (AWS_PROFILE or default chain)</option>
+                  </select>
+                  <a href="#aws-bedrock">Bedrock setup and model access</a>
+                </div>
                 <label for="simCfgBaseUrl">Base URL</label>
                 <input type="text" id="simCfgBaseUrl" class="cr-sim-input" value="https://generativelanguage.googleapis.com/v1beta/openai" placeholder="e.g. https://api.openai.com/v1">
               </div>
 
               <div class="cr-sim-form-group">
                 <label for="simCfgApiKey">API Key</label>
-                <input type="password" id="simCfgApiKey" class="cr-sim-input" value="••••••••••••••••" placeholder="sk-...">
+                <input type="password" id="simCfgApiKey" readonly class="cr-sim-input" value="••••••••••••••••" placeholder="sk-...">
               </div>
 
               <div class="cr-sim-form-group">
@@ -2608,10 +2668,7 @@
                 <label for="simCfgShowThinking">Show Thinking</label>
               </div>
 
-              <div class="cr-sim-form-group checkbox-row">
-                <input type="checkbox" id="simCfgConfirmDangerous" checked>
-                <label for="simCfgConfirmDangerous">Confirm Dangerous Actions</label>
-              </div>
+              <p>Choose <a href="#chat-permissions">tool permissions</a> in the chat composer.</p>
 
               <div class="cr-sim-btn-row">
                 <button type="button" id="simSaveSettingsBtn" class="cr-sim-save-btn">Save Settings</button>
@@ -2707,6 +2764,7 @@ function sanitizeGeminiSchema(schema) {
       <!-- Media Model Routing & Persistent Storage -->
       <section id="media-routing">
         <h2 class="section-heading">🎨 Universal Media Generation, Native HTML5 Player &amp; Storage Isolation</h2>
+        <p>Generate another image or switch back to a chat model in the same conversation. The animated <strong>Creating image</strong> card stays visible during generation. Click a stored image to preview it in VS Code. Use <strong>Save to Project</strong> to copy it into your workspace or <strong>Copy Path</strong> for its local path.</p>
         <p>
           Specialized multimodal generative models (such as <code>dall-e-3</code>, <code>imagen-3</code>, <code>flux</code>, <code>sdxl</code>, <code>sora</code>, <code>kling</code>, <code>runway</code>, <code>minimax</code>, or compatible video/image proxies like <code>agnes-image-2.5-flash</code> and <code>agnes-video-2.5-flash</code>) cannot process chat completion payloads sent to <code>/v1/chat/completions</code>.
         </p>
@@ -2883,11 +2941,12 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
                   <summary class="cr-builtin-summary">
                     <div class="cr-builtin-summary-left">
                       <span>⚡ Core Agent Built-in Tools</span>
-                      <span class="cr-builtin-badge" id="simBuiltinBadge">Built-in (47 active)</span>
+                      <span class="cr-builtin-badge" id="simBuiltinBadge">Built-in (59 registered)</span>
                     </div>
                     <span style="font-size:11px;color:#8b949e;">Filesystem, Search, Terminal, Browser, Planning, Interaction, Utility, Sandbox, Database, Subagent, Media</span>
                   </summary>
                   <div class="cr-builtin-body">
+                    <p>Each label shows when a tool runs automatically. See <a href="#chat-permissions">chat permissions</a> for exceptions.</p>
                     <div class="cr-builtin-toolbar">
                       <input type="text" id="simBuiltinSearch" class="cr-builtin-search" placeholder="🔍 Filter built-in tools...">
                       <button type="button" id="simEnableAllToolsBtn" class="cr-builtin-bulk-btn">Enable All</button>
@@ -3189,14 +3248,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
                 </div>
               </div>
 
-              <!-- Permission Checkbox -->
-              <div class="cr-sim-form-group checkbox-row" style="margin-top:10px;">
-                <input type="checkbox" id="simMcpAlwaysAsk" checked disabled>
-                <div>
-                  <label for="simMcpAlwaysAsk" style="font-weight:600;color:#f0f6fc;">Tool approval required</label>
-                  <div style="font-size:11px;color:#8b949e;">You can remember approval for the same tool and arguments in this chat.</div>
-                </div>
-              </div>
+              <p>MCP calls follow <a href="#chat-permissions">chat permissions</a>. Full Access allows enabled MCP tools. Other modes ask unless the same request has a remembered approval.</p>
             </div>
 
             <div id="simMcpSaveNotification" class="cr-sim-notification">
@@ -3271,9 +3323,9 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
           </div>
         </div>
 
-        <h3 style="margin-top: 32px; margin-bottom: 12px; font-size: 19px; color: var(--text-primary);">The 11 Integrated Browser Tools Suite</h3>
+        <h3 style="margin-top: 32px; margin-bottom: 12px; font-size: 19px; color: var(--text-primary);">The 12 Integrated Browser Tools Suite</h3>
         <p>
-          CodeRun exposes eleven integrated browser tools through its agent tool registry and routes browser actions to VS Code's native browser tools when <code>vscodeLm</code> is selected:
+          CodeRun exposes twelve integrated browser tools through its agent tool registry and routes browser actions to VS Code's native browser tools when <code>vscodeLm</code> is selected:
         </p>
 
         <div class="table-wrap">
@@ -3282,75 +3334,81 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
               <tr>
                 <th>Tool</th>
                 <th>Parameters</th>
-                <th>Permission</th>
+                <th><a href="#chat-permissions">Automatic from</a></th>
                 <th>Capabilities</th>
               </tr>
             </thead>
             <tbody>
               <tr>
+                <td><code>list_browser_pages</code> (listBrowserPages)</td>
+                <td>None</td>
+                <td>Full Access</td>
+                <td>List shared browser pages and their IDs.</td>
+              </tr>
+              <tr>
                 <td><code>open_browser_page</code><br><small style="color: var(--text-muted);">(openBrowserPage)</small></td>
                 <td><code>url</code>, <code>forceNew</code></td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
                 <td>Opens a URL in VS Code's integrated browser. Omitting the URL reads the active shared tab. Reusing an existing user tab may require the user to confirm sharing.</td>
               </tr>
               <tr>
                 <td><code>read_page</code><br><small style="color: var(--text-muted);">(readPage)</small></td>
                 <td><code>pageId</code>, <code>ref</code>, <code>element</code></td>
-                <td>Safe</td>
+                <td>Full Access</td>
                 <td>Reads rendered DOM structure, visible text, form fields, and console errors from the active page.</td>
               </tr>
               <tr>
                 <td><code>click_element</code><br><small style="color: var(--text-muted);">(clickElement)</small></td>
                 <td><code>ref</code>, <code>element</code>, <code>pageId</code></td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
                 <td>Clicks a button, link, checkbox, or radio button identified by numeric reference (<code>ref</code>) or CSS selector.</td>
               </tr>
               <tr>
                 <td><code>type_in_page</code><br><small style="color: var(--text-muted);">(typeInPage)</small></td>
                 <td><code>text</code>, <code>ref</code>, <code>element</code>, <code>submit</code>, <code>pageId</code></td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
                 <td>Types text into input fields, search bars, or textareas with optional automatic Enter/Form submission.</td>
               </tr>
               <tr>
                 <td><code>navigate_page</code><br><small style="color: var(--text-muted);">(navigatePage)</small></td>
                 <td><code>type</code> ('url' | 'back' | 'forward' | 'reload'), <code>url</code>, <code>pageId</code></td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
                 <td>Navigates the shared browser tab to a target URL or moves browser history backward, forward, or reloads.</td>
               </tr>
               <tr>
                 <td><code>select_option</code><br><small style="color: var(--text-muted);">(selectOption)</small></td>
                 <td><code>ref</code>, <code>element</code>, <code>value</code> / <code>label</code>, <code>pageId</code></td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
                 <td>Selects an option on a <code>&lt;select&gt;</code> dropdown with Playwright fallback and DOM value/text verification.</td>
               </tr>
               <tr>
                 <td><code>screenshot_page</code><br><small style="color: var(--text-muted);">(screenshotPage)</small></td>
                 <td><code>pageId</code></td>
-                <td>Safe</td>
+                <td>Full Access</td>
                 <td>Captures a visual PNG screenshot of the integrated browser page, saving it directly to local media storage for LLM inspection.</td>
               </tr>
               <tr>
                 <td><code>hover_element</code><br><small style="color: var(--text-muted);">(hoverElement)</small></td>
                 <td><code>ref</code>, <code>element</code>, <code>pageId</code></td>
-                <td>Safe</td>
+                <td>Full Access</td>
                 <td>Hovers over dropdown menus, navigation links, or tooltip targets to reveal sub-menus or hidden elements.</td>
               </tr>
               <tr>
                 <td><code>drag_element</code><br><small style="color: var(--text-muted);">(dragElement)</small></td>
                 <td><code>sourceRef</code>, <code>targetRef</code>, <code>pageId</code></td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
                 <td>Performs drag-and-drop actions between DOM elements or coordinate points on interactive boards.</td>
               </tr>
               <tr>
                 <td><code>handle_dialog</code><br><small style="color: var(--text-muted);">(handleDialog)</small></td>
                 <td><code>action</code> ('accept' | 'dismiss'), <code>acceptModal</code>, <code>promptText</code>, <code>selectFiles</code>, <code>pageId</code></td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
                 <td>Accepts, dismisses, enters prompt text, or attaches files for browser modal dialogs (<code>alert()</code>, <code>confirm()</code>, <code>prompt()</code>, file pickers).</td>
               </tr>
               <tr>
                 <td><code>run_playwright_code</code><br><small style="color: var(--text-muted);">(runPlaywrightCode)</small></td>
                 <td><code>code</code>, <code>pageId</code></td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
                 <td>Executes arbitrary Playwright automation snippets against the active browser page with full page evaluation.</td>
               </tr>
             </tbody>
@@ -3459,7 +3517,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
         <div class="card-grid">
           <div class="feature-card">
             <div class="card-title">Dual Execution Modes</div>
-            <div class="card-text">Launch subagents in <code>sync</code> (or <code>parallel</code>/<code>async</code>) mode to run non-blocking in the background while the main agent continues other tasks, or in <code>wait</code> mode to synchronously block until verified completion.</div>
+            <div class="card-text">Use <code>async</code> (default), <code>background</code>, <code>parallel</code> or legacy <code>sync</code> to run non-blocking in the background while the main agent continues other tasks, or in <code>wait</code> mode to synchronously block until verified completion.</div>
           </div>
           <div class="feature-card">
             <div class="card-title">Specialized Agent Roles</div>
@@ -3483,7 +3541,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
           </div>
           <div class="feature-card">
             <div class="card-title">Concurrent Parent &amp; Subagent Execution</div>
-            <div class="card-text">When launching subagents in <code>sync</code> mode, the main agent can execute commands, inspect system state, or monitor background work before calling <code>wait_for_subagent</code> to synchronize final outcomes.</div>
+            <div class="card-text">When launching subagents in <code>background</code> mode, the main agent can execute commands, inspect system state, or monitor background work before calling <code>wait_for_subagent</code> to synchronize final outcomes.</div>
           </div>
         </div>
       </section>
@@ -3586,57 +3644,57 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
                 <th>Tool</th>
                 <th>Execution Mode</th>
                 <th>Description</th>
-                <th>Permission</th>
+                <th><a href="#chat-permissions">Automatic from</a></th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td><code>spawn_subagent</code></td>
-                <td><code>sync</code> / <code>wait</code> / <code>parallel</code></td>
+                <td><code>async</code>, <code>background</code>, <code>parallel</code>, legacy <code>sync</code> or blocking <code>wait</code></td>
                 <td>Creates and starts an autonomous child agent with a specific role, task, and optional context.</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td><code>subagent_status</code></td>
                 <td>Inspect</td>
                 <td>Inspects a child subagent's current state, step progress, files read/modified, and partial outputs.</td>
-                <td>Safe</td>
+                <td>Direct</td>
               </tr>
               <tr>
                 <td><code>subagents_list</code></td>
                 <td>Query</td>
                 <td>Lists all child subagents created within the current session and their granular lifecycle status.</td>
-                <td>Safe</td>
+                <td>Direct</td>
               </tr>
               <tr>
                 <td><code>stop_subagent</code></td>
                 <td>Control</td>
                 <td>Permanently halts a running or paused child subagent while preserving completed partial results.</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td><code>wait_for_subagent</code></td>
                 <td>Synchronize</td>
                 <td>Blocks until an asynchronous background subagent reaches a terminal state and returns its result.</td>
-                <td>Safe</td>
+                <td>Direct</td>
               </tr>
               <tr>
                 <td><code>pause_subagent</code></td>
                 <td>Control</td>
                 <td>Temporarily suspends an active child subagent at the next iteration boundary.</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td><code>resume_subagent</code></td>
                 <td>Control</td>
                 <td>Resumes a suspended child subagent execution from where it was paused.</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td><code>subagent_response</code></td>
                 <td>Lifecycle</td>
                 <td>Captures the structured completion response, outputs, and status delivered by the subagent.</td>
-                <td>Safe</td>
+                <td>Internal</td>
               </tr>
             </tbody>
           </table>
@@ -3722,11 +3780,11 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
         </div>
       </section>
 
-      <!-- 55 Tools Matrix -->
+      <!-- 59 Tools Matrix -->
       <section id="tools-matrix">
-        <h2 class="section-heading">🧰 The Complete 55-Tool Matrix</h2>
+        <h2 class="section-heading">🧰 The Complete 59-Tool Matrix</h2>
         <p>
-          CodeRun comes equipped with 55 built-in core, browser &amp; MCP management tools across 10 operational categories:
+          CodeRun registers 59 tools across 10 categories. The last column shows the first mode that skips a prompt for an ordinary request. Higher modes include lower ones. Direct tools run in every mode. Internal entries are hidden from the model. Sensitive paths, workspace trust, tool restrictions and explicit denials still apply. See <a href="#chat-permissions">chat permissions</a>.
         </p>
 
         <div class="table-wrap">
@@ -3736,7 +3794,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
                 <th>Category</th>
                 <th>Tool</th>
                 <th>Description</th>
-                <th>Permission</th>
+                <th><a href="#chat-permissions">Automatic from</a></th>
               </tr>
             </thead>
             <tbody>
@@ -3744,331 +3802,355 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
                 <td><strong>📁 Filesystem</strong></td>
                 <td><code>read_file</code></td>
                 <td>Reads files at a relative path or inside sandbox (<code>256 KB</code> cap; directs larger files to <code>read_file_lines</code>)</td>
-                <td>⚠️ Dangerous</td>
+                <td>Auto Read</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>read_file_lines</code></td>
                 <td>Streaming 1-based inclusive line-range reader (<code>readline</code> + early <code>stream.destroy()</code>, default 200; max 500 per call)</td>
-                <td>⚠️ Dangerous</td>
+                <td>Auto Read</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>write_file</code></td>
                 <td>Creates or replaces file with full staged diff preview</td>
-                <td>⚠️ Dangerous</td>
+                <td>Auto Edit</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>edit_file</code></td>
                 <td>Precision search-and-replace of single code chunks</td>
-                <td>⚠️ Dangerous</td>
+                <td>Auto Edit</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>patch_file</code></td>
                 <td>Applies multiple search-and-replace blocks in one pass</td>
-                <td>⚠️ Dangerous</td>
+                <td>Auto Edit</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>delete_file</code></td>
                 <td>Permanently deletes file with SQLite rollback snapshot</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>create_folder</code></td>
                 <td>Creates directory tree including parent folders</td>
-                <td>⚠️ Dangerous</td>
+                <td>Auto Edit</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>delete_folder</code></td>
                 <td>Recursively deletes directory with subtree rollback snapshot</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>list_directory</code></td>
                 <td>Lists folder contents with recursive depth controls</td>
-                <td>Safe</td>
+                <td>Auto Read</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>get_file_info</code></td>
                 <td>Retrieves file metadata (size, lines, modified date, MIME)</td>
-                <td>Safe</td>
+                <td>Auto Read</td>
               </tr>
               <tr>
                 <td><strong>🔍 Search &amp; LSP</strong></td>
                 <td><code>search_files</code></td>
                 <td>Finds files matching glob patterns (e.g. <code>src/**/*.js</code>)</td>
-                <td>Safe</td>
+                <td>Auto Read</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>find_in_files</code></td>
                 <td>Searches workspace file contents for text patterns</td>
-                <td>Safe</td>
+                <td>Auto Read</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>list_symbols</code></td>
                 <td>Parses functions, classes, and methods with line numbers</td>
-                <td>Safe</td>
+                <td>Auto Read</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>get_definition</code></td>
                 <td>Native VS Code LSP: Jump directly to symbol definition</td>
-                <td>Safe</td>
+                <td>Auto Read</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>find_references</code></td>
                 <td>Native VS Code LSP: Find all call sites and usages</td>
-                <td>Safe</td>
+                <td>Auto Read</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>document_symbols</code></td>
                 <td>Native VS Code LSP: Extract complete file symbol hierarchy</td>
-                <td>Safe</td>
+                <td>Auto Read</td>
               </tr>
               <tr>
                 <td><strong>💻 Terminal</strong></td>
                 <td><code>run_terminal</code></td>
                 <td>Executes shell commands in direct <code>CodeRun(main)</code> or background <code>CodeRun(BG)</code> terminal</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>terminal_input</code></td>
                 <td>Sends raw keystrokes to active session (<code>background</code> option for <code>CodeRun(BG)</code>, preserves Windows backslashes, idle-shell guard after timeout)</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>stop_terminal</code></td>
                 <td>Sends <code>Ctrl+C</code> interrupt signal to active command (target: <code>foreground</code>, <code>background</code>, or <code>all</code>)</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>check_terminal_state</code></td>
                 <td>Inspects command execution state, exit code, stdout/stderr, working directory, and exit code 0 status of main or background terminal</td>
-                <td>Safe</td>
+                <td>Full Access</td>
+              </tr>
+              <tr>
+                <td></td>
+                <td><code>list_browser_pages</code></td>
+                <td>List shared browser pages and their IDs.</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td><strong>🌐 Integrated Browser</strong></td>
                 <td><code>open_browser_page</code></td>
                 <td>Opens a URL in VS Code's integrated browser (<code>forceNew: false</code> to share tab)</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>read_page</code></td>
                 <td>Reads rendered page text, DOM elements, and console errors/warnings</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>click_element</code></td>
                 <td>Clicks button, link, checkbox, or input by element reference or CSS selector</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>type_in_page</code></td>
                 <td>Types text into input fields or textareas with optional auto-submission</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>navigate_page</code></td>
                 <td>Navigates active browser tab (<code>type</code>: <code>url</code> | <code>back</code> | <code>forward</code> | <code>reload</code>, plus <code>url</code>)</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>select_option</code> (<code>selectOption</code>)</td>
                 <td>Selects a <code>&lt;select&gt;</code> dropdown option by value or visible label with DOM state verification</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>screenshot_page</code></td>
                 <td>Captures visual PNG screenshot of current integrated browser tab</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>hover_element</code></td>
                 <td>Hovers over an element to reveal tooltips or flyout submenus</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>drag_element</code></td>
                 <td>Drags an element from source to target coordinates or element refs</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>handle_dialog</code></td>
                 <td>Handles JS alert/confirm/prompt/file dialogs (<code>action</code> / <code>acceptModal</code>, <code>promptText</code>, <code>selectFiles</code>)</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>run_playwright_code</code></td>
                 <td>Executes complex multi-step Playwright automation scripts on the shared tab</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td><strong>💬 Interaction</strong></td>
                 <td><code>ask_question</code></td>
                 <td>Ask user clarification questions with option chips and write-in input</td>
-                <td>Safe</td>
+                <td>Direct</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>speak</code></td>
                 <td>Proactively speak conversational updates aloud via OS built-in TTS (non-blocking sequential queue)</td>
-                <td>Safe</td>
+                <td>Direct</td>
               </tr>
               <tr>
                 <td><strong>📋 Planning</strong></td>
                 <td><code>create_plan</code></td>
                 <td>Initializes a multi-step checklist plan</td>
-                <td>Safe</td>
+                <td>Direct</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>update_plan</code></td>
                 <td>Updates task states: <code>[ ]</code> pending, <code>[/]</code> in-progress, <code>[x]</code> done</td>
-                <td>Safe</td>
+                <td>Direct</td>
+              </tr>
+              <tr>
+                <td></td>
+                <td><code>discover_tools</code></td>
+                <td>Search permitted tools by keyword and load matching schemas on the next request.</td>
+                <td>Direct</td>
+              </tr>
+              <tr>
+                <td></td>
+                <td><code>list_attachments</code></td>
+                <td>List saved attachments for this conversation and provider. Main agent only.</td>
+                <td>Full Access</td>
+              </tr>
+              <tr>
+                <td></td>
+                <td><code>recall_attachment</code></td>
+                <td>Retrieve a saved attachment by ID for the next request to the same provider. Main agent only.</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>recall_tool_result</code></td>
                 <td>Recalls exact full tool output from an earlier <code>seq</code> or <code>tool_call_id</code> stored in chat history</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td><strong>🤖 Subagents</strong></td>
                 <td><code>spawn_subagent</code></td>
-                <td>Create and start autonomous child agents in <code>sync</code> (background) or <code>wait</code> mode</td>
-                <td>⚠️ Dangerous</td>
+                <td>Create and start autonomous child agents in <code>background</code> or <code>wait</code> mode</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>subagent_status</code></td>
                 <td>Inspect child subagent state, progress, and files read/written</td>
-                <td>Safe</td>
+                <td>Direct</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>subagents_list</code></td>
                 <td>List all active and completed child subagents in current session</td>
-                <td>Safe</td>
+                <td>Direct</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>stop_subagent</code></td>
                 <td>Terminate a running or paused child subagent cleanly</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>wait_for_subagent</code></td>
                 <td>Block until an async background subagent finishes execution</td>
-                <td>Safe</td>
+                <td>Direct</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>pause_subagent</code></td>
                 <td>Temporarily suspend a running child subagent at next iteration boundary</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>resume_subagent</code></td>
                 <td>Continue execution of a suspended child subagent</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>subagent_response</code></td>
                 <td>Receive structured execution results from completed subagent</td>
-                <td>Safe</td>
+                <td>Internal</td>
               </tr>
               <tr>
                 <td><strong>🌐 Utility &amp; Sandbox</strong></td>
                 <td><code>web_request</code></td>
                 <td>Performs external HTTP requests (GET, POST, PUT, DELETE)</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>get_current_datetime</code></td>
                 <td>Retrieves current local and ISO timestamps</td>
-                <td>Safe</td>
+                <td>Direct</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>sandbox</code></td>
                 <td>Inspect, list, or clean the transparent user sandbox directory (<code>~/.coderun/sandbox/</code>)</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td><strong>🔌 MCP Management</strong></td>
                 <td><code>add_mcp_server</code></td>
                 <td>Add, persist, and connect a stdio, SSE, or HTTP MCP server</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>list_mcp_servers</code></td>
                 <td>List configured MCP servers, connection status, and tools with secrets masked</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>check_mcp_package</code></td>
                 <td>Read-only preflight check for local, isolated, global, PyPI, or npm MCP packages</td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>install_mcp_package</code></td>
                 <td>Install missing Python/npm MCP packages (<code>global</code> or <code>isolated</code> after user confirmation)</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>remove_mcp_server</code></td>
                 <td>Stop and remove a custom MCP server entry</td>
-                <td>⚠️ Dangerous</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td><strong>🗄️ Database</strong></td>
                 <td><code>query_project_db</code></td>
                 <td>Safe read-only SQL queries on indexed file metadata, symbols, and checkpoint metadata</td>
-                <td>Safe</td>
+                <td>Internal</td>
               </tr>
               <tr>
                 <td><strong>🎨 Media Generation</strong></td>
                 <td><code>generate_image</code></td>
                 <td>Generate images via <code>/v1/images/generations</code> and store to VS Code <code>globalStorage</code></td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
               <tr>
                 <td></td>
                 <td><code>generate_video</code></td>
                 <td>Generate videos via <code>/v1/videos</code> and store to VS Code <code>globalStorage</code></td>
-                <td>Safe</td>
+                <td>Full Access</td>
               </tr>
             </tbody>
           </table>
@@ -4085,7 +4167,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
           <div class="feature-card">
             <div class="card-icon">🔘</div>
             <div class="card-title">Interactive Option Chips</div>
-            <div class="card-text">Presents single or multi-select option chips with real-time selection dots, visual highlights, and keyboard accessibility.</div>
+            <div class="card-text">Choose one option to submit it immediately, or type an answer and press Enter. If multiple agents ask questions, the next question appears when the current one closes.</div>
           </div>
           <div class="feature-card">
             <div class="card-icon">✏️</div>
@@ -4386,10 +4468,12 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
         <p>Choose a mode beside the attachment button before sending. The picker locks until the agent and its background subagents finish. You can then change modes in the same chat.</p>
         <ul>
           <li><strong>Ask First (default)</strong> allows questions, spoken updates, time checks, chat plans, tool discovery and checking or waiting for existing subagents. Other tools, including file reads, require approval. Answering a question does not approve a follow-up action.</li>
-          <li><strong>Auto Read</strong> also allows ordinary workspace reads.</li>
+          <li><strong>Auto Read</strong> also allows ordinary workspace reads. Sensitive paths, edits, commands and MCP calls still require approval.</li>
           <li><strong>Auto Edit</strong> adds ordinary file writes, edits, patches and folder creation. Deletions, sensitive paths, commands and MCP calls still require approval.</li>
           <li><strong>Full Access</strong> allows all enabled tools, including terminal commands and MCP calls, in a trusted workspace. Explicit denials and separate VS Code or operating system prompts still apply.</li>
         </ul>
+        <p>For example, Auto Edit can update <code>src/app.js</code> without asking. Editing <code>package.json</code>, reading <code>.env</code>, running tests and starting a subagent still require approval. Checking an existing subagent’s status runs directly.</p>
+        <p>The built-in <code>ask_question</code>, <code>ask_user</code> and <code>ask_user_question</code> open a question directly in all four modes. Concurrent questions queue in the chat. Each reply or timeout clears only its own question. External MCP tools with similar names still follow the chat mode.</p>
         <p>Subagents inherit the mode and restrictions. <strong>Always Allow</strong> covers the exact tool and arguments in the requesting session only. <strong>Always Deny</strong> blocks that tool for the session and its children. Choose <strong>Reset remembered decisions</strong> in the mode menu to clear these choices.</p>
         <p>The animated border surrounds the message and its controls. On narrow panels the permission buttons wrap so shortcuts stay visible. <strong>Allow ↵</strong> approves one request. Enter in the message field sends, Shift+Enter adds a line break, and Enter on a focused button activates that button. Holding Enter cannot approve a queue of requests.</p>
         <h3>Reading the usage bar</h3>
@@ -4517,6 +4601,7 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
         <li class="toc-item"><a href="#voice-dictation" class="toc-link">Voice Dictation &amp; OS TTS</a></li>
         <li class="toc-item"><a href="#installation" class="toc-link">Installation & Setup</a></li>
         <li class="toc-item"><a href="#providers-overview" class="toc-link">Supported Providers</a></li>
+        <li class="toc-item"><a href="#aws-bedrock" class="toc-link">AWS Bedrock</a></li>
         <li class="toc-item"><a href="#saving-providers" class="toc-link">How to Save Providers</a></li>
         <li class="toc-item"><a href="#provider-reflection" class="toc-link">How Providers Reflect</a></li>
         <li class="toc-item"><a href="#gemini-sanitization" class="toc-link">Gemini Sanitization</a></li>
@@ -4532,7 +4617,7 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
         <li class="toc-item"><a href="#subagent-tools" class="toc-link">Subagent Tools</a></li>
         <li class="toc-item"><a href="#subagent-traces" class="toc-link">Subagent Traces</a></li>
         <li class="toc-item"><a href="#lsp-intelligence" class="toc-link">LSP &amp; Diagnostics</a></li>
-        <li class="toc-item"><a href="#tools-matrix" class="toc-link">55-Tool Matrix</a></li>
+        <li class="toc-item"><a href="#tools-matrix" class="toc-link">59-Tool Matrix</a></li>
         <li class="toc-item"><a href="#ask-question" class="toc-link">User Questions</a></li>
         <li class="toc-item"><a href="#copy-actions" class="toc-link">Message Copy Buttons</a></li>
         <li class="toc-item"><a href="#terminal-repl" class="toc-link">Terminal REPLs</a></li>
@@ -4730,54 +4815,65 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
     ];
 
     var SIM_BUILTIN_TOOLS = [
-      { name: 'read_file', cat: 'filesystem', perm: 'danger' },
-      { name: 'read_file_lines', cat: 'filesystem', perm: 'danger' },
-      { name: 'write_file', cat: 'filesystem', perm: 'danger' },
-      { name: 'edit_file', cat: 'filesystem', perm: 'danger' },
-      { name: 'patch_file', cat: 'filesystem', perm: 'danger' },
-      { name: 'delete_file', cat: 'filesystem', perm: 'danger' },
-      { name: 'create_folder', cat: 'filesystem', perm: 'danger' },
-      { name: 'delete_folder', cat: 'filesystem', perm: 'danger' },
-      { name: 'list_directory', cat: 'filesystem', perm: 'safe' },
-      { name: 'get_file_info', cat: 'filesystem', perm: 'safe' },
-      { name: 'search_files', cat: 'search', perm: 'safe' },
-      { name: 'find_in_files', cat: 'search', perm: 'safe' },
-      { name: 'list_symbols', cat: 'search', perm: 'safe' },
-      { name: 'get_definition', cat: 'search', perm: 'safe' },
-      { name: 'find_references', cat: 'search', perm: 'safe' },
-      { name: 'document_symbols', cat: 'search', perm: 'safe' },
-      { name: 'run_terminal', cat: 'terminal', perm: 'danger' },
-      { name: 'terminal_input', cat: 'terminal', perm: 'danger' },
-      { name: 'stop_terminal', cat: 'terminal', perm: 'safe' },
-      { name: 'check_terminal_state', cat: 'terminal', perm: 'safe' },
-      { name: 'open_browser_page', cat: 'browser', perm: 'safe' },
-      { name: 'read_page', cat: 'browser', perm: 'safe' },
-      { name: 'click_element', cat: 'browser', perm: 'danger' },
-      { name: 'type_in_page', cat: 'browser', perm: 'danger' },
-      { name: 'navigate_page', cat: 'browser', perm: 'danger' },
-      { name: 'screenshot_page', cat: 'browser', perm: 'safe' },
-      { name: 'hover_element', cat: 'browser', perm: 'safe' },
-      { name: 'drag_element', cat: 'browser', perm: 'danger' },
-      { name: 'handle_dialog', cat: 'browser', perm: 'danger' },
-      { name: 'run_playwright_code', cat: 'browser', perm: 'danger' },
-      { name: 'ask_question', cat: 'interaction', perm: 'safe' },
-      { name: 'speak', cat: 'interaction', perm: 'safe' },
-      { name: 'create_plan', cat: 'planning', perm: 'safe' },
-      { name: 'update_plan', cat: 'planning', perm: 'safe' },
-      { name: 'spawn_subagent', cat: 'subagent', perm: 'danger' },
-      { name: 'subagent_status', cat: 'subagent', perm: 'safe' },
-      { name: 'subagents_list', cat: 'subagent', perm: 'safe' },
-      { name: 'stop_subagent', cat: 'subagent', perm: 'danger' },
-      { name: 'wait_for_subagent', cat: 'subagent', perm: 'safe' },
-      { name: 'pause_subagent', cat: 'subagent', perm: 'safe' },
-      { name: 'resume_subagent', cat: 'subagent', perm: 'safe' },
-      { name: 'subagent_response', cat: 'subagent', perm: 'safe' },
-      { name: 'web_request', cat: 'utility', perm: 'safe' },
-      { name: 'get_current_datetime', cat: 'utility', perm: 'safe' },
-      { name: 'sandbox', cat: 'utility', perm: 'safe' },
-      { name: 'query_project_db', cat: 'database', perm: 'safe' },
-      { name: 'generate_image', cat: 'media', perm: 'safe' },
-      { name: 'generate_video', cat: 'media', perm: 'safe' }
+      { name: 'read_file', cat: 'filesystem', automatic: 'Auto Read' },
+      { name: 'read_file_lines', cat: 'filesystem', automatic: 'Auto Read' },
+      { name: 'write_file', cat: 'filesystem', automatic: 'Auto Edit' },
+      { name: 'edit_file', cat: 'filesystem', automatic: 'Auto Edit' },
+      { name: 'patch_file', cat: 'filesystem', automatic: 'Auto Edit' },
+      { name: 'delete_file', cat: 'filesystem', automatic: 'Full Access' },
+      { name: 'create_folder', cat: 'filesystem', automatic: 'Auto Edit' },
+      { name: 'delete_folder', cat: 'filesystem', automatic: 'Full Access' },
+      { name: 'list_directory', cat: 'filesystem', automatic: 'Auto Read' },
+      { name: 'get_file_info', cat: 'filesystem', automatic: 'Auto Read' },
+      { name: 'search_files', cat: 'search', automatic: 'Auto Read' },
+      { name: 'find_in_files', cat: 'search', automatic: 'Auto Read' },
+      { name: 'list_symbols', cat: 'search', automatic: 'Auto Read' },
+      { name: 'get_definition', cat: 'search', automatic: 'Auto Read' },
+      { name: 'find_references', cat: 'search', automatic: 'Auto Read' },
+      { name: 'document_symbols', cat: 'search', automatic: 'Auto Read' },
+      { name: 'run_terminal', cat: 'terminal', automatic: 'Full Access' },
+      { name: 'terminal_input', cat: 'terminal', automatic: 'Full Access' },
+      { name: 'stop_terminal', cat: 'terminal', automatic: 'Full Access' },
+      { name: 'check_terminal_state', cat: 'terminal', automatic: 'Full Access' },
+      { name: 'open_browser_page', cat: 'browser', automatic: 'Full Access' },
+      { name: 'read_page', cat: 'browser', automatic: 'Full Access' },
+      { name: 'click_element', cat: 'browser', automatic: 'Full Access' },
+      { name: 'type_in_page', cat: 'browser', automatic: 'Full Access' },
+      { name: 'navigate_page', cat: 'browser', automatic: 'Full Access' },
+      { name: 'screenshot_page', cat: 'browser', automatic: 'Full Access' },
+      { name: 'hover_element', cat: 'browser', automatic: 'Full Access' },
+      { name: 'drag_element', cat: 'browser', automatic: 'Full Access' },
+      { name: 'handle_dialog', cat: 'browser', automatic: 'Full Access' },
+      { name: 'run_playwright_code', cat: 'browser', automatic: 'Full Access' },
+      { name: 'ask_question', cat: 'interaction', automatic: 'Direct' },
+      { name: 'speak', cat: 'interaction', automatic: 'Direct' },
+      { name: 'create_plan', cat: 'planning', automatic: 'Direct' },
+      { name: 'update_plan', cat: 'planning', automatic: 'Direct' },
+      { name: 'spawn_subagent', cat: 'subagent', automatic: 'Full Access' },
+      { name: 'subagent_status', cat: 'subagent', automatic: 'Direct' },
+      { name: 'subagents_list', cat: 'subagent', automatic: 'Direct' },
+      { name: 'stop_subagent', cat: 'subagent', automatic: 'Full Access' },
+      { name: 'wait_for_subagent', cat: 'subagent', automatic: 'Direct' },
+      { name: 'pause_subagent', cat: 'subagent', automatic: 'Full Access' },
+      { name: 'resume_subagent', cat: 'subagent', automatic: 'Full Access' },
+      { name: 'subagent_response', cat: 'subagent', automatic: 'Internal' },
+      { name: 'web_request', cat: 'utility', automatic: 'Full Access' },
+      { name: 'get_current_datetime', cat: 'utility', automatic: 'Direct' },
+      { name: 'sandbox', cat: 'utility', automatic: 'Full Access' },
+      { name: 'query_project_db', cat: 'database', automatic: 'Internal' },
+      { name: 'generate_image', cat: 'media', automatic: 'Full Access' },
+      { name: 'generate_video', cat: 'media', automatic: 'Full Access' },
+      { name: 'list_browser_pages', cat: 'browser', automatic: 'Full Access' },
+      { name: 'select_option', cat: 'browser', automatic: 'Full Access' },
+      { name: 'discover_tools', cat: 'planning', automatic: 'Direct' },
+      { name: 'list_attachments', cat: 'planning', automatic: 'Full Access' },
+      { name: 'recall_attachment', cat: 'planning', automatic: 'Full Access' },
+      { name: 'recall_tool_result', cat: 'planning', automatic: 'Full Access' },
+      { name: 'add_mcp_server', cat: 'mcp', automatic: 'Full Access' },
+      { name: 'list_mcp_servers', cat: 'mcp', automatic: 'Full Access' },
+      { name: 'check_mcp_package', cat: 'mcp', automatic: 'Full Access' },
+      { name: 'install_mcp_package', cat: 'mcp', automatic: 'Full Access' },
+      { name: 'remove_mcp_server', cat: 'mcp', automatic: 'Full Access' }
     ];
 
     var SIM_MCP_SERVERS = [
@@ -4802,6 +4898,7 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
     ];
 
     var SIM_DEFAULT_URLS = {
+      bedrock: 'ap-southeast-2',
       ollama: 'http://localhost:11434',
       openai: 'https://api.openai.com/v1',
       anthropic: 'https://api.anthropic.com/v1',
@@ -4870,6 +4967,9 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
         if (nameGroup) nameGroup.style.display = 'none';
       }
 
+      if (item.id === 'bedrock') document.getElementById('simBedrockAuth').value = item.apiType;
+      if (item.id.indexOf('compatible') === 0) document.getElementById('simCfgCompatibleApiType').value = item.apiType;
+      if (sel) sel.onchange();
       if (urlInput) urlInput.value = item.url;
       if (modelInput) modelInput.value = item.model || '';
 
@@ -4900,12 +5000,17 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
       var keyVal = document.getElementById('simCfgApiKey').value.trim();
       var modelVal = document.getElementById('simCfgModel').value.trim();
 
-      var displayName = selVal === 'compatible' ? (compName || 'Compatible Custom') : selVal;
+      var apiType = selVal;
+      if (selVal === 'bedrock') apiType = document.getElementById('simBedrockAuth').value;
+      if (selVal === 'compatible') apiType = document.getElementById('simCfgCompatibleApiType').value;
+      if (apiType === 'aws-iam') keyVal = '';
+      var displayName = selVal === 'bedrock' ? 'AWS Bedrock' : selVal === 'compatible' ? (compName || 'Compatible Custom') : selVal;
       var storeId = selVal === 'compatible' ? ('compatible:' + displayName) : selVal;
 
       var found = false;
       for (var i = 0; i < SIM_PROVIDERS_STORE.length; i++) {
         if (SIM_PROVIDERS_STORE[i].id === storeId) {
+          SIM_PROVIDERS_STORE[i].apiType = apiType;
           SIM_PROVIDERS_STORE[i].url = urlVal;
           SIM_PROVIDERS_STORE[i].model = modelVal;
           SIM_PROVIDERS_STORE[i].hasKey = !!keyVal;
@@ -4921,7 +5026,7 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
           url: urlVal,
           hasKey: !!keyVal,
           model: modelVal,
-          apiType: 'openai'
+          apiType: apiType
         });
       }
 
@@ -4938,7 +5043,7 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
 
       var alertBox = document.getElementById('simSettingsAlert');
       if (alertBox) {
-        alertBox.textContent = '✓ Provider "' + displayName + '" saved to persistent storage!';
+        alertBox.textContent = '✓ Provider "' + displayName + '" saved for this demo only.';
         alertBox.style.display = 'block';
         function hideAlert() {
           alertBox.style.display = 'none';
@@ -4949,7 +5054,19 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
       renderSimSavedProviders();
     }
 
+    function updateSimAuthentication() {
+      var bedrock = document.getElementById('simCfgProvider').value === 'bedrock';
+      var iam = document.getElementById('simBedrockAuth').value === 'aws-iam';
+      document.getElementById('simBedrockAuthGroup').hidden = !bedrock;
+      document.querySelector('label[for="simCfgBaseUrl"]').textContent = bedrock ? 'AWS Region or Bedrock URL' : 'Base URL';
+      document.getElementById('simCfgApiKey').parentElement.style.display = bedrock && iam ? 'none' : '';
+    }
+
     function handleSimProviderChange() {
+      updateSimAuthentication();
+      var model = document.getElementById('simCfgModel');
+      if (this.value === 'bedrock') model.value = 'global.amazon.ergo-1.0';
+      else if (model.value === 'global.amazon.ergo-1.0') model.value = '';
       var val = this.value;
       var nameGroup = document.getElementById('simCfgCompatibleNameGroup');
       var typeGroup = document.getElementById('simCfgCompatibleApiTypeGroup');
@@ -4986,11 +5103,11 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
         pill.className = 'cr-builtin-tool-pill';
         pill.innerHTML =
           '<span class="name">' + escHtml(t.name) + '</span>' +
-          '<span class="perm ' + t.perm + '">' + (t.perm === 'safe' ? 'Safe' : '⚠️ Danger') + '</span>';
+          '<span class="perm ' + (t.automatic === 'Direct' ? 'safe' : 'danger') + '">' + t.automatic + '</span>';
         grid.appendChild(pill);
       }
       if (badge && !query) {
-        badge.textContent = 'Built-in (' + count + ' active)';
+        badge.textContent = 'Built-in (' + count + ' registered)';
       }
     }
 
@@ -5217,13 +5334,18 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
     }
 
     function onResetFormClick() {
+      var provider = document.getElementById('simCfgProvider');
+      provider.value = 'compatible';
+      document.getElementById('simBedrockAuth').value = 'openai';
+      document.getElementById('simCfgCompatibleApiType').value = 'openai';
+      provider.onchange();
       var compNameEl = document.getElementById('simCfgCompatibleName');
       var baseUrlEl = document.getElementById('simCfgBaseUrl');
       var apiKeyEl = document.getElementById('simCfgApiKey');
       var modelEl = document.getElementById('simCfgModel');
       if (compNameEl) compNameEl.value = '';
       if (baseUrlEl) baseUrlEl.value = 'https://generativelanguage.googleapis.com/v1beta/openai';
-      if (apiKeyEl) apiKeyEl.value = '';
+      if (apiKeyEl) apiKeyEl.value = '••••••••';
       if (modelEl) modelEl.value = 'gemini-2.0-flash';
     }
 
@@ -5324,6 +5446,7 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
       renderSimSavedProviders();
       var provSelect = document.getElementById('simCfgProvider');
       if (provSelect) provSelect.onchange = handleSimProviderChange;
+      document.getElementById('simBedrockAuth').onchange = updateSimAuthentication;
 
       var saveBtn = document.getElementById('simSaveSettingsBtn');
       if (saveBtn) saveBtn.onclick = handleSimSaveSettings;

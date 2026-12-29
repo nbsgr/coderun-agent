@@ -193,6 +193,28 @@ async function completions() {
   at.equal(chunks[0].tool_calls[0].id, 'b');
 }
 
+async function preventDuplicate(t) {
+  var calls = [];
+  async function send(command) {
+    calls.push(command);
+    if (command instanceof runtime.ConverseStreamCommand) return {};
+    return { output: { message: { content: [{ text: 'ok' }] } }, stopReason: 'end_turn' };
+  }
+  t.mock.method(runtime.BedrockRuntimeClient.prototype, 'send', send);
+  var request = { ...config, apiType: 'aws-iam' };
+  await at.rejects(collect(br.chat(request, history, tools)), /returned no stream/);
+  at.equal(calls.length, 1);
+  var chunks = await collect(br.chat({ ...request, streaming: false }, history, tools));
+  at.equal(chunks[0].content, 'ok');
+  at.ok(calls[1] instanceof runtime.ConverseCommand);
+  var controller = new AbortController();
+  controller.abort();
+  await at.rejects(collect(br.chat(request, history, tools, { signal: controller.signal })), { name: 'AbortError' });
+  at.equal(calls.length, 2);
+}
+
+ts.test('Converse never resubmits an empty stream or sends a cancelled request', preventDuplicate);
+
 async function nonStreaming(t) {
   async function send(command) {
     if (command instanceof runtime.ConverseStreamCommand) {

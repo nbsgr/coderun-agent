@@ -5,6 +5,8 @@ import * as ts from 'node:test';
 import * as at from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as ds from '../../src/UI/manager/dashboard/dashboardState.js';
+import * as env from '../helpers/testEnv.js';
+import * as ms from '../../src/UI/manager/models/modelSelector.js';
 import * as mc from '../../src/UI/manager/models/modelConnectionStatus.js';
 
 // Check the active provider even when another provider finishes refreshing first.
@@ -37,6 +39,35 @@ function verifySelectedStatus() {
     globalThis.document = previous;
   }
 }
+
+function verifyProviderOrder() {
+  var dropdown = env.createVmMockElement('div');
+  var oldDocument = globalThis.document;
+  var oldWindow = globalThis.window;
+  var snapshot = { ...ds.state };
+  function getElementById(id) {
+    return id === 'modelDropdownList' ? dropdown : null;
+  }
+  try {
+    globalThis.document = { getElementById, createElement: env.createVmMockElement };
+    globalThis.window = {};
+    ds.state.selectedProvider = 'openai';
+    ds.state.selectedModel = '';
+    ds.state.modelsByProvider = { bedrock: ['other'] };
+    ms.renderModelOptions();
+    at.equal(ds.state.selectedProvider, 'openai');
+    at.equal(ds.state.selectedModel, '');
+    ds.state.modelsByProvider.openai = ['chosen'];
+    ms.renderModelOptions();
+    at.equal(ds.state.selectedModel, 'chosen');
+  } finally {
+    Object.assign(ds.state, snapshot);
+    globalThis.window = oldWindow;
+    globalThis.document = oldDocument;
+  }
+}
+
+ts.test('late model discovery never auto-selects a different provider', verifyProviderOrder);
 
 // Keep the model and status in one control and the transcript free of repeated titles.
 async function verifyLayout() {

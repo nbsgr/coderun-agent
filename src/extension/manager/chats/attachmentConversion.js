@@ -13,7 +13,6 @@ async function analyze(ctx, result) {
   var saved = cf.getSavedProviderConfig(ctx.context, provider);
   if (!saved || !data.model || typeof data.model !== 'string') throw new Error('Save the analysis provider in settings first.');
   var config = await cf.getProviderConfigByName(ctx.context, provider);
-  config.apiKey = await cf.getApiKey(ctx.context, provider) || '';
   config.model = data.model;
   config.maxTokens = 2048;
   config.inputOverrides = cf.getConfig().inputCapabilities?.[provider + '/' + data.model];

@@ -34,7 +34,7 @@ export function applyVscodeSettings(vscodeSettings) {
   }
   if (vscodeSettings.model !== undefined) {
     ds.state.settings.model = vscodeSettings.model;
-    if (!ds.state.selectedModel && !ds.state.modelSelectionDirty) {
+    if (!ds.state.modelSelectionDirty && (!ds.state.selectedModel || (vscodeSettings.provider && ds.state.selectedProvider !== vscodeSettings.provider))) {
       ds.state.selectedModel = vscodeSettings.model;
     }
   }
@@ -79,7 +79,6 @@ export function updateSettingsUI() {
   var maxIterEl = document.getElementById("cfgMaxIterations");
   var streamingEl = document.getElementById("cfgStreaming");
   var showThinkingEl = document.getElementById("cfgShowThinking");
-  var confirmEl = document.getElementById("cfgConfirmDangerous");
   var compNameGroup = document.getElementById("cfgCompatibleNameGroup");
   var compNameEl = document.getElementById("cfgCompatibleName");
   var compApiTypeGroup = document.getElementById("cfgCompatibleApiTypeGroup");
@@ -207,7 +206,6 @@ export function updateSettingsUI() {
   if (maxIterEl) maxIterEl.value = ds.state.settings.maxIterations || 20;
   if (streamingEl) streamingEl.checked = ds.state.settings.streaming !== false;
   if (showThinkingEl) showThinkingEl.checked = ds.state.settings.showThinking !== false;
-  if (confirmEl) confirmEl.checked = ds.state.settings.confirmDangerous !== false;
   var enableTtsEl = document.getElementById("cfgEnableTts");
   var ttsRateEl = document.getElementById("cfgTtsRate");
   var ttsVoiceEl = document.getElementById("cfgTtsVoice");
@@ -480,7 +478,6 @@ export function handleSaveSettingsClick() {
   if (newMaxIter > 100) newMaxIter = 100;
   var newStreaming = document.getElementById("cfgStreaming").checked;
   var newShowThinking = document.getElementById("cfgShowThinking").checked;
-  var newConfirm = document.getElementById("cfgConfirmDangerous").checked;
   var enableTtsInput = document.getElementById("cfgEnableTts");
   var ttsRateInput = document.getElementById("cfgTtsRate");
   var ttsVoiceInput = document.getElementById("cfgTtsVoice");
@@ -493,7 +490,6 @@ export function handleSaveSettingsClick() {
   var newTtsRate = (!isNaN(parsedTtsRate) && parsedTtsRate >= 0.5 && parsedTtsRate <= 2.0) ? parsedTtsRate : 1.0;
   var newTtsVoice = ttsVoiceInput ? ttsVoiceInput.value.trim() : "";
 
-  var prevSavedProvider = ds.state.settings.provider || ds.state.provider;
   ds.state.provider = newProvider;
   ds.state.baseUrl = newBaseUrl || defaultUrl;
   ds.state.settings.provider = newProvider;
@@ -502,7 +498,6 @@ export function handleSaveSettingsClick() {
   ds.state.settings.maxIterations = newMaxIter;
   ds.state.settings.streaming = newStreaming;
   ds.state.settings.showThinking = newShowThinking;
-  ds.state.settings.confirmDangerous = newConfirm;
   ds.state.settings.enableStt = newEnableStt;
   ds.state.settings.preloadDictationModel = newPreloadStt;
   ds.state.settings.enableTts = newEnableTts;
@@ -517,22 +512,12 @@ export function handleSaveSettingsClick() {
 
   ds.state.selectedProvider = newProvider;
   ds.state.modelSelectionDirty = false;
-  if (newModel) {
-    ds.state.selectedModel = newModel;
-  } else if (prevSavedProvider !== newProvider && (!ds.state.modelsByProvider || !ds.state.modelsByProvider[newProvider] || !ds.state.modelsByProvider[newProvider].length)) {
-    ds.state.selectedModel = "";
-  }
+  ds.state.selectedModel = newModel;
 
   if (ds.state.isVsCode && window.VSCODE_API) {
-    var apiKeyToSend = newApiKey;
-    var keyMap = ds.state.providerHasKeyMap || {};
-    var hasExistingKey = keyMap[newProvider];
-
-    if (hasExistingKey && newApiKey === "") {
-      apiKeyToSend = "";
-    } else if (hasExistingKey && newApiKey === "••••••••") {
-      apiKeyToSend = "••••••••";
-    }
+    // A blank field after a failed secret lookup is not a request to erase the key.
+    var knownKey = ds.state.providerHasKeyMap?.[newProvider];
+    var apiKeyToSend = newApiKey || (knownKey ? '' : undefined);
 
     window.VSCODE_API.postMessage({
       type: "saveSettings",
@@ -543,7 +528,6 @@ export function handleSaveSettingsClick() {
         maxIterations: newMaxIter,
         streaming: newStreaming,
         showThinking: newShowThinking,
-        confirmDangerous: newConfirm,
         enableStt: newEnableStt,
         preloadDictationModel: newPreloadStt,
         enableTts: newEnableTts,

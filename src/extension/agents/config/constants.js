@@ -43,6 +43,12 @@ export const PROVIDER_DEFAULTS = {
   compatible: { baseUrl: '', needsKey: true }
 };
 
+export function needsApiKey(provider, apiType) {
+  if (provider === 'bedrock') return apiType !== 'aws-iam';
+  if (provider?.startsWith('compatible')) return true;
+  return PROVIDER_DEFAULTS[provider]?.needsKey === true;
+}
+
 export const DANGEROUS_TOOLS = new Set([
   'write_file',
   'edit_file',

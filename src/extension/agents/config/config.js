@@ -3,7 +3,7 @@
 // API keys are stored exclusively in VS Code encrypted secrets store.
 
 import * as vscode from 'vscode';
-import { PROVIDER_DEFAULTS } from './constants.js';
+import { PROVIDER_DEFAULTS, needsApiKey } from './constants.js';
 import * as cs from '../../repository/settings/configStore.js';
 import * as sk from '../../repository/settings/secretKeyStore.js';
 import * as pp from '../../repository/settings/providerProfileStore.js';
@@ -86,7 +86,8 @@ export function getProviderConfig() {
     baseUrl: cfg.baseUrl || defaults.baseUrl,
     model: cfg.model,
     maxIterations: cfg.maxIterations,
-    needsKey: defaults.needsKey,
+    streaming: cfg.streaming !== false,
+    needsKey: needsApiKey(cfg.provider, cfg.apiType),
     organization: cfg.organization,
     project: cfg.project,
     enableTools: cfg.enableTools !== false,
@@ -107,7 +108,7 @@ export async function getProviderConfigWithKey(context) {
   var cfg = getProviderConfig();
   if (cfg.provider === 'bedrock') return getProviderConfigByName(context, cfg.provider);
   if (needsApiKey(cfg.provider)) {
-    cfg.apiKey = await getApiKey(context, cfg.provider) || await getApiKey(context) || '';
+    cfg.apiKey = await getApiKey(context, cfg.provider) || '';
   } else {
     cfg.apiKey = '';
   }
@@ -163,22 +164,7 @@ export async function updateSettings(settings, target) {
 }
 
 // Check if a provider requires an API key.
-export function needsApiKey(provider) {
-  if (provider && provider.startsWith('compatible')) {
-    return true;
-  }
-  var needs = {
-    ollama: false,
-    openai: true,
-    anthropic: true,
-    gemini: true,
-    openrouter: true,
-    xai: true,
-    groq: true,
-    compatible: true
-  };
-  return needs[provider] || false;
-}
+export { needsApiKey };
 
 // ============================================================
 // MULTI-PROVIDER CONFIG STORAGE
@@ -219,11 +205,13 @@ export async function getProviderConfigByName(context, providerName) {
   var isCompatible = providerName.startsWith('compatible');
   var defaults = isCompatible ? PROVIDER_DEFAULTS.compatible : (PROVIDER_DEFAULTS[providerName] || PROVIDER_DEFAULTS.ollama);
 
+  var apiType = saved.apiType || (cfg.provider === providerName && cfg.apiType) || (providerName === 'gemini' ? 'gemini' : 'openai');
+  // IAM requires a saved Bedrock selection. A workspace setting cannot opt in on its own.
+  if (providerName === 'bedrock') apiType = saved.apiType || 'openai';
   var apiKey = '';
-  if (providerName === 'bedrock') {
-    if (saved.apiType !== 'aws-iam') apiKey = await getApiKey(context, providerName) || '';
-  } else if (needsApiKey(providerName)) {
-    apiKey = await getApiKey(context, providerName) || await getApiKey(context) || '';
+  // Never send an unassigned legacy secret to another provider's endpoint.
+  if (needsApiKey(providerName, apiType)) {
+    apiKey = await getApiKey(context, providerName) || '';
   }
 
   return {
@@ -233,9 +221,10 @@ export async function getProviderConfigByName(context, providerName) {
     enableTools: cfg.enableTools !== false,
     enableTts: cfg.enableTts !== false,
     maxIterations: cfg.maxIterations,
+    streaming: cfg.streaming !== false,
     apiKey: apiKey,
-    needsKey: defaults.needsKey,
-    apiType: saved.apiType || (cfg.provider === providerName && cfg.apiType) || (providerName === 'gemini' ? 'gemini' : 'openai'),
+    needsKey: needsApiKey(providerName, apiType),
+    apiType: apiType,
     reasoningEffort: (saved.reasoningEffort !== undefined ? saved.reasoningEffort : cfg.reasoningEffort) || '',
     requestTimeoutMs: cfg.requestTimeoutMs || 120000
   };

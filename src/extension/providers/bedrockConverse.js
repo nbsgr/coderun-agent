@@ -132,8 +132,11 @@ export async function* chat(config, messages, tools, opts) {
     var body = buildRequest(config, messages, tools);
     var response;
     try {
+      timeout.signal.throwIfAborted();
       if (config.streaming !== false) {
         response = await client.send(new sdk.ConverseStreamCommand(body), { abortSignal: timeout.signal });
+        // An empty successful response may already have incurred usage. Never submit it twice.
+        if (!response?.stream) throw new Error('Bedrock ConverseStream returned no stream.');
       }
     } catch (error) {
       if (error.name !== 'ValidationException' || !/doesn.t support .*stream|streaming.*not supported|does not support .*stream/i.test(error.message)) throw error;
@@ -145,7 +148,9 @@ export async function* chat(config, messages, tools, opts) {
       yield* parseStream(stream);
       return;
     }
+    timeout.signal.throwIfAborted();
     var result = await client.send(new sdk.ConverseCommand(body), { abortSignal: timeout.signal });
+    if (!result?.output?.message?.content?.length) throw new Error('Bedrock Converse returned no content.');
     checkStop(result.stopReason);
     var index = 0;
     for (var block of result.output.message.content) {

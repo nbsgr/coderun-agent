@@ -42,14 +42,18 @@ export async function saveSettings(message, webview, extensionContext, statusBar
 
     try {
       var subagentMgr = await import('../../agents/subagents/subagentManager.js');
+      // Provider and subagent settings are saved by separate panels.
+      var limits = subagentMgr.getLimits();
+      var defaults = subagentMgr.getSubagentDefaults();
       subagentMgr.configureLimits({
-        maxConcurrent: settingsToUpdate.subagentMaxConcurrent,
-        maxIterations: settingsToUpdate.subagentMaxIterations,
-        maxDepth: settingsToUpdate.subagentMaxDepth
+        maxConcurrent: settingsToUpdate.subagentMaxConcurrent ?? limits.maxConcurrent,
+        maxIterations: settingsToUpdate.subagentMaxIterations ?? limits.maxIterations,
+        maxDepth: settingsToUpdate.subagentMaxDepth ?? limits.maxDepth,
+        timeoutMs: limits.timeoutMs
       });
       subagentMgr.configureSubagentDefaults({
-        provider: settingsToUpdate.subagentProvider || '',
-        model: settingsToUpdate.subagentModel || ''
+        provider: settingsToUpdate.subagentProvider ?? defaults.provider,
+        model: settingsToUpdate.subagentModel ?? defaults.model
       });
     } catch (limErr) {
       console.error('[SETTINGS] Failed to update subagent limits:', limErr ? limErr.message : limErr);
@@ -104,7 +108,7 @@ export async function saveSettings(message, webview, extensionContext, statusBar
         if (message.settings.provider !== undefined && savedProvider) {
           await sm.setSelectedProvider(extensionContext, savedProvider);
         }
-        if (savedModelVal !== '') {
+        if (message.settings.model !== undefined || message.settings.provider !== undefined) {
           await sm.setSelectedModel(extensionContext, savedModelVal);
         }
       }

@@ -32,6 +32,29 @@ async function checkLookup() {
   }
 }
 
+async function rejectLateHealth(t) {
+  var started = gt.createGate();
+  var response = gt.createGate();
+  async function fetchModels() {
+    started.resolve();
+    await response.promise;
+    return Response.json({ data: [{ id: 'stale' }] });
+  }
+  t.mock.method(globalThis, 'fetch', fetchModels);
+  var cfg = { provider: 'openai', baseUrl: 'https://late.invalid/v1', apiKey: 'fixture' };
+  var old = hs.checkProviderHealth(null, cfg);
+  await started.promise;
+  try {
+    var missing = await hs.checkProviderHealth(null, { ...cfg, apiKey: '' });
+    at.equal(missing.webviewPayload.online, false);
+  } finally {
+    response.resolve();
+  }
+  at.equal(await old, null);
+}
+
+ts.test('clearing credentials invalidates earlier in-flight model discovery', rejectLateHealth);
+
 function checkMetadata() {
   ds.state.modelContextWindows[ds.modelMetadataKey('shared', 'a')] = 100;
   ds.state.modelContextWindows[ds.modelMetadataKey('shared', 'b')] = 200;
