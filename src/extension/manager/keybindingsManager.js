@@ -5,7 +5,7 @@
 import * as ks from '../repository/shortcuts/keybindingsStore.js';
 
 export var KEYBINDINGS_STORAGE_KEY = 'coderun_keybindings';
-export var KEYBINDINGS_SCHEMA_VERSION = 3;
+export var KEYBINDINGS_SCHEMA_VERSION = 4;
 
 var LEGACY_DEFAULT_CHORD_MIGRATIONS = [
   // v1 -> v2 migrations
@@ -51,7 +51,7 @@ var LEGACY_DEFAULT_CHORD_MIGRATIONS = [
 ];
 
 export var SHORTCUT_CATALOG = [
-  { id: 'perm.allow', category: 'permissions', scope: 'permission', label: 'Allow Tool Call', description: 'Approve the active pending permission request once', defaultChord: 'Alt+Shift+Y', defaultBare: 'Y' },
+  { id: 'perm.allow', category: 'permissions', scope: 'permission', label: 'Allow Tool Call', description: 'Approve the active pending permission request once', defaultChord: 'Alt+Shift+Y', defaultBare: 'Enter' },
   { id: 'perm.deny', category: 'permissions', scope: 'permission', label: 'Deny Tool Call', description: 'Deny the active pending permission request once', defaultChord: 'Alt+Shift+D', defaultBare: 'N' },
   { id: 'perm.alwaysAllow', category: 'permissions', scope: 'permission', label: 'Always Allow Tool', description: 'Allow this tool with identical arguments in this chat', defaultChord: 'Alt+Shift+L', defaultBare: 'A' },
   { id: 'perm.alwaysDeny', category: 'permissions', scope: 'permission', label: 'Always Deny Tool', description: 'Deny and remember block for this tool in the active session', defaultChord: 'Alt+Shift+S', defaultBare: 'D' },
@@ -225,7 +225,7 @@ export function migrateLegacyBindings(bindings, storedVersion) {
   if (Number(storedVersion || 0) >= KEYBINDINGS_SCHEMA_VERSION) {
     return next;
   }
-  for (var i = 0; i < LEGACY_DEFAULT_CHORD_MIGRATIONS.length; i++) {
+  for (var i = 0; Number(storedVersion || 0) < 3 && i < LEGACY_DEFAULT_CHORD_MIGRATIONS.length; i++) {
     var rule = LEGACY_DEFAULT_CHORD_MIGRATIONS[i];
     if (next[rule.id] && next[rule.id].chord === rule.from) {
       next[rule.id] = {
@@ -233,6 +233,14 @@ export function migrateLegacyBindings(bindings, storedVersion) {
         bare: next[rule.id].bare || ''
       };
     }
+  }
+  // Only upgrade the old default pair. Keep custom and cleared shortcuts intact.
+  var allow = next['perm.allow'];
+  if (allow?.chord === 'Alt+Shift+Y' && allow.bare === 'Y') {
+    for (var id of Object.keys(next)) {
+      if (next[id]?.bare === 'Enter' || next[id]?.chord === 'Enter') return next;
+    }
+    next['perm.allow'] = { chord: allow.chord, bare: 'Enter' };
   }
   return next;
 }

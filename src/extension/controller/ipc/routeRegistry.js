@@ -23,6 +23,9 @@ import * as pc from '../permissions/permissionController.js';
 import * as qc from '../questions/questionController.js';
 import * as tm from '../terminal/terminalController.js';
 import * as ha from '../host/hostActionsController.js';
+import * as baseUsage from '../../manager/agent/baseUsage.js';
+import * as conversion from '../../manager/chats/attachmentConversion.js';
+import * as speech from '../../manager/dictation/transcribeAttachment.js';
 import * as dt from '../dictation/dictationController.js';
 import * as tt from '../tts/ttsController.js';
 import * as sh from '../shortcuts/shortcutsController.js';
@@ -51,6 +54,10 @@ function routeStopChat(ctx) {
 
 function routeQuestionResponse(ctx) {
   qc.handleQuestionResponse(ctx.message);
+}
+
+function routePermissionMode(ctx) {
+  pc.handlePermissionMode(ctx.message, ctx.webview);
 }
 
 function routePermissionResponse(ctx) {
@@ -347,6 +354,7 @@ var IPC_ROUTE_TABLE = {
   startChat: routeStartChat,
   stopChat: routeStopChat,
   questionResponse: routeQuestionResponse,
+  permissionMode: routePermissionMode,
   permissionResponse: routePermissionResponse,
   clearPermissionDecision: routeClearPermissionDecision,
   showAlert: routeShowAlert,
@@ -405,6 +413,9 @@ var IPC_ROUTE_TABLE = {
   getVscodeBrowserState: routeGetVscodeBrowserState,
   startDictation: routeStartDictation,
   stopDictation: routeStopDictation,
+  getBaseUsage: baseUsage.handleBaseUsage,
+  convertAttachment: conversion.convert,
+  transcribeAttachment: speech.handleTranscription,
   getSttState: routeGetSttState,
   toggleStt: routeToggleStt,
   prepareSttModel: routePrepareSttModel,

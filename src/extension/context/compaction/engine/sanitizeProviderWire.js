@@ -112,6 +112,7 @@ export function sanitizeProviderWireWithMap(messages, providerCaps) {
     if (m.thoughtSignature) clean.thoughtSignature = m.thoughtSignature;
     if (m.thinkingKey) clean.thinkingKey = m.thinkingKey;
     if (Array.isArray(m.images) && m.images.length > 0) clean.images = m.images.slice();
+    if (m.role === 'user' && m.attachments?.length) clean.attachments = m.attachments.slice();
     if (m.image && !clean.images) clean.images = [m.image];
 
     if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
@@ -153,6 +154,7 @@ export function sanitizeProviderWireWithMap(messages, providerCaps) {
     var prevOut = sanitized.length > 0 ? sanitized[sanitized.length - 1] : null;
     if (mergeConsecutiveUsers && prevOut && prevOut.role === 'user' && clean.role === 'user') {
       prevOut.content = String(prevOut.content || '') + '\n\n' + String(clean.content || '');
+      if (clean.attachments?.length) prevOut.attachments = (prevOut.attachments || []).concat(clean.attachments);
       if (Array.isArray(clean.images) && clean.images.length > 0) {
         prevOut.images = (prevOut.images || []).concat(clean.images);
       }

@@ -1,3 +1,6 @@
+import * as bu from '../chats/baseUsage.js';
+import * as ca from '../chats/composerAttachments.js';
+import * as ru from '../chats/requestUsage.js';
 import * as ds from '../dashboard/dashboardState.js';
 
 function openModelList(event) {
@@ -9,9 +12,19 @@ function openModelList(event) {
 
 // Keep selection feedback outside the transcript so a history refresh cannot erase it.
 export function syncChatModel(chat, model, provider, attempted) {
+  ca.refreshAttachments(chat, model, provider);
   var modality = ds.blockedChatModality(model, provider);
   var blocked = Boolean(modality);
   if (chat?.input) chat.input.placeholder = ds.getPromptPlaceholder(model, provider);
+  var cache = chat?.container?.querySelector?.('.cr-cache-hit');
+  if (cache && chat.S) {
+    var selected = provider || ds.getDashboardProvider() || chat.conversation?.provider || '';
+    if (chat.S.latestRequest?.provider !== selected) chat.S.latestRequest = null;
+    chat.usageProvider = selected;
+    cache.hidden = ['image', 'video'].includes(ds.getPromptModality(model, provider));
+    bu.requestBase(chat, cache.hidden || blocked);
+    ru.displayCache(chat);
+  }
   var notice = chat?.modelNotice;
   if (!notice) return blocked;
   notice.hidden = !blocked;

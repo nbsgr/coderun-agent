@@ -1,10 +1,26 @@
+import * as endpoint from './providerEndpoint.js';
 import * as mf from './modelDiscoveryFailure.js';
 import { handleApiResponseError, safeReadJson } from '../agents/config/utils.js';
 import { getProviderTimeout, getProviderStreamIdleTimeout } from './modelClassifier.js';
 import { createCompositeTimeoutSignal, iterSseJsonEvents } from './providerUtils.js';
 
+export function applyAnthropicTools(body, tools) {
+  if (tools && tools.length) {
+    var anthropicTools = [];
+    for (var ti = 0; ti < tools.length; ti++) {
+      var t = tools[ti];
+      anthropicTools.push({
+        name: t.function ? t.function.name : t.name,
+        description: t.function ? t.function.description : t.description,
+        input_schema: t.function ? t.function.parameters : (t.parameters || { type: 'object', properties: {} })
+      });
+    }
+    body.tools = anthropicTools;
+  }
+}
+
 export async function* chat(config, messages, tools, reqOpts) {
-  var baseUrl = (config.baseUrl || 'https://api.anthropic.com/v1').replace(/\/+$/, '');
+  var baseUrl = endpoint.base(config.baseUrl || 'https://api.anthropic.com/v1');
   var url = baseUrl + '/messages';
   var headers = {
     'Content-Type': 'application/json',
@@ -27,6 +43,11 @@ export async function* chat(config, messages, tools, reqOpts) {
     }
   }
 
+  for (var entry of chatMessages) {
+    for (var doc of entry.attachments || []) {
+      if (doc.file_id) headers['anthropic-beta'] = 'files-api-2025-04-14';
+    }
+  }
   var body = {
     model: config.model,
     max_tokens: config.maxTokens || 4096,
@@ -34,18 +55,7 @@ export async function* chat(config, messages, tools, reqOpts) {
     stream: true
   };
   if (systemParts.length > 0) body.system = systemParts.join('\n\n');
-  if (tools && tools.length) {
-    var anthropicTools = [];
-    for (var ti = 0; ti < tools.length; ti++) {
-      var t = tools[ti];
-      anthropicTools.push({
-        name: t.function ? t.function.name : t.name,
-        description: t.function ? t.function.description : t.description,
-        input_schema: t.function ? t.function.parameters : (t.parameters || { type: 'object', properties: {} })
-      });
-    }
-    body.tools = anthropicTools;
-  }
+  applyAnthropicTools(body, tools);
 
   var timeoutMs = getProviderTimeout(config);
   var idleTimeoutMs = getProviderStreamIdleTimeout(config);
@@ -103,7 +113,7 @@ export async function listModels(config) {
   ];
 
   if (config.provider && config.provider.startsWith('compatible')) {
-    var baseUrl = (config.baseUrl || 'https://api.anthropic.com/v1').replace(/\/+$/, '');
+    var baseUrl = endpoint.base(config.baseUrl || 'https://api.anthropic.com/v1');
     var url = baseUrl + '/models';
     var headers = {
       'anthropic-version': '2023-06-01'
@@ -120,10 +130,10 @@ export async function listModels(config) {
       }
       var data = await safeReadJson(res, 'Anthropic');
       var models = [];
-      if (data.data) {
-        for (var i = 0; i < data.data.length; i++) {
-          models.push(data.data[i].id || data.data[i].name);
-        }
+      var entries = Array.isArray(data) ? data : data.data || data.models || [];
+      for (var item of entries) {
+        if (typeof item === 'string') models.push(item);
+        else if (item?.id || item?.name) models.push({ ...item, id: item.id || item.name, raw: item });
       }
       return models.length ? models : defaultModels;
     } catch (e) {
@@ -181,7 +191,7 @@ function extractAnthropicThinkingSignature(msg) {
   return '';
 }
 
-function convertMessages(messages) {
+export function convertMessages(messages) {
   var converted = [];
   for (var i = 0; i < messages.length; i++) {
     var m = messages[i];
@@ -202,8 +212,13 @@ function convertMessages(messages) {
 
     var hasToolCalls = m.role === 'assistant' && m.tool_calls && m.tool_calls.length;
     var thinkingSig = extractAnthropicThinkingSignature(m);
-    if ((rawImages && rawImages.length) || hasToolCalls || thinkingSig) {
+    if ((rawImages && rawImages.length) || hasToolCalls || thinkingSig || m.attachments?.length) {
       var blocks = [];
+      for (var file of m.attachments || []) {
+        var source = file.file_id ? { type: 'file', file_id: file.file_id } :
+          { type: 'base64', media_type: 'application/pdf', data: file.file_data.split(',')[1] };
+        blocks.push({ type: 'document', source });
+      }
       if (thinkingSig) {
         blocks.push({ type: 'thinking', thinking: m.thinking, signature: thinkingSig });
       }
@@ -270,13 +285,13 @@ function parseChunk(data, toolState) {
     var antCached = Number(data.message.usage.cache_read_input_tokens || 0) + Number(data.message.usage.cache_creation_input_tokens || 0);
     var antPromptTokens = Number(data.message.usage.input_tokens || 0) + antCached;
     var antOutputTokens = Number(data.message.usage.output_tokens || 0);
-    result.usage = {
-      prompt_tokens: antPromptTokens,
-      cached_input_tokens: antCached
-    };
+    result.usage = {};
+    if (Number.isFinite(data.message.usage.input_tokens)) result.usage.prompt_tokens = antPromptTokens;
+    var cacheRead = data.message.usage.cache_read_input_tokens;
+    if (Number.isFinite(cacheRead) && cacheRead >= 0) result.usage.cached_input_tokens = cacheRead;
     if (antOutputTokens > 0) {
       result.usage.completion_tokens = antOutputTokens;
-      result.usage.total_tokens = antPromptTokens + antOutputTokens;
+      if (result.usage.prompt_tokens !== undefined) result.usage.total_tokens = antPromptTokens + antOutputTokens;
     }
   } else if (data.type === 'message_delta' && data.usage) {
     result.usage = {};

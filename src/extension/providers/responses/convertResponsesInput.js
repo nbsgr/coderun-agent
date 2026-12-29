@@ -28,7 +28,8 @@ function convertUserMessageContent(msg) {
   var hasRawImages = Boolean(rawImages && rawImages.length > 0);
   var isArrayContent = Array.isArray(msg.content);
 
-  if (!hasRawImages && !isArrayContent) {
+  var files = Array.isArray(msg.attachments) ? msg.attachments : [];
+  if (!hasRawImages && !isArrayContent && !files.length) {
     return stringifySafeValue(msg.content);
   }
 
@@ -64,6 +65,13 @@ function convertUserMessageContent(msg) {
     }
   }
 
+  for (var file of files) {
+    if (file.file_id) {
+      parts.push({ type: 'input_file', file_id: file.file_id });
+    } else if (file.file_data) {
+      parts.push({ type: 'input_file', filename: file.filename, file_data: file.file_data });
+    }
+  }
   return parts.length > 0 ? parts : '';
 }
 

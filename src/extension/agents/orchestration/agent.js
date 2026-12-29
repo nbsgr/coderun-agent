@@ -38,6 +38,9 @@ export async function runAgent(message, model, workspace, history, config, sendE
     v2CompactionRecord: options.v2CompactionRecord || null,
     compactionEngine: options.compactionEngine || '',
     compactionSettings: options.compactionSettings || null,
+    shareAttachments: options.shareAttachments,
+    uploadAttachments: options.uploadAttachments,
+    attachments: options.attachments,
     images: options.image ? [options.image] : (options.images || [])
   });
 }

@@ -844,6 +844,8 @@ export function saveConversationMessage(convId, role, content, extra) {
   if (extra.sources) message.sources = extra.sources;
   if (extra.image) message.image = extra.image;
   if (extra.images) message.images = extra.images;
+  if (extra.imageNames) message.imageNames = extra.imageNames;
+  if (extra.attachments) message.attachments = extra.attachments;
   if (extra.media) message.media = extra.media;
   if (extra.tool_calls) message.tool_calls = extra.tool_calls;
   if (extra.tool_call_id) message.tool_call_id = extra.tool_call_id;

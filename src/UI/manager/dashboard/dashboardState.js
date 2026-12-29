@@ -11,7 +11,7 @@ export var PROVIDER_DEFAULT_URLS = {
   ollama: "http://localhost:11434/v1",
   openai: "https://api.openai.com/v1",
   anthropic: "https://api.anthropic.com/v1",
-  gemini: "https://generativelanguage.googleapis.com/v1beta/openai/",
+  gemini: "https://generativelanguage.googleapis.com/v1beta",
   openrouter: "https://openrouter.ai/api/v1",
   xai: "https://api.x.ai/v1",
   groq: "https://api.groq.com/openai/v1",
@@ -21,7 +21,8 @@ export var API_TYPE_LABELS = {
   openai: 'Compatible',
   'openai-responses': 'Responses',
   anthropic: 'Anthropic',
-  gemini: 'Gemini'
+  'gemini-chat': 'Gemini Chat Completions',
+  gemini: 'Gemini Native'
 };
 
 // Format display label for saved provider dropdowns using Open/Closed lookup

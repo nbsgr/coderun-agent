@@ -1,3 +1,5 @@
+import * as compact from '../../manager/chats/compactionStatus.js';
+import * as meter from '../../manager/chats/contextUsage.js';
 // chatHostController.js
 // Subscribes to extension host IPC messages and dispatches chat lifecycle notifications.
 // Pure functions, traditional function declarations only.
@@ -11,6 +13,32 @@ import * as ck from '../../manager/diffs/checkpointRenderer.js';
 
 export function handleWindowMessage(event) {
   var message = event.data || {};
+  var ev = message.type === 'agentEvent' ? message.event : message;
+  if (ev?.type === 'compactionProgress') {
+    compact.update(ev, window._chatCtxRegistry?.[ev.conversationId] || window._activeChatCtx);
+    return;
+  }
+  if (ev?.type === 'usage' && ev.agentType === 'subagent') {
+    var id = ev.rootSessionId || ev.parentSessionId;
+    var chat = window._chatCtxRegistry?.[id];
+    if (!chat && window._activeChatCtx?.convId === id) chat = window._activeChatCtx;
+    var conversation = chat?.conversation;
+    if (!conversation && id) {
+      for (var item of window.getDashboardConversations?.() || []) {
+        if (item.id === id) conversation = item;
+      }
+    }
+    if (chat || conversation) {
+      var usage = meter.addChild(chat?.S?.sessionUsage || conversation?.usage || {}, ev);
+      if (conversation) conversation.usage = usage;
+      if (chat?.S) {
+        chat.S.sessionUsage = usage;
+        cx.updateUsageDisplay(chat, usage);
+      }
+      if (ev.requestComplete) window.updateConversationUsage?.(id, usage);
+    }
+    return;
+  }
   if (message.type === "agentEvent" && window.activeChatStreamCallback) {
     window.activeChatStreamCallback(message.event);
   }
@@ -73,15 +101,19 @@ export function handleWindowMessage(event) {
   }
 
   if (message.type === 'compactCheckpoint' && message.checkpoint) {
-    ck.applyCompactCheckpointMessage(message, window._activeChatCtx);
+    ck.applyCompactCheckpointMessage(message, window._chatCtxRegistry?.[message.conversationId] || window._activeChatCtx);
   }
 
-  if (message.type === 'compactError') {
-    var cBtnErr = document.querySelector('#cr-compact-btn');
-    if (cBtnErr) {
-      cBtnErr.disabled = false;
-      cBtnErr.textContent = '📦 Compact Conversation';
+  if (message.type === 'compactError' || message.type === 'compactUnchanged') {
+    var target = window._chatCtxRegistry?.[message.conversationId] || window._activeChatCtx;
+    if (message.conversationId && target?.convId !== message.conversationId) return;
+    var root = target?.container || document;
+    var hint = root.querySelector('.cr-compact-result');
+    if (message.context && target?.S) {
+      target.S.sessionUsage = { ...target.S.sessionUsage, currentContext: message.context };
+      cx.updateUsageDisplay(target, target.S.sessionUsage);
     }
+    if (hint) hint.textContent = message.reason || message.error || 'Could not compact this conversation.';
   }
 
   if (message.type === 'mediaDataResult') {

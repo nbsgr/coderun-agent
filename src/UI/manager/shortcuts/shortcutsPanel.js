@@ -118,7 +118,7 @@ function renderPanelShell() {
         '<div class="cr-shortcuts-pref-row">' +
           '<div class="cr-shortcuts-pref-text">' +
             '<strong>Single-key quick approvals when not typing</strong>' +
-            '<span>Use Y / N / A / D and 1–9 when no text field is focused</span>' +
+            '<span>Use quick permission keys and 1–9 when no text field is focused</span>' +
           '</div>' +
           '<label class="cr-switch sm" title="Toggle single-key quick approvals">' +
             '<input type="checkbox" id="crPrefAllowBareKeys" class="cr-switch-input" ' + (snap.prefs.allowBarePermissionKeys ? 'checked' : '') + ' />' +

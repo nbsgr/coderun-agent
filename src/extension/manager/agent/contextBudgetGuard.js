@@ -1,7 +1,9 @@
+import * as progress from './compactionProgress.js';
 // contextBudgetGuard.js
 // Guards context limits via turn-boundary compaction, oversized tool trimming, and paired group eviction.
 // Pure functions, traditional function declarations only.
 
+import * as attachmentPolicy from '../../providers/attachmentPolicy.js';
 import { sanitizeMessageSequence } from '../../agents/prompt/promptBuilder.js';
 import { buildCompactCheckpoint, shouldAutoCompact } from '../../context/session/compactionManager.js';
 import * as te from './tokenEstimator.js';
@@ -160,14 +162,19 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
     }
     var caps = pct.resolveProviderCapabilities(cfg.provider, cfg.model, cfg);
     var prevRecBefore = sessionCtx.v2CompactionRecord || null;
-    var proj = bw.buildWireMessages(
-      sessionCtx.immutableUiMessages,
-      prevRecBefore,
-      v2Budget,
-      { systemPromptText: String(sysMsg.content || ''), fixedTaxTokens: sysTax + toolsTax },
-      null,
-      caps
-    );
+    var source = sessionCtx.immutableUiMessages.slice();
+    attachmentPolicy.filterHistory(source, cfg);
+    var activity = progress.createProgress(sessionId, sessionCtx.compactionEvent || sendEvent);
+    try {
+      var proj = bw.buildWireMessages(source, prevRecBefore, v2Budget, {
+        systemPromptText: String(sysMsg.content || ''), progress: activity,
+        toolCount: activeToolDefinitions?.length || 0, fixedTaxTokens: sysTax + toolsTax
+      }, null, caps);
+    } catch (error) {
+      activity.finish();
+      throw error;
+    }
+    if (proj.status === 'below_trigger' || !proj.wire?.length) activity.finish();
     if (proj.status === 'below_trigger') {
       sessionCtx.v2CompactionRecord = proj.nextRecord;
       if (Array.isArray(sessionCtx.activeRuntimeNotices) && sessionCtx.activeRuntimeNotices.length > 0) {
@@ -181,6 +188,7 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
       };
     }
     if (proj.wire && proj.wire.length > 0) {
+      sendEvent ||= sessionCtx.compactionEvent;
       var activeNotices = collectActiveRuntimeNotices(list, sessionCtx);
       if (proj.origByWireId) {
         sessionCtx._wireIdToOrigId = Object.assign(sessionCtx._wireIdToOrigId || {}, proj.origByWireId);
@@ -214,16 +222,16 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
       );
       sessionCtx.v2CompactionRecord = proj.nextRecord;
       if (proj.nextRecord && sessionCtx.extensionContext && sessionId) {
-        ccs.saveCompactionCheckpoint(sessionCtx.extensionContext, sessionId, proj.nextRecord).catch(function onV2InLoopErr(err) {
+        ccs.saveCompactionCheckpoint(sessionCtx.extensionContext, sessionId, ccs.scoped(proj.nextRecord, cfg)).catch(function onV2InLoopErr(err) {
           console.warn('[COMPACTION] Failed saving unified external checkpoint:', err ? err.message : err);
-        });
-      }
+        }).finally(activity.finish);
+      } else activity.finish();
       if (proj.nextRecord && uh.shouldArchiveImmutableUiHistory(sessionCtx) && typeof sessionCtx.flushLiveArchiveAndPrune === 'function') {
         sessionCtx.flushLiveArchiveAndPrune(sessionCtx, proj.nextRecord).catch(function onArchivePruneErr(pruneErr) {
           console.debug('[COMPACTION] Async marathon mirror prune skipped:', pruneErr ? pruneErr.message : pruneErr);
         });
       }
-      if (frontiersAdvanced && typeof sendEvent === 'function') {
+      if (frontiersAdvanced && compactedNow && typeof sendEvent === 'function') {
         sendEvent({
           type: 'compactCheckpoint',
           conversationId: sessionId || '',
@@ -318,68 +326,74 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
     return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
   }
 
-  var nextNum = 1;
-  if (prevCp && prevCp.id) {
-    var parsedNum = parseInt(String(prevCp.id).replace('cp', ''), 10);
-    if (!isNaN(parsedNum) && parsedNum > 0) nextNum = parsedNum + 1;
-  }
+  var legacy = progress.createProgress(sessionId, sendEvent);
+  legacy.start();
+  try {
+    var nextNum = 1;
+    if (prevCp && prevCp.id) {
+      var parsedNum = parseInt(String(prevCp.id).replace('cp', ''), 10);
+      if (!isNaN(parsedNum) && parsedNum > 0) nextNum = parsedNum + 1;
+    }
 
-  var cpArg = prevCp ? Object.assign({}, prevCp, { _incrementalSlice: true }) : null;
-  var checkpoint = buildCompactCheckpoint(sliceToCompact, nextNum, cpArg);
-  if (!checkpoint || !checkpoint.content) {
-    return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
-  }
+    var cpArg = prevCp ? Object.assign({}, prevCp, { _incrementalSlice: true }) : null;
+    var checkpoint = buildCompactCheckpoint(sliceToCompact, nextNum, cpArg);
+    if (!checkpoint || !checkpoint.content) {
+      return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
+    }
 
-  var tailMessages = list.slice(splitEnd);
-  var rebuilt = [list[0]];
-  if (tailMessages.length > 0 && tailMessages[0] && tailMessages[0].role === 'user' && !String(tailMessages[0].content || '').startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
-    var origTailUserContent = typeof tailMessages[0]._originalUserContent === 'string'
-      ? tailMessages[0]._originalUserContent
-      : String(tailMessages[0].content || '');
-    var mergedUser = Object.assign({}, tailMessages[0], {
-      kind: tailMessages[0].kind || 'user',
-      content: checkpoint.content + '\n\n' + origTailUserContent,
-      _hasCompactedCheckpointPrefix: true,
-      _originalUserContent: origTailUserContent
-    });
-    rebuilt.push(mergedUser);
-    rebuilt = rebuilt.concat(tailMessages.slice(1));
-  } else {
-    rebuilt.push({ role: 'user', kind: 'checkpoint', content: checkpoint.content, _isCompactedCheckpoint: true });
-    rebuilt = rebuilt.concat(tailMessages);
-  }
-  var cleanRebuilt = sanitizeMessageSequence(rebuilt);
-  var postCompactEst = te.estimatePromptTokens(cleanRebuilt, activeToolDefinitions);
-  if (prevCp && postCompactEst >= preEst && !overTurnThreshold) {
-    return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
-  }
-  list.length = 0;
-  for (var r = 0; r < cleanRebuilt.length; r++) {
-    list.push(cleanRebuilt[r]);
-  }
+    var tailMessages = list.slice(splitEnd);
+    var rebuilt = [list[0]];
+    if (tailMessages.length > 0 && tailMessages[0] && tailMessages[0].role === 'user' && !String(tailMessages[0].content || '').startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
+      var origTailUserContent = typeof tailMessages[0]._originalUserContent === 'string'
+        ? tailMessages[0]._originalUserContent
+        : String(tailMessages[0].content || '');
+      var mergedUser = Object.assign({}, tailMessages[0], {
+        kind: tailMessages[0].kind || 'user',
+        content: checkpoint.content + '\n\n' + origTailUserContent,
+        _hasCompactedCheckpointPrefix: true,
+        _originalUserContent: origTailUserContent
+      });
+      rebuilt.push(mergedUser);
+      rebuilt = rebuilt.concat(tailMessages.slice(1));
+    } else {
+      rebuilt.push({ role: 'user', kind: 'checkpoint', content: checkpoint.content, _isCompactedCheckpoint: true });
+      rebuilt = rebuilt.concat(tailMessages);
+    }
+    var cleanRebuilt = sanitizeMessageSequence(rebuilt);
+    var postCompactEst = te.estimatePromptTokens(cleanRebuilt, activeToolDefinitions);
+    if (prevCp && postCompactEst >= preEst && !overTurnThreshold) {
+      return { compacted: false, checkpoint: null, keptTailCount: 0, estimatedTokens: preEst };
+    }
+    list.length = 0;
+    for (var r = 0; r < cleanRebuilt.length; r++) {
+      list.push(cleanRebuilt[r]);
+    }
 
-  var keptTailCount = tailMessages.length;
-  if (sessionCtx) {
-    sessionCtx.compactCheckpoint = checkpoint;
-    sessionCtx.contextCompacted = true;
-  }
-  if (typeof sendEvent === 'function') {
-    sendEvent({
-      type: 'compactCheckpoint',
-      conversationId: sessionId || '',
+    var keptTailCount = tailMessages.length;
+    if (sessionCtx) {
+      sessionCtx.compactCheckpoint = checkpoint;
+      sessionCtx.contextCompacted = true;
+    }
+    if (typeof sendEvent === 'function') {
+      sendEvent({
+        type: 'compactCheckpoint',
+        conversationId: sessionId || '',
+        checkpoint: checkpoint,
+        keptTailCount: keptTailCount,
+        estimatedTokens: postCompactEst,
+        auto: true
+      });
+    }
+
+    return {
+      compacted: true,
       checkpoint: checkpoint,
       keptTailCount: keptTailCount,
-      estimatedTokens: postCompactEst,
-      auto: true
-    });
+      estimatedTokens: postCompactEst
+    };
+  } finally {
+    legacy.finish();
   }
-
-  return {
-    compacted: true,
-    checkpoint: checkpoint,
-    keptTailCount: keptTailCount,
-    estimatedTokens: postCompactEst
-  };
 }
 
 export function evictOldestTurnOrToolGroup(list, startIndex) {
@@ -492,7 +506,7 @@ export function maybeCompactAfterTurnComplete(messages, activeToolDefinitions, s
     learnedCap: sessionCtx.learnedContextCap || 0,
     suppressWarning: true
   }, sessionCtx.compactionSettings || {})).budget;
-  var availableBudget = Math.max(1024, reqBudget.effectiveInputLimit || modelWindow);
+  var availableBudget = Math.max(1, reqBudget.effectiveInputLimit || modelWindow);
   var reportedCallTokens = Number(sessionCtx.lastRequestContextTokens || 0);
   var postEstTokens = te.estimatePromptTokens(messages, activeToolDefinitions);
   var measuredFill = Math.max(reportedCallTokens, postEstTokens);

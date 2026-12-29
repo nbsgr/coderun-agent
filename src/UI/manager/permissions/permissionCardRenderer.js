@@ -12,6 +12,12 @@ import * as up from './unifiedPermissionCardRenderer.js';
 // PERMISSION REQUEST & GLOBAL CONTROLS RENDERER
 // ==========================================
 
+function markResolved(actions) {
+  var card = actions.closest?.('.cr-permission-section, .cr-permission-card');
+  var heading = card?.querySelector?.('.cr-permission-prompt-title, .cr-permission-title');
+  if (heading) heading.textContent = 'Permission decision';
+}
+
 export function settlePendingPermissionById(chatCtx, id, statusLabel, owner) {
   if (!chatCtx || !id) return;
   if (chatCtx.permissionQueue && chatCtx.permissionQueue.length) {
@@ -32,6 +38,7 @@ export function settlePendingPermissionById(chatCtx, id, statusLabel, owner) {
   }
   var actionsEl = chatCtx.msgList ? chatCtx.msgList.querySelector(cx.escapeIdSelector('actions-', id)) : null;
   if (actionsEl && actionsEl.querySelector('button[data-action]')) {
+    markResolved(actionsEl);
     actionsEl.innerHTML = '<span class="cr-permission-status ' + (statusLabel?.startsWith('✓') ? 'allowed' : 'denied') + '">' + cx.esc(statusLabel || '✗ Denied') + '</span>';
   }
   updateAgentControlsPanel(chatCtx);
@@ -47,6 +54,7 @@ export function clearAllPendingControls(chatCtx, statusLabel) {
       if (qItem && qItem.id && chatCtx.msgList) {
         var actionsEl = chatCtx.msgList.querySelector(cx.escapeIdSelector('actions-', qItem.id));
         if (actionsEl && actionsEl.querySelector('button[data-action]')) {
+          markResolved(actionsEl);
           actionsEl.innerHTML = '<span class="cr-permission-status denied">' + cx.esc(statusLabel || '✗ Cancelled') + '</span>';
         }
       }
@@ -57,6 +65,7 @@ export function clearAllPendingControls(chatCtx, statusLabel) {
     for (var lbi = 0; lbi < leftoverAllowBtns.length; lbi++) {
       var actBox = leftoverAllowBtns[lbi].closest('.cr-permission-actions');
       if (actBox) {
+        markResolved(actBox);
         actBox.innerHTML = '<span class="cr-permission-status denied">' + cx.esc(statusLabel || '✗ Cancelled') + '</span>';
       }
     }
@@ -105,6 +114,7 @@ export function resolvePermissionItem(chatCtx, id, act, toolFallback) {
     : (isAllow ? '✓ Allowed' : '✗ Denied');
 
   if (actionsEl && !awaitingHost) {
+    markResolved(actionsEl);
     actionsEl.innerHTML = '<span class="cr-permission-status ' + (isAllow ? 'allowed' : 'denied') + '">' + label + '</span>';
   }
 
@@ -225,6 +235,7 @@ export function updateAgentControlsPanel(chatCtx) {
         var targetId = targetBtn.getAttribute('data-id');
         resolvePermissionItem(chatCtx, targetId, act);
       }
+      buttons[bi].disabled = Boolean(activePerm?.submitted);
       buttons[bi].onclick = onControlBtnClick;
     }
 

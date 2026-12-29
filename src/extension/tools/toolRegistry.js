@@ -13,6 +13,16 @@ var _aliasMap = Object.create(null);
 var _ambiguousAliases = Object.create(null);
 var _definitions = [];
 var _dirty = true;
+var notifyDefinitionsChanged;
+
+export function onDefinitionsChanged(listener) {
+  notifyDefinitionsChanged = listener;
+}
+
+function invalidateDefinitions() {
+  _dirty = true;
+  if (notifyDefinitionsChanged) notifyDefinitionsChanged();
+}
 var _middleware = [];
 var _disabledBuiltinMap = Object.create(null);
 
@@ -25,7 +35,7 @@ export function setDisabledBuiltinTools(disabledList) {
       }
     }
   }
-  _dirty = true;
+  invalidateDefinitions();
 }
 
 export function isBuiltinToolDisabled(name) {
@@ -91,7 +101,7 @@ export function register(descriptor) {
   _aliasMap = rebuiltAliases.aliasMap;
   _ambiguousAliases = rebuiltAliases.ambiguousMap;
 
-  _dirty = true;
+  invalidateDefinitions();
   return true;
 }
 
@@ -102,7 +112,7 @@ export function unregister(name) {
   var rebuiltAliases = ag.rebuildToolAliasIndex(_tools);
   _aliasMap = rebuiltAliases.aliasMap;
   _ambiguousAliases = rebuiltAliases.ambiguousMap;
-  _dirty = true;
+  invalidateDefinitions();
   return true;
 }
 
@@ -185,7 +195,7 @@ export function execute(name, args, context) {
     }
   }
 
-  if ((tool.metadata && (tool.metadata.rootOnly || tool.metadata.category === 'subagent')) || canonicalName.indexOf('subagent') !== -1) {
+  if (isRootOnly(tool)) {
     if (context.agentType === 'subagent') {
       return validationErrorGenerator(canonicalName, ['Subagents cannot spawn or control other subagents.']);
     }
@@ -199,6 +209,12 @@ export function execute(name, args, context) {
   if (!validation.valid) return validationErrorGenerator(canonicalName, validation.errors);
 
   return executeWithMiddleware(canonicalName, tool, args, context);
+}
+
+function isRootOnly(tool) {
+  var metadata = tool.metadata || {};
+  return metadata.rootOnly || metadata.category === 'subagent'
+    || (metadata.category !== 'mcp' && tool.name.includes('subagent'));
 }
 
 export function get(name) {
@@ -405,7 +421,7 @@ export function getDefinitions(filterOptions) {
     for (var i = 0; i < _definitions.length; i++) {
       var dName = _definitions[i] && _definitions[i].function ? _definitions[i].function.name : '';
       var toolObj = get(dName);
-      if (isSubagent && toolObj && ((toolObj.metadata && (toolObj.metadata.rootOnly || toolObj.metadata.category === 'subagent')) || toolObj.name.indexOf('subagent') !== -1)) {
+      if (isSubagent && toolObj && isRootOnly(toolObj)) {
         continue;
       }
       if (excludeMedia && toolObj && toolObj.metadata && toolObj.metadata.category === 'media') {
@@ -634,7 +650,7 @@ export function clear() {
   _aliasMap = Object.create(null);
   _ambiguousAliases = Object.create(null);
   _definitions = [];
-  _dirty = true;
+  invalidateDefinitions();
   _middleware = [];
 }
 

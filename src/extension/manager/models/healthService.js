@@ -4,6 +4,7 @@
 
 import * as mf from '../../providers/modelDiscoveryFailure.js';
 import * as cf from '../../agents/config/config.js';
+import * as inputs from '../../providers/inputCapabilities.js';
 import * as pm from '../../providers/providerManager.js';
 import * as sm from '../../repository/models/selectedModelStore.js';
 import * as hc from './healthCache.js';
@@ -52,6 +53,10 @@ async function executeHealthCheck(cfg) {
     if ((!models || !models.length) && cfg.model) {
       models = [{ id: cfg.model }];
     }
+    for (var i = 0; i < models.length; i++) {
+      if (typeof models[i] === 'string') models[i] = { id: models[i] };
+    }
+    inputs.registerModels(cfg, models);
     var onlineResult = {
       statusBar: {
         text: '$(comment-discussion) CodeRun (Online)',

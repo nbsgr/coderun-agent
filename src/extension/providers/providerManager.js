@@ -34,6 +34,7 @@ function createCompatibleResponsesProvider() {
 var COMPATIBLE_API_ADAPTERS = {
   anthropic: providerAnthropic,
   gemini: providerGemini,
+  'gemini-chat': providerGemini,
   'openai-responses': createCompatibleResponsesProvider()
 };
 

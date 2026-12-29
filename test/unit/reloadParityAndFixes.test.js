@@ -404,7 +404,7 @@ async function verifyToolAndAgentRemediation(ctx) {
   console.log('✓ Vector 107 Passed: Sandbox search, browser context/tools, subagent modes, MCP memory isolation & verified execution reports validated.');
 }
 
-// Verify full tool call/args/output persistence, actionLog restore, Permission Required heading, streaming input refresh & URI sanitization
+// Verify full tool call/args/output persistence, actionLog restore, Permission decision heading, streaming input refresh & URI sanitization
 async function verifyFullPersistenceAndScreenshotParity(ctx) {
   console.log('--- TEST 108: Full Tool Persistence Mirror, Streaming Input Fix, ActionLog Restore & Portable Media URIs ---');
 
@@ -471,7 +471,7 @@ async function verifyFullPersistenceAndScreenshotParity(ctx) {
   assert.strictEqual(sanitizedConvs[0].messages[0].result.media.webviewUri, undefined, 'mediaUriSanitizer removes transient result.media.webviewUri');
   assert.ok(sanitizedConvs[0].messages[0].result.media.filePath.endsWith('shot_108.png'), 'mediaUriSanitizer retains portable canonical filePath');
 
-  // 4. Verify live streaming partial Tool Input stub updates on full args + reload restores actionLog & "Permission Required"
+  // 4. Verify live streaming partial Tool Input stub updates on full args + reload restores actionLog & "Permission decision"
   var origWin = globalThis.window;
   var origDoc = globalThis.document;
   var origCss = globalThis.CSS;
@@ -511,7 +511,7 @@ async function verifyFullPersistenceAndScreenshotParity(ctx) {
     assert.ok(updatedArgsText.indexOf('https://api.github.com/zen') !== -1, 'updateToolCard replaces partial JSON string input with parsed full args');
     assert.strictEqual(updatedSub.textContent, 'https://api.github.com/zen', 'updateToolCard populates MCP URL subtitle');
 
-    // Verify reload renders identical Tool Input + Action Log + Tool Output + Permission Required ("✓ Allowed")
+    // Verify reload renders identical Tool Input + Action Log + Tool Output + Permission decision ("✓ Allowed")
     var reloadMsgList108 = createDeepMockElement('div', 'cr-msg-list');
     var reloadCtx108 = { convId: 'conv_108', S: { toolCards: {}, _terminalCards: {}, _terminalCardOrder: [], _toolQueue: [], _toolIdCounter: 0 } };
     hl.loadHistory(reloadCtx108, reloadMsgList108, [
@@ -545,7 +545,8 @@ async function verifyFullPersistenceAndScreenshotParity(ctx) {
     var reloadedActionLines = reloadMsgList108.querySelectorAll('.cr-tool-card-action-line');
     var reloadedPermSection = reloadMsgList108.querySelector('.cr-permission-section');
     assert.strictEqual(reloadedActionLines.length, 1, 'loadHistory restores actionLog line');
-    assert.ok(reloadedPermSection && reloadedPermSection.innerHTML.indexOf('Permission Required') !== -1, 'Reload keeps exact Permission Required title matching Screenshot 1');
+    assert.ok(reloadedPermSection && reloadedPermSection.innerHTML.indexOf('Permission decision') !== -1, 'Reload labels a settled permission as a decision');
+    assert.doesNotMatch(reloadedPermSection.innerHTML, /Permission Required/, 'Approved history must not look like a pending request');
     assert.ok(reloadedPermSection && reloadedPermSection.innerHTML.indexOf('cr-permission-actions') !== -1, 'Reload renders permission actions container');
     assert.ok(reloadedPermSection && reloadedPermSection.innerHTML.indexOf('✓ Allowed') !== -1, 'Reload restores ✓ Allowed badge');
   } finally {
@@ -555,7 +556,7 @@ async function verifyFullPersistenceAndScreenshotParity(ctx) {
     globalThis.requestAnimationFrame = origRaf;
   }
 
-  console.log('✓ Vector 108 Passed: Full tool persistence mirror, streaming input sync, actionLog restore, Permission Required UI & portable screenshot URIs verified.');
+  console.log('✓ Vector 108 Passed: Full tool persistence mirror, streaming input sync, actionLog restore, Permission decision UI & portable screenshot URIs verified.');
 }
 
 // Verify background terminal stop/exit, subagent launch completion, and cold-reload orphan reconciliation

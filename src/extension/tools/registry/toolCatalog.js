@@ -40,6 +40,8 @@ import { updatePlanTool } from '../planning/updatePlan.js';
 
 import { askQuestionTool } from '../interaction/askQuestion.js';
 import { speakTool } from '../interaction/speak.js';
+import * as recall from '../history/attachmentRecall.js';
+import * as selection from './selectTools.js';
 import { recallToolResultTool } from '../history/recallToolResult.js';
 
 import { generateImageTool } from '../media/generateImage.js';
@@ -598,6 +600,20 @@ export function getBuiltinToolDescriptors() {
       required: ['subagent_id']
     },
 
+    {
+      name: 'discover_tools', handler: selection.discover, category: 'planning', readOnly: true,
+      description: 'Search permitted tools by keyword and load matching schemas next request. Use for missing functionality.',
+      parameters: { query: { type: 'string' } }, required: ['query']
+    },
+    {
+      name: 'list_attachments', handler: recall.listAttachments, category: 'planning', readOnly: true, rootOnly: true,
+      description: 'List saved user attachments for this conversation and provider.', parameters: {}, required: []
+    },
+    {
+      name: 'recall_attachment', handler: recall.recallAttachment, category: 'planning', readOnly: true, rootOnly: true,
+      description: 'Retrieve one earlier same-provider attachment by ID for the next request.',
+      parameters: { id: { type: 'string' } }, required: ['id']
+    },
     {
       name: 'recall_tool_result',
       handler: recallToolResultTool,

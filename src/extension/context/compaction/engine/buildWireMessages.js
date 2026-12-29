@@ -136,7 +136,7 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
   var grewByTwoX = Boolean(!isTailHydratedHistory && lastCompactionLimit > 0 && budget.effectiveInputLimit >= (2 * lastCompactionLimit));
   var hasPriorCompaction = Boolean(prevRecord && !grewByTwoX && (
     (prevRecord.frontiers && (prevRecord.frontiers.reasoningSeq > 0 || prevRecord.frontiers.toolSeq > 0 || prevRecord.frontiers.narrationSeq > 0 || prevRecord.frontiers.foldSeq > 0)) ||
-    prevRecord.stepFoldUpToSeq > 0 ||
+    prevRecord.inlineCapped || prevRecord.stepFoldUpToSeq > 0 ||
     isTailHydratedHistory
   ));
 
@@ -149,7 +149,6 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
     stepFoldUpToSeq = Math.min(maxHistorySeq, Number(prevRecord.stepFoldUpToSeq) || 0);
   }
 
-  var signature = fixedTaxTokens + ':' + budget.effectiveInputLimit + ':' + budget.targetTokens;
   var activeGroup = activeGroupPreview;
   var counter = { deltaTokens: 0 };
 
@@ -173,12 +172,15 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
   var protectedTailStartSeq = computeProtectedTailStartSeq(activeGroup, budget, fixedTaxTokens, actualLedgerTokens);
 
   // Replay existing frontiers first; skip projection inline caps when history is completely below trigger without prior compaction
+  if (!hasPriorCompaction && initialCalTokens > budget.triggerTokens) fixedContext?.progress?.start();
   var effectiveInlineCap = (hasPriorCompaction || initialCalTokens > budget.triggerTokens) ? inlineCapChars : Infinity;
   if (frontiers.reasoningSeq > 0) {
     s1.applyStage1Reasoning(groups.filter(function upToR(g) { return g.endSeq <= frontiers.reasoningSeq || g.isActiveGroup; }), frontiers.reasoningSeq, caps, counter);
   }
   if (frontiers.toolSeq > 0 || hasPriorCompaction || initialCalTokens > budget.triggerTokens) {
+    var beforeTools = counter.deltaTokens;
     s2.applyStage2Tools(groups, frontiers.toolSeq, protectedTailStartSeq, effectiveInlineCap, counter);
+    var cappedTools = counter.deltaTokens < beforeTools;
   }
   if (frontiers.narrationSeq > 0) {
     s3.applyStage3Narration(groups, frontiers.narrationSeq, protectedTailStartSeq, counter);
@@ -200,6 +202,15 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
   }
 
   var runningCalibrated = Math.round((fixedTaxTokens + baselineRawHistory + counter.deltaTokens) * calRatio);
+  var beforeTokens = fixedContext?.manual && hasPriorCompaction ? runningCalibrated : initialCalTokens;
+  // Manual requests target the remaining history after replay. Keep the automatic
+  // safety limit and the same protected exchanges on the next request.
+  if (fixedContext?.manual) {
+    var fixed = Math.round(fixedTaxTokens * calRatio);
+    var target = fixed + Math.floor(Math.max(0, runningCalibrated - fixed) * 0.6);
+    budget = { ...budget, targetTokens: Math.min(budget.targetTokens, target) };
+  }
+  var signature = fixedTaxTokens + ':' + budget.effectiveInputLimit + ':' + budget.targetTokens;
   var needsCompaction = (runningCalibrated > budget.triggerTokens) || hasPriorCompaction;
 
   if (!needsCompaction) {
@@ -223,6 +234,7 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
 
   var stageMetrics = { stage1Saved: 0, stage2Saved: 0, stage3Saved: 0, stage4Saved: 0, activeFoldSaved: 0 };
   if (!alreadyUnreachable && runningCalibrated > budget.targetTokens) {
+    fixedContext?.progress?.start();
     var compStartTok = runningCalibrated;
 
     // Stage 1: Strip reasoning/thinking from completed turns first
@@ -335,11 +347,12 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
     stepFoldSnapshot: (stepFoldUpToSeq > 0 && latestStepFoldSnap)
       ? latestStepFoldSnap
       : ((stepFoldUpToSeq > 0 && prevStepSnap && prevStepSnap.upToSeq <= stepFoldUpToSeq) ? prevStepSnap : null),
+    inlineCapped: Boolean(!frontiers.toolSeq && cappedTools),
     lastEffectiveInputLimit: lastCompactionLimit || budget.effectiveInputLimit,
     lastMaxHistorySeq: maxHistorySeq,
     targetUnreachableSignature: (stillOverTarget && !emergencyStatus) ? signature : '',
     lastMetrics: Object.assign({
-      beforeTokens: initialCalTokens,
+      beforeTokens: beforeTokens,
       afterTokens: runningCalibrated
     }, stageMetrics)
   };
@@ -347,9 +360,21 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
   var finalProjected = assembleProjectedMessages(fixedContext, liveState, ledgerMsg, groups, frontiers.foldSeq);
   var statusLabel = emergencyStatus
     ? emergencyStatus
-    : (stillOverTarget ? (alreadyUnreachable ? 'target_unreachable_cached' : 'target_unreachable') : 'compacted');
+    : (stillOverTarget ? (alreadyUnreachable ? 'target_unreachable_cached' : 'target_unreachable') : (runningCalibrated < initialCalTokens ? 'compacted' : 'unchanged'));
 
   var finalMapped = sw.sanitizeProviderWireWithMap(finalProjected, caps);
+  // Store counts only. Do not duplicate message content or attachment data in checkpoints.
+  var snapshot = { messages: finalMapped.wire.length, tools: fixedContext?.toolCount,
+    users: 0, replies: 0, results: 0, images: 0, files: 0, instructions: false, summary: Boolean(ledgerMsg) };
+  for (var part of finalMapped.wire) {
+    if (part.role === 'system') snapshot.instructions = true;
+    if (part.role === 'tool') snapshot.results++;
+    if (part.role === 'user') snapshot.users++;
+    if (part.role === 'assistant') snapshot.replies++;
+    snapshot.images += part.images?.length || (part.image ? 1 : 0);
+    snapshot.files += part.attachments?.length || 0;
+  }
+  nextRecord.lastMetrics.snapshot = snapshot;
   var outResult = {
     wire: finalMapped.wire,
     origByWireId: finalMapped.origByWireId,
@@ -467,6 +492,7 @@ function runEmergencyStage6(groups, foldFrontierSeq, ledgerMsg, activeGroup, pro
             }
           }
         }
+        if (om.attachments) delete om.attachments;
         if (om.images) delete om.images;
         if (om.image) delete om.image;
         var oAfter = gh.estimateMessageRawTokens(om);
@@ -486,6 +512,7 @@ function runEmergencyStage6(groups, foldFrontierSeq, ledgerMsg, activeGroup, pro
         if (am.reasoning_content) delete am.reasoning_content;
         if (am.thinking) delete am.thinking;
         if (am.thought) delete am.thought;
+        if (am.attachments) delete am.attachments;
         if (am.images) delete am.images;
         if (am.image) delete am.image;
         if (typeof am.content === 'string' && am.content.length > 140) {

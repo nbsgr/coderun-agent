@@ -166,9 +166,9 @@ export function appendUserBubble(msgList, text, imgB64, timestamp) {
   if (welcome) welcome.remove();
   var row = cx.mk('div', 'cr-row cr-row--user');
   var bub = cx.mk('div', 'cr-user-bubble');
-  if (imgB64) {
+  for (var imageData of Array.isArray(imgB64) ? imgB64 : (imgB64 ? [imgB64] : [])) {
     var img = cx.mk('img', 'cr-attach-thumb');
-    img.src = String(imgB64).startsWith('data:') ? imgB64 : 'data:image/png;base64,' + imgB64;
+    img.src = String(imageData).startsWith('data:') ? imageData : 'data:image/png;base64,' + imageData;
     img.alt = 'attachment';
     bub.appendChild(img);
   }

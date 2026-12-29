@@ -512,7 +512,7 @@ export function buildSubagentDropdownCardHtml(subagent, isOpen) {
               '<span class="cr-subagent-token-sub">(Input: ' + (totalTokens.input || 0).toLocaleString() + ', Output: ' + (totalTokens.output || 0).toLocaleString() + ')' +
               (durationSec ? ' • ⏱ ' + durationSec + 's' : '') + '</span>' +
             '</span>' +
-            '<button type="button" class="cr-subagent-view-trace-link" data-subagent-id="' + ss.escHtml(agentId) + '">View Subagent Traces ↗</button>' +
+            '<button type="button" class="cr-subagent-view-trace-link" data-subagent-id="' + ss.escHtml(subagent.sessionId || subagent.trace?.sessionId || agentId) + '">View Subagent Traces ↗</button>' +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -638,7 +638,7 @@ export function buildSubagentExecutionChatHtml(subagent) {
           finalResponseHtml +
           tokenGaugeHtml +
           '<div class="cr-subagent-card-footer" style="margin-top:14px;padding-top:10px;border-top:1px solid #1e293b;">' +
-            '<button type="button" class="cr-subagent-view-trace-link" data-subagent-id="' + ss.escHtml(agentId) + '">View Subagent Traces ↗</button>' +
+            '<button type="button" class="cr-subagent-view-trace-link" data-subagent-id="' + ss.escHtml(subagent.sessionId || subagent.trace?.sessionId || agentId) + '">View Subagent Traces ↗</button>' +
           '</div>' +
         '</div>' +
       '</div>' +

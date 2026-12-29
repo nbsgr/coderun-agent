@@ -2,6 +2,8 @@
 // Spawns isolated child subagents, resolves model overrides, runs their agentLoop, and awaits completion.
 // Pure functions, traditional function declarations only.
 
+import * as modes from '../../tools/permissionModes.js';
+import * as attachmentPolicy from '../../providers/attachmentPolicy.js';
 import * as as from '../../agents/state/agentState.js';
 import * as rt from '../../agents/state/runtime.js';
 import * as mm from '../../context/session/memoryManager.js';
@@ -177,7 +179,8 @@ export function spawnSubagent(options, parentContext) {
         if (typeof parentCtx.askPermission === 'function') {
           return parentCtx.askPermission(toolName, args, tcId, sendEv, sid, parentSessionId);
         }
-        return pm.requestPermission(toolName, args, tcId, subagentSendEvent, sid, parentSessionId);
+        // Without a host prompt handler there is nobody to answer the request.
+        return Promise.resolve(false);
       }
 
       var childConfig = Object.assign({}, record.config, { maxIterations: limits.maxIterations });
@@ -206,6 +209,12 @@ export function spawnSubagent(options, parentContext) {
       }
       if (record.result) return record.result;
       if (targetModel) childConfig.model = targetModel;
+      if (childConfig.provider !== parentCtx.config?.provider || childConfig.model !== parentCtx.config?.model ||
+          childConfig.baseUrl !== parentCtx.config?.baseUrl || childConfig.apiType !== parentCtx.config?.apiType) {
+        delete childConfig.contextLength;
+        delete childConfig.ollamaNumCtx;
+        childConfig.inputOverrides = cf.getConfig().inputCapabilities?.[childConfig.provider + '/' + childConfig.model];
+      }
       record.provider = childConfig.provider;
       record.model = childConfig.model;
       sr.persistRecord(record);
@@ -221,6 +230,7 @@ export function spawnSubagent(options, parentContext) {
       // A stop or timeout during setup must never dispatch the child.
       while (pauseSignal.paused) await pauseSignal.resumePromise;
       if (record.result) return record.result;
+      var share = attachmentPolicy.allowChild(parentCtx.config, childConfig, parentCtx.shareAttachments);
       loopResult = await runner(identity.task, childConfig, {
         journal: record.journal,
         workspace: parentCtx.workspace || '',
@@ -232,7 +242,8 @@ export function spawnSubagent(options, parentContext) {
         agentIdentity: identity,
         rootSessionId: identity.rootSessionId,
         agentRunner: runner,
-        images: parentCtx.images || [],
+        images: share ? parentCtx.images || [] : [],
+        attachments: share ? parentCtx.attachments || [] : [],
         sessionId: subagentSessionId,
         isContinuation: false
       });
@@ -261,7 +272,8 @@ export function spawnSubagent(options, parentContext) {
     await record.durable;
     return result;
   }
-  record.promise = Promise.race([runSubagentTask(), stopped]).then(waitForCommit);
+  var releaseMode = modes.reserveMode(parentSessionId, null, subagentSessionId);
+  record.promise = Promise.race([runSubagentTask(), stopped]).then(waitForCommit).finally(releaseMode);
   function reportChildError(error) {
     record.persistenceFailed = true;
     console.error('[SUBAGENT] Child could not be committed:', error.message);

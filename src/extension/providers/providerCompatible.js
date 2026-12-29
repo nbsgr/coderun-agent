@@ -1,3 +1,5 @@
+import * as endpoint from './providerEndpoint.js';
+import * as af from './appendChatFiles.js';
 import * as cf from './cloudflareImages.js';
 import * as mf from './modelDiscoveryFailure.js';
 import OpenAI from 'openai';
@@ -15,22 +17,23 @@ function normalizeCompatibleBaseUrl(rawBaseUrl, defaultUrl) {
   return baseUrl;
 }
 
-function createClient(config) {
+function createClient(config, reqOpts) {
   var baseUrl = normalizeCompatibleBaseUrl(config.baseUrl, '');
   return new OpenAI({
-    baseURL: baseUrl,
+    baseURL: endpoint.base(baseUrl),
     apiKey: config.apiKey || 'dummy',
     dangerouslyAllowBrowser: true,
     timeout: getProviderTimeout(config),
     maxRetries: 2,
+    fetch: reqOpts?.generationFetch,
     defaultHeaders: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     }
   });
 }
 
-async function* streamCompatibleCompletions(config, messages, tools, reqOpts, overrides) {
-  var client = (reqOpts && reqOpts.openaiClientOverride) ? reqOpts.openaiClientOverride : createClient(config);
+export async function* streamCompatibleCompletions(config, messages, tools, reqOpts, overrides) {
+  var client = (reqOpts && reqOpts.openaiClientOverride) ? reqOpts.openaiClientOverride : createClient(config, reqOpts);
   var body = {
     model: config.model,
     messages: convertMessages(messages, config),
@@ -54,12 +57,17 @@ async function* streamCompatibleCompletions(config, messages, tools, reqOpts, ov
   try {
     stream = await client.chat.completions.create(body, requestOptions);
   } catch (createErr) {
-    if (createErr) {
+    var unsupported = String(createErr?.message || '');
+    if ([400, 422].includes(createErr?.status) && /stream_options|include_usage/i.test(unsupported) &&
+        /unknown|unsupported|not supported|not allowed|not permitted|unrecognized|extra inputs/i.test(unsupported)) {
+      delete body.stream_options;
+      stream = await client.chat.completions.create(body, requestOptions);
+    } else if (createErr) {
       if (!createErr.model) createErr.model = config.model;
       if (!createErr.provider) createErr.provider = config.provider || 'compatible';
       if (!createErr.baseUrl) createErr.baseUrl = config.baseUrl || '';
     }
-    throw createErr;
+    if (!stream) throw createErr;
   }
 
   var initialTimeoutMs = getProviderTimeout(config);
@@ -166,7 +174,7 @@ function extractCompatibleModelsFromPayload(response) {
 }
 
 export async function listModels(config) {
-  var baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : '';
+  var baseUrl = endpoint.base(config.baseUrl);
   if (baseUrl && !baseUrl.startsWith('http://') && !baseUrl.startsWith('https://')) {
     baseUrl = 'https://' + baseUrl;
   }
@@ -530,8 +538,8 @@ function parseChunk(data) {
     } else if (compPromptTok !== null && compOutputTok !== null) {
       result.usage.total_tokens = compPromptTok + compOutputTok;
     }
-    var compCachedInputTokens = Number(data.usage.cache_read_input_tokens || 0) +
-      Number(data.usage.cache_creation_input_tokens || 0);
+    var compCachedInputTokens = data.usage.input_tokens_details?.cached_tokens ?? data.usage.cached_input_tokens ??
+      data.usage.cache_read_input_tokens ?? data.usage.prompt_cache_hit_tokens;
     if (data.usage.prompt_tokens_details && typeof data.usage.prompt_tokens_details.cached_tokens === 'number') {
       compCachedInputTokens = data.usage.prompt_tokens_details.cached_tokens;
     }
@@ -653,7 +661,13 @@ function convertMessages(messages, config) {
             args = '{}';
           }
         }
+        var extra = {};
+        if (config?.apiType === 'gemini-chat') {
+          var signature = tc.thoughtSignature || tc.extra_content?.google?.thought_signature;
+          if (signature) extra.extra_content = { google: { thought_signature: signature } };
+        }
         convertedToolCalls.push({
+          ...extra,
           id: tc.id,
           type: tc.type || 'function',
           function: {
@@ -668,7 +682,9 @@ function convertMessages(messages, config) {
     if (m.role !== 'tool') {
       var rawImages = m.images || (m.image ? [m.image] : null);
       if (rawImages && !Array.isArray(rawImages)) rawImages = [rawImages];
-      if (rawImages && rawImages.length) {
+      var files = m.role === 'user' && Array.isArray(m.attachments) ? m.attachments : [];
+      if (rawImages?.length || files.length) {
+        rawImages ||= [];
         var parts = [];
         if (m.content) parts.push({ type: 'text', text: m.content });
         for (var imgIdx = 0; imgIdx < rawImages.length; imgIdx++) {
@@ -676,6 +692,7 @@ function convertMessages(messages, config) {
           var dataUri = String(img).startsWith('data:') ? img : 'data:image/png;base64,' + img;
           parts.push({ type: 'image_url', image_url: { url: dataUri } });
         }
+        af.appendChatFiles(parts, files);
         msg.content = parts;
       }
     }

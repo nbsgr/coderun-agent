@@ -239,7 +239,7 @@ export async function runKnowledgeAndContextTests(ctx) {
     readContractSource('src/UI/controller/chats')
   ].join('\n');
   var contextEstimateIndex99 = agentLoopCode99.indexOf("type: 'context_estimate'");
-  var providerCallIndex99 = agentLoopCode99.indexOf('var stream = provider.chat(config, messages, activeToolDefinitions');
+  var providerCallIndex99 = agentLoopCode99.indexOf('yield* provider.chat(config, wire, activeToolDefinitions');
   assert.ok(contextEstimateIndex99 !== -1 && contextEstimateIndex99 < providerCallIndex99, 'Agent loop emits current request estimate before calling the provider');
   assert.ok(agentLoopCode99.includes('var estimatedTokens = currentPromptEstimate || te.estimatePromptTokens(messages, []);') || agentLoopCode99.includes('var estimatedTokens = currentPromptEstimate || estimatePromptTokens(messages, []);'), 'Context errors use current request estimate instead of cumulative token usage');
   assert.ok(agentLoopCode99.includes('tokenManager.beginRequest();'), 'Agent loop counts real API request attempts including failed calls');
@@ -278,16 +278,17 @@ export async function runKnowledgeAndContextTests(ctx) {
   assert.ok(chatSpaceCode99.includes("case 'context_estimate':"), 'Chat UI handles pre-request context estimates');
   assert.ok(chatSpaceCode99.includes('estimatedUsage.requests') || chatSpaceCode99.includes('prevEstUsage.requests'), 'Chat UI persists real API request count across context estimates');
   assert.ok(chatSpaceCode99.includes('syncErrorContextAndUsage'), 'Chat UI still synchronizes model context limits from 400 token-limit errors');
-  assert.ok(chatSpaceCode99.includes("m.indexOf('gpt-5') !== -1"), 'Chat UI maps gpt-5 family to 272K context limit');
-  assert.ok(chatSpaceCode99.includes("m.indexOf('gpt-4.1') !== -1"), 'Chat UI maps gpt-4.1 to 1M context limit');
+  var sharedLimits99 = await import('../../src/UI/manager/models/contextLimits.js');
+  assert.strictEqual(sharedLimits99.fallback('gpt-5'), 272000, 'Shared GPT-5 context fallback');
+  assert.strictEqual(sharedLimits99.fallback('gpt-4.1'), 1047576, 'Shared GPT-4.1 context fallback');
   assert.ok(chatSpaceCode99.includes("var currentModel = chatCtx.model || (chatCtx.conversation && chatCtx.conversation.model) || (window.getDashboardModel ? window.getDashboardModel() : '') || '';"), 'Context window fallback uses the model for this chat before the globally selected model');
-  assert.ok(chatSpaceCode99.includes('Context Window') && chatSpaceCode99.includes('Total Consumed'), 'Usage display labels cumulative consumption and context plainly');
+  assert.ok(chatSpaceCode99.includes('Context Window') && chatSpaceCode99.includes('Session total'), 'Usage display labels cumulative consumption and context plainly');
   assert.strictEqual(chatSpaceCode99.includes('Per-request Context Window'), false, 'Usage display does not label the full chat context as per-request');
   assert.ok(chatSpaceCode99.includes('Input Consumed') && chatSpaceCode99.includes('Output Consumed'), 'Usage display retains cumulative input/output breakdown rows');
   assert.ok(chatSpaceCode99.includes('cr-usage-val-input') && chatSpaceCode99.includes('cr-usage-val-output'), 'Cumulative input and output values have UI targets');
-  assert.ok(chatSpaceCode99.includes('typeof usage.context_tokens_total === \'number\''), 'Context window display uses cumulative actual input/output usage, excluding estimates');
-  assert.ok(chatSpaceCode99.includes('context_tokens_total: Math.max(') && chatSpaceCode99.includes('(base.context_tokens_total || 0) + (S.currentTurnUsage.context_tokens_total || 0)'), 'Context Window accumulates provider-reported context across chat turns and API requests');
-  assert.ok(chatSpaceCode99.includes('title="Cumulative provider-reported input and output context across API requests. Repeated history is counted again; this may exceed the model’s per-request context limit."'), 'Context Window explains cumulative counting of repeated history');
+  assert.ok(chatSpaceCode99.includes('meter.display(chatCtx, usage, maxLimit') && chatSpaceCode99.includes('var current = usage.currentContext;'), 'Context meter uses the latest request snapshot');
+  assert.ok(chatSpaceCode99.includes('context_tokens_total: Math.max(') && chatSpaceCode99.includes('(base.context_tokens_total || 0) + (S.currentTurnUsage.context_tokens_total || 0)'), 'Retain cumulative usage separately from current context');
+  assert.ok(chatSpaceCode99.includes('Repeated history counts again.'), 'Session total explains repeated history');
 
   // Multiple API calls aggregate reported usage once per request, preserve cache stats and estimate unreported calls.
   var tokenManager99 = tokenManagerMod99.createTokenManager();
@@ -346,12 +347,12 @@ export async function runKnowledgeAndContextTests(ctx) {
   assert.strictEqual(compProvCode99.includes('rawM.max_tokens'), false, 'providerCompatible /models does not treat max_tokens as context_window');
   assert.strictEqual(oaiProvCode99.includes('m.max_tokens'), false, 'providerOpenAI /models does not treat max_tokens as context_window');
 
-  // Chat UI preserves requests & context_limit on finishStream, prevents stale cache downgrade of >=200K models, and syncs compactCheckpoint
+  // Chat UI preserves requests & context_limit on finishStream, respects endpoint limits, and syncs compactCheckpoint
   var finishStreamIdx99 = chatSpaceCode99.indexOf('function finishStream(');
   var finishStreamBlock99 = chatSpaceCode99.slice(finishStreamIdx99, finishStreamIdx99 + 2400);
   assert.ok(finishStreamBlock99.includes('requests: S.sessionUsage.requests'), 'finishStream preserves cumulative requests in turnStartUsage');
   assert.ok(finishStreamBlock99.includes('context_limit: S.sessionUsage.context_limit'), 'finishStream preserves context_limit in turnStartUsage');
-  assert.ok(chatSpaceCode99.includes('knownLimit >= 200000 && cachedCtx < knownLimit'), 'High-context model families are protected from stale low cached limits');
+  assert.ok(chatSpaceCode99.includes('getModelContextMetadataLimit(modelName) || limits.fallback(modelName)'), 'Endpoint limits take precedence over family defaults');
   var applyCompactIdx99 = chatSpaceCode99.indexOf('function applyCompactCheckpointMessage(');
   var applyCompactBlock99 = chatSpaceCode99.slice(applyCompactIdx99, applyCompactIdx99 + 4000);
   assert.ok(applyCompactBlock99.includes('updateUsageDisplay(activeCtx, activeS.sessionUsage)'), 'Compaction refreshes active Session Info display and progress bar');
@@ -589,15 +590,18 @@ export async function runKnowledgeAndContextTests(ctx) {
   var origSwitchWin105 = globalThis.window;
   var badgeTextEl105 = { textContent: '' };
   var ctxValEl105 = { textContent: '', title: '' };
-  var pctValEl105 = { textContent: '' };
+  function findMeterPart105(sel) {
+    if (sel === '.cr-context-description') return ctxValEl105;
+    return { style: {} };
+  }
   var switchCtx105 = {
     model: 'llama-3-8b',
     conversation: { id: 'conv_switch_105', model: 'llama-3-8b', usage: null },
     container: {
       querySelector: function qsSwitch105(sel) {
         if (sel === '.cr-usage-text') return badgeTextEl105;
-        if (sel === '.cr-usage-val-context') return ctxValEl105;
-        if (sel === '.cr-context-pct-val') return pctValEl105;
+        if (sel === '.cr-live-context') return { querySelector: findMeterPart105 };
+        if (sel === '.cr-context-now') return {};
         return null;
       }
     },
@@ -615,6 +619,7 @@ export async function runKnowledgeAndContextTests(ctx) {
     chatViewMgr105.refreshActiveChatUsage();
     assert.strictEqual(switchCtx105.model, 'gpt-4.1', 'refreshActiveChatUsage updates active chat model on dropdown change');
     assert.strictEqual(switchCtx105.S.sessionUsage.context_limit, 1047576, 'refreshActiveChatUsage recomputes context_limit on model switch');
+    assert.ok(ctxValEl105.textContent.includes('awaiting request'), 'Switching models never uses session consumption as the new context');
     assert.ok(ctxValEl105.textContent.includes('1.0M'), 'Context Window display immediately shows new model limit (1.0M)');
   } finally {
     globalThis.window = origSwitchWin105;
@@ -623,7 +628,7 @@ export async function runKnowledgeAndContextTests(ctx) {
   assert.ok(chatSpaceCode99.includes('requested (\\d[\\d,]*) tokens'), 'parseContextLimitErrorInfoUI matches requested token limit phrasing');
   assert.ok(chatSpaceCode99.includes('var prevEstUsage = Object.assign({}, S.sessionUsage'), 'context_estimate clones sessionUsage instead of mutating conversation usage in-place');
   var messagesCss105 = fs.readFileSync(path.resolve('src/UI/styles/chats/messages.css'), 'utf-8');
-  assert.ok(/\.cr-usage-context-section\s*\{[^}]*display:\s*none\s*;/i.test(messagesCss105), 'Session Info hides .cr-usage-context-section in UI while preserving underlying tracking code');
+  assert.ok(messagesCss105.includes('.cr-live-context progress') && !chatSpaceCode99.includes('cr-usage-context-section'), 'Session Info shows one request context meter and removes the obsolete cumulative bar');
 
   console.log('✓ Vector 105 Passed: Context estimation, compaction safety, checkpoint preservation & VS Code shortcuts verified.');
 

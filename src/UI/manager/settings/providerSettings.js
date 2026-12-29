@@ -123,8 +123,13 @@ export function updateSettingsUI() {
     providerEl.value = currentProvider;
   }
 
-  var showApiTypeSelector = isCompatible || currentProvider === 'openai';
+  var showApiTypeSelector = isCompatible || currentProvider === 'openai' || currentProvider === 'gemini';
   if (compNameGroup && compNameEl && compApiTypeGroup && compApiTypeEl) {
+    for (var option of compApiTypeEl.options || []) {
+      option.hidden = !isCompatible && (currentProvider === 'gemini'
+        ? !['gemini', 'gemini-chat'].includes(option.value)
+        : !['openai', 'openai-responses'].includes(option.value));
+    }
     if (isCompatible) {
       compNameGroup.style.display = 'flex';
       compApiTypeGroup.style.display = 'flex';
@@ -141,7 +146,8 @@ export function updateSettingsUI() {
       compApiTypeGroup.style.display = 'flex';
       compNameEl.value = '';
       var openAiApiType = ds.state.settings.apiType === 'openai-responses' ? 'openai-responses' : 'openai';
-      compApiTypeEl.value = openAiApiType;
+      compApiTypeEl.value = currentProvider === 'gemini'
+        ? (ds.state.settings.apiType === 'gemini-chat' ? 'gemini-chat' : 'gemini') : openAiApiType;
     } else {
       compNameGroup.style.display = 'none';
       compApiTypeGroup.style.display = 'none';
@@ -384,6 +390,8 @@ export function handleCompApiTypeChange() {
   if (baseUrlEl) {
     if (newApiType === 'anthropic') {
       baseUrlEl.placeholder = 'https://api.anthropic.com/v1';
+    } else if (newApiType === 'gemini-chat') {
+      baseUrlEl.placeholder = 'https://generativelanguage.googleapis.com/v1beta/openai';
     } else if (newApiType === 'gemini') {
       baseUrlEl.placeholder = 'https://generativelanguage.googleapis.com/v1beta';
     } else {
@@ -425,6 +433,8 @@ export function handleSaveSettingsClick() {
     } else {
       newProvider = 'compatible';
     }
+  } else if (newProvider === 'gemini') {
+    customApiType = compApiTypeEl?.value === 'gemini-chat' ? 'gemini-chat' : 'gemini';
   } else if (newProvider === 'openai' && compApiTypeEl && compApiTypeEl.value === 'openai-responses') {
     customApiType = 'openai-responses';
   }

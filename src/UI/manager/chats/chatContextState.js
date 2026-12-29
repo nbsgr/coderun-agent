@@ -1,3 +1,4 @@
+import * as limits from '../models/contextLimits.js';
 // chatContextState.js
 // Provides shared chat icons, formatting helpers, scroll/flush timers, context limit usage gauges, and hooks.
 // Pure functions, traditional function declarations only.
@@ -6,6 +7,8 @@
 // CHAT SHARED STATE, SCROLL, USAGE & MEDIA HELPERS
 // ==========================================
 
+import * as meter from './contextUsage.js';
+import * as ru from './requestUsage.js';
 import * as ds from '../dashboard/dashboardState.js';
 
 export var rawBotAvatar = (typeof window !== 'undefined' && window.CODERUN_BOT_AVATAR) ? String(window.CODERUN_BOT_AVATAR) : 'bot-avatar.jpg';
@@ -402,61 +405,6 @@ export function handleCopyButtonClick(evt) {
   }
 }
 
-function getKnownModelFamilyLimit(modelName) {
-  if (!modelName || typeof modelName !== 'string') return 0;
-  var m = modelName.toLowerCase();
-  if (m.indexOf('gemini') !== -1) {
-    return 1048576;
-  }
-  if (m.indexOf('gpt-6') !== -1) {
-    return 1047576;
-  }
-  if (m.indexOf('gpt-5') !== -1) {
-    return 272000;
-  }
-  if (m.indexOf('gpt-4.1') !== -1) {
-    return 1047576;
-  }
-  if (m.indexOf('claude-4') !== -1 || m.indexOf('claude-3') !== -1 || m.indexOf('claude-3.5') !== -1 || m.indexOf('claude-3-7') !== -1) {
-    return 200000;
-  }
-  if (m.indexOf('o4-mini') !== -1 || m.indexOf('o1') !== -1 || m.indexOf('o3') !== -1) {
-    return 200000;
-  }
-  if (m.indexOf('gpt-4o') !== -1 || m.indexOf('gpt-4-turbo') !== -1 || m.indexOf('chatgpt-4o') !== -1) {
-    return 128000;
-  }
-  if (m.indexOf('llama-3.1') !== -1 || m.indexOf('llama-3.2') !== -1 || m.indexOf('llama-3.3') !== -1 ||
-      m.indexOf('llama3.1') !== -1 || m.indexOf('llama3.2') !== -1 || m.indexOf('llama3.3') !== -1) {
-    return 128000;
-  }
-  if (m.indexOf('deepseek') !== -1) {
-    return 128000;
-  }
-  if (m.indexOf('qwen2.5') !== -1 || m.indexOf('qwen-2.5') !== -1) {
-    return 128000;
-  }
-  if (m.indexOf('mistral-large') !== -1) {
-    return 128000;
-  }
-  if (m.indexOf('mistral') !== -1 || m.indexOf('codestral') !== -1 || m.indexOf('mixtral') !== -1) {
-    return 32768;
-  }
-  if (m.indexOf('phi-3') !== -1 || m.indexOf('phi-4') !== -1) {
-    return 128000;
-  }
-  if (m.indexOf('llama-3') !== -1 || m.indexOf('llama3') !== -1) {
-    return 8192;
-  }
-  if (m.indexOf('gpt-4') !== -1) {
-    return 8192;
-  }
-  if (m.indexOf('gpt-3.5') !== -1) {
-    return 16384;
-  }
-  return 0;
-}
-
 export function getModelContextMetadataLimit(modelName) {
   if (!modelName || typeof modelName !== 'string') return 0;
   if (window.CODERUN_DYNAMIC_CONTEXT_LIMITS &&
@@ -484,36 +432,7 @@ export function getModelContextMetadataLimit(modelName) {
 
 export function getModelContextLimit(modelName) {
   if (!modelName || typeof modelName !== 'string') return 131072;
-  var knownLimit = getKnownModelFamilyLimit(modelName);
-  if (window.CODERUN_DYNAMIC_CONTEXT_LIMITS && typeof window.CODERUN_DYNAMIC_CONTEXT_LIMITS[modelName] === 'number' && window.CODERUN_DYNAMIC_CONTEXT_LIMITS[modelName] > 0) {
-    return window.CODERUN_DYNAMIC_CONTEXT_LIMITS[modelName];
-  }
-
-  var cachedCtx = 0;
-  if (typeof window.getModelContextWindow === 'function') {
-    var apiCtx = window.getModelContextWindow(modelName);
-    if (apiCtx && typeof apiCtx === 'number' && apiCtx > 0) cachedCtx = apiCtx;
-  }
-  if (!cachedCtx && typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
-    try {
-      var cachedStr = localStorage.getItem('coderun_model_context_windows');
-      if (cachedStr) {
-        var cachedMap = JSON.parse(cachedStr);
-        if (cachedMap && cachedMap[ds.modelMetadataKey(modelName)] && typeof cachedMap[ds.modelMetadataKey(modelName)] === 'number') {
-          cachedCtx = cachedMap[ds.modelMetadataKey(modelName)];
-        }
-      }
-    } catch (_) { console.debug('[CHATSPACE] Non-fatal error:', _); }
-  }
-
-  if (cachedCtx > 0) {
-    if (knownLimit >= 200000 && cachedCtx < knownLimit && cachedCtx <= 131072) {
-      return knownLimit;
-    }
-    return cachedCtx;
-  }
-
-  return knownLimit || 131072;
+  return getModelContextMetadataLimit(modelName) || limits.fallback(modelName);
 }
 
 export function updateUsageDisplay(chatCtx, usage) {
@@ -525,9 +444,6 @@ export function updateUsageDisplay(chatCtx, usage) {
   var totalTokens = (usage.total_tokens || (promptTokens + completionTokens)) + estimatedPromptTokens + estimatedCompletionTokens;
   var inputTokens = promptTokens + estimatedPromptTokens;
   var outputTokens = completionTokens + estimatedCompletionTokens;
-  var contextTokens = typeof usage.context_tokens_total === 'number'
-    ? usage.context_tokens_total
-    : (promptTokens + completionTokens);
 
   function fmtNum(n) {
     if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
@@ -536,44 +452,15 @@ export function updateUsageDisplay(chatCtx, usage) {
   }
 
   var badgeText = chatCtx.container.querySelector('.cr-usage-text');
-  if (badgeText) badgeText.textContent = (usage.usage_estimated || estimatedPromptTokens || estimatedCompletionTokens ? '~' : '') + fmtNum(totalTokens) + ' tokens';
+  if (badgeText) badgeText.textContent = 'Session ' + (usage.usage_estimated || estimatedPromptTokens || estimatedCompletionTokens ? '~' : '') + fmtNum(totalTokens);
 
   var valTotal = chatCtx.container.querySelector('.cr-usage-val-total');
   if (valTotal) valTotal.textContent = (usage.usage_estimated || estimatedPromptTokens || estimatedCompletionTokens ? '~' : '') + totalTokens.toLocaleString() + ' tokens';
 
   var currentModel = chatCtx.model || (chatCtx.conversation && chatCtx.conversation.model) || (window.getDashboardModel ? window.getDashboardModel() : '') || '';
   var maxLimit = (usage.context_limit && Number(usage.context_limit) > 0) ? Number(usage.context_limit) : getModelContextLimit(currentModel);
-  var rawPct = 0;
-  var pct = 0;
-  if (maxLimit > 0 && contextTokens > 0) {
-    rawPct = Math.round((contextTokens / maxLimit) * 100);
-    pct = Math.min(rawPct, 100);
-  }
-
-  var valContext = chatCtx.container.querySelector('.cr-usage-val-context');
-  if (valContext) {
-    if (contextTokens > 0) {
-      valContext.textContent = fmtNum(contextTokens) + ' / ' + fmtNum(maxLimit);
-      valContext.title = 'Cumulative provider-reported input and output context across API requests. Repeated history is counted again.';
-    } else {
-      valContext.textContent = '— / ' + fmtNum(maxLimit);
-      valContext.title = 'Cumulative context appears as provider usage is reported for requests in this conversation.';
-    }
-  }
-
-  var valContextPct = chatCtx.container.querySelector('.cr-context-pct-val');
-  if (valContextPct) {
-    valContextPct.textContent = contextTokens > 0 ? '(' + rawPct + '%)' : '(—)';
-  }
-
-  var fillBar = chatCtx.container.querySelector('.cr-context-bar-fill');
-  if (fillBar) {
-    var exactContextAvailable = contextTokens > 0;
-    fillBar.style.width = (exactContextAvailable ? pct : 0) + '%';
-    fillBar.classList.toggle('cr-context-bar-warn', exactContextAvailable && pct >= 70 && pct < 90);
-    fillBar.classList.toggle('cr-context-bar-danger', exactContextAvailable && pct >= 90);
-  }
-
+  ru.displayRequestUsage(chatCtx, maxLimit, fmtNum);
+  meter.display(chatCtx, usage, maxLimit, fmtNum, totalTokens);
   var valInput = chatCtx.container.querySelector('.cr-usage-val-input');
   if (valInput) valInput.textContent = (estimatedPromptTokens ? '~' : '') + inputTokens.toLocaleString();
 
@@ -583,17 +470,6 @@ export function updateUsageDisplay(chatCtx, usage) {
   var valRequests = chatCtx.container.querySelector('.cr-usage-val-requests');
   if (valRequests) {
     var reqCount = usage.requests || 0;
-    if (!reqCount && chatCtx.conversation && chatCtx.conversation.messages) {
-      var msgs = chatCtx.conversation.messages;
-      for (var mi = 0; mi < msgs.length; mi++) {
-        if (msgs[mi] && msgs[mi].role === 'user') {
-          reqCount++;
-        }
-      }
-    }
-    if (!reqCount && chatCtx.S && chatCtx.S.requestCount) {
-      reqCount = chatCtx.S.requestCount;
-    }
     valRequests.textContent = String(reqCount || 0);
     if (usage.unreported_calls > 0) {
       valRequests.title = usage.unreported_calls + ' API request(s) had no provider usage report; their token counts are estimated.';

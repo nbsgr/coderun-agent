@@ -342,7 +342,7 @@ export function extractOpenAIStyleChunk(data) {
           ? data.usage.cached_input_tokens
           : ((typeof data.usage.cache_read_input_tokens === 'number' && Number.isFinite(data.usage.cache_read_input_tokens)) ? data.usage.cache_read_input_tokens : null)));
 
-    if (pt !== null || ct !== null || tt !== null) {
+    if (pt !== null || ct !== null || tt !== null || cachedTok !== null) {
       result.usage = {};
       if (pt !== null) result.usage.prompt_tokens = pt;
       if (ct !== null) result.usage.completion_tokens = ct;

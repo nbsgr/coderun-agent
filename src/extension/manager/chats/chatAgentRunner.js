@@ -16,6 +16,7 @@ import * as wc from '../../context/workspace/workspaceContext.js';
 import * as ps from '../../tools/pathSecurity.js';
 import * as tm from '../../tools/terminalManager.js';
 import * as pm from '../../tools/permissions.js';
+import * as modes from '../../tools/permissionModes.js';
 import * as dm from '../../tools/diffManager.js';
 import * as qm from '../../tools/questionManager.js';
 import * as sb from '../../agents/subagents/subagentManager.js';
@@ -126,6 +127,8 @@ export function isConversationActive(conversationId) {
   return Boolean(conversationId && activeRunPromises[conversationId]);
 }
 
+import * as attachmentsPolicy from '../../providers/attachmentPolicy.js';
+
 export async function startChatSession(message, webview, extensionContext) {
   if (!message || typeof message !== 'object') return;
   var convSessionId = '';
@@ -138,16 +141,29 @@ export async function startChatSession(message, webview, extensionContext) {
   var capture;
   var runPromise = null;
   var resolveRunDone = null;
+  var releaseMode;
 
   try {
     var userPrompt = message.message;
     var userImage = message.image || null;
+    var images = Array.isArray(message.images) ? message.images : [];
+    var attachments = Array.isArray(message.attachments) ? message.attachments : [];
     var history = message.history;
     var workspaceFolder = resolveTrustedWorkspace(message.workspaceFolder);
     convSessionId = message.conversationId || message.sessionId || (history && history.length > 0 ? String(history[0].session_id || '') : '') || ('session_' + Date.now());
 
     // Reserve before the first await. Replacement requests form an ordered chain.
     var previous = activeRunPromises[convSessionId];
+    var mode = modes.ensurePermissionMode(convSessionId);
+    if (message.permissionMode && message.permissionMode !== mode) {
+      modes.publishMode(convSessionId, webview);
+      wr.postWebviewMessage(webview, { type: 'agentEvent', event: {
+        type: 'stream_error', sessionId: convSessionId, nonRetryable: true,
+        error: 'Chat permissions changed. Check the selected mode and send again.'
+      } }, '[CHAT]');
+      return;
+    }
+    releaseMode = modes.reserveMode(convSessionId, webview);
     if (previous) stopChatSession({ sessionId: convSessionId });
     abortCtrl = new AbortController();
     abortCtrl.stopped = false;
@@ -163,7 +179,7 @@ export async function startChatSession(message, webview, extensionContext) {
     } }, '[CHAT]');
     if (!history || history.length === 0) {
       tm.resetTerminal(convSessionId);
-      pm.resetChatDecisions(convSessionId);
+      // A retry can have empty history in the same chat. Decisions belong to the session.
     }
 
     var providerName = message.provider || '';
@@ -195,6 +211,16 @@ export async function startChatSession(message, webview, extensionContext) {
     }
 
     var modality = classifier.extractModelModality(providerConfig.model);
+    providerConfig.inputOverrides = cf.getConfig().inputCapabilities?.[providerConfig.provider + '/' + providerConfig.model];
+    try {
+      attachmentsPolicy.validate(providerConfig, attachments, userImage ? [userImage] : images);
+    } catch (invalid) {
+      invalid.attachmentRejected = true;
+      throw invalid;
+    }
+    if ((images.length || attachments.length || userImage) && ['image', 'video'].includes(modality)) {
+      throw new Error('Choose a chat model that supports visual input for attachments.');
+    }
     var modelError = classifier.chatModelError(providerConfig.model, modality);
     if (modelError) {
       wr.postWebviewMessage(webview, {
@@ -223,6 +249,16 @@ export async function startChatSession(message, webview, extensionContext) {
       var prompt = { role: 'user', kind: 'user', msgId: message.promptId || runId + '-prompt', content: userPrompt ?? '',
         model: message.model, provider: message.provider, runId, timestamp: Date.now() };
       if (userImage) prompt.image = userImage;
+      if (images.length) {
+        prompt.images = images;
+        if (Array.isArray(message.imageNames)) {
+          prompt.imageNames = [];
+          for (var label of message.imageNames.slice(0, images.length)) {
+            prompt.imageNames.push(typeof label === 'string' ? label.replace(/[\x00-\x1f]/g, ' ').slice(0, 255) : '');
+          }
+        }
+      }
+      if (attachments.length) prompt.attachments = attachments;
       journal.record('prompt', prompt);
       await journal.flush();
     }
@@ -237,6 +273,10 @@ export async function startChatSession(message, webview, extensionContext) {
       ev.runId = runId;
       ev.sequence = ++sequence;
       ev.eventId = runId + '-' + sequence;
+      if (ev.type === 'usage' || ev.type === 'context_estimate') {
+        ev.provider ||= providerConfig.provider || providerName;
+        ev.model ||= providerConfig.model;
+      }
       ev.conversationId = convSessionId;
       if (!ev.sessionId) ev.sessionId = convSessionId;
       if (journal && ev.type === 'chat_history_update' && ev.sessionId === convSessionId) {
@@ -249,6 +289,7 @@ export async function startChatSession(message, webview, extensionContext) {
       return pc.handleAskPermission(webview, tool, args, tcId, sId || convSessionId, pId || convSessionId);
     }
 
+    providerConfig.countRequests = true;
     providerConfig.sessionId = convSessionId;
     providerConfig.conversationId = convSessionId;
     // Turn off any active speech recognition immediately before dispatching the agent turn asynchronously
@@ -271,6 +312,12 @@ export async function startChatSession(message, webview, extensionContext) {
     }
     savingTurn = false;
     var v2CompactionRecord = ccs.loadCompactionCheckpoint(extensionContext, convSessionId);
+    if (!ccs.matchesProfile(v2CompactionRecord, providerConfig) ||
+        (v2CompactionRecord?.lastEffectiveInputLimit && providerConfig.contextLength > 2 * v2CompactionRecord.lastEffectiveInputLimit)) {
+      // Rehydrate original turns for the new budget. The previous checkpoint stays on disk.
+      v2CompactionRecord = null;
+      message = { ...message, compactCheckpoint: null };
+    }
     var skipBlobsUpToSeq = (v2CompactionRecord && v2CompactionRecord.stepFoldUpToSeq) ||
       (message.compactCheckpoint && message.compactCheckpoint.compactedUpToSeq) ||
       0;
@@ -364,6 +411,9 @@ export async function startChatSession(message, webview, extensionContext) {
       promptId: prompt?.msgId || message.promptId,
       signal: abortCtrl,
       image: userImage,
+      images, attachments,
+      shareAttachments: message.shareAttachments === true,
+      uploadAttachments: message.uploadAttachments === true,
       sessionId: convSessionId,
       isContinuation: Boolean(message.isContinuation),
       compactCheckpoint: message.compactCheckpoint || null,
@@ -421,7 +471,7 @@ export async function startChatSession(message, webview, extensionContext) {
     var errMsg = redactor.redactSensitiveData(String(err?.message || err || 'Unknown error'));
     var mismatch = /is an? (decision|embedding) model|use the (decision|embedding) generation api/i.exec(errMsg);
     var blockedModality = mismatch ? (mismatch[1] || mismatch[2]).toLowerCase() : '';
-    var nonRetryable = Boolean(blockedModality) || err?.status === 400;
+    var nonRetryable = Boolean(blockedModality || err?.attachmentRejected) || err?.status === 400;
     if (journal && !savingTurn && !abortCtrl?.stopped) {
       try {
         journal.record('turn_error', { error: errMsg, nonRetryable });
@@ -446,7 +496,7 @@ export async function startChatSession(message, webview, extensionContext) {
       type: 'agentEvent',
       event: {
         type: 'stream_error', sessionId: convSessionId, runId,
-        error: errMsg, nonRetryable, blockedModality, blockedModel: blockedModality ? providerConfig?.model : undefined,
+        error: errMsg, nonRetryable, attachmentRejected: Boolean(err?.attachmentRejected), blockedModality, blockedModel: blockedModality ? providerConfig?.model : undefined,
         provider: providerConfig?.provider, saveFailed: savingTurn, stopped: Boolean(abortCtrl?.stopped),
         isAuthError: Boolean(err && err.isAuthError),
         isCaptcha: Boolean(err && err.isCaptcha),
@@ -476,6 +526,7 @@ export async function startChatSession(message, webview, extensionContext) {
     if (convSessionId && runPromise && activeRunPromises[convSessionId] === runPromise) {
       delete activeRunPromises[convSessionId];
     }
+    releaseMode?.();
     if (typeof resolveRunDone === 'function') {
       resolveRunDone();
     }

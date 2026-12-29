@@ -3,6 +3,7 @@
 // Pure functions, traditional function declarations only.
 
 import * as cr from 'node:crypto';
+import * as tr from '../../tools/toolRegistry.js';
 import * as pm from '../../tools/permissions.js';
 import * as ps from '../../repository/permissions/permissionDecisionStore.js';
 import * as sb from '../../agents/subagents/subagentManager.js';
@@ -26,6 +27,8 @@ export function handleAskPermission(webview, toolName, args, id, sessionId, pare
     console.debug('[PERMISSION] Could not query subagent record for ' + sid + ':', subErr ? subErr.message : subErr);
   }
 
+  var tool = tr.get(toolName);
+  var displayName = tool?.metadata?.category === 'mcp' ? tool.name : toolName;
   var chatDecision = pm.getRequestDecision(toolName, args, sid, parentSid);
 
   if (chatDecision) {
@@ -40,7 +43,7 @@ export function handleAskPermission(webview, toolName, args, id, sessionId, pare
       type: 'agentEvent',
       event: {
         type: 'requestPermission',
-        tool: toolName,
+        tool: displayName,
         arguments: args,
         id: id,
         sessionId: sid,
@@ -63,7 +66,7 @@ export function handleAskPermission(webview, toolName, args, id, sessionId, pare
     event: {
       type: 'requestPermission',
       requestId,
-      tool: toolName,
+      tool: displayName,
       arguments: args,
       id: id,
       sessionId: sid,

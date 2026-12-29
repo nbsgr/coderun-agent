@@ -7,7 +7,8 @@ import { EVENT_TYPES } from '../agents/config/constants.js';
 import * as toolRegistry from './toolRegistry.js';
 import { formatResult as formatToolResult } from './toolRegistry.js';
 import { buildToolContext, isMutationTool } from '../agents/prompt/toolContextBuilder.js';
-import * as approvalSystem from './approvalSystem.js';
+import * as sc from './permissionScope.js';
+import * as modes from './permissionModes.js';
 import * as memoryManager from '../context/session/memoryManager.js';
 import * as learningManager from '../context/workspace/learningManager.js';
 import * as timelineManager from '../execution/timelineManager.js';
@@ -397,9 +398,25 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
   });
 
   // Permission check
-  var approved = true;
+  function policy(name, input) {
+    return modes.toolPolicy(sessionId, name, input, workspace, sessionCtx?.config);
+  }
+  function stopped() {
+    return signal?.stopped || signal?.aborted || signal?.signal?.aborted;
+  }
+  async function requestApproval(name, input, callId) {
+    if (stopped() || typeof askPermission !== 'function') return false;
+    var binding = toolRegistry.get(name);
+    var scope = sc.permissionScope(input);
+    var approved = await askPermission(name, input, callId, sendEvent, sessionId);
+    return approved === true && !stopped() && binding === toolRegistry.get(name)
+      && scope === sc.permissionScope(input) && policy(name, input) !== 'deny';
+  }
+  var originalTool = toolRegistry.get(toolName);
+  var decision = policy(toolName, args);
+  var approved = decision === 'allow';
   var permissionPrompted = false;
-  if (approvalSystem.requiresApproval(toolName, args, sessionCtx ? sessionCtx.config : null)) {
+  if (decision === 'ask') {
     permissionPrompted = true;
     try {
       if (agentState.getState(sessionId) !== 'waiting') {
@@ -410,7 +427,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       console.debug('[TOOLS] State transition waiting fallback:', waitStateErr ? waitStateErr.message : waitStateErr);
     }
 
-    approved = await askPermission(toolName, args, tcId, sendEvent, sessionId);
+    approved = await requestApproval(toolName, args, tcId);
     if (sessionCtx?.journal) {
       sessionCtx.journal.record('permission', { sessionId, tcId, toolName, approved });
       await sessionCtx.journal.flush();
@@ -425,14 +442,17 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       console.debug('[TOOLS] State transition executing fallback:', execStateErr ? execStateErr.message : execStateErr);
     }
   }
+  if (approved && (stopped() || originalTool !== toolRegistry.get(toolName) || policy(toolName, args) !== decision)) approved = false;
   if (!approved) {
+    var denial = decision === 'deny' ? 'Blocked by chat permissions.' : 'Permission denied or approval expired.';
+    if (stopped()) denial = 'Tool call cancelled before execution.';
     var deniedResult = {
       success: false,
       denied: true,
       status: 'denied',
       outcomeStatus: 'denied',
-      message: 'Permission denied by user.',
-      error: 'Permission denied by user.'
+      message: denial,
+      error: denial
     };
     pr.attachPermissionRecord(deniedResult, {
       sessionId: sessionId,
@@ -457,14 +477,14 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       denied: true,
       status: 'denied',
       outcomeStatus: 'denied',
-      message: 'Permission denied by user.',
+      message: denial,
       toolCallId: tcId,
       permissionRecord: deniedResult.permissionRecord
     });
     return {
       tool_name: toolName,
       tool_call_id: tcId,
-      formattedResult: 'Permission denied by user.',
+      formattedResult: denial,
       result: deniedResult,
       checkpoints: []
     };
@@ -615,8 +635,9 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
               index: index
             });
 
-            var retryApproved = true;
-            if (approvalSystem.requiresApproval(toolName, args, sessionCtx ? sessionCtx.config : null)) {
+            var retryPolicy = policy(toolName, args);
+            var retryApproved = retryPolicy === 'allow';
+            if (retryPolicy === 'ask') {
               try {
                 if (agentState.getState(sessionId) !== 'waiting') {
                   agentState.transitionWithTrace('waiting', sessionId, executionTrace);
@@ -624,7 +645,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
                 }
               } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
 
-              retryApproved = await askPermission(toolName, args, retryCallId, sendEvent, sessionId);
+              retryApproved = await requestApproval(toolName, args, retryCallId);
               memoryManager.recordUserDecision(toolName, args.command || args.file_path || args.folder_path || '', retryApproved, sessionId);
               executionTrace.recordDecision(sessionId, toolName, retryApproved ? 'allow' : 'deny', 'User prompted approval on retry');
 
@@ -634,7 +655,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
               } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
             }
 
-            if (!retryApproved) {
+            if (!retryApproved || originalTool !== toolRegistry.get(toolName) || policy(toolName, args) !== retryPolicy) {
               sendEvent({
                 type: EVENT_TYPES.TOOL_RESULT,
                 tool: toolName,
@@ -645,7 +666,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
                 toolCallId: retryCallId
               });
               lastResult = { success: false, denied: true, outcomeStatus: 'denied', message: '[RECOVERY ENGINE] Auto-retry permission denied by user.' };
-            } else if (signal && (signal.stopped || signal.aborted)) {
+            } else if (stopped()) {
               lastResult = { success: false, stopped: true, outcomeStatus: 'stopped', message: '[RECOVERY ENGINE] Auto-retry stopped by user.' };
             } else {
               var retryContext = buildToolContext(workspace, sessionId, signal, sessionCtx, sendEvent, askPermission);
@@ -703,8 +724,9 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
           });
 
           // 2. Check permission if the tool requires approval
-          var recoveryApproved = true;
-          if (approvalSystem.requiresApproval(recTool, recArgs, sessionCtx ? sessionCtx.config : null)) {
+          var recoveryPolicy = policy(recTool, recArgs);
+          var recoveryApproved = recoveryPolicy === 'allow';
+          if (recoveryPolicy === 'ask') {
             try {
               if (agentState.getState(sessionId) !== 'waiting') {
                 agentState.transitionWithTrace('waiting', sessionId, executionTrace);
@@ -712,7 +734,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
               }
             } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
 
-            recoveryApproved = await askPermission(recTool, recArgs, recCallId, sendEvent, sessionId);
+            recoveryApproved = await requestApproval(recTool, recArgs, recCallId);
             memoryManager.recordUserDecision(recTool, recArgs.command || recArgs.file_path || recArgs.folder_path || '', recoveryApproved, sessionId);
             executionTrace.recordDecision(sessionId, recTool, recoveryApproved ? 'allow' : 'deny', 'User prompted approval on recovery action');
 
@@ -722,8 +744,8 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
             } catch (catchErr) { console.debug('[TOOLS] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
           }
 
-          if (recoveryApproved) {
-            if (signal && (signal.stopped || signal.aborted)) {
+          if (recoveryApproved && policy(recTool, recArgs) === recoveryPolicy) {
+            if (stopped()) {
               lastResult.message = (lastResult.message || '') + '\n[RECOVERY ENGINE] Recovery cancelled by user.';
             } else {
               try {

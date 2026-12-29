@@ -406,8 +406,13 @@ async function verifyEndToEndWiringAndFollowUps() {
     messages: fullHistory
   }, fakeWebview, mockExtCtx);
 
+  assert.strictEqual(postedMsgs[0].type, 'compactionProgress');
+  assert.strictEqual(postedMsgs[0].active, true);
+  assert.strictEqual(postedMsgs.at(-1).active, false);
   var cpBannerMsg = postedMsgs.find(function findCpMsg(m) { return m.type === 'compactCheckpoint'; });
   assert.ok(cpBannerMsg && cpBannerMsg.checkpoint && cpBannerMsg.checkpoint.isV2 === true, 'Manual v2 compaction emits isV2 compactCheckpoint banner');
+  assert.strictEqual(cpBannerMsg.context.input, cpBannerMsg.checkpoint.metrics.afterTokens);
+  assert.strictEqual(cpBannerMsg.context.approximate, true);
   var savedCpRec = ccs.loadCompactionCheckpoint(mockExtCtx, 'conv_v2_manual');
   assert.ok(savedCpRec && savedCpRec.frontiers, 'Manual v2 compaction persists external CompactionRecord');
   var loadedRawAfter = JSON.parse(await csa.loadStoredConversationsUnified(mockExtCtx));
@@ -422,6 +427,15 @@ async function verifyEndToEndWiringAndFollowUps() {
   var hydratedList = JSON.parse(loadConvMsg.conversations);
   assert.ok(hydratedList[0].v2CompactionCheckpoint && hydratedList[0].v2CompactionCheckpoint.isV2, 'Loaded conversation includes v2CompactionCheckpoint banner');
   assert.strictEqual(hydratedList[0].messages.length, fullHistory.length, 'Hydrated UI conversation keeps all raw messages');
+
+  postedMsgs = [];
+  await cmpService.compactConversation({
+    conversationId: 'short_manual', model: 'gpt-6-luna', provider: 'openai', contextWindow: 1000000,
+    messages: [{ role: 'user', content: 'Hello', seq: 1 }, { role: 'assistant', content: 'Hi', seq: 2 }]
+  }, fakeWebview, mockExtCtx);
+  assert.strictEqual(postedMsgs[1].type, 'compactUnchanged');
+  assert.ok(postedMsgs[1].context.input > 0);
+  assert.strictEqual(postedMsgs.at(-1).active, false);
 
   // 2. Verify current date injection in main & subagent prompts (ISO YYYY-MM-DD)
   var todayIso = new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-' + String(new Date().getDate()).padStart(2, '0');

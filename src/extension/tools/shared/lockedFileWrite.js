@@ -2,6 +2,7 @@
 // LOCKED FILE WRITE AND CHECKPOINT COMMIT
 // ==========================================
 
+import * as modes from '../permissionModes.js';
 import * as vt from './verifyCanonicalTarget.js';
 import { existsSync } from 'fs';
 import * as pv from './publishVerifiedFile.js';
@@ -67,6 +68,7 @@ export async function commitLockedFileWrite(opts) {
     }
 
     if (th.resolveToolPath(workspace, filePath) !== target) throw new Error('Target changed during approval');
+    if (modes.getPermissionMode(sessionId) === 'readOnly') return { success: false, message: 'Chat is now read only.' };
     await pv.publishVerifiedFile(target, newContent, expected);
 
     try {

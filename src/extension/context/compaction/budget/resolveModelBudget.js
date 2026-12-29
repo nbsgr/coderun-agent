@@ -22,8 +22,8 @@ export function resolveModelBudget(opts) {
   var baseWindow = Number(o.window) || 65536;
   var learnedCap = Number(o.learnedCap) || 0;
   var windowTokens = (learnedCap > 0) ? Math.min(baseWindow, learnedCap) : baseWindow;
-  if (!Number.isFinite(windowTokens) || windowTokens < 2048) {
-    windowTokens = Math.max(2048, baseWindow || 8192);
+  if (!Number.isFinite(windowTokens) || windowTokens < 2) {
+    windowTokens = 8192;
   }
 
   var isReasoning = isReasoningCapableModel(o.modelName, o);
@@ -40,7 +40,7 @@ export function resolveModelBudget(opts) {
 
   if (explicitMax > 0) {
     if (explicitMax > maxAllowedExplicit) {
-      clampedMaxTokens = Math.max(256, maxAllowedExplicit);
+      clampedMaxTokens = Math.max(1, maxAllowedExplicit);
       reserve = clampedMaxTokens;
       maxTokensClamped = true;
       warning = '[COMPACTION] Configured max_tokens (' + explicitMax + ') exceeds 35% of window (' + windowTokens + '); clamped to ' + clampedMaxTokens + ' in both reserve and request.';
@@ -50,13 +50,15 @@ export function resolveModelBudget(opts) {
     }
   }
 
+  // Even small windows must leave room for both input and output.
+  reserve = Math.min(reserve, Math.max(1, windowTokens - Math.min(1024, Math.floor(windowTokens / 2))));
   var ceiling = (Number(o.workingCeiling) > 0) ? Number(o.workingCeiling) : C.WORKING_CEILING_DEFAULT;
   if (o.tokenSaver && ceiling > 65536) {
     ceiling = 65536;
   }
 
-  var unclippedInput = Math.max(1024, windowTokens - reserve);
-  var effectiveInputLimit = Math.max(1024, Math.min(unclippedInput, ceiling));
+  var unclippedInput = Math.max(1, windowTokens - reserve);
+  var effectiveInputLimit = Math.max(1, Math.min(unclippedInput, ceiling));
   var triggerPct = (typeof o.triggerPct === 'number' && o.triggerPct > 0 && o.triggerPct < 1) ? o.triggerPct : C.TRIGGER;
   var targetPct = (typeof o.targetPct === 'number' && o.targetPct > 0 && o.targetPct < triggerPct) ? o.targetPct : C.TARGET;
 

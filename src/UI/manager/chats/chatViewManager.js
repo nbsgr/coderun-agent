@@ -1,7 +1,9 @@
+import * as compact from './compactionStatus.js';
 // chatViewManager.js
 // Builds the chat workspace DOM, mounts conversation contexts, and registers chat hooks.
 // Pure functions, traditional function declarations only.
 
+import * as cpick from '../permissions/composerPermissions.js';
 import * as mn from '../models/chatModelNotice.js';
 import * as ds from '../dashboard/dashboardState.js';
 import * as sc from './showCommitState.js';
@@ -46,26 +48,37 @@ function buildShell() {
           '<img class="cr-preview-img" src="" alt=""/>' +
           '<button type="button" class="cr-clear-img-btn" title="Remove">' + cx.I.close + '</button>' +
         '</div>' +
+        '<div class="cr-compacting" role="status" aria-live="polite" hidden>Compacting conversation</div>' +
         '<div class="cr-model-notice" hidden>' +
           '<span class="cr-model-notice-text" role="status" aria-live="polite"></span>' +
           '<button type="button" class="cr-model-notice-action">Choose a language model</button>' +
         '</div>' +
         '<div class="cr-composer-row">' +
-          '<button type="button" class="cr-attach-btn" title="Attach image">' + cx.I.attach + '</button>' +
+          '<div class="cr-attachment-list"></div>' +
+          '<div class="cr-attachment-options" hidden><label><input type="checkbox" class="cr-upload-files"> Use Files API for this run</label> <label><input type="checkbox" class="cr-share-files"> Share originals with same-model subagents</label></div>' +
+          '<div class="cr-attachment-notice" role="status"></div>' +
           '<div class="cr-input-wrap">' +
-            '<textarea class="cr-textarea" rows="1" placeholder="Ask anything..."></textarea>' +
-            '<button type="button" class="cr-mic-btn" title="Voice dictation (on-device Nemotron 3.5 ASR — uses RAM &amp; CPU/GPU)" style="display:none" aria-hidden="true">' + cx.I.mic + '</button>' +
+            '<textarea class="cr-textarea" rows="1" aria-label="Message CodeRun" title="Shift+Enter for a new line" placeholder="Ask anything..."></textarea>' +
           '</div>' +
-          '<button type="button" class="cr-send-btn" title="Send">' + cx.I.send + '</button>' +
-          '<button type="button" class="cr-stop-btn" title="Stop generation" style="display:none">' + cx.I.stop + '</button>' +
+          '<div class="cr-composer-actions">' +
+            '<button type="button" class="cr-attach-btn" title="Attach images, documents, audio, video or text files">' + cx.I.attach + '</button>' +
+            cpick.permissionPicker() +
+            '<span class="cr-action-space"></span>' +
+            '<button type="button" class="cr-mic-btn" title="Voice dictation (on-device Nemotron 3.5 ASR — uses RAM &amp; CPU/GPU)" style="display:none" aria-hidden="true">' + cx.I.mic + '</button>' +
+            '<button type="button" class="cr-send-btn" title="Send">' + cx.I.send + '</button>' +
+            '<button type="button" class="cr-stop-btn" title="Stop generation" style="display:none">' + cx.I.stop + '</button>' +
+          '</div>' +
         '</div>' +
         '<div class="cr-composer-footer">' +
           '<span class="cr-dictation-status" role="status" aria-live="polite" aria-hidden="true"></span>' +
           '<div class="cr-usage-wrapper">' +
-            '<div class="cr-usage-badge">' +
-              '<span class="cr-usage-icon">📊</span>' +
-              '<span class="cr-usage-text">0 tokens</span>' +
-            '</div>' +
+            '<button type="button" class="cr-usage-badge" title="Session usage and latest request">' +
+              '<span class="cr-usage-icon">' + cx.I.database + '</span>' +
+              '<span class="cr-base-usage" hidden>Base …</span>' +
+              '<span class="cr-context-now" hidden></span>' +
+              '<span class="cr-usage-text">Session 0</span>' +
+              '<span class="cr-cache-hit">Cache-hit: NONE</span>' +
+            '</button>' +
             '<div class="cr-usage-card">' +
               '<div class="cr-usage-card-header">' +
                 '<div class="cr-usage-header-left">' +
@@ -75,20 +88,15 @@ function buildShell() {
                 '<button type="button" class="cr-usage-close-btn" title="Close">' + cx.I.close + '</button>' +
               '</div>' +
               '<div class="cr-usage-card-section cr-usage-total-section">' +
-                '<span class="cr-usage-label" title="Total provider-reported and estimated input/output token consumption across the conversation.">Total Consumed</span>' +
+                '<span class="cr-usage-label" title="Total provider-reported and estimated input/output token consumption by the main agent across this conversation. Repeated history counts again.">Session total</span>' +
                 '<span class="cr-usage-val-total">0 tokens</span>' +
               '</div>' +
-              '<div class="cr-usage-context-section">' +
-                '<div class="cr-usage-metric-row">' +
-                  '<div class="cr-usage-metric-left">' +
-                    '<span class="cr-usage-metric-icon cr-usage-icon--context">' + cx.I.database + '</span>' +
-                    '<span class="cr-usage-metric-name" title="Cumulative provider-reported input and output context across API requests. Repeated history is counted again; this may exceed the model’s per-request context limit.">Context Window</span>' +
-                  '</div>' +
-                  '<span class="cr-usage-val-context">—</span>' +
-                '</div>' +
-                '<div class="cr-context-bar-wrap"><div class="cr-context-bar-fill" style="width: 0%;"></div></div>' +
-                '<div class="cr-context-pct-row"><span class="cr-context-pct-val">(0%)</span></div>' +
+              '<div class="cr-live-context">' +
+                '<strong class="cr-context-description"></strong><progress aria-label="Context Window" max="100" hidden></progress>' +
+                '<div class="cr-context-detail"></div><div class="cr-agent-costs"></div>' +
               '</div>' +
+              '<div class="cr-base-detail" hidden></div>' +
+              '<div class="cr-request-info">No API request yet</div>' +
               '<div class="cr-usage-metrics-list">' +
                 '<div class="cr-usage-metric-row">' +
                   '<div class="cr-usage-metric-left">' +
@@ -119,7 +127,8 @@ function buildShell() {
                   '<span class="cr-usage-val-duration">0s</span>' +
                 '</div>' +
               '</div>' +
-              '<button type="button" class="cr-compact-btn" id="cr-compact-btn">📦 Compact Conversation</button>' +
+              '<small class="cr-compact-result" role="status"></small>' +
+              '<button type="button" class="cr-compact-btn" id="cr-compact-btn"><span class="cr-compact-label">Compact chat</span></button>' +
             '</div>' +
           '</div>' +
           '<small class="cr-commit-state" role="status" aria-live="polite"></small>' +
@@ -127,7 +136,7 @@ function buildShell() {
           '<span class="cr-hint">Shift+Enter · new line</span>' +
         '</div>' +
       '</div>' +
-      '<input type="file" class="cr-file-input" accept="image/*" style="display:none"/>' +
+      '<input type="file" class="cr-file-input" multiple accept="image/png,image/jpeg,image/webp,application/pdf,.zip,.ppt,.pptx,.xls,.xlsx,.doc,.docx,.odt,.ods,.odp,.wav,.mp3,.ogg,.m4a,.aac,.flac,.mp4,.webm,.mpeg,.mov,.avi,text/*,.js,.ts,.jsx,.tsx,.py,.json,.md,.yaml,.yml,.rs,.go,.java,.cs,.sql,.log,.toml,.c,.cpp,.h,.ps1,.sh" style="display:none"/>' +
     '</div>'
   );
 }
@@ -325,12 +334,13 @@ export function renderChatSpace(container, conversation, options) {
         }
       }
       function onMicBtnKeyDown(e) {
-        if (e && e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
-          var hasComposerPayload = Boolean((input && input.value && input.value.trim()) || chatCtx.pendingImage);
+        if (!e || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          var hasComposerPayload = Boolean((input && input.value && input.value.trim()) || chatCtx.pendingImage || chatCtx.files?.length);
           if (hasComposerPayload) {
             e.preventDefault();
             e.stopPropagation();
-            se.doSend(chatCtx);
+            if (!e.repeat) se.doSend(chatCtx);
           }
         }
       }
@@ -466,46 +476,30 @@ export function renderChatSpace(container, conversation, options) {
     var compactBtn = container.querySelector('#cr-compact-btn');
     if (compactBtn) {
       function handleCompactClick() {
-        if (!chatCtx.conversation || !chatCtx.conversation.messages || chatCtx.conversation.messages.length < 2) {
+        var hint = container.querySelector('.cr-compact-result');
+        if (chatCtx.S?.isStreaming || !(chatCtx.conversation?.messages?.length >= 2)) {
+          if (hint) hint.textContent = chatCtx.S?.isStreaming ? 'Wait for the current reply to finish.' : 'Complete a chat turn before compacting.';
           return;
         }
-        if (chatCtx.S && chatCtx.S.fullResponse && chatCtx.conversation && chatCtx.conversation.messages) {
-          var msgs = chatCtx.conversation.messages;
-          var lastM = msgs[msgs.length - 1];
-          if (!lastM || lastM.role !== 'assistant') {
-            msgs.push({
-              role: 'assistant',
-              content: chatCtx.S.fullResponse,
-              thinking: chatCtx.S.fullThinking,
-              tool_calls: chatCtx.S._toolCalls,
-              timestamp: Date.now()
-            });
-          } else if (!lastM.content && chatCtx.S.fullResponse) {
-            lastM.content = chatCtx.S.fullResponse;
-            if (chatCtx.S.fullThinking && !lastM.thinking) lastM.thinking = chatCtx.S.fullThinking;
-            if (chatCtx.S._toolCalls && !lastM.tool_calls) lastM.tool_calls = chatCtx.S._toolCalls;
-          }
-        }
-        compactBtn.disabled = true;
-        compactBtn.textContent = '⏳ Compacting...';
-
-        var cpNum = 1;
-        if (chatCtx.conversation.compactCheckpoint && chatCtx.conversation.compactCheckpoint.id) {
-          cpNum = parseInt(chatCtx.conversation.compactCheckpoint.id.replace('cp', ''), 10) + 1;
-          if (isNaN(cpNum)) cpNum = 1;
-        }
-
         if (window.VSCODE_API) {
-          window.VSCODE_API.postMessage({
-            type: 'compactConversation',
-            conversationId: chatCtx.conversation.id,
-            messages: chatCtx.conversation.messages,
-            checkpointNumber: cpNum,
-            previousCheckpoint: chatCtx.conversation.compactCheckpoint || null
-          });
+          if (hint) hint.textContent = '';
+          var operationId = crypto.randomUUID();
+          var conversationId = chatCtx.convId;
+          compact.update({ operationId, conversationId, active: true }, chatCtx);
+          try {
+            window.VSCODE_API.postMessage({
+              type: 'compactConversation', operationId,
+              conversationId, model: ds.getDashboardModel() || chatCtx.model,
+              provider: ds.getDashboardProvider(),
+              contextWindow: cx.getModelContextMetadataLimit(ds.getDashboardModel() || chatCtx.model),
+              messages: chatCtx.conversation.messages
+            });
+          } catch {
+            compact.update({ operationId, conversationId, active: false }, chatCtx);
+            if (hint) hint.textContent = 'Could not start compaction. Reconnect to CodeRun.';
+          }
         } else {
-          compactBtn.disabled = false;
-          compactBtn.textContent = '📦 Compact Conversation';
+          if (hint) hint.textContent = 'Reconnect to CodeRun to compact this chat.';
         }
       }
       compactBtn.addEventListener('click', handleCompactClick);
@@ -570,6 +564,8 @@ export function renderChatSpace(container, conversation, options) {
     }
     window._chatCtxRegistry[convId] = chatCtx;
     window._activeChatCtx = chatCtx;
+    compact.render(chatCtx);
+    cpick.mountPermissionPicker(chatCtx);
     mn.syncChatModel(chatCtx, ds.getDashboardModel() || chatCtx.model);
     sc.showCommitState(chatCtx, chatCtx.S.commitState);
     cx.syncShortcutHints(container);
@@ -583,7 +579,11 @@ export function refreshActiveChatUsage() {
   var activeCtx = window._activeChatCtx;
   if (!activeCtx || !activeCtx.S || !activeCtx.S.sessionUsage) return;
   var selectedModel = typeof window.getDashboardModel === 'function' ? window.getDashboardModel() : '';
-  if (selectedModel && selectedModel !== activeCtx.model) {
+  var selectedProvider = ds.getDashboardProvider();
+  if (selectedModel && (selectedModel !== activeCtx.model || selectedProvider !== activeCtx.limitProvider ||
+      cx.getModelContextMetadataLimit(selectedModel) !== activeCtx.metadataLimit)) {
+    activeCtx.limitProvider = selectedProvider;
+    activeCtx.metadataLimit = cx.getModelContextMetadataLimit(selectedModel);
     activeCtx.model = selectedModel;
     if (activeCtx.conversation) {
       activeCtx.conversation.model = selectedModel;

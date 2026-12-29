@@ -1,0 +1,103 @@
+import * as pu from '../../src/extension/providers/providerUtils.js';
+import * as ts from 'node:test';
+import * as at from 'node:assert/strict';
+import * as tm from '../../src/extension/agents/state/tokenManager.js';
+import * as ru from '../../src/UI/manager/chats/requestUsage.js';
+import * as ant from '../../src/extension/providers/providerAnthropic.js';
+import * as parser from '../../src/extension/providers/responses/createResponsesStreamParser.js';
+
+async function checkLiveCache() {
+  var token = tm.createTokenManager();
+  function toggle(name, active) {
+    if (name === 'cr-cache-with-history') hit.history = active;
+  }
+  var hit = { classList: { toggle } };
+  function querySelector(selector) {
+    if (selector === '.cr-cache-hit') return hit;
+    return {};
+  }
+  var chat = { S: {}, container: { querySelector } };
+  function show(event) {
+    ru.updateRequestUsage(chat, event);
+    ru.displayRequestUsage(chat, 10000, String);
+    return hit.textContent;
+  }
+  function receive(usage) {
+    return show({ type: 'usage', usage: token.updateUsage(usage).currentUsage });
+  }
+  async function offline() {
+    var usage = { input_tokens: 200, cache_read_input_tokens: 600, cache_creation_input_tokens: 200 };
+    var start = { type: 'message_start', message: { usage } };
+    return new Response('data: ' + JSON.stringify(start) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  }
+  var saved = globalThis.fetch;
+  try {
+    globalThis.fetch = offline;
+    token.beginRequest();
+    at.equal(show({ type: 'context_estimate' }), 'Cache-hit: …');
+    for await (var chunk of ant.chat({ model: 'fixture', baseUrl: 'https://offline.invalid' }, [], [])) {
+      if (chunk.usage) at.equal(receive(chunk.usage), 'Cache-hit: 60%');
+    }
+    at.equal(receive({ completion_tokens: 90 }), 'Cache-hit: 60%');
+    at.equal(show({ type: 'context_estimate', agentType: 'subagent' }), 'Cache-hit: 60%');
+    at.equal(token.endRequest().sessionUsage.cached_input_tokens, 600);
+    token.beginRequest();
+    at.equal(receive({ prompt_tokens: 100, cached_input_tokens: 0 }), 'Cache-hit: 0%');
+    token.endRequest();
+    token.beginRequest();
+    show({ type: 'context_estimate' });
+    at.equal(receive({ prompt_tokens: 100 }), 'Last 0% · Cache-hit: …');
+    at.equal(show({ type: 'usage', usage: token.endRequest().currentUsage, requestComplete: true }), 'Last 0% · Cache-hit: NONE');
+    at.match(hit.title, /did not report/);
+    at.equal(hit.history, true);
+    var missing = { provider: 'other', type: 'usage', usage: { prompt_tokens: 500 }, requestComplete: true };
+    at.equal(show(missing), 'Cache-hit: NONE');
+    at.match(hit.title, /Other/);
+    at.equal(hit.history, false);
+    at.equal(show({ ...missing, usage: { prompt_tokens: 100, cached_input_tokens: 84 } }), 'Cache-hit: 84%');
+    at.equal(show(missing), 'Last 84% · Cache-hit: NONE');
+    chat.S = { sessionUsage: JSON.parse(JSON.stringify(chat.S.sessionUsage)) };
+    at.equal(show(missing), 'Last 84% · Cache-hit: NONE');
+    chat.S = {};
+    at.equal(show(missing), 'Cache-hit: NONE');
+    var response = { output: [], usage: { input_tokens: 400, input_tokens_details: { cached_tokens: 300 } } };
+    var result = parser.createResponsesStreamParser().parseEvent({ type: 'response.completed', response });
+    at.equal(result.usage.cached_input_tokens, 300);
+  } finally {
+    globalThis.fetch = saved;
+  }
+}
+
+ts.test('live provider usage distinguishes reads, writes, zero and missing reports', checkLiveCache);
+
+function requestOrdering() {
+  var token = tm.createTokenManager();
+  var chat = { S: {}, usageProvider: 'fixture' };
+  token.beginRequest();
+  var first = token.updateUsage({ prompt_tokens: 120 });
+  at.equal(first.currentUsage.cache_reported, false);
+  var split = pu.extractOpenAIStyleChunk({ usage: { prompt_tokens_details: { cached_tokens: 60 } } });
+  var read = token.updateUsage(split);
+  at.equal(read.currentUsage.cache_reported, true);
+  at.equal(token.endRequest().sessionUsage.cached_input_tokens, 60);
+  token.beginRequest();
+  at.equal(token.updateUsage({ cached_input_tokens: 30 }).currentUsage.cache_reported, false);
+  at.equal(token.updateUsage({ prompt_tokens: 100 }).currentUsage.cache_reported, true);
+  at.equal(token.endRequest().sessionUsage.cached_input_tokens, 90);
+  token.beginRequest();
+  token.updateUsage({ prompt_tokens: 20, cached_input_tokens: 0, cache_reported: false });
+  at.equal(token.endRequest().currentUsage.cache_reported, false);
+
+  ru.updateRequestUsage(chat, { type: 'context_estimate', requestId: 'a' });
+  var report = { type: 'usage', requestId: 'a', usage: read.currentUsage, requestComplete: true };
+  ru.updateRequestUsage(chat, report);
+  ru.updateRequestUsage(chat, { type: 'context_estimate', requestId: 'b' });
+  ru.updateRequestUsage(chat, report);
+  at.equal(chat.S.latestRequest.pending, true);
+  ru.updateRequestUsage(chat, { ...report, requestId: 'b', usage: { prompt_tokens: 80 } });
+  ru.updateRequestUsage(chat, { ...report, requestId: 'b' });
+  at.equal(chat.S.latestRequest.cached, null);
+  at.equal(chat.S.sessionUsage.cacheReports[0].cached, 60);
+}
+
+ts.test('Cache-only usage chunks survive both delivery orders and old attempts cannot replace the current badge', requestOrdering);

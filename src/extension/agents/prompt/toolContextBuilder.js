@@ -11,6 +11,8 @@ import * as tor from '../../tools/shared/toolOutputReader.js';
 export function buildToolContext(workspace, sessionId, signal, sessionCtx, sendEvent, askPermission) {
   var identity = sessionCtx && sessionCtx.agentIdentity ? sessionCtx.agentIdentity : {};
   return {
+    loadedTools: sessionCtx?.loadedTools,
+    recalled: sessionCtx?.recalled,
     journal: sessionCtx?.journal,
     workspace: workspace,
     sessionId: sessionId,
@@ -25,6 +27,8 @@ export function buildToolContext(workspace, sessionId, signal, sessionCtx, sendE
     rootSessionId: (identity.rootSessionId || (sessionCtx && sessionCtx.rootSessionId)) || sessionId,
     agentType: identity.agentType || 'root',
     agentRunner: sessionCtx ? sessionCtx.agentRunner : null,
+    shareAttachments: sessionCtx?.shareAttachments,
+    attachments: sessionCtx?.shareAttachments ? sessionCtx.attachments : [],
     images: sessionCtx ? sessionCtx.images : [],
     conversationId: sessionId,
     extensionContext: sessionCtx ? sessionCtx.extensionContext : null,

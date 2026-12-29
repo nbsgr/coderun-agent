@@ -478,11 +478,53 @@ function getCpToolIcon(toolName) {
   return '🔧';
 }
 
+function quantity(count, single, plural) {
+  return count.toLocaleString() + ' ' + (count === 1 ? single : plural);
+}
+
+export function contextReport(checkpoint) {
+  var metrics = checkpoint.metrics || {};
+  var before = metrics.beforeTokens ?? metrics.rawTokens;
+  var after = metrics.afterTokens ?? metrics.projectedTokens;
+  var fr = checkpoint.frontiers || {};
+  var snapshot = metrics.snapshot;
+  var changes = [];
+  if (snapshot?.summary || fr.foldSeq || fr.fold) changes.push('Earlier turns summarized');
+  if (checkpoint.stepFoldUpToSeq) changes.push('Older steps in this task summarized');
+  if (metrics.stage1Saved || fr.reasoningSeq || fr.reasoning) changes.push('Reasoning trimmed');
+  if (metrics.stage2Saved || fr.toolSeq || fr.tools) changes.push('Tool output shortened');
+  if (metrics.stage3Saved || fr.narrationSeq || fr.narration) changes.push('Earlier replies shortened');
+  var reduced = Number.isFinite(before) && Number.isFinite(after) && before > after && after > 0;
+  if (!reduced && !changes.length && !metrics.compactionRan) return null;
+  var estimate = reduced ? before.toLocaleString() + ' → ' + after.toLocaleString() + ' tokens (est.)' : 'View context details';
+  var sections = [];
+  var parts = [];
+  if (snapshot) {
+    if (snapshot.instructions) parts.push('System instructions');
+    if (snapshot.summary) parts.push('History summary');
+    if (snapshot.tools) parts.push(quantity(snapshot.tools, 'tool', 'tools'));
+    sections.push({ label: 'Prepared model input', text: parts.join(' · ') || 'Conversation only' });
+    parts = [];
+    if (snapshot.users) parts.push(quantity(snapshot.users, 'user message', 'user messages'));
+    if (snapshot.replies) parts.push(quantity(snapshot.replies, 'assistant message', 'assistant messages'));
+    if (snapshot.results) parts.push(quantity(snapshot.results, 'tool result', 'tool results'));
+    if (snapshot.images) parts.push(quantity(snapshot.images, 'image', 'images'));
+    if (snapshot.files) parts.push(quantity(snapshot.files, 'file', 'files'));
+    if (!parts.length) parts.push(quantity(snapshot.messages, 'message', 'messages'));
+  }
+  sections.push({ label: 'Messages at compaction', text: parts.join(' · ') || 'This older checkpoint has no input breakdown.' });
+  if (changes.length) sections.push({ label: 'What changed', text: changes.join(' · ') });
+  sections.push({ label: 'Next request', text: 'Your new prompt is added to the shortened context. The model and available tools can change what fits. The original chat stays in history.' });
+  return { estimate, sections };
+}
+
 function appendV2CompactionBanner(msgList, checkpoint) {
   try {
     if (!msgList || !checkpoint) return null;
+    var report = contextReport(checkpoint);
+    if (!report) return null;
     if (typeof msgList.querySelectorAll === 'function') {
-      var existingRows = msgList.querySelectorAll('.cr-row--checkpoint');
+      var existingRows = msgList.querySelectorAll('.cr-row--v2-checkpoint');
       for (var exi = 0; exi < existingRows.length; exi++) {
         var exRow = existingRows[exi];
         if ((exRow.getAttribute('data-checkpoint-id') || '') === 'v2_cp') {
@@ -493,47 +535,29 @@ function appendV2CompactionBanner(msgList, checkpoint) {
 
     var row = cx.mk('div', 'cr-row cr-row--checkpoint cr-row--v2-checkpoint');
     row.setAttribute('data-checkpoint-id', checkpoint.id || 'v2_cp');
-    var outerDetails = cx.mk('details', 'cr-checkpoint-bubble');
-    outerDetails.open = false;
-
-    var outerSummary = cx.mk('summary', 'cr-checkpoint-summary');
-    var headLeft = cx.mk('div', 'cr-checkpoint-header-left');
-    var iconSpan = cx.mk('span', 'cr-checkpoint-icon');
-    iconSpan.textContent = '🗜️';
-    var labelSpan = cx.mk('span', 'cr-checkpoint-label');
-
-    var fr = checkpoint.frontiers || {};
-    var highestSeq = Math.max(Number(fr.reasoning || 0), Number(fr.tools || 0), Number(fr.narration || 0), Number(fr.fold || 0), Number(checkpoint.stepFoldUpToSeq || 0));
-    labelSpan.innerHTML = '<span class="cr-checkpoint-title-text">Context Compacted (v2 Projection)</span> <span class="cr-checkpoint-turns">(up to seq #' + cx.esc(String(highestSeq)) + ')</span>';
-    headLeft.appendChild(iconSpan);
-    headLeft.appendChild(labelSpan);
-
-    var headRight = cx.mk('div', 'cr-checkpoint-header-right');
-    var statusBadge = cx.mk('span', 'cr-checkpoint-status');
-    statusBadge.innerHTML = '<span class="cr-status-check">✓</span> Active (Full History Preserved)';
-    var chevronSpan = cx.mk('span', 'cr-checkpoint-chevron');
-    chevronSpan.innerHTML = cx.I.chevron;
-    headRight.appendChild(statusBadge);
-    headRight.appendChild(chevronSpan);
-
-    outerSummary.appendChild(headLeft);
-    outerSummary.appendChild(headRight);
-    outerDetails.appendChild(outerSummary);
-
-    var body = cx.mk('div', 'cr-checkpoint-body');
-    var metrics = checkpoint.metrics || {};
-    var summaryBox = cx.mk('div', 'cr-cp-summary-rendered');
-    var detailParts = [
-      'Model wire projection compacted non-destructively while full tool calls, args, diffs, screenshots, and outputs stay intact in chat & global storage.',
-      'Frontiers — reasoning: #' + (fr.reasoning || 0) + ', tools: #' + (fr.tools || 0) + ', narration: #' + (fr.narration || 0) + ', fold: #' + (fr.fold || 0) + ', active step fold: #' + (checkpoint.stepFoldUpToSeq || 0)
-    ];
-    if (typeof metrics.projectedTokens === 'number' && typeof metrics.rawTokens === 'number') {
-      detailParts.push('Projected wire: ' + metrics.projectedTokens + ' tokens (raw: ' + metrics.rawTokens + ' tokens).');
+    var card = cx.mk('details', 'cr-context-card');
+    var header = cx.mk('summary', 'cr-context-head');
+    var title = cx.mk('span', 'cr-context-heading');
+    title.textContent = 'Context compacted';
+    var estimate = cx.mk('span', 'cr-context-estimate');
+    estimate.textContent = report.estimate;
+    var arrow = cx.mk('span', 'cr-context-arrow');
+    arrow.innerHTML = cx.I.chevron;
+    header.appendChild(title);
+    header.appendChild(estimate);
+    header.appendChild(arrow);
+    card.appendChild(header);
+    for (var section of report.sections) {
+      var group = cx.mk('div', 'cr-context-section');
+      var label = cx.mk('strong', '');
+      label.textContent = section.label;
+      var detail = cx.mk('div', '');
+      detail.textContent = section.text;
+      group.appendChild(label);
+      group.appendChild(detail);
+      card.appendChild(group);
     }
-    summaryBox.textContent = detailParts.join(' ');
-    body.appendChild(summaryBox);
-    outerDetails.appendChild(body);
-    row.appendChild(outerDetails);
+    row.appendChild(card);
     msgList.appendChild(row);
     return row;
   } catch (err) {
@@ -899,13 +923,20 @@ export function applyCompactCheckpointMessage(message, targetChatCtx) {
       if (!activeS.sessionUsage) {
         activeS.sessionUsage = updatedCompactUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, requests: 0 };
       }
+      var metrics = cpData.metrics;
+      if (message.context) {
+        activeS.sessionUsage.currentContext = message.context;
+      } else if (metrics?.afterTokens > 0 && activeS.sessionUsage.currentContext) {
+        activeS.sessionUsage.currentContext = { ...activeS.sessionUsage.currentContext,
+          input: metrics.afterTokens, output: 0, approximate: true, source: 'After compaction' };
+      }
       cx.updateUsageDisplay(activeCtx, activeS.sessionUsage);
     }
   }
 
-  var cBtn = document.querySelector('#cr-compact-btn');
-  if (cBtn) {
-    cBtn.disabled = false;
-    cBtn.textContent = '📦 Compact Conversation';
-  }
+  if (!cpTargetsActive || message.auto) return;
+  var root = activeCtx?.container || document;
+  var summary = root.querySelector('.cr-compact-result');
+  var report = cpData.isV2 && contextReport(cpData);
+  if (summary) summary.textContent = report ? report.estimate : 'Chat compacted.';
 }

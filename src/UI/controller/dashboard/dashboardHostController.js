@@ -2,6 +2,9 @@
 // Subscribes to extension host IPC messages and dispatches dashboard updates to managers.
 // Pure functions, traditional function declarations only.
 
+import * as ca from '../../manager/chats/composerAttachments.js';
+import * as bu from '../../manager/chats/baseUsage.js';
+import * as cpick from '../../manager/permissions/composerPermissions.js';
 import * as ar from '../../manager/permissions/applyPermissionReceipt.js';
 import * as ad from '../../manager/chats/applyTurnDelta.js';
 import * as cv from '../../manager/dashboard/conversationStore.js';
@@ -46,6 +49,18 @@ function scheduleHealthUiFlush() {
 
 export function handleWindowMessage(event) {
   var message = event.data || {};
+  if (message.event?.type === 'inputSupport') {
+    var capability = message.event;
+    ca.recordInputSupport(ds.modelMetadataKey(capability.model, capability.provider), capability);
+    ca.refreshAttachments(window._activeChatCtx, ds.getDashboardModel(), ds.getDashboardProvider());
+    return;
+  }
+  if (message.type === 'baseUsage') {
+    return bu.displayBase(window._chatCtxRegistry?.[message.conversationId] || window._activeChatCtx, message);
+  }
+  if (['baseUsageChanged', 'mcpServersLoaded', 'rulesLoaded', 'currentSettings'].includes(message.type)) {
+    bu.requestBase(window._activeChatCtx);
+  }
   if (message.type === 'permissionSettled') return ar.applyPermissionReceipt(message, window._chatCtxRegistry);
   if (message.type === 'recoveredTurn') {
     var registry = window._chatCtxRegistry || null;
@@ -173,6 +188,7 @@ export function handleWindowMessage(event) {
       }
       ms.renderModelOptions();
     }
+    ds.state.inputCapabilities = message.settings?.inputCapabilities || {};
     window.applyVscodeSettings(message.settings);
     if (message.settings && message.settings.provider && (!ds.state.selectedProvider || !ds.state.modelSelectionDirty)) {
       ds.state.selectedProvider = message.settings.provider;
@@ -211,11 +227,13 @@ export function handleWindowMessage(event) {
               else modVal = 'chat';
             }
             var modelKey = ds.modelMetadataKey(mId, currentProv);
+            ca.recordInputSupport(modelKey, item);
             ds.state.modelModalities[modelKey] = reportedModalities.get(modelKey) || modVal;
           }
         } else if (item) {
           var itemStr = String(item);
           parsedModels.push(itemStr);
+          ca.recordInputSupport(ds.modelMetadataKey(itemStr, currentProv), {});
           var modVal2 = 'chat';
           if (/(?:^|[-_])video(?:[-_]|$)|sora|kling|runway|cogvideo|luma|pika/i.test(itemStr)) modVal2 = 'video';
           else if (/(?:^|[-_])image(?:[-_]|$)|dall-?e|imagen|flux|stable-diffusion|sdxl/i.test(itemStr)) modVal2 = 'image';
@@ -257,6 +275,10 @@ export function handleWindowMessage(event) {
       ds.state.providerHealth[selected] = 'Offline';
     }
     ms.updateModelStatus();
+  }
+  if (message.type === "permissionModeState") {
+    cpick.showPermissionMode(window._chatCtxRegistry?.[message.conversationId], message.mode, message.locked);
+    return;
   }
   if (message.type === "permissionState") {
     ds.state.alwaysDecisions = message.decisions || {};

@@ -99,6 +99,10 @@ export function ensureTurnUserPromptInMirror(sessionCtx, userPrompt, opts) {
   }
   var targetText = String(userPrompt).trim();
   if (lastUser && (opts && opts.msgId ? lastUser.msgId === opts.msgId : mirror.at(-1) === lastUser && typeof lastUser.content === 'string' && lastUser.content.trim() === targetText)) {
+    if (sessionCtx.agentIdentity?.agentType === 'subagent') {
+      if (opts?.images?.length) lastUser.images = opts.images.slice();
+      if (opts?.attachments?.length) lastUser.attachments = opts.attachments.slice();
+    }
     return lastUser;
   }
   var o = opts || {};
@@ -113,6 +117,7 @@ export function ensureTurnUserPromptInMirror(sessionCtx, userPrompt, opts) {
   if (Array.isArray(o.images) && o.images.length > 0) {
     userEntry.images = o.images.slice();
   }
+  if (o.attachments?.length) userEntry.attachments = o.attachments.slice();
   if (!sessionCtx._hostSeqState || typeof sessionCtx._hostSeqState !== 'object') {
     sessionCtx._hostSeqState = { _nextSeq: 1 };
   }

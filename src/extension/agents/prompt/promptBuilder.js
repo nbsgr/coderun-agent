@@ -1,6 +1,7 @@
 // promptBuilder.js — Assembles the final prompt from all context pieces
 // No concatenation inside agent.js — everything happens here.
 
+import * as attachmentPolicy from '../../providers/attachmentPolicy.js';
 import { SYSTEM_PROMPT, SUBAGENT_SYSTEM_PROMPT, TTS_SYSTEM_GUIDANCE } from '../config/constants.js';
 import { loadRules } from '../../context/workspace/rulesLoader.js';
 import * as pathSecurity from '../../tools/pathSecurity.js';
@@ -326,6 +327,7 @@ export async function buildMessages(userPrompt, options) {
 
   // 2. Single unified wire projection pipeline (sanitize + compact via buildWireMessages across all thresholds)
   var v2Record = options.v2CompactionRecord || null;
+  if (options.previewBaseOnly) return [{ role: 'system', content: systemContent }];
   var immutableSource = history.slice();
   var nextSeqCounter = immutableSource.length + 1;
   if (immutableSource.length > 0 && typeof immutableSource[immutableSource.length - 1].seq === 'number') {
@@ -349,7 +351,12 @@ export async function buildMessages(userPrompt, options) {
     immutableSource.push(uTrMsg);
   }
   var lastHMsg = immutableSource.length > 0 ? immutableSource[immutableSource.length - 1] : null;
-  var skipDupPrompt = isDuplicateTrailingUserPrompt(lastHMsg, userPrompt, options.images, isSubagent);
+  var skipDupPrompt = isDuplicateTrailingUserPrompt(lastHMsg, userPrompt, options.images, isSubagent, options.attachments);
+  if (skipDupPrompt && isSubagent && lastHMsg?.role === 'user' && (options.images?.length || options.attachments?.length)) {
+    immutableSource[immutableSource.length - 1] = Object.assign({}, lastHMsg, {
+      images: options.images, attachments: options.attachments
+    });
+  }
   if (userPrompt && !skipDupPrompt) {
     immutableSource.push({
       role: 'user',
@@ -358,6 +365,7 @@ export async function buildMessages(userPrompt, options) {
       content: userPrompt,
       model: options.model || '',
       provider: options.provider || '',
+      attachments: options.attachments?.length ? options.attachments : undefined,
       images: (options.images && options.images.length) ? options.images : undefined
     });
   } else if (isContinuationReq && !userPrompt && lastHMsg && lastHMsg.role === 'assistant') {
@@ -370,6 +378,7 @@ export async function buildMessages(userPrompt, options) {
       provider: options.provider || ''
     });
   }
+  attachmentPolicy.filterHistory(immutableSource, options.providerConfig || options);
   var hasProvContext = Boolean(options.provider || options.model || (options.providerConfig && options.providerConfig.provider));
   var provCaps = options.providerCaps || (hasProvContext
     ? pct.resolveProviderCapabilities(options.provider, options.model, options.providerConfig)
@@ -386,7 +395,7 @@ export async function buildMessages(userPrompt, options) {
     immutableSource,
     v2Record,
     v2Budget,
-    { systemPromptText: systemContent, fixedTaxTokens: fixedSysTokens },
+    { systemPromptText: systemContent, progress: options.compactionProgress, toolCount: options.toolCount, fixedTaxTokens: fixedSysTokens },
     { currentPageState: '', planSummary: options.planSummary || '' },
     provCaps
   );
@@ -397,7 +406,7 @@ export async function buildMessages(userPrompt, options) {
 }
 
 // Detect when hydrated history already ends with the current userPrompt so wire alternation never doubles it
-function isDuplicateTrailingUserPrompt(lastMsg, nextPrompt, images, isSubagent) {
+function isDuplicateTrailingUserPrompt(lastMsg, nextPrompt, images, isSubagent, attachments) {
   if (!lastMsg || lastMsg.role !== 'user' || !nextPrompt) {
     return false;
   }
@@ -411,14 +420,13 @@ function isDuplicateTrailingUserPrompt(lastMsg, nextPrompt, images, isSubagent) 
     return false;
   }
   if (Array.isArray(images) && images.length > 0) {
-    var prevHasImages = Boolean(
-      (Array.isArray(lastMsg.images) && lastMsg.images.length >= images.length) ||
-      (images.length === 1 && lastMsg.image)
-    );
-    if (!prevHasImages) {
-      return false;
+    var prior = lastMsg.images || (lastMsg.image ? [lastMsg.image] : []);
+    if (prior.length !== images.length) return false;
+    for (var i = 0; i < images.length; i++) {
+      if (prior[i] !== images[i]) return false;
     }
   }
+  if (attachments?.length && JSON.stringify(lastMsg.attachments) !== JSON.stringify(attachments)) return false;
   return true;
 }
 

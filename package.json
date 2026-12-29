@@ -298,9 +298,10 @@
             "openai",
             "openai-responses",
             "anthropic",
-            "gemini"
+            "gemini",
+            "gemini-chat"
           ],
-          "description": "API type for OpenAI/compatible providers (openai, openai-responses, anthropic, or gemini)"
+          "description": "Provider protocol. Gemini uses native streaming by default. Choose gemini-chat for Chat Completions."
         },
         "coderun.reasoningEffort": {
           "type": "string",
@@ -465,6 +466,22 @@
           "default": 1000000,
           "minimum": 8192,
           "description": "Soft upper token ceiling (default 1,000,000) used by unified non-destructive compaction on large-window models to keep latency and RPM usage bounded."
+        },
+        "coderun.toolLoading": {
+          "type": "string",
+          "enum": [
+            "automatic",
+            "full",
+            "balanced",
+            "minimal"
+          ],
+          "default": "automatic",
+          "description": "Select tool schemas per request. Automatic reduces overhead on constrained models. Discover additional permitted tools on demand."
+        },
+        "coderun.inputCapabilities": {
+          "type": "object",
+          "default": {},
+          "description": "Optional input overrides by provider/model, for example compatible:local/model-id with boolean image, multiple_images, pdf, office, audio, video, files_api or tools fields."
         },
         "coderun.compaction.tokenSaver": {
           "type": "boolean",

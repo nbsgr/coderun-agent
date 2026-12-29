@@ -10,6 +10,7 @@ export function applyPermissionReceipt(message, registry) {
           item.ownerSessionId !== message.sessionId || item.toolCallId !== message.toolCallId) continue;
       if (message.rejected) {
         delete item.submitted;
+        pr.updateAgentControlsPanel(chat);
         window.webviewAlert?.('Permission decision rejected. Check the pending request.');
         return;
       }

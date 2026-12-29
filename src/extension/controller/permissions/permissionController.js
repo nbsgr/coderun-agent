@@ -8,6 +8,17 @@ import * as pc from '../../manager/permissions/permissionCoordinator.js';
 // PERMISSIONS CONTROLLER
 // ==========================================
 
+import * as modes from '../../tools/permissionModes.js';
+
+export function handlePermissionMode(message, webview) {
+  var id = message.conversationId;
+  if (!id || typeof id !== 'string') return;
+  if (message.mode && message.mode !== 'readOnly' && (message.mode !== 'fullAccess' || message.confirmed === true)) {
+    modes.setPermissionMode(id, message.mode);
+  }
+  modes.publishMode(id, webview);
+}
+
 export function handleAskPermission(webview, toolName, args, id, sessionId, parentSessionId) {
   return pc.handleAskPermission(webview, toolName, args, id, sessionId, parentSessionId);
 }
@@ -17,5 +28,6 @@ export function handlePermissionResponse(message, webview) {
 }
 
 export function handleClearPermissionDecision(message, webview) {
+  if (modes.isModeLocked(message.sessionId || message.conversationId)) return;
   return pc.clearPermissionDecisions(message, webview);
 }

@@ -380,7 +380,7 @@ export function buildLlmCallCardHtml(llmCall, stepIndex) {
     responseHtml += '<div class="cr-trace-thought-box"><span class="cr-trace-thought-title">🧠 Thinking</span><p class="cr-trace-thought-text">' + ds.esc(llmCall.thinking) + '</p></div>';
   }
   if (llmCall.content) {
-    responseHtml += '<div class="cr-trace-field"><div class="cr-trace-field-label">Response</div><pre>' + ds.esc(llmCall.content) + '</pre></div>';
+    responseHtml += '<div class="cr-trace-field"><pre class="cr-trace-response">' + ds.esc(llmCall.content) + '</pre></div>';
   }
   if (llmCall.decision) {
     responseHtml += '<div class="cr-trace-decision-box"><span class="cr-trace-decision-label">Decision:</span> ' + ds.esc(llmCall.decision) + '</div>';
@@ -464,9 +464,9 @@ function buildTraceHtml(trace, activeRunIndex, totalRuns) {
   var rawTraceJson = '';
   try { rawTraceJson = JSON.stringify(trace, null, 2); } catch (_) { rawTraceJson = ''; }
 
-  var statusBadge = trace.status === 'completed' ? '<span class="cr-trace-badge completed">✓ COMPLETED</span>' :
-                    trace.status === 'failed' ? '<span class="cr-trace-badge failed">✗ FAILED</span>' :
-                    '<span class="cr-trace-badge running">● RUNNING</span>';
+  var status = String(trace.status || (trace.error ? 'failed' : 'unknown')).toLowerCase();
+  var tone = ['completed', 'failed', 'running'].includes(status) ? status : 'inactive';
+  var statusBadge = '<span class="cr-trace-badge ' + tone + '">' + ds.esc(status.replaceAll('_', ' ').toUpperCase()) + '</span>';
 
   var durationBadge = trace.durationMs ? '<span class="cr-trace-badge duration">⏱ ' + (trace.durationMs / 1000).toFixed(1) + 's</span>' : '';
   var providerBadge = trace.provider ? '<span class="cr-trace-badge provider">' + ds.esc(trace.provider) + '</span>' : '';
@@ -500,8 +500,10 @@ function buildTraceHtml(trace, activeRunIndex, totalRuns) {
   if (trace.steps && trace.steps.length) {
     for (var s = 0; s < trace.steps.length; s++) {
       var step = trace.steps[s];
-      timelineHtml += '<div class="cr-trace-connector">▼</div>';
-      timelineHtml += buildLlmCallCardHtml(step.llmCall, step.stepIndex || (s + 1));
+      if (step.llmCall) {
+        timelineHtml += '<div class="cr-trace-connector">▼</div>';
+        timelineHtml += buildLlmCallCardHtml(step.llmCall, step.stepIndex || (s + 1));
+      }
 
       if (step.toolCalls && step.toolCalls.length) {
         for (var t = 0; t < step.toolCalls.length; t++) {
@@ -513,7 +515,7 @@ function buildTraceHtml(trace, activeRunIndex, totalRuns) {
   }
 
   // 3. Error Card or Final Response
-  if (trace.error || trace.status === 'failed') {
+  if (trace.error || status === 'failed') {
     var errDisplay = trace.error || (trace.finalResponse && (trace.finalResponse.error || trace.finalResponse.text)) || 'An error occurred during execution.';
     timelineHtml += '<div class="cr-trace-connector">▼</div>';
     timelineHtml += 
@@ -552,7 +554,7 @@ function buildTraceHtml(trace, activeRunIndex, totalRuns) {
           durationBadge +
           tokensBadge +
         '</div>' +
-        '<button type="button" class="cr-trace-copy-full-btn" data-full-copy="' + ds.esc(rawTraceJson) + '">📋 Copy Run</button>' +
+        '<button type="button" class="cr-trace-copy-full-btn" data-full-copy="' + ds.esc(rawTraceJson) + '">Copy run</button>' +
       '</div>' +
       '<div class="cr-trace-flow">' +
         timelineHtml +

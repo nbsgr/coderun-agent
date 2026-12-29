@@ -2,6 +2,7 @@
 // SHARED DIFF REQUEST & SNAPSHOT HELPER
 // ==========================================
 
+import * as modes from '../permissionModes.js';
 import * as th from './toolHelpers.js';
 import * as vs from 'vscode';
 
@@ -117,6 +118,14 @@ export async function* requestAndAwaitDiffApproval(opts) {
   var deferred = th.createDeferredPromise();
   var diffId = 'diff_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
 
+  function editPolicy() {
+    return modes.toolPolicy(sessionId, opts.tool, { file_path: opts.filePath }, ctx.workspace, ctx.config);
+  }
+  var decision = modes.getPermissionMode(sessionId) ? editPolicy() : 'ask';
+  if (decision !== 'ask') {
+    var auto = { accepted: decision === 'allow' };
+    return { accepted: auto.accepted, diffId, diffSnapshot: buildPersistedDiffSnapshot(opts, diffId, auto) };
+  }
   yield {
     type: 'request_diff',
     id: diffId,
@@ -134,6 +143,7 @@ export async function* requestAndAwaitDiffApproval(opts) {
   };
 
   var diffResult = await deferred.promise;
+  if (modes.getPermissionMode(sessionId) && editPolicy() === 'deny') diffResult = { accepted: false, message: 'Blocked by chat permissions.' };
   var accepted = Boolean(diffResult && diffResult.accepted);
   var snapshot = buildPersistedDiffSnapshot(opts, diffId, diffResult);
 

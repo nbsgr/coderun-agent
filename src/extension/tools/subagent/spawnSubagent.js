@@ -62,7 +62,9 @@ export async function* spawnSubagentTool(args, context) {
       agentRunner: context ? context.agentRunner : null,
       agentId: context ? context.agentId : null,
       rootSessionId: context ? context.rootSessionId : null,
-      images: context ? context.images : []
+      shareAttachments: context?.shareAttachments === true,
+      attachments: context?.shareAttachments ? context.attachments : [],
+      images: context?.shareAttachments ? context.images : []
     };
 
     var launched = sm.spawnSubagent({

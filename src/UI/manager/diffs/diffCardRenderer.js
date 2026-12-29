@@ -265,6 +265,8 @@ function handleDiffFullClick(diffId, sessionId) {
 export function setDiffCardStatus(card, status) {
   if (!card) return;
   card.dataset.diffStatus = status;
+  var heading = card.querySelector('.cr-permission-title');
+  if (heading) heading.textContent = status === 'pending' ? 'Permission Required' : 'File change';
   var acceptBtn = card.querySelector('.cr-diff-accept');
   var rejectBtn = card.querySelector('.cr-diff-reject');
   var fullBtn = card.querySelector('.cr-diff-full-btn');

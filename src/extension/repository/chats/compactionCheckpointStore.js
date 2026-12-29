@@ -1,3 +1,4 @@
+import * as crypto from 'node:crypto';
 // ==========================================
 // EXTERNAL COMPACTION CHECKPOINTS REPOSITORY
 // ==========================================
@@ -25,7 +26,38 @@ export function loadCompactionCheckpoint(context, conversationId) {
 }
 
 // Persist external compaction checkpoint record into dedicated VS Code globalState key without touching conversations
+var queues = new WeakMap();
+
+function endpointId(config) {
+  return crypto.createHash('sha256').update(String(config.baseUrl || '').replace(/\/+$/, '')).digest('hex');
+}
+
+export function matchesProfile(record, config) {
+  if (!record?.profile) return true;
+  var profile = record.profile;
+  return (!profile.endpoint || profile.endpoint === endpointId(config)) && profile.model === config.model && profile.provider === config.provider && profile.apiType === config.apiType;
+}
+
+export function scoped(record, config) {
+  return { ...record, profile: { endpoint: endpointId(config), model: config.model, provider: config.provider, apiType: config.apiType } };
+}
+
 export async function saveCompactionCheckpoint(context, conversationId, record) {
+  if (!context?.globalState) return false;
+  var store = context.globalState;
+  function commit() {
+    return writeCheckpoint(context, conversationId, record);
+  }
+  var next = (queues.get(store) || Promise.resolve()).then(commit, commit);
+  queues.set(store, next);
+  try {
+    return await next;
+  } finally {
+    if (queues.get(store) === next) queues.delete(store);
+  }
+}
+
+async function writeCheckpoint(context, conversationId, record) {
   if (!context || !context.globalState || typeof context.globalState.update !== 'function' || !conversationId) {
     return false;
   }
@@ -44,11 +76,5 @@ export async function deleteCompactionCheckpoint(context, conversationId) {
   if (!context || !context.globalState || typeof context.globalState.update !== 'function' || !conversationId) {
     return false;
   }
-  var map = loadAllCompactionCheckpoints(context);
-  if (!Object.prototype.hasOwnProperty.call(map, conversationId)) {
-    return false;
-  }
-  delete map[conversationId];
-  await context.globalState.update(COMPACTION_CHECKPOINTS_KEY, map);
-  return true;
+  return saveCompactionCheckpoint(context, conversationId, null);
 }

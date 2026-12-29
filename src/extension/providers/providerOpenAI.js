@@ -1,3 +1,5 @@
+import * as endpoint from './providerEndpoint.js';
+import * as af from './appendChatFiles.js';
 import * as cf from './cloudflareImages.js';
 import OpenAI from 'openai';
 import { extractModelModality, getProviderTimeout, getProviderStreamIdleTimeout } from './modelClassifier.js';
@@ -5,17 +7,18 @@ import { applyConfiguredOutputTokenLimit, withStreamTimeout } from './providerUt
 import * as pr from './providerResponses.js';
 import * as rf from './executeWithResponsesFallback.js';
 
-function createClient(config) {
+function createClient(config, reqOpts) {
   var baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : 'https://api.openai.com/v1';
   if (baseUrl && !baseUrl.startsWith('http://') && !baseUrl.startsWith('https://')) {
     baseUrl = 'https://' + baseUrl;
   }
   var options = {
-    baseURL: baseUrl,
+    baseURL: endpoint.base(baseUrl),
     apiKey: config.apiKey || '',
     dangerouslyAllowBrowser: true,
     timeout: getProviderTimeout(config),
     maxRetries: 2,
+    fetch: reqOpts?.generationFetch,
     defaultHeaders: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     }
@@ -26,7 +29,7 @@ function createClient(config) {
 }
 
 async function* streamOpenAICompletions(config, messages, tools, reqOpts, overrides) {
-  var client = (reqOpts && reqOpts.openaiClientOverride) ? reqOpts.openaiClientOverride : createClient(config);
+  var client = (reqOpts && reqOpts.openaiClientOverride) ? reqOpts.openaiClientOverride : createClient(config, reqOpts);
   var body = {
     model: config.model,
     messages: convertMessages(messages, config),
@@ -403,7 +406,8 @@ function parseChunk(data) {
       typeof oaiOutputTok === 'number' && Number.isFinite(oaiOutputTok)) {
       result.usage.total_tokens = oaiPromptTok + oaiOutputTok;
     }
-    var oaiCachedInputTokens = data.usage.prompt_tokens_details && data.usage.prompt_tokens_details.cached_tokens;
+    var oaiCachedInputTokens = data.usage.prompt_tokens_details?.cached_tokens ?? data.usage.input_tokens_details?.cached_tokens ??
+      data.usage.cached_input_tokens ?? data.usage.prompt_cache_hit_tokens;
     if (typeof oaiCachedInputTokens === 'number' && Number.isFinite(oaiCachedInputTokens)) {
       result.usage.cached_input_tokens = oaiCachedInputTokens;
     }
@@ -529,7 +533,9 @@ function convertMessages(messages, config) {
     if (m.role !== 'tool') {
       var rawImages = m.images || (m.image ? [m.image] : null);
       if (rawImages && !Array.isArray(rawImages)) rawImages = [rawImages];
-      if (rawImages && rawImages.length) {
+      var files = m.role === 'user' && Array.isArray(m.attachments) ? m.attachments : [];
+      if (rawImages?.length || files.length) {
+        rawImages ||= [];
         var parts = [];
         if (m.content) parts.push({ type: 'text', text: m.content });
         for (var imgIdx = 0; imgIdx < rawImages.length; imgIdx++) {
@@ -537,6 +543,7 @@ function convertMessages(messages, config) {
           var dataUri = String(img).startsWith('data:') ? img : 'data:image/png;base64,' + img;
           parts.push({ type: 'image_url', image_url: { url: dataUri } });
         }
+        af.appendChatFiles(parts, files);
         msg.content = parts;
       }
     }

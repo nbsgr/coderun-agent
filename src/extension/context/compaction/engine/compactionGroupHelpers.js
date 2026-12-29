@@ -2,6 +2,7 @@
 // COMPACTION GROUPING & RAW TOKEN ESTIMATOR
 // ==========================================
 
+import * as mediaCost from '../budget/mediaCost.js';
 import * as pt from '../../../tools/shared/pairConversationToolCalls.js';
 import * as te from '../../../manager/agent/tokenEstimator.js';
 
@@ -24,9 +25,7 @@ export function estimateMessageRawTokens(msg) {
   else if (msg.thought) wireObj.thought = msg.thought;
 
   var chars = JSON.stringify(wireObj).length;
-  var rawImagesCount = Array.isArray(msg.images) ? msg.images.length : (msg.image ? 1 : 0);
-  var imgCount = Math.max(strippedContent.imageCount, rawImagesCount);
-  return Math.ceil((chars + 2) / 2.6) + (imgCount * 1500);
+  return Math.ceil((chars + 2) / 2.6) + mediaCost.mediaTokens(msg, strippedContent.imageCount);
 }
 
 // Group immutable conversation messages cleanly by real user prompts (ignoring notices/checkpoints)

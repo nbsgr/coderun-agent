@@ -324,7 +324,7 @@ function buildSubagentDropdownCardHtml(subagent, isOpen) {
         '<span class="cr-subagent-token-sub">(In: ' + (totalTokens.input || 0).toLocaleString() + ' • Out: ' + (totalTokens.output || 0).toLocaleString() + ')</span>' +
         (durationSec ? '<span class="cr-token-duration-val"> • ⏱ ' + durationSec + 's</span>' : '') +
       '</span>' +
-      '<button type="button" class="cr-subagent-view-trace-link" data-subagent-id="' + ds.esc(agentId) + '">View Subagent Traces ↗</button>' +
+      '<button type="button" class="cr-subagent-view-trace-link" data-subagent-id="' + ds.esc(subagent.sessionId || subagent.trace?.sessionId || agentId) + '">View Subagent Traces ↗</button>' +
     '</div>'
   );
 

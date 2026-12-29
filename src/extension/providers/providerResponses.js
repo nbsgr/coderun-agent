@@ -1,3 +1,4 @@
+import * as endpoint from './providerEndpoint.js';
 // ==========================================
 // OPENAI RESPONSES API PROVIDER ADAPTER
 // Streams OpenAI /v1/responses events via openai SDK using standard CodeRun chunk format
@@ -19,11 +20,12 @@ function createResponsesClient(config, reqOpts) {
     rawBase = 'https://' + rawBase;
   }
   var options = {
-    baseURL: rawBase,
+    baseURL: endpoint.base(rawBase),
     apiKey: (config && config.apiKey) || '',
     dangerouslyAllowBrowser: true,
     timeout: mc.getProviderTimeout(config),
     maxRetries: 2,
+    fetch: reqOpts?.generationFetch,
     defaultHeaders: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     }

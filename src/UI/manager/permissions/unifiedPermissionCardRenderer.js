@@ -60,7 +60,7 @@ export function renderUnifiedPermissionCard(chatCtx, targetParent, permRecord, o
       '<div class="cr-permission-prompt-box">' +
         '<div class="cr-permission-prompt-header">' +
           '<span class="cr-permission-prompt-icon">' + shieldSvg + '</span>' +
-          '<span class="cr-permission-prompt-title">Permission Required</span>' +
+          '<span class="cr-permission-prompt-title">' + (isPending ? 'Permission Required' : 'Permission decision') + '</span>' +
           '<span class="cr-perm-tool-badge">' + cx.esc(displayName) + '</span>' +
         '</div>' +
         (subtitle ? '<div class="cr-permission-prompt-desc">' + cx.esc(subtitle) + '</div>' : '<div class="cr-permission-prompt-desc">Allow agent to execute this tool?</div>') +
@@ -79,7 +79,7 @@ export function renderUnifiedPermissionCard(chatCtx, targetParent, permRecord, o
     d.innerHTML =
       '<div class="cr-permission-head">' +
         shieldSvg +
-        '<span class="cr-permission-title">Permission Required</span>' +
+        '<span class="cr-permission-title">' + (isPending ? 'Permission Required' : 'Permission decision') + '</span>' +
         '<span class="cr-perm-tool-badge">' + cx.esc(displayName) + '</span>' +
         '<button class="cr-permission-info" title="This tool can modify files or run commands. Choose how to handle future calls of this tool.">ⓘ</button>' +
       '</div>' +

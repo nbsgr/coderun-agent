@@ -387,6 +387,30 @@
   transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease !important;
 }
 
+/* Size permission actions by their label and saved shortcut before wrapping. */
+.cr-controls-buttons:has([data-action="allow"]) {
+  flex-wrap: wrap;
+}
+
+.cr-controls-buttons:has([data-action="allow"]) .cr-btn {
+  flex: 1 0 auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.cr-controls-buttons .cr-btn .cr-kbd-hint {
+  margin-left: 4px;
+  padding-inline: 4px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.cr-controls-buttons .cr-btn[data-action]:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 .cr-controls-buttons .cr-btn:active {
   transform: translateY(1px);
 }

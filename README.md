@@ -565,17 +565,17 @@ coderun-ollama/
 
 ## ⌨️ Customizable Keyboard Shortcuts
 
-Open the **Keyboard Shortcuts** panel (`⌨️` icon `#rail-shortcuts` in the left navigation rail, or press `Ctrl + Alt + 6` / `Cmd + Alt + 6`) to view, search, customize, conflict-check, or reset shortcuts persistently (`extensionContext.globalState`). Toggle single-key bare approvals (`Y`/`N`/`A`/`D`, `1–9` when not typing in an input) and inline `<kbd>` button badges directly in the panel.
+Open the **Keyboard Shortcuts** panel (`⌨️` icon `#rail-shortcuts` in the left navigation rail, or press `Ctrl + Alt + 6` / `Cmd + Alt + 6`) to view, search, customize, conflict-check, or reset shortcuts persistently (`extensionContext.globalState`). Toggle single-key bare approvals (`Enter`/`N`/`A`/`D`, `1–9` when not typing in an input) and inline `<kbd>` button badges directly in the panel.
 
 | Shortcut (Chord / Quick) | Action |
 | :--- | :--- |
-| `Alt + Y` / `Y` | Allow active tool permission request (or accept pending diff) |
-| `Alt + N` / `N` | Deny active tool permission request (or reject pending diff) |
-| `Alt + Shift + Y` / `A` | Allow this tool with identical arguments in this chat only |
-| `Alt + Shift + N` / `D` | Always Deny tool for the active session |
-| `Alt + A` / `Shift + Y` | Accept All pending file diffs |
-| `Alt + Shift + X` / `Shift + N` | Reject All pending file diffs |
-| `Alt + O` / `O` | Open Full Diff in native VS Code diff editor |
+| `Alt + Shift + Y` / `Enter` | Allow active tool permission request (or accept pending diff) |
+| `Alt + Shift + D` / `N` | Deny active tool permission request (or reject pending diff) |
+| `Alt + Shift + L` / `A` | Allow this tool with identical arguments in this chat only |
+| `Alt + Shift + S` / `D` | Always Deny tool for the active session |
+| `Alt + Shift + E` / `Shift + Y` | Accept All pending file diffs |
+| `Alt + Shift + J` / `Shift + N` | Reject All pending file diffs |
+| `Alt + Shift + V` / `O` | Open Full Diff in native VS Code diff editor |
 | `Alt + 1–9` / `1–9`, `↑` / `↓`, `Enter` | Select or navigate options in Clarification Question banner (`Alt + Q` / `C` focuses write-in) |
 | `Escape` | Close open dropdown/modal, or Stop active generation stream |
 | `Enter` / `Shift + Enter` | Send message / insert new line in chat input |

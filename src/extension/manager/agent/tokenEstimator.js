@@ -1,7 +1,9 @@
+import * as limits from '../../../UI/manager/models/contextLimits.js';
 // tokenEstimator.js
 // Estimates prompt tokens, calibrates against actual provider counts, and resolves model context limits.
 // Pure functions, traditional function declarations only.
 
+import * as mediaCost from '../../context/compaction/budget/mediaCost.js';
 import { getConfiguredOutputTokenLimit, cloneConfigWithClampedOutputLimit } from '../../providers/providerUtils.js';
 import * as rmb from '../../context/compaction/budget/resolveModelBudget.js';
 import * as dst from '../../context/compaction/budget/detectSilentTruncation.js';
@@ -75,14 +77,7 @@ export function estimatePromptTokens(messages, toolDefinitions) {
     }
     var projected = projectApiMessageForEstimate(msg);
     var wireMsg = projected.wireMsg;
-    var hasImgs = (Array.isArray(msg.images) && msg.images.length > 0) || Boolean(msg.image);
-    var msgImgCount = projected.contentImageCount;
-    if (hasImgs && msgImgCount === 0) {
-      msgImgCount = Array.isArray(msg.images) ? msg.images.length : (msg.image ? 1 : 0);
-    }
-    if (msgImgCount > 0) {
-      imageTokenEstimate += msgImgCount * 1500;
-    }
+    imageTokenEstimate += mediaCost.mediaTokens(msg, projected.contentImageCount);
     sanitizedMessages.push(wireMsg);
   }
   var msgsChars = JSON.stringify(sanitizedMessages).length;
@@ -136,7 +131,7 @@ export function resolveUnifiedCompactionBudget(config, opts) {
   return {
     configToSend: configToSend,
     budget: budget,
-    modelInputLimit: modelInputLimit,
+    modelInputLimit: budget.window,
     outputReservation: budget.reserve,
     availableInputBudget: budget.effectiveInputLimit
   };
@@ -221,21 +216,6 @@ export function parseContextLimitErrorTokens(rawMsg) {
   return result;
 }
 
-var EXTENSION_MODEL_INPUT_LIMIT_RULES = [
-  { tokens: ['gpt-6'], limit: 1047576 },
-  { tokens: ['gpt-5'], limit: 272000 },
-  { tokens: ['gpt-4.1'], limit: 1047576 },
-  { tokens: ['o4-mini', 'o3', 'o1'], limit: 200000 },
-  { tokens: ['gpt-4o', 'gpt-4-turbo', 'chatgpt-4o'], limit: 128000 },
-  { tokens: ['claude-4', 'claude-3-7', 'claude-3.7', 'claude-3-5', 'claude-3.5', 'claude-3'], limit: 200000 },
-  { tokens: ['gemini-2.5', 'gemini-2.0', 'gemini-1.5'], limit: 1000000 },
-  { tokens: ['llama-3.1', 'llama-3.2', 'llama-3.3', 'llama3.1', 'llama3.2', 'llama3.3'], limit: 128000 },
-  { tokens: ['deepseek', 'qwen3', 'qwen2.5', 'qwen-2.5', 'mistral-large', 'phi-3', 'phi-4'], limit: 131072 },
-  { tokens: ['mistral', 'codestral', 'mixtral'], limit: 32768 },
-  { tokens: ['gpt-3.5'], limit: 16384 },
-  { tokens: ['llama-3', 'llama3', 'gpt-4'], limit: 8192 }
-];
-
 var DEFAULT_UNSPECIFIED_INPUT_LIMIT = 131072;
 var CONSERVATIVE_UNKNOWN_MODEL_LIMIT = 32768;
 var _loggedUnknownModelFallbacks = Object.create(null);
@@ -251,19 +231,13 @@ export function getExtensionModelInputLimit(modelName, config) {
     config.input_token_limit ||
     config.max_input_tokens
   );
-  if (configured && Number(configured) > 0) {
+  if (Number.isSafeInteger(Number(configured)) && Number(configured) > 1) {
     return Number(configured);
   }
   var lower = String(modelName || '').toLowerCase().trim();
   if (!lower) return DEFAULT_UNSPECIFIED_INPUT_LIMIT;
-  for (var ri = 0; ri < EXTENSION_MODEL_INPUT_LIMIT_RULES.length; ri++) {
-    var rule = EXTENSION_MODEL_INPUT_LIMIT_RULES[ri];
-    for (var ti = 0; ti < rule.tokens.length; ti++) {
-      if (lower.indexOf(rule.tokens[ti]) !== -1) {
-        return rule.limit;
-      }
-    }
-  }
+  var known = limits.familyLimit(lower);
+  if (known) return known;
   if (!_loggedUnknownModelFallbacks[lower]) {
     _loggedUnknownModelFallbacks[lower] = true;
     console.warn('[CONTEXT] Model "' + modelName + '" not in context-limit table; using conservative 32K window (32768). Set config.contextLength or num_ctx to override.');

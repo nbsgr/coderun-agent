@@ -183,7 +183,7 @@ export async function runUiAndShortcutsTests(ctx) {
   assert.strictEqual(postedKb93.length, 1, 'handleLoadKeybindings posts initial payload');
   assert.strictEqual(postedKb93[0].type, 'keybindingsLoaded');
   assert.strictEqual(postedKb93[0].bindings['perm.allow'].chord, 'Alt+Shift+Y', 'Default allow chord is Alt+Shift+Y');
-  assert.strictEqual(postedKb93[0].bindings['perm.allow'].bare, 'Y', 'Default allow bare key is Y');
+  assert.strictEqual(postedKb93[0].bindings['perm.allow'].bare, 'Enter', 'Default allow bare key is Enter');
   assert.strictEqual(postedKb93[0].prefs.allowBarePermissionKeys, true, 'Bare permission keys enabled by default');
 
   await keybindingsHandler.handleSaveKeybindings({
@@ -278,11 +278,11 @@ export async function runUiAndShortcutsTests(ctx) {
   };
 
   try {
-    // Bare 'y' should NOT fire while focused inside editable custom input
+    // Bare Enter should NOT fire while focused inside editable custom input
     var prevDefCalls93 = 0;
     function preventDef93() { prevDefCalls93++; }
     var blockedWhileTyping93 = shortcutsHandler.handleGlobalKeyDown({
-      key: 'y',
+      key: 'Enter',
       ctrlKey: false,
       altKey: false,
       shiftKey: false,

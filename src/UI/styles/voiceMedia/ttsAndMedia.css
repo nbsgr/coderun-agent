@@ -177,6 +177,7 @@ body.vscode-light .cr-tts-action-btn--mute {
 
 .cr-dictation-status {
   display: none;
+  flex-basis: 100%;
   align-items: center;
   gap: 6px;
   color: var(--vscode-descriptionForeground, #94a3b8);
@@ -288,13 +289,13 @@ body.vscode-light .cr-tts-action-btn--mute {
 .cr-composer-footer {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
+  container: usage-footer / inline-size;
   align-items: center;
   position: relative;
-  padding: 5px 4px 0;
+  padding: 5px 0 0;
   font-size: 11px;
   color: #64748b;
-  gap: 6px 8px;
+  gap: 3px 5px;
 }
 
 .cr-char-count {

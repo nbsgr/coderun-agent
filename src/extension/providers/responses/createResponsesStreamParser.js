@@ -20,16 +20,17 @@ function mapUsageTotals(rawUsage) {
   if (!rawUsage || typeof rawUsage !== 'object') {
     return null;
   }
-  var promptTokens = Number(rawUsage.input_tokens || 0);
-  var completionTokens = Number(rawUsage.output_tokens || 0);
-  var totalTokens = Number(rawUsage.total_tokens || (promptTokens + completionTokens));
-  var usage = {
-    prompt_tokens: Number.isFinite(promptTokens) ? promptTokens : 0,
-    completion_tokens: Number.isFinite(completionTokens) ? completionTokens : 0,
-    total_tokens: Number.isFinite(totalTokens) ? totalTokens : 0
-  };
+  var usage = {};
+  if (Number.isFinite(rawUsage.input_tokens)) usage.prompt_tokens = rawUsage.input_tokens;
+  if (Number.isFinite(rawUsage.output_tokens)) usage.completion_tokens = rawUsage.output_tokens;
+  if (Number.isFinite(rawUsage.total_tokens)) usage.total_tokens = rawUsage.total_tokens;
+  else if (Number.isFinite(usage.prompt_tokens) && Number.isFinite(usage.completion_tokens)) {
+    usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
+  }
+  var cached = rawUsage.input_tokens_details?.cached_tokens;
+  if (Number.isFinite(cached) && cached >= 0) usage.cached_input_tokens = cached;
   var rt = rawUsage.output_tokens_details && rawUsage.output_tokens_details.reasoning_tokens;
-  if (typeof rt === 'number' && Number.isFinite(rt) && rt > 0) {
+  if (typeof rt === 'number' && Number.isFinite(rt) && rt >= 0) {
     usage.reasoning_tokens = rt;
   }
   return usage;

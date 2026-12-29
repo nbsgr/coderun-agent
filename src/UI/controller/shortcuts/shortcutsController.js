@@ -343,7 +343,17 @@ export function executeShortcutAction(actionId, evt) {
 }
 
 export function handleGlobalKeyDown(evt) {
-  if (!evt || _recordingPaused) return false;
+  if (!evt || _recordingPaused || evt.defaultPrevented || evt.isComposing || evt.keyCode === 229) return false;
+  var plainEnter = evt.key === 'Enter' && !evt.altKey && !evt.ctrlKey && !evt.metaKey && !evt.shiftKey;
+  if (plainEnter) {
+    // Capture runs before native controls. Enter must activate the focused action.
+    var control = evt.target?.closest?.('button, input, textarea, select, summary, a[href], [role="button"], [role="menuitem"], [contenteditable]');
+    if (evt.repeat && control?.closest('.cr-controls-buttons, .cr-permission-actions, .cr-diff-card')) {
+      evt.preventDefault();
+      return true;
+    }
+    if (control || evt.repeat) return false;
+  }
   var snap = shortcutsManager.getShortcutStateSnapshot();
   var isTyping = shortcutsManager.isEditableTarget(evt.target);
 
@@ -361,13 +371,14 @@ export function handleGlobalKeyDown(evt) {
         return true;
       }
     }
-    if (evt.key === 'Enter' && !evt.altKey && !evt.ctrlKey && !evt.metaKey) {
+    if (plainEnter) {
       var selectedOpt = banner.querySelector('.cr-question-option-item.selected');
       if (selectedOpt) {
         evt.preventDefault();
         selectedOpt.click();
         return true;
       }
+      return false;
     }
   }
 
@@ -382,7 +393,10 @@ export function handleGlobalKeyDown(evt) {
   }
 
   // 3. Prioritize Permission / Diff actions when pending items exist
-  if (hasPendingPermissionsOrDiffs()) {
+  if (!evt.repeat && hasPendingPermissionsOrDiffs()) {
+    // Never fall through to a different card or diff while the host confirms a choice.
+    var waiting = document.querySelector('.cr-agent-controls-panel button[data-action]:disabled');
+    if (waiting && isVisibleEl(waiting)) return false;
     var permAction = findMatchingActionForScope(evt, snap, ['permission', 'diff'], isTyping);
     if (permAction && executeShortcutAction(permAction, evt)) {
       if (typeof evt.preventDefault === 'function') evt.preventDefault();

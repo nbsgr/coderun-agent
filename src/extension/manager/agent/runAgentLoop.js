@@ -1,11 +1,15 @@
+import * as progress from './compactionProgress.js';
 // runAgentLoop.js
 // Orchestrates startup context, direct media generation, stop/pause checks, and main Think-Plan-Act-Verify loop.
 // Pure functions, traditional function declarations only.
 
+import * as selection from '../../tools/registry/selectTools.js';
+import * as uploads from '../../providers/attachmentUploads.js';
 import { MAX_ITERATIONS, EVENT_TYPES } from '../../agents/config/constants.js';
 import { buildMessages } from '../../agents/prompt/promptBuilder.js';
 import { createProvider } from '../../providers/providerManager.js';
 import { getDefinitions } from '../../tools/toolDefinitions.js';
+import * as modes from '../../tools/permissionModes.js';
 import { requestPermission } from '../../tools/permissions.js';
 import * as terminalManager from '../../tools/terminalManager.js';
 import * as events from '../../agents/state/events.js';
@@ -198,6 +202,11 @@ export async function runAgentLoop(userPrompt, config, options) {
         modelModality: extractModelModality(config && config.model),
         enableTts: Boolean(initialEnableTts)
       });
+  initialToolDefinitions = modes.visibleTools(sessionId, initialToolDefinitions);
+  config.toolLoading ||= liveStartupCfg.toolLoading;
+  config.workingCeiling ||= liveStartupCfg.workingCeiling;
+  config.tokenSaver ??= liveStartupCfg.tokenSaver;
+  initialToolDefinitions = selection.select(config, initialToolDefinitions, userPrompt);
   var initialToolSchemaTokens = initialToolDefinitions.length > 0
     ? Math.ceil(JSON.stringify(initialToolDefinitions).length / 3.8)
     : 0;
@@ -209,7 +218,13 @@ export async function runAgentLoop(userPrompt, config, options) {
 
   // Media receives its own prompt and syncs new results into the original
   // transcript. Do not project or compact it using a chat model token budget.
+  var startupProgress = progress.createProgress(sessionId, isManagedSubagent ? null : sendEvent);
+  function startupFailed(error) {
+    startupProgress.finish();
+    throw error;
+  }
   var messages = directMedia ? [] : await buildMessages(userPrompt, {
+    compactionProgress: startupProgress,
     workspace: workspace,
     history: history,
     isContinuation: Boolean(isContinuation),
@@ -219,9 +234,11 @@ export async function runAgentLoop(userPrompt, config, options) {
     workingCeiling: compactionSettings.workingCeiling,
     tokenSaver: compactionSettings.tokenSaver,
     toolSchemaTokens: initialToolSchemaTokens,
+    toolCount: initialToolDefinitions.length,
     providerConfig: config,
     knowledge: startupCtx.knowledge,
     images: options.images || [],
+    attachments: options.attachments,
     model: config.model,
     provider: config.provider,
     mcpContext: startupCtx.mcpCtx,
@@ -231,7 +248,7 @@ export async function runAgentLoop(userPrompt, config, options) {
     shellName: terminalManager.getShellName(sessionId),
     platformName: terminalManager.getPlatformName(),
     onV2Projection: function onV2ProjCapture(res) { latestV2Projection = res; }
-  });
+  }).catch(startupFailed);
 
   var initialLength = messages.length;
   var initialOriginalGoal = effectivePrompt;
@@ -250,6 +267,7 @@ export async function runAgentLoop(userPrompt, config, options) {
     originalGoal: initialOriginalGoal,
     journal: options.journal,
     currentUserPrompt: userPrompt || '',
+    isContinuation: Boolean(isContinuation),
     compactCheckpoint: options.compactCheckpoint || null,
     compactionEngine: activeCompactionEngine,
     compactionSettings: compactionSettings,
@@ -266,12 +284,28 @@ export async function runAgentLoop(userPrompt, config, options) {
     agentIdentity: agentIdentity,
     agentRunner: options.agentRunner || null,
     images: options.images || [],
+    attachments: options.attachments || [],
+    shareAttachments: options.shareAttachments === true,
+    uploadAttachments: options.uploadAttachments === true,
+    compactionEvent: isManagedSubagent ? null : sendEvent,
+    loadedTools: new Set(),
+    recalled: new Map(),
     failedMutations: [],
     rootSessionId: options.rootSessionId || (agentIdentity && agentIdentity.rootSessionId) || (agentIdentity && agentIdentity.parentSessionId) || sessionId
   };
   if (latestV2Projection && latestV2Projection.nextRecord && sessionCtx.extensionContext && sessionId) {
-    ccs.saveCompactionCheckpoint(sessionCtx.extensionContext, sessionId, latestV2Projection.nextRecord).catch(function onV2SaveErr(cpErr) {
+    ccs.saveCompactionCheckpoint(sessionCtx.extensionContext, sessionId, ccs.scoped(latestV2Projection.nextRecord, config)).catch(function onV2SaveErr(cpErr) {
       console.warn('[COMPACTION] Failed persisting external v2 checkpoint:', cpErr ? cpErr.message : cpErr);
+    }).finally(startupProgress.finish);
+  } else startupProgress.finish();
+  var startupMetrics = latestV2Projection?.metrics;
+  if (!isManagedSubagent && startupProgress.started() && latestV2Projection?.nextRecord && startupMetrics?.afterTokens < startupMetrics?.beforeTokens &&
+      latestV2Projection.status !== 'budget_impossible' && latestV2Projection.status !== 'below_trigger') {
+    var checkpoint = latestV2Projection.nextRecord;
+    sendEvent({
+      type: 'compactCheckpoint', conversationId: sessionId, auto: true,
+      checkpoint: { isV2: true, id: 'v2_cp', frontiers: checkpoint.frontiers,
+        stepFoldUpToSeq: checkpoint.stepFoldUpToSeq, metrics: startupMetrics }
     });
   }
   uh.seedImmutableUiHistory(sessionCtx, history);
@@ -280,7 +314,8 @@ export async function runAgentLoop(userPrompt, config, options) {
       msgId: options.promptId,
       model: config && config.model,
       provider: config && config.provider,
-      images: options.images || []
+      images: options.images || [],
+      attachments: options.attachments
     });
   }
   function sendHistoryUpdate() {
@@ -377,6 +412,8 @@ export async function runAgentLoop(userPrompt, config, options) {
         ? []
         : getDefinitions({ agentType: (agentIdentity ? agentIdentity.agentType : 'root'), modelModality: extractModelModality(config && config.model), enableTts: Boolean(iterEnableTts) });
 
+      activeToolDefinitions = modes.visibleTools(sessionId, activeToolDefinitions);
+      activeToolDefinitions = selection.select(config, activeToolDefinitions, userPrompt, sessionCtx.loadedTools);
       var turnOutcome = await st.executeStreamingModelTurn({
         provider: provider,
         config: config,
@@ -508,6 +545,7 @@ export async function runAgentLoop(userPrompt, config, options) {
     }
     throw err;
   } finally {
+    await uploads.release(sessionCtx);
     console.log('[AGENT LOOP] Loop exited: ' + loopExitReason + ' after ' + iteration + ' iteration(s).');
     sendHistoryUpdate();
   }

@@ -116,7 +116,7 @@ export async function searchContent(query, rootDir, opts) {
   if (!query || !safeRoot) return [];
   opts = opts || {};
 
-  return await fallbackGrep(query, safeRoot);
+  return await fallbackGrep(query, safeRoot, opts.allowFile);
 }
 
 // ========================================================
@@ -320,6 +320,7 @@ async function walkGrepFallback(dir, lowerQuery, rootDir, results, scanState) {
         if (GREP_BINARY_EXTS[ext]) continue;
         scanState.filesScanned += 1;
         try {
+          if (scanState.allowFile && !scanState.allowFile(fullPath)) continue;
           var stat = await fs.stat(fullPath);
           if (!stat.isFile() || stat.size > MAX_GREP_FILE_BYTES) continue;
           var content = await fs.readFile(fullPath, 'utf-8');
@@ -354,10 +355,11 @@ async function walkGrepFallback(dir, lowerQuery, rootDir, results, scanState) {
   }
 }
 
-async function fallbackGrep(query, rootDir) {
+async function fallbackGrep(query, rootDir, allowFile) {
   var results = [];
   var lowerQuery = query.toLowerCase();
   var scanState = {
+    allowFile,
     filesScanned: 0,
     matchesFound: 0,
     deadlineMs: Date.now() + MAX_GREP_DURATION_MS,

@@ -3,6 +3,7 @@
 // ==========================================
 
 import { existsSync } from 'fs';
+import * as modes from '../permissionModes.js';
 import * as sm from '../../context/knowledge/searchManager.js';
 import * as ps from '../pathSecurity.js';
 import * as th from '../shared/toolHelpers.js';
@@ -33,7 +34,12 @@ export async function* findInFilesTool(args, context) {
       searchRoot = targetFolder;
     }
 
+    function allowFile(path) {
+      return modes.ordinaryPath(workspace, path, false);
+    }
+    var mode = modes.getPermissionMode(context?.sessionId);
     var results = await sm.searchContent(query, searchRoot, {
+      allowFile: mode && mode !== 'fullAccess' ? allowFile : null,
       bypassIndex: Boolean(folderPath),
       isSandbox: isSandbox
     });

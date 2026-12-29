@@ -3,6 +3,9 @@
 // Pure functions, traditional function declarations only.
 
 import * as ad from './applyTurnDelta.js';
+import * as ca from './composerAttachments.js';
+import * as meter from './contextUsage.js';
+import * as ru from './requestUsage.js';
 import * as sc from './showCommitState.js';
 import * as sp from './scheduleThinkingPaint.js';
 import * as cb from './chatBubbles.js';
@@ -10,6 +13,7 @@ import * as mn from '../models/chatModelNotice.js';
 import * as cx from './chatContextState.js';
 import * as ck from '../diffs/checkpointRenderer.js';
 import * as df from '../diffs/diffCardRenderer.js';
+import * as cpick from '../permissions/composerPermissions.js';
 import * as pm from '../permissions/permissionCardRenderer.js';
 import * as up from '../permissions/unifiedPermissionCardRenderer.js';
 import * as qb from '../permissions/questionBannerRenderer.js';
@@ -27,6 +31,7 @@ import * as lm from './logChatEventMeta.js';
 export function setStreaming(chatCtx, on) {
   var S = chatCtx.S;
   S.isStreaming = on;
+  cpick.syncPermissionLock(chatCtx);
   if (!on) {
     cb.removeCallingIndicator(S);
   }
@@ -96,6 +101,12 @@ function clearStreamTurn(chatCtx) {
 
   var baseUsage = (chatCtx.conversation && chatCtx.conversation.usage) || S.sessionUsage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, context_limit: 0, requests: 0 };
   S.turnStartUsage = {
+    count_calls: baseUsage.count_calls || 0,
+    upload_calls: baseUsage.upload_calls || 0,
+    failed_calls: baseUsage.failed_calls || 0,
+    interrupted_calls: baseUsage.interrupted_calls || 0,
+    retries: baseUsage.retries || 0,
+    reasoning_tokens: baseUsage.reasoning_tokens || 0,
     prompt_tokens: baseUsage.prompt_tokens || 0,
     completion_tokens: baseUsage.completion_tokens || 0,
     total_tokens: baseUsage.total_tokens || 0,
@@ -137,7 +148,10 @@ export function handleInputTextChange(input, charCount, sendBtn) {
 }
 
 export function handleInputKeyDown(doSendFn, e) {
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSendFn(); }
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+  if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+  e.preventDefault();
+  if (!e.repeat) doSendFn();
 }
 
 export function handleStopButtonClick(chatCtx) {
@@ -169,26 +183,18 @@ export function handleStopButtonClick(chatCtx) {
 }
 
 export function handleInputPaste(chatCtx, e) {
-  var items = (e.clipboardData || (e.originalEvent && e.originalEvent.clipboardData)) ? (e.clipboardData || e.originalEvent.clipboardData).items : null;
-  if (!items) return;
-  for (var i = 0; i < items.length; i++) {
-    if (items[i].type && items[i].type.indexOf('image') !== -1) {
-      e.preventDefault();
-      var blob = items[i].getAsFile();
-      if (!blob) continue;
-      var reader = new FileReader();
-  function onReaderLoad(ev) { handleReaderOnload(chatCtx, ev); }
-  reader.onload = onReaderLoad;
-      reader.readAsDataURL(blob);
-      break;
+  var data = e.clipboardData || e.originalEvent?.clipboardData;
+  var files = Array.from(data?.files || []);
+  if (!files.length) {
+    for (var item of data?.items || []) {
+      if (item.kind !== 'file') continue;
+      var file = item.getAsFile();
+      if (file) files.push(file);
     }
   }
-}
-
-function handleReaderOnload(chatCtx, ev) {
-  chatCtx.pendingImage = ev.target.result.replace(/^data:[^;]+;base64,/, '');
-  if (chatCtx.previewImg) chatCtx.previewImg.src = ev.target.result;
-  if (chatCtx.previewBox) chatCtx.previewBox.style.display = 'flex';
+  if (!files.length) return;
+  e.preventDefault();
+  return ca.queueFiles(chatCtx, files);
 }
 
 export function handleAttachClick(fileInput) {
@@ -197,13 +203,9 @@ export function handleAttachClick(fileInput) {
 
 export function handleFileInputChange(chatCtx, event) {
   var fileInput = event.currentTarget;
-  var f = fileInput.files[0];
-  if (!f) return;
-  var reader = new FileReader();
-  function onReaderLoad(ev) { handleReaderOnload(chatCtx, ev); }
-  reader.onload = onReaderLoad;
-  reader.readAsDataURL(f);
+  var pending = ca.queueFiles(chatCtx, fileInput.files);
   fileInput.value = '';
+  return pending;
 }
 
 export function handleClearImgClick(chatCtx) {
@@ -401,6 +403,7 @@ export function handleActiveChatStream(chatCtx, ev) {
     }
     return;
   }
+  if (ev.type === 'usage' && ev.agentType === 'subagent') return;
   if (ev.runId && chatCtx.S.runId && ev.runId !== chatCtx.S.runId) return;
   if (ev.runId && ev.sequence) {
     if (ev.sequence <= (chatCtx.S.lastEventSequence || 0)) return;
@@ -432,6 +435,11 @@ export function handleActiveChatStream(chatCtx, ev) {
   }
   var S = chatCtx.S;
   var msgList = chatCtx.msgList;
+  if (ru.staleUsage(chatCtx, ev)) return;
+  if (['stream_error', 'stream_end', 'agent_error', 'error'].includes(ev.type) && S.latestRequest?.pending) {
+    ru.updateRequestUsage(chatCtx, ev);
+    cx.updateUsageDisplay(chatCtx, S.sessionUsage || {});
+  }
   if (ev && ev.model) {
     chatCtx.model = ev.model;
     if (window._activeChatCtx === chatCtx) window.currentModel = ev.model;
@@ -441,6 +449,8 @@ export function handleActiveChatStream(chatCtx, ev) {
     lm.logChatEventMeta({ type: 'content_message', message: ev.message });
   }
   if (ev.type === 'stream_end') {
+    chatCtx.sentFiles = null;
+    chatCtx.sentDraft = null;
     if (ev.runId) sc.showCommitState(chatCtx, ev.committed ? 'Saved' : (ev.stopped ? 'Stopped' : 'Interrupted'));
     // The host commits transcript data. Persist only the final cumulative counters.
     if (ev.runId && S.sessionUsage && typeof window.updateConversationUsage === 'function') {
@@ -496,6 +506,7 @@ export function handleActiveChatStream(chatCtx, ev) {
   }
   if (ev.type === 'stream_error' || ev.type === 'agent_error' || ev.type === 'error') {
     if (ev.runId) sc.showCommitState(chatCtx, ev.saveFailed ? 'Save failed' : (ev.stopped ? 'Stopped' : 'Error'));
+    ca.restoreRejectedFiles(chatCtx, ev.attachmentRejected);
     var streamErr = ev.error || ev.message;
     handleStreamError(chatCtx, streamErr, ev);
     chatCtx.onStreamError(streamErr);
@@ -588,6 +599,7 @@ function handleFetchChatError(onStreamError, chatCtx, e) {
 }
 
 export function doSend(chatCtx) {
+  if (chatCtx.modePending) return;
   var S = chatCtx.S;
   var conversation = chatCtx.conversation;
   var msgList = chatCtx.msgList;
@@ -604,7 +616,7 @@ export function doSend(chatCtx) {
 
   try {
     var text = input.value;
-    if ((!text.trim() && !chatCtx.pendingImage) || S.isStreaming) return;
+    if ((!text.trim() && !chatCtx.pendingImage && !chatCtx.files?.length) || S.isStreaming) return;
 
     var currentModel = (window.getDashboardModel ? window.getDashboardModel() : '') || model;
     var currentProvider = (window.getDashboardProvider ? window.getDashboardProvider() : '') || '';
@@ -637,10 +649,14 @@ export function doSend(chatCtx) {
       return;
     }
 
-    // Stop active speech recognition before clearing composer input on Enter/Send
+    var payload = ca.prepareAttachments(chatCtx, currentModel, currentProvider);
+    if (!payload) return;
     vm.stopDictationOnSend();
-
-    var imgB64 = chatCtx.pendingImage;
+    text = payload.text;
+    var imageNames = payload.imageNames.length ? payload.imageNames : undefined;
+    var images = payload.images.length ? payload.images : undefined;
+    var attachments = payload.attachments.length ? payload.attachments : undefined;
+    ca.clearAttachments(chatCtx);
     chatCtx.pendingImage = null;
     if (previewBox) previewBox.style.display = 'none';
     input.value = '';
@@ -651,7 +667,7 @@ export function doSend(chatCtx) {
     if (!conversation.messages) conversation.messages = [];
     if (window.saveConversationMessage) {
       window.saveConversationMessage(chatCtx.convId, 'user', text, { 
-        image: imgB64,
+        images, imageNames, attachments,
         model: currentModel,
         provider: currentProvider
       });
@@ -659,14 +675,14 @@ export function doSend(chatCtx) {
       conversation.messages.push({ 
         role: 'user', 
         content: text, 
-        image: imgB64, 
+        images, imageNames, attachments,
         timestamp: Date.now(),
         model: currentModel,
         provider: currentProvider
       });
     }
 
-    cb.appendUserBubble(msgList, text, imgB64);
+    cb.appendUserBubble(msgList, text, images);
     cx.scrollBottom(msgList, true);
 
     clearStreamTurn(chatCtx);
@@ -706,7 +722,8 @@ export function doSend(chatCtx) {
         if (m.kind) h.kind = m.kind;
         if (m.tool_name) h.tool_name = m.tool_name;
         if (m.result) h.result = m.result;
-        if (m.images) h.images = m.images;
+        if (m.attachments) h.attachments = m.attachments;
+        if (m.images?.length) h.images = m.images;
         if (m.image && !h.images) h.images = [m.image];
         history.push(h);
       }
@@ -727,11 +744,14 @@ export function doSend(chatCtx) {
 
       var startPayload = {
         type: "startChat",
+        permissionMode: chatCtx.modePicker?.dataset.current,
         conversationId: chatCtx.convId,
         sessionId: chatCtx.convId,
         message: text,
         promptId: conversation.messages.at(-1)?.msgId,
-        image: imgB64,
+        uploadAttachments: payload.uploadAttachments,
+        shareAttachments: payload.shareAttachments,
+        images, imageNames, attachments,
         model: currentModel,
         contextWindow: cx.getModelContextMetadataLimit(currentModel),
         provider: currentProvider,
@@ -757,7 +777,10 @@ export function doSend(chatCtx) {
       workspace_folder: currentWorkspace,
       history: history
     };
-    if (imgB64) body.images = [imgB64];
+    if (images) body.images = images;
+    if (attachments) body.attachments = attachments;
+    body.shareAttachments = payload.shareAttachments;
+    body.uploadAttachments = payload.uploadAttachments;
 
     fetch(currentBaseUrl + '/api/chat', {
       method: 'POST',
@@ -784,7 +807,7 @@ export function doContinue(chatCtx) {
   var onStreamError = chatCtx.onStreamError;
 
   try {
-    if (S.isStreaming) return;
+    if (S.isStreaming || chatCtx.modePending) return;
 
     var currentModel = (window.getDashboardModel ? window.getDashboardModel() : '') || model;
     var currentProvider = (window.getDashboardProvider ? window.getDashboardProvider() : '') || '';
@@ -866,7 +889,8 @@ export function doContinue(chatCtx) {
         if (m.kind) h.kind = m.kind;
         if (m.tool_name) h.tool_name = m.tool_name;
         if (m.result) h.result = m.result;
-        if (m.images) h.images = m.images;
+        if (m.attachments) h.attachments = m.attachments;
+        if (m.images?.length) h.images = m.images;
         if (m.image && !h.images) h.images = [m.image];
         history.push(h);
       }
@@ -887,6 +911,7 @@ export function doContinue(chatCtx) {
 
       var continuePayload = {
         type: "startChat",
+        permissionMode: chatCtx.modePicker?.dataset.current,
         conversationId: chatCtx.convId,
         sessionId: chatCtx.convId,
         message: null,
@@ -1878,6 +1903,7 @@ export function handleEvent(chatCtx, ev, S) {
         break;
       }
       case 'context_estimate': {
+        ru.updateRequestUsage(chatCtx, ev);
         var reportedContextLimit = Number(ev.context_limit) || 0;
         var reportedRequests = Number(ev.requests) || 0;
         if (!S.currentTurnUsage) {
@@ -1896,18 +1922,24 @@ export function handleEvent(chatCtx, ev, S) {
           if (nextEstRequests > 0) {
             prevEstUsage.requests = nextEstRequests;
           }
+          if (ev.failed) {
+            prevEstUsage.count_calls = (estBase.count_calls || 0) + (ev.count_calls || 0);
+            prevEstUsage.upload_calls = (estBase.upload_calls || 0) + (ev.upload_calls || 0);
+          }
+          prevEstUsage.currentContext = meter.snapshot(prevEstUsage.currentContext, ev);
           S.sessionUsage = prevEstUsage;
           cx.updateUsageDisplay(chatCtx, prevEstUsage);
           if (chatCtx.conversation) {
             chatCtx.conversation.usage = prevEstUsage;
           }
-          if (!ev.runId && typeof window.updateConversationUsage === 'function' && chatCtx.convId) {
+          if ((!ev.runId || ev.failed) && typeof window.updateConversationUsage === 'function' && chatCtx.convId) {
             window.updateConversationUsage(chatCtx.convId, prevEstUsage);
           }
         }
         break;
       }
       case 'usage': {
+        ru.updateRequestUsage(chatCtx, ev);
         if (!S.currentTurnUsage) {
           S.currentTurnUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, estimated_prompt_tokens: 0, estimated_completion_tokens: 0, context_tokens_total: 0, requests: 0 };
         }
@@ -1950,6 +1982,15 @@ export function handleEvent(chatCtx, ev, S) {
         var calcRequests = (base.requests || 0) + (S.currentTurnUsage.requests || 0);
 
         var cumulative = {
+          cacheReports: S.sessionUsage?.cacheReports || [],
+          childReports: S.sessionUsage?.childReports,
+          currentContext: meter.snapshot(S.sessionUsage?.currentContext, ev),
+          count_calls: (base.count_calls || 0) + (ev.totalUsage?.count_calls || 0),
+          upload_calls: (base.upload_calls || 0) + (ev.totalUsage?.upload_calls || 0),
+          failed_calls: (base.failed_calls || 0) + (ev.totalUsage?.failed_calls || 0),
+          interrupted_calls: (base.interrupted_calls || 0) + (ev.totalUsage?.interrupted_calls || 0),
+          retries: (base.retries || 0) + (ev.totalUsage?.retries || 0),
+          reasoning_tokens: (base.reasoning_tokens || 0) + (ev.totalUsage?.reasoning_tokens || 0),
           prompt_tokens: Math.max(calcPrompt, prevPrompt),
           completion_tokens: Math.max(calcCompletion, prevCompletion),
           total_tokens: Math.max(calcTotal, prevTotal),
@@ -1966,6 +2007,7 @@ export function handleEvent(chatCtx, ev, S) {
           requests: Math.max(calcRequests, prevRequests)
         };
         S.sessionUsage = cumulative;
+        if (ev.requestComplete && ev.status && ev.status !== 'completed') window.updateConversationUsage?.(chatCtx.convId, cumulative);
         cx.updateUsageDisplay(chatCtx, cumulative);
         if (chatCtx.conversation) {
           chatCtx.conversation.usage = cumulative;
@@ -2263,6 +2305,7 @@ function finishStream(chatCtx, S, isStopped) {
   }
   if (S.sessionUsage) {
     S.turnStartUsage = {
+      ...S.sessionUsage,
       prompt_tokens: S.sessionUsage.prompt_tokens || 0,
       completion_tokens: S.sessionUsage.completion_tokens || 0,
       total_tokens: S.sessionUsage.total_tokens || 0,

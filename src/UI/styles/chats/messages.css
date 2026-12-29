@@ -3,10 +3,13 @@
 /* Save status shares the composer footer with token usage. */
 .cr-composer-footer .cr-commit-state {
   flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 1px;
   white-space: nowrap;
   font-size: 11px;
   font-weight: 500;
-  padding: 2px 7px;
+  padding: 1px 5px;
+  line-height: 16px;
   border-radius: 999px;
   color: var(--vscode-descriptionForeground, rgba(204, 204, 204, 0.75));
   background: rgba(128, 128, 128, 0.14);
@@ -940,6 +943,197 @@
   padding: 10px 14px 10px;
 }
 
+.cr-composer .cr-composer-row {
+  display: block;
+  position: relative;
+  border: 1px solid var(--vscode-input-border, rgba(128,128,128,.35));
+  background: var(--vscode-input-background, #202020);
+  border-radius: 14px;
+  padding: 6px;
+}
+.cr-composer .cr-composer-row:focus-within {
+  border-color: var(--vscode-focusBorder, #3794ff);
+}
+.cr-composer-row .cr-input-wrap {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 4px 6px 8px;
+}
+.cr-attachment-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.cr-attachment-options:not([hidden]) { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 5px 0; font-size: 12px; }
+.cr-attachment-options label { display: inline-flex; align-items: center; gap: 3px; }
+.cr-attachment-list select { width: min(148px, 100%);
+  color: var(--vscode-dropdown-foreground);
+  background: var(--vscode-dropdown-background);
+  border: 1px solid var(--vscode-dropdown-border);
+  border-radius: 4px;
+  font-size: 12px;
+  max-width: 100%;
+}
+.cr-attachment-list button {
+  display: flex; align-items: center; gap: 6px; max-width: 100%;
+  border-radius: 7px; border: 1px solid var(--vscode-widget-border, #8886);
+  padding: 4px 7px; color: inherit; background: var(--vscode-toolbar-hoverBackground, #8882);
+  cursor: pointer;
+}
+.cr-attachment-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
+.cr-attachment-list img { width: 32px; height: 32px; object-fit: cover; border-radius: 4px; }
+.cr-attachment-notice:not(:empty) { padding: 6px; font-size: 12px; overflow-wrap: anywhere; }
+.cr-composer-actions, .cr-mode summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.cr-composer-actions { flex-wrap: wrap; }
+.cr-action-space { flex: 1; }
+.cr-mode { color: var(--vscode-foreground); font-size: 12px; }
+.cr-mode summary {
+  list-style: none;
+  padding: 6px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  gap: 6px;
+}
+.cr-mode[data-current="fullAccess"] summary { color: var(--vscode-editorWarning-foreground, #e9a742); }
+.cr-mode[data-current="autoRead"] summary svg { color: var(--vscode-textLink-foreground); }
+.cr-mode[data-current="autoEdit"] summary svg { color: var(--vscode-testing-iconPassed, #68bd83); }
+.cr-mode-panel {
+  position: absolute;
+  z-index: 100000;
+  left: 0;
+  bottom: 44px;
+  width: min(315px, 100%);
+  box-sizing: border-box;
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+  padding: 7px;
+  background: var(--vscode-editorWidget-background, #252526);
+  border: 1px solid var(--vscode-widget-border, rgba(128,128,128,.4));
+  border-radius: 12px;
+  box-shadow: 0 6px 22px var(--vscode-widget-shadow, #0005);
+}
+.cr-mode-panel strong, .cr-mode-panel button {
+  display: block;
+  padding: 8px 10px;
+  text-align: left;
+}
+.cr-mode-panel button {
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  width: 100%;
+  cursor: pointer;
+  white-space: normal;
+}
+.cr-mode-panel small {
+  display: block;
+  font-size: 11px;
+  margin-top: 3px;
+  color: var(--vscode-descriptionForeground);
+}
+.cr-mode-panel button[aria-pressed="true"]::after { content: '✓ Selected'; font-size: 11px; }
+.cr-mode summary:hover, .cr-mode[open] summary, .cr-mode-panel button:hover,
+.cr-mode-panel button[aria-pressed="true"] { background: var(--vscode-list-hoverBackground, #8882); }
+.cr-mode-panel .cr-mode-enable {
+  margin-top: 6px;
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+.cr-mode-confirm { padding: 8px; line-height: 1.5; }
+.cr-composer :focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.cr-composer .cr-textarea:focus { outline: none; }
+.cr-composer .cr-usage-badge {
+  background: transparent;
+  color: var(--vscode-descriptionForeground, #acacac);
+  border: none;
+  padding: 3px 2px;
+  --metric-gap: 11px;
+  gap: 2px var(--metric-gap);
+  overflow: hidden;
+  font-family: inherit;
+  line-height: 16px;
+  max-width: 100%;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  cursor: pointer;
+}
+.cr-composer .cr-usage-badge:hover {
+  background: var(--vscode-toolbar-hoverBackground, #8882);
+  color: var(--vscode-foreground);
+}
+.cr-composer .cr-usage-icon { margin-right: calc(4px - var(--metric-gap)); color: var(--vscode-textLink-foreground, #70c6fa); }
+.cr-composer .cr-usage-card {
+  width: min(330px, calc(100% - 8px));
+  max-height: min(68vh, calc(100vh - 110px));
+  overflow: hidden auto;
+  padding: 12px;
+  gap: 9px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.cr-composer .cr-usage-card::after { display: none; }
+.cr-composer .cr-usage-card > * { flex-shrink: 0; min-width: 0; }
+.cr-composer .cr-usage-card .cr-usage-metrics-list { gap: 6px; }
+.cr-composer .cr-usage-card .cr-compact-btn { padding: 6px; flex-wrap: wrap; box-sizing: border-box; }
+.cr-composer .cr-usage-card .cr-usage-total-section { flex-wrap: wrap; gap: 4px; }
+.cr-base-detail, .cr-request-info { font-size: 11px; line-height: 1.45; white-space: pre-line; }
+.cr-base-detail { padding: 7px 9px; border-radius: 6px; background: var(--vscode-textBlockQuote-background, #8882); }
+.cr-base-usage { color: var(--vscode-textLink-foreground, #70c6fa); }
+.cr-composer .cr-mode summary {
+  border: 1px solid var(--vscode-widget-border, #8884);
+  background: var(--vscode-toolbar-hoverBackground, #8881);
+  border-radius: 16px;
+  padding: 4px 8px;
+  line-height: 16px;
+  gap: 5px;
+}
+.cr-mode summary svg { display: block; flex-shrink: 0; }
+.cr-composer .cr-mode summary[aria-disabled="true"] { cursor: not-allowed; opacity: 0.72; }
+.cr-mode[open] .cr-mode-chevron { transform: rotate(180deg); }
+.cr-composer .cr-composer-actions { gap: 6px; }
+.cr-composer .cr-send-btn--active { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border-radius: 50%; }
+.cr-live-context { display: grid; gap: 4px; line-height: 1.45; }
+.cr-live-context progress { width: 100%; height: 7px; }
+.cr-context-detail, .cr-agent-costs { color: var(--vscode-descriptionForeground); white-space: pre-line; font-size: 11px; }
+.cr-agent-costs:empty, .cr-compact-result:empty { display: none; }
+/* Reserve space for the save state. Only the metrics may wrap. */
+.cr-composer .cr-usage-wrapper { flex: 1 1 0; min-width: 0; }
+.cr-usage-badge > span { position: relative; }
+.cr-usage-badge > span:not(.cr-usage-icon, [hidden]) ~ span:not([hidden])::before {
+  content: "|" / "";
+  position: absolute;
+  right: 100%;
+  width: var(--metric-gap);
+  text-align: center;
+  color: var(--vscode-descriptionForeground, #aaa);
+  opacity: 0.7;
+}
+@container usage-footer (max-width: 420px) {
+  .cr-composer .cr-usage-badge:has(.cr-cache-with-history) { --metric-gap: 8px; font-size: 10px; }
+  .cr-usage-icon:has(~ .cr-cache-with-history) { display: none; }
+}
+@container usage-footer (max-width: 355px) {
+  .cr-composer .cr-usage-icon { display: none; }
+  .cr-composer .cr-usage-badge { --metric-gap: 8px; padding-inline: 0; font-size: 10px; }
+}
+.cr-context-now::after { content: " context"; }
+@container usage-footer (max-width: 320px) {
+  .cr-context-now::after { content: " ctx"; }
+  .cr-composer-footer .cr-commit-state { font-size: 10px; padding-inline: 4px; }
+}
+.cr-cache-hit { white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.cr-request-info { white-space: pre-line; line-height: 1.6; }
+.cr-composer .cr-char-count, .cr-composer .cr-hint { display: none; }
+@media (max-width: 330px) {
+  .cr-composer .cr-composer-actions { gap: 0; }
+  .cr-mode summary { padding: 6px 3px; gap: 3px; }
+  .cr-mode summary svg:first-child { display: none; }
+}
+
 .cr-img-preview {
   display: flex;
   align-items: center;
@@ -1018,11 +1212,6 @@
   transition: border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.cr-input-wrap:focus-within {
-  border-color: var(--vscode-focusBorder, #38bdf8);
-  box-shadow: 0 0 0 1px var(--vscode-focusBorder, #38bdf8);
-}
-
 .cr-textarea {
   flex: 1;
   min-width: 0;
@@ -1052,9 +1241,8 @@
 .cr-textarea:disabled    { opacity: 0.5; cursor: not-allowed; }
 .cr-textarea::placeholder { color: var(--vscode-input-placeholderForeground, #64748b); }
 
-/* ── Copilot-Style Animated Input Border Flow (Agent Generating) ── */
-.cr-input-wrap.cr-input-wrap--generating,
-.cr-input-wrap:has(.cr-textarea.cr-textarea--generating) {
+/* Keep the generation border around the input and its actions, above the usage footer. */
+.cr-composer .cr-composer-row:has(.cr-input-wrap--generating, .cr-textarea--generating) {
   border: 1px solid transparent !important;
   background-image:
     linear-gradient(var(--vscode-input-background, #1e1e1e), var(--vscode-input-background, #1e1e1e)),
@@ -1105,14 +1293,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cr-input-wrap.cr-input-wrap--generating,
-  .cr-input-wrap:has(.cr-textarea.cr-textarea--generating),
+  .cr-composer .cr-composer-row:has(.cr-input-wrap--generating, .cr-textarea--generating),
   .cr-textarea.cr-textarea--generating,
   .cr-textarea.cr-textarea--generating:disabled {
     animation: none !important;
   }
-  .cr-input-wrap.cr-input-wrap--generating,
-  .cr-input-wrap:has(.cr-textarea.cr-textarea--generating) {
+  .cr-composer .cr-composer-row:has(.cr-input-wrap--generating, .cr-textarea--generating) {
     border-color: #38bdf8 !important;
     box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25), 0 0 10px rgba(56, 189, 248, 0.15) !important;
   }
@@ -1155,8 +1341,6 @@
   position: static;
   display: inline-flex;
   align-items: center;
-  margin-right: auto;
-  flex-shrink: 0;
   cursor: pointer;
   user-select: none;
 }
@@ -1174,7 +1358,7 @@
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: all 0.15s ease-in-out;
+  transition: background-color 0.15s ease-in-out, color 0.15s ease-in-out;
 }
 
 .cr-usage-badge:hover {
@@ -1221,8 +1405,6 @@
   background: transparent;
 }
 
-.cr-usage-wrapper:hover .cr-usage-card,
-.cr-usage-card:hover,
 .cr-usage-card.cr-usage-card--open {
   display: flex;
   pointer-events: auto;
@@ -1307,12 +1489,6 @@
 }
 
 /* Hidden in UI so cumulative counts are not mistaken for single-request context occupancy */
-.cr-usage-context-section {
-  display: none;
-  flex-direction: column;
-  gap: 4px;
-}
-
 .cr-usage-metric-row {
   display: flex;
   justify-content: space-between;
@@ -1367,7 +1543,6 @@
   white-space: nowrap;
 }
 
-.cr-usage-val-context,
 .cr-usage-val-input,
 .cr-usage-val-output,
 .cr-usage-val-requests,
@@ -1377,46 +1552,6 @@
   color: #f1f5f9;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.cr-usage-val-context {
-  font-weight: 600;
-}
-
-.cr-context-bar-wrap {
-  width: 100%;
-  height: 5px;
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: 9999px;
-  margin: 5px 0 2px 0;
-  overflow: hidden;
-}
-
-.cr-context-bar-fill {
-  height: 100%;
-  background: #38bdf8;
-  border-radius: 9999px;
-  transition: width 0.3s ease, background-color 0.3s ease;
-}
-
-.cr-context-bar-fill.cr-context-bar-warn {
-  background: #f59e0b;
-}
-
-.cr-context-bar-fill.cr-context-bar-danger {
-  background: #ef4444;
-}
-
-.cr-context-pct-row {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.cr-context-pct-val {
-  font-size: 11px;
-  color: #94a3b8;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 
 .cr-usage-metrics-list {
@@ -1782,21 +1917,15 @@ body.vscode-light .cr-usage-close-btn:hover {
 }
 
 body.vscode-light .cr-usage-label,
-body.vscode-light .cr-usage-metric-name,
-body.vscode-light .cr-context-pct-val {
+body.vscode-light .cr-usage-metric-name {
   color: #64748b;
 }
 
-body.vscode-light .cr-usage-val-context,
 body.vscode-light .cr-usage-val-input,
 body.vscode-light .cr-usage-val-output,
 body.vscode-light .cr-usage-val-requests,
 body.vscode-light .cr-usage-val-duration {
   color: #0f172a;
-}
-
-body.vscode-light .cr-context-bar-wrap {
-  background: rgba(0, 0, 0, 0.08);
 }
 
 body.vscode-light .cr-compact-btn {
@@ -1894,4 +2023,30 @@ body.vscode-high-contrast .cr-composer-footer .cr-commit-state {
   color: var(--vscode-foreground, #ffffff);
   background: transparent;
   border-color: var(--vscode-contrastBorder, #6fc3df);
+}
+
+.cr-compacting:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 4px 12px;
+  font-size: 12px;
+  color: var(--vscode-foreground, #dbe5f4);
+}
+.cr-compacting:not([hidden])::before,
+.cr-compact-btn[aria-busy="true"]::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  flex: none;
+  box-sizing: border-box;
+  border: 2px solid rgba(130, 163, 202, 0.3);
+  border-top-color: var(--vscode-progressBar-background, #62bcff);
+  border-radius: 50%;
+  animation: cr-compact-spin 850ms linear infinite;
+}
+@keyframes cr-compact-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .cr-compacting:not([hidden])::before,
+  .cr-compact-btn[aria-busy="true"]::before { animation: none; }
 }

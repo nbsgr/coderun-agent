@@ -1,3 +1,4 @@
+import * as inputStore from '../providers/inputCapabilityStore.js';
 // extension.js (extension side)
 // Main entry point for VS Code Extension Host.
 // Pure functions, traditional function declarations only.
@@ -84,6 +85,7 @@ export function shouldRecheckProviderHealth(e) {
 export async function activate(context) {
   console.log('[CODERUN] Activating extension...');
   activeExtensionContext = context;
+  inputStore.initialize(context);
   if (context && context.globalStorageUri) {
     csa.sweepStaleChatTempFiles(context.globalStorageUri).catch(function onSweepErr(swErr) {
       console.debug('[STORAGE] Startup temp sweep skipped:', swErr ? swErr.message : swErr);
@@ -350,6 +352,7 @@ export async function deactivate() {
   } catch (drainError) {
     console.error('[CODERUN] Shutdown writer failures', drainError.errors || drainError);
   }
+  await inputStore.flush();
   // Flush pending conversations even if a different session failed its durable commit.
   try {
     await csv.flushDirtyConversations(activeExtensionContext);

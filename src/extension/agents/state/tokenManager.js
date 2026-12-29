@@ -10,7 +10,6 @@ function extractUsage(response) {
   if (inputTokens === null) inputTokens = readTokenCount(usage.input_tokens);
   var outputTokens = readTokenCount(usage.completion_tokens);
   if (outputTokens === null) outputTokens = readTokenCount(usage.output_tokens);
-  if (inputTokens === null && outputTokens === null) return null;
 
   var inputReported = inputTokens !== null;
   var outputReported = outputTokens !== null;
@@ -30,21 +29,26 @@ function extractUsage(response) {
   if (cachedInputTokens === null && usage.input_tokens_details && typeof usage.input_tokens_details === 'object') {
     cachedInputTokens = readTokenCount(usage.input_tokens_details.cached_tokens);
   }
-  if (cachedInputTokens === null) {
-    cachedInputTokens = (readTokenCount(usage.cache_read_input_tokens) || 0) +
-      (readTokenCount(usage.cache_creation_input_tokens) || 0);
+  var cacheReported = usage.cache_reported !== false && Number.isSafeInteger(cachedInputTokens);
+  if (!inputReported && !outputReported && !cacheReported) return null;
+  if (!cacheReported) cachedInputTokens = 0;
+  if (inputReported && cachedInputTokens > inputTokens) {
+    cacheReported = false;
+    cachedInputTokens = 0;
   }
-  if (inputReported) cachedInputTokens = Math.min(cachedInputTokens, inputTokens);
 
   var reasoningTokens = readTokenCount(usage.reasoning_tokens);
-  if (reasoningTokens === null) reasoningTokens = 0;
+  var reasoningReported = reasoningTokens !== null;
+  if (!reasoningReported) reasoningTokens = 0;
 
   return {
     inputTokens: inputTokens,
     outputTokens: outputTokens,
     totalTokens: Math.max(totalTokens, inputTokens + outputTokens),
+    cacheReported: cacheReported,
     cachedInputTokens: cachedInputTokens,
     reasoningTokens: reasoningTokens,
+    reasoningReported,
     inputReported: inputReported,
     outputReported: outputReported
   };
@@ -84,6 +88,11 @@ function createTokenManager() {
   };
   var currentRequest = null;
 
+  function countOperation(kind) {
+    if (kind === 'count') sessionUsage.countCalls = (sessionUsage.countCalls || 0) + 1;
+    if (kind === 'upload') sessionUsage.uploadCalls = (sessionUsage.uploadCalls || 0) + 1;
+  }
+
   function getSessionUsage() {
     return {
       inputTokens: sessionUsage.inputTokens,
@@ -96,6 +105,11 @@ function createTokenManager() {
       estimatedOutputTokens: sessionUsage.estimatedOutputTokens,
       apiCalls: sessionUsage.apiCalls,
       requests: sessionUsage.apiCalls,
+      count_calls: sessionUsage.countCalls || 0,
+      upload_calls: sessionUsage.uploadCalls || 0,
+      failed_calls: sessionUsage.failedCalls || 0,
+      interrupted_calls: sessionUsage.interrupted || 0,
+      retries: sessionUsage.retries || 0,
       unreportedCalls: sessionUsage.unreportedCalls,
       prompt_tokens: sessionUsage.inputTokens,
       completion_tokens: sessionUsage.outputTokens,
@@ -122,8 +136,10 @@ function createTokenManager() {
       prompt_tokens: currentRequest.inputTokens,
       completion_tokens: currentRequest.outputTokens,
       total_tokens: currentRequest.totalTokens,
+      cache_reported: currentRequest.cacheReported,
       cached_input_tokens: currentRequest.cachedInputTokens,
       reasoning_tokens: currentRequest.reasoningTokens,
+      reasoning_reported: Boolean(currentRequest.reasoningReported),
       context_tokens: currentRequest.inputTokens + currentRequest.outputTokens,
       context_tokens_estimated: !(currentRequest.inputReported && currentRequest.outputReported)
     };
@@ -140,6 +156,7 @@ function createTokenManager() {
       totalTokens: 0,
       cachedInputTokens: 0,
       reasoningTokens: 0,
+      cacheReported: false,
       inputReported: false,
       outputReported: false
     };
@@ -166,7 +183,13 @@ function createTokenManager() {
       usage.totalTokens,
       currentRequest.inputTokens + currentRequest.outputTokens
     );
-    currentRequest.cachedInputTokens = Math.max(priorCached, usage.cachedInputTokens);
+    // Some streams send the cache read separately from the prompt count.
+    if (usage.cacheReported) currentRequest.cacheRead = usage.cachedInputTokens;
+    currentRequest.cacheReported = currentRequest.inputReported || usage.inputReported
+      ? currentRequest.cacheRead != null && currentRequest.cacheRead <= currentRequest.inputTokens
+      : false;
+    currentRequest.reasoningReported ||= usage.reasoningReported;
+    currentRequest.cachedInputTokens = currentRequest.cacheReported ? currentRequest.cacheRead : 0;
     currentRequest.reasoningTokens = Math.max(priorReasoning, usage.reasoningTokens);
     currentRequest.inputReported = currentRequest.inputReported || usage.inputReported;
     currentRequest.outputReported = currentRequest.outputReported || usage.outputReported;
@@ -183,7 +206,7 @@ function createTokenManager() {
     };
   }
 
-  function endRequest(estimatedInput, estimatedOutput) {
+  function endRequest(estimatedInput, estimatedOutput, outcome) {
     if (!currentRequest) {
       throw new Error('Cannot complete token usage without an active request');
     }
@@ -196,7 +219,14 @@ function createTokenManager() {
     var outputEstimated = !currentRequest.outputReported;
     var reported = !inputEstimated && !outputEstimated;
     var finalCurrentUsage = getCurrentUsage();
-    if (inputEstimated || outputEstimated) {
+    var failed = outcome && outcome !== 'completed';
+    if (failed) {
+      sessionUsage.failedCalls = (sessionUsage.failedCalls || 0) + 1;
+      if (outcome === 'retried') sessionUsage.retries = (sessionUsage.retries || 0) + 1;
+      if (outcome === 'interrupted') sessionUsage.interrupted = (sessionUsage.interrupted || 0) + 1;
+      finalCurrentUsage.unknownUsage = !reported;
+    }
+    if (!failed && (inputEstimated || outputEstimated)) {
       sessionUsage.unreportedCalls++;
       if (inputEstimated) sessionUsage.estimatedInputTokens += estimatedInputCount;
       if (outputEstimated) sessionUsage.estimatedOutputTokens += estimatedOutputCount;
@@ -232,6 +262,7 @@ function createTokenManager() {
   }
 
   return {
+    countOperation,
     beginRequest: beginRequest,
     updateUsage: updateUsage,
     endRequest: endRequest,

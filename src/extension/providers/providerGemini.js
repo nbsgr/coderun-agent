@@ -1,29 +1,37 @@
-import * as mf from './modelDiscoveryFailure.js';
-import OpenAI from 'openai';
+import * as compat from './providerCompatible.js';
+import * as crypto from 'node:crypto';
 import { handleApiResponseError, safeReadJson, safeJsonParse } from '../agents/config/utils.js';
 import { getProviderTimeout, getProviderStreamIdleTimeout } from './modelClassifier.js';
-import { createCompositeTimeoutSignal, withStreamTimeout, iterSseJsonEvents, extractOpenAIStyleChunk, convertOpenAIStyleMessages } from './providerUtils.js';
+import { getConfiguredOutputTokenLimit, createCompositeTimeoutSignal, iterSseJsonEvents, extractOpenAIStyleChunk } from './providerUtils.js';
 
-var fallbackNativeCallSeq = 0;
-
-function getGeminiOpenAiBaseUrl(baseUrl) {
-  var url = String(baseUrl || 'https://generativelanguage.googleapis.com/v1beta/openai/').replace(/\/+$/, '');
-  if (!url.endsWith('/openai')) {
-    if (url.endsWith('/v1beta')) {
-      url += '/openai';
-    } else if (url.includes('/v1beta/')) {
-      url = url.split('/v1beta')[0] + '/v1beta/openai';
-    }
-  }
-  return url;
+export function nativeBase(config) {
+  var url = new URL(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
+  url.search = '';
+  url.hash = '';
+  url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/i, '').replace(/\/openai$/i, '')
+    .replace(/\/models\/[^/]+:(streamGenerateContent|generateContent)$/i, '');
+  return url.href.replace(/\/+$/, '');
 }
 
-function createClient(config) {
-  return new OpenAI({
-    baseURL: getGeminiOpenAiBaseUrl(config.baseUrl),
-    apiKey: config.apiKey || '',
-    dangerouslyAllowBrowser: true
-  });
+function chatConfig(config) {
+  var url = new URL(config.baseUrl || 'https://generativelanguage.googleapis.com/v1beta');
+  url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+  url.search = '';
+  url.hash = '';
+  url.pathname = url.pathname.replace(/\/models\/[^/]+:(streamGenerateContent|generateContent)$/i, '');
+  if (url.hostname === 'generativelanguage.googleapis.com' && !url.pathname.endsWith('/openai')) {
+    url.pathname += '/openai';
+  }
+  return Object.assign({}, config, { baseUrl: url.href, model: String(config.model || '').replace(/^models\//, '') });
+}
+
+export function nativeHeadersFor(config) {
+  var headers = { 'Content-Type': 'application/json' };
+  if (config.apiKey) {
+    headers['x-goog-api-key'] = config.apiKey;
+    if (config.provider?.startsWith('compatible')) headers.Authorization = 'Bearer ' + config.apiKey;
+  }
+  return headers;
 }
 
 function sanitizeGeminiSchema(schema) {
@@ -41,7 +49,7 @@ function sanitizeGeminiSchema(schema) {
 
   var cleaned = {};
   for (var key in schema) {
-    if (!schema.hasOwnProperty(key)) continue;
+    if (!Object.hasOwn(schema, key)) continue;
 
     // Discard fields known to cause Gemini Protobuf rejection
     if (key === 'additionalProperties' || key === '$schema' || key === 'title' || key === '$defs' || key === 'definitions') {
@@ -51,7 +59,7 @@ function sanitizeGeminiSchema(schema) {
     if (key === 'properties' && schema.properties && typeof schema.properties === 'object') {
       var cleanProps = {};
       for (var propKey in schema.properties) {
-        if (schema.properties.hasOwnProperty(propKey)) {
+        if (Object.hasOwn(schema.properties, propKey)) {
           cleanProps[propKey] = sanitizeGeminiSchema(schema.properties[propKey]);
         }
       }
@@ -93,57 +101,8 @@ function sanitizeGeminiTools(tools) {
   return cleaned;
 }
 
-export async function* chat(config, messages, tools, reqOpts) {
-  var baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : '';
-  var timeoutMs = getProviderTimeout(config);
-  var idleTimeoutMs = getProviderStreamIdleTimeout(config);
-  var cleanModel = String(config.model || 'gemini-1.5-flash').trim().replace(/^models\//, '');
+export function buildNativeRequest(messages, tools) {
   var cleanTools = (tools && tools.length) ? sanitizeGeminiTools(tools) : [];
-
-  var emitted = false;
-  if (baseUrl.includes('/openai') || !baseUrl.includes('streamGenerateContent')) {
-    try {
-      var client = createClient(config);
-      var body = {
-        model: cleanModel,
-        messages: convertMessagesOpenAI(messages),
-        stream: true,
-        stream_options: { include_usage: true }
-      };
-      if (cleanTools.length) body.tools = cleanTools;
-
-      var openaiComposite = createCompositeTimeoutSignal(reqOpts && reqOpts.signal, timeoutMs);
-      var stream;
-      try {
-        stream = await client.chat.completions.create(body, { signal: openaiComposite.signal });
-      } finally {
-        openaiComposite.cleanup();
-      }
-      for await (var chunk of withStreamTimeout(stream, timeoutMs, idleTimeoutMs, reqOpts && reqOpts.signal)) {
-        var parsedOpenAI = parseChunkOpenAI(chunk);
-        if (parsedOpenAI.content || parsedOpenAI.thinking || parsedOpenAI.tool_calls || parsedOpenAI.usage) {
-          emitted = true;
-          yield parsedOpenAI;
-        }
-      }
-      return;
-    } catch (e) {
-      var isCallerAborted = Boolean(reqOpts && reqOpts.signal && (reqOpts.signal.aborted || reqOpts.signal.stopped));
-      var errStatus = e ? (e.status || (e.response && e.response.status)) : undefined;
-      var isTerminalStatus = errStatus === 400 || errStatus === 401 || errStatus === 403 || errStatus === 429;
-      if (emitted || isCallerAborted || (e && e.name === 'AbortError') || isTerminalStatus) {
-        throw e;
-      }
-      console.warn('[GEMINI] OpenAI endpoint failed, trying native REST endpoint fallback:', e.message);
-    }
-  }
-
-  var cleanRestBaseUrl = baseUrl ? baseUrl.replace(/\/+$/, '') : 'https://generativelanguage.googleapis.com/v1beta';
-  if (cleanRestBaseUrl.endsWith('/openai')) {
-    cleanRestBaseUrl = cleanRestBaseUrl.substring(0, cleanRestBaseUrl.length - 7).replace(/\/+$/, '');
-  }
-  var url = cleanRestBaseUrl + '/models/' + encodeURIComponent(cleanModel) + ':streamGenerateContent?alt=sse'
-    + (config.apiKey ? '&key=' + encodeURIComponent(config.apiKey) : '');
 
   var nativePayload = buildNativePayload(messages);
   var nativeBody = { contents: nativePayload.contents };
@@ -165,12 +124,22 @@ export async function* chat(config, messages, tools, reqOpts) {
     nativeBody.tools = [{ function_declarations: functionDeclarations }];
   }
 
-  var geminiHeaders = { 'Content-Type': 'application/json' };
-  if (config.apiKey) {
-    geminiHeaders['x-goog-api-key'] = config.apiKey;
-    geminiHeaders['Authorization'] = 'Bearer ' + config.apiKey;
-  }
+  return nativeBody;
+}
 
+export async function* chat(config, messages, tools, reqOpts) {
+  if (config.apiType === 'gemini-chat') {
+    yield* compat.streamCompatibleCompletions(chatConfig(config), messages, tools, reqOpts);
+    return;
+  }
+  var timeoutMs = getProviderTimeout(config);
+  var idleTimeoutMs = getProviderStreamIdleTimeout(config);
+  var cleanModel = String(config.model || 'gemini-1.5-flash').trim().replace(/^models\//, '');
+  var url = nativeBase(config) + '/models/' + encodeURIComponent(cleanModel) + ':streamGenerateContent?alt=sse';
+  var nativeBody = buildNativeRequest(messages, tools);
+  var geminiHeaders = nativeHeadersFor(config);
+  var outputLimit = getConfiguredOutputTokenLimit(config);
+  if (outputLimit.limit) nativeBody.generationConfig = { maxOutputTokens: outputLimit.limit };
   var nativeComposite = createCompositeTimeoutSignal(reqOpts && reqOpts.signal, timeoutMs);
   var response;
   try {
@@ -192,111 +161,50 @@ export async function* chat(config, messages, tools, reqOpts) {
     throw new Error('Gemini API Error: Response body is empty. The server may have returned an incomplete response.');
   }
 
-  var nativeParseState = { callCounter: 0 };
+  var nativeParseState = { callCounter: 0, prefix: crypto.randomUUID().slice(0, 12) };
+  var received = false;
   for await (var sseEvt of iterSseJsonEvents(response, 'GEMINI', idleTimeoutMs, reqOpts && reqOpts.signal)) {
-    var parsedChunk = parseChunkNative(sseEvt.data, nativeParseState);
-    if (parsedChunk.content || parsedChunk.thinking || parsedChunk.tool_calls || parsedChunk.usage) {
-      yield parsedChunk;
+    for (var item of Array.isArray(sseEvt.data) ? sseEvt.data : [sseEvt.data]) {
+      var parsedChunk = item?.choices ? extractOpenAIStyleChunk(item) : parseChunkNative(item, nativeParseState);
+      if (parsedChunk.content || parsedChunk.thinking || parsedChunk.tool_calls) received = true;
+      if (received || parsedChunk.usage) yield parsedChunk;
     }
   }
+  if (!received) throw new Error('Gemini returned no content or tool calls.');
 }
 
 export async function listModels(config) {
-  try {
-    var client = createClient(config);
-    var response = await client.models.list({ timeout: 15000 });
-    var models = [];
-    if (response && response.data) {
-      for (var i = 0; i < response.data.length; i++) {
-        var rawId = response.data[i].id || response.data[i].name || '';
-        var cleanId = rawId.replace(/^models\//, '');
-        if (cleanId) models.push(cleanId);
-      }
-      if (models.length) return models;
+  if (config.apiType === 'gemini-chat') return compat.listModels(chatConfig(config));
+  var models = [];
+  var tokens = new Set();
+  var token = '';
+  do {
+    if (tokens.has(token)) throw new Error('Gemini repeated its model page token.');
+    tokens.add(token);
+    var url = new URL(nativeBase(config) + '/models');
+    if (token) url.searchParams.set('pageToken', token);
+    var response = await fetch(url, { headers: nativeHeadersFor(config), signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw await handleApiResponseError(response, 'Gemini');
+    var data = await safeReadJson(response, 'Gemini');
+    for (var model of Array.isArray(data) ? data : data.models || data.data || []) {
+      var name = String(typeof model === 'string' ? model : model?.name || model?.id || '').replace(/^models\//, '');
+      if (name) models.push({ id: name, context_window: model.inputTokenLimit || model.context_window || model.context_length || 0, raw: model });
     }
-  } catch (openaiListErr) {
-    console.debug('[GEMINI] OpenAI models.list failed, falling back to native REST:', mf.modelDiscoveryFailure(openaiListErr));
-  }
-
-  var defaultGeminiModels = [
-    'gemini-2.0-flash',
-    'gemini-1.5-pro',
-    'gemini-1.5-flash',
-    'gemini-1.5-flash-8b'
-  ];
-
-  try {
-    var baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : 'https://generativelanguage.googleapis.com/v1beta';
-    if (baseUrl.endsWith('/openai')) {
-      baseUrl = baseUrl.substring(0, baseUrl.length - 7).replace(/\/+$/, '');
-    }
-    var url = baseUrl + '/models' + (config.apiKey ? '?key=' + encodeURIComponent(config.apiKey) : '');
-    var headers = {};
-    if (config.apiKey) {
-      headers['x-goog-api-key'] = config.apiKey;
-      headers['Authorization'] = 'Bearer ' + config.apiKey;
-    }
-    var res = await fetch(url, { headers: headers, signal: AbortSignal.timeout(15000) });
-    if (!res.ok) {
-      console.warn('[CODERUN] Gemini REST /models returned ' + res.status + ', using standard model list');
-      return defaultGeminiModels;
-    }
-    var data = await safeReadJson(res, 'Gemini');
-    var nativeModels = [];
-    if (data.models) {
-      for (var j = 0; j < data.models.length; j++) {
-        var name = data.models[j].name || '';
-        var cleanName = name.replace(/^models\//, '');
-        var ctx = data.models[j].inputTokenLimit || 0;
-        if (ctx) {
-          nativeModels.push({ id: cleanName, context_window: ctx });
-        } else {
-          nativeModels.push(cleanName);
-        }
-      }
-    }
-    return nativeModels.length ? nativeModels : defaultGeminiModels;
-  } catch (err) {
-    console.warn('[CODERUN] Failed to fetch models from Gemini endpoint, falling back to defaults:', mf.modelDiscoveryFailure(err));
-    return defaultGeminiModels;
-  }
+    token = data.nextPageToken || '';
+  } while (token);
+  return models;
 }
 
 export async function embeddings(config, texts) {
-  try {
-    var client = createClient(config);
-    var response = await client.embeddings.create({
-      model: config.model || 'text-embedding-004',
-      input: texts
-    }, { timeout: 15000 });
-    var embeddingList = [];
-    if (response && response.data) {
-      for (var i = 0; i < response.data.length; i++) {
-        embeddingList.push(response.data[i].embedding);
-      }
-      return embeddingList;
-    }
-  } catch (openaiEmbedErr) {
-    console.debug('[GEMINI] OpenAI embeddings failed, falling back to native REST:', openaiEmbedErr.message);
-  }
-
+  if (config.apiType === 'gemini-chat') return compat.embeddings(chatConfig(config), texts);
   var model = String(config.model || 'embedding-001').replace(/^models\//, '');
-  var baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : 'https://generativelanguage.googleapis.com/v1beta';
-  if (baseUrl.endsWith('/openai')) {
-    baseUrl = baseUrl.substring(0, baseUrl.length - 7).replace(/\/+$/, '');
-  }
-  var url = baseUrl + '/models/' + encodeURIComponent(model) + ':batchEmbedContents'
-    + (config.apiKey ? '?key=' + encodeURIComponent(config.apiKey) : '');
-
+  var url = nativeBase(config) + '/models/' + encodeURIComponent(model) + ':batchEmbedContents';
   var requests = [];
   for (var k = 0; k < texts.length; k++) {
     requests.push({ model: 'models/' + model, content: { parts: [{ text: texts[k] }] } });
   }
 
-  var nativeHeaders = { 'Content-Type': 'application/json' };
-  if (config.apiKey) {
-    nativeHeaders['x-goog-api-key'] = config.apiKey;
-  }
+  var nativeHeaders = nativeHeadersFor(config);
 
   var resNative = await fetch(url, {
     method: 'POST',
@@ -315,16 +223,32 @@ export async function embeddings(config, texts) {
   return embeddingsList;
 }
 
-export async function images(config, prompt) {
-  throw new Error('Image generation not supported by Gemini in this provider');
-}
-
-function parseChunkOpenAI(data) {
-  return extractOpenAIStyleChunk(data);
-}
-
-function convertMessagesOpenAI(messages) {
-  return convertOpenAIStyleMessages(messages, { preserveThoughtSignature: true });
+export async function images(config, prompt, options) {
+  var chatMode = config.apiType === 'gemini-chat';
+  var model = String(config.model || '').replace(/^models\//, '');
+  var imagen = /^imagen-/.test(model);
+  var url = nativeBase(config) + '/models/' + encodeURIComponent(model) + (imagen ? ':predict' : ':generateContent');
+  var headers = nativeHeadersFor(config);
+  var body = imagen ? { instances: [{ prompt }], parameters: { sampleCount: 1 } } :
+    { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } };
+  if (chatMode) {
+    url = chatConfig(config).baseUrl.replace(/\/+$/, '') + '/images/generations';
+    headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + config.apiKey };
+    body = { model, prompt, response_format: 'b64_json', n: 1 };
+  }
+  var timeout = AbortSignal.timeout(getProviderTimeout(config));
+  var signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  var response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
+  if (!response.ok) throw await handleApiResponseError(response, 'Gemini');
+  var data = await safeReadJson(response, 'Gemini');
+  var image = data.predictions?.[0];
+  if (image?.bytesBase64Encoded) return 'data:' + (image.mimeType || 'image/png') + ';base64,' + image.bytesBase64Encoded;
+  if (data.data?.[0]?.b64_json) return 'data:image/png;base64,' + data.data[0].b64_json;
+  for (var part of data.candidates?.[0]?.content?.parts || []) {
+    var inline = part.inlineData || part.inline_data;
+    if (inline?.data) return 'data:' + (inline.mimeType || inline.mime_type || 'image/png') + ';base64,' + inline.data;
+  }
+  throw new Error('Gemini returned no image. ' + (data.promptFeedback?.blockReason || data.candidates?.[0]?.finishReason || 'Check the selected image model.'));
 }
 
 function appendNativeTurn(contents, role, parts) {
@@ -339,6 +263,8 @@ function appendNativeTurn(contents, role, parts) {
 function buildNativePayload(messages) {
   var contents = [];
   var systemParts = [];
+  var callNames = new Map();
+  var callIds = new Map();
   for (var i = 0; i < (messages || []).length; i++) {
     var m = messages[i];
     if (!m) continue;
@@ -354,7 +280,8 @@ function buildNativePayload(messages) {
       var toolResultText = typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '');
       appendNativeTurn(contents, 'user', [{
         functionResponse: {
-          name: m.tool_name || m.name || 'tool',
+          id: callIds.get(m.tool_call_id),
+          name: m.tool_name || m.name || callNames.get(m.tool_call_id) || 'tool',
           response: { content: toolResultText }
         }
       }]);
@@ -370,7 +297,12 @@ function buildNativePayload(messages) {
         var fnName = (tCall.function && tCall.function.name) || tCall.name || '';
         var rawArgs = (tCall.function && tCall.function.arguments) || tCall.arguments || {};
         var parsedArgs = typeof rawArgs === 'string' ? safeJsonParse(rawArgs, {}) : (rawArgs || {});
+        if (tCall.id) callNames.set(tCall.id, fnName);
         var fcPart = { functionCall: { name: fnName, args: parsedArgs } };
+        if (tCall.id && !tCall.id.startsWith('gem_')) {
+          fcPart.functionCall.id = tCall.id;
+          callIds.set(tCall.id, tCall.id);
+        }
         var sig = tCall.thoughtSignature || (tCall.extra_content && tCall.extra_content.google && tCall.extra_content.google.thought_signature);
         if (sig) {
           fcPart.thoughtSignature = sig;
@@ -379,6 +311,17 @@ function buildNativePayload(messages) {
       }
     }
 
+    if (m.role === 'user') {
+      for (var file of m.attachments || []) {
+        if (file.uri) {
+          parts.push({ fileData: { mimeType: file.mime, fileUri: file.uri } });
+        } else {
+          var matchData = /^data:([^;]+);base64,/.exec(file.file_data);
+          if (!matchData) throw new Error('Invalid Gemini attachment.');
+          parts.push({ inlineData: { mimeType: matchData[1], data: file.file_data.slice(matchData[0].length) } });
+        }
+      }
+    }
     var rawImages = m.images || (m.image ? [m.image] : null);
     if (rawImages && !Array.isArray(rawImages)) rawImages = [rawImages];
     if (rawImages && rawImages.length) {
@@ -419,9 +362,10 @@ function extractNativeParts(candidate, result, parseState) {
     }
     if (part.functionCall) {
       result.tool_calls = result.tool_calls || [];
-      var callSeq = parseState ? ++parseState.callCounter : ++fallbackNativeCallSeq;
+      var callSeq = ++parseState.callCounter;
       var toolCallOut = {
-        id: part.functionCall.name + '_' + callSeq,
+        id: part.functionCall.id || 'gem_' + parseState.prefix + '_' + callSeq,
+        index: callSeq - 1,
         function: { name: part.functionCall.name, arguments: part.functionCall.args || {} }
       };
       if (part.thoughtSignature) {
@@ -434,21 +378,28 @@ function extractNativeParts(candidate, result, parseState) {
 
 function parseChunkNative(data, parseState) {
   var result = {};
-  if (data && data.usageMetadata) {
-    result.usage = {
-      prompt_tokens: data.usageMetadata.promptTokenCount || 0,
-      completion_tokens: data.usageMetadata.candidatesTokenCount || 0,
-      total_tokens: data.usageMetadata.totalTokenCount || 0,
-      reasoning_tokens: data.usageMetadata.thoughtsTokenCount || 0
-    };
+  var reason = data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason;
+  if (data?.error) throw new Error(data.error.message || 'Gemini stream error');
+  if (reason && !['STOP', 'FINISH_REASON_UNSPECIFIED'].includes(reason)) {
+    throw new Error('Gemini response interrupted (' + reason + ').');
   }
-  if (Array.isArray(data)) {
-    for (var di2 = 0; di2 < data.length; di2++) {
-      var item = data[di2];
-      if (!item || !item.candidates || !item.candidates[0]) continue;
-      extractNativeParts(item.candidates[0], result, parseState);
+  if (data && data.usageMetadata) {
+    var meta = data.usageMetadata;
+    var output = meta.candidatesTokenCount;
+    if (Number.isFinite(output) && Number.isFinite(meta.thoughtsTokenCount)) {
+      var combined = output + meta.thoughtsTokenCount;
+      if (!Number.isFinite(meta.totalTokenCount) || meta.totalTokenCount >= meta.promptTokenCount + combined) output = combined;
     }
-  } else if (data && data.candidates && data.candidates[0]) {
+    result.usage = {
+      prompt_tokens: data.usageMetadata.promptTokenCount,
+      completion_tokens: output,
+      total_tokens: data.usageMetadata.totalTokenCount,
+      reasoning_tokens: meta.thoughtsTokenCount
+    };
+    var cached = data.usageMetadata.cachedContentTokenCount;
+    if (Number.isFinite(cached) && cached >= 0) result.usage.cached_input_tokens = cached;
+  }
+  if (data?.candidates?.[0]) {
     extractNativeParts(data.candidates[0], result, parseState);
   }
   return result;

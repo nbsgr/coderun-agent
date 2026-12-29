@@ -413,7 +413,7 @@ function renderMessagesSliceIntoContainer(chatCtx, sliceMessages, targetListCont
         }
       }
       if (renderUserText || turn.user.image || (turn.user.images && turn.user.images.length)) {
-        cb.appendUserBubble(targetListContainer, renderUserText, turn.user.image || (turn.user.images ? turn.user.images[0] : null), turn.user.timestamp || turn.user.createdAt || turn.user.time || null);
+        cb.appendUserBubble(targetListContainer, renderUserText, turn.user.images?.length ? turn.user.images : turn.user.image, turn.user.timestamp || turn.user.createdAt || turn.user.time || null);
       }
     }
 
@@ -480,9 +480,7 @@ export function loadHistory(chatCtx, msgList, messages) {
     return;
   }
 
-  var checkpoint = (conv && conv.compactCheckpoint)
-    ? conv.compactCheckpoint
-    : ((conv && conv.v2CompactionCheckpoint) ? conv.v2CompactionCheckpoint : null);
+  var checkpoint = conv?.v2CompactionCheckpoint || conv?.compactCheckpoint || null;
   var compactedUpToIndex = (checkpoint && checkpoint.compactedUpTo >= 0) ? checkpoint.compactedUpTo : -1;
   var compactedUpToSeq = (checkpoint && typeof checkpoint.compactedUpToSeq === 'number' && checkpoint.compactedUpToSeq > 0) ? checkpoint.compactedUpToSeq : 0;
   var sliceStartIdx = (conv && typeof conv.windowStartIndex === 'number' && conv.windowStartIndex > 0) ? conv.windowStartIndex : 0;
@@ -585,9 +583,7 @@ export function prependOlderHistoryTurns(conv, uniqueOlder, metaMsg) {
   }
 
   var topCpFallback = msgList.querySelector('.cr-cp-window-top');
-  var checkpoint = (conv && conv.compactCheckpoint)
-    ? conv.compactCheckpoint
-    : ((conv && conv.v2CompactionCheckpoint) ? conv.v2CompactionCheckpoint : null);
+  var checkpoint = conv?.v2CompactionCheckpoint || conv?.compactCheckpoint || null;
   var compactedUpToSeq = (checkpoint && typeof checkpoint.compactedUpToSeq === 'number' && checkpoint.compactedUpToSeq > 0) ? checkpoint.compactedUpToSeq : 0;
   var compactedUpToIndex = (checkpoint && checkpoint.compactedUpTo >= 0) ? checkpoint.compactedUpTo : -1;
   var newWindowStartIdx = (metaMsg && typeof metaMsg.windowStartIndex === 'number') ? metaMsg.windowStartIndex : (conv.windowStartIndex || 0);

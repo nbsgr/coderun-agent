@@ -33,6 +33,17 @@ function getSessionDecisions(sessionId) {
   return ps.getSessionDecisionMap(sessionId);
 }
 
+// A reconnect can reuse the same server and tool names with a different handler.
+var registrations = new WeakMap();
+var nextRegistration = 0;
+
+function registrationId(name) {
+  var tool = toolRegistry.get(name);
+  if (tool?.metadata?.category !== 'mcp') return 0;
+  if (!registrations.has(tool)) registrations.set(tool, ++nextRegistration);
+  return registrations.get(tool);
+}
+
 // Remember a decision for a given tool in the specified chat session only.
 export function setAlwaysDecision(toolName, decision, sessionId, args) {
   var canonicalTool = canonicalizeToolName(toolName);
@@ -46,8 +57,11 @@ function rememberDecision(tool, decision, sessionId, scope) {
     decisions[tool] = 'deny';
     return;
   }
-  if (!(decisions[tool] instanceof Set)) decisions[tool] = new Set();
-  decisions[tool].add(scope);
+  var registration = registrationId(tool);
+  if (decisions[tool]?.registration !== registration) {
+    decisions[tool] = { registration, scopes: new Set() };
+  }
+  decisions[tool].scopes.add(scope);
 }
 
 export function clearAlwaysDecision(toolName, sessionId) {
@@ -68,7 +82,7 @@ export function getAlwaysDecision(toolName, sessionId, args) {
   var sDecisions = getSessionDecisions(sessionId);
   var decision = sDecisions[canonicalTool];
   if (decision === 'deny') return 'deny';
-  return decision instanceof Set && decision.has(sc.permissionScope(args)) ? 'allow' : null;
+  return decision?.registration === registrationId(canonicalTool) && decision.scopes.has(sc.permissionScope(args)) ? 'allow' : null;
 }
 
 // Children inherit restrictions only. Grants stay with the requesting chat.
@@ -81,7 +95,8 @@ export function listAlwaysDecisions(sessionId) {
   var sDecisions = getSessionDecisions(sessionId);
   var out = {};
   for (var k in sDecisions) {
-    out[k] = sDecisions[k] instanceof Set ? 'allow' : 'deny';
+    if (sDecisions[k] === 'deny') out[k] = 'deny';
+    else if (sDecisions[k].registration === registrationId(k)) out[k] = 'allow';
   }
   return out;
 }
@@ -129,6 +144,8 @@ export function requestPermission(toolName, args, id, sendEvent, sessionId, pare
       timer: timer,
       sessionId: sessionId || 'default',
       parentSessionId: parentSessionId || null,
+      alias: toolName,
+      registration: registrationId(toolName),
       scope: sc.permissionScope(args),
       toolName: canonicalizeToolName(toolName)
     };
@@ -175,6 +192,13 @@ export function resolvePermission(id, approved, options, sessionId) {
     }
     clearTimeout(entry.timer);
     delete pendingPermissions[key];
+    // Another prompt may have denied this action while the card was open.
+    if (canonicalizeToolName(entry.alias) !== entry.toolName || entry.registration !== registrationId(entry.alias)
+        || getRequestDecision(entry.toolName, {}, entrySid, entry.parentSessionId) === 'deny') {
+      ps.recordCallOutcome(id, { decision: 'cancelled', always: false, cancelled: true }, entrySid);
+      entry.resolve(false);
+      return false;
+    }
     if (options.always && toolName) {
       // Scope always-decision cleanly to entry's session without escalating to parent or siblings
       rememberDecision(toolName, approved ? 'allow' : 'deny', entrySid, entry.scope);
