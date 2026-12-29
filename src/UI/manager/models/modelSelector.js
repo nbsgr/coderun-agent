@@ -69,7 +69,8 @@ export function handleRefreshModelsBtnClick() {
 
 export function loadModels(forceRefresh) {
   var isForce = forceRefresh === true;
-  if (!isForce && ds.state.isVsCode && window.VSCODE_API && ((ds.state.models && ds.state.models.length > 0) || ds.state.isLoadingModels)) {
+  var expired = ds.state.modelsByProvider?.bedrock && ds.state.bedrockExpires && ds.state.bedrockExpires <= Date.now();
+  if (!isForce && !expired && ds.state.isVsCode && window.VSCODE_API && ((ds.state.models && ds.state.models.length > 0) || ds.state.isLoadingModels)) {
     return;
   }
   var now = Date.now();
@@ -232,6 +233,72 @@ function createModelItemElement(modelName, providerName, isPinned) {
   return item;
 }
 
+function hiddenMatches(query) {
+  var matches = [];
+  for (var item of ds.state.bedrockHidden || []) {
+    if (!query || item.id.toLowerCase().includes(query)) matches.push(item);
+  }
+  return matches;
+}
+
+function stopGroupClick(event) {
+  event.stopPropagation();
+}
+
+function appendAccessGroups(container, matches) {
+  var notices = (ds.state.bedrockWarnings || []).slice();
+  var reasons = new Map();
+  for (var match of matches) {
+    if (match.status === 'unverified') reasons.set(match.reason, (reasons.get(match.reason) || 0) + 1);
+  }
+  if (reasons.size && !ds.state.modelsByProvider.bedrock?.length) {
+    var summaryText = 'No verified models. ';
+    for (var pair of reasons) {
+      notices.push(summaryText + pair[0] + ' (' + pair[1] + ')');
+      summaryText = '';
+    }
+    notices.push('Expand Unverified to select a model. Sending a request can use credits.');
+  }
+  for (var text of notices) {
+    var notice = document.createElement('div');
+    notice.className = 'cr-bedrock-notice';
+    notice.textContent = text;
+    container.appendChild(notice);
+  }
+  for (var status of ['unverified', 'unavailable']) {
+    var group = document.createElement('details');
+    var summary = document.createElement('summary');
+    summary.className = 'cr-combobox-subgroup-title';
+    summary.style.cursor = 'pointer';
+    summary.onclick = stopGroupClick;
+    group.appendChild(summary);
+    var count = 0;
+    for (var item of matches) {
+      if (item.status !== status) continue;
+      count++;
+      var selectable = status === 'unverified';
+      var row = document.createElement(selectable ? 'button' : 'div');
+      row.className = 'cr-bedrock-model';
+      if (selectable) {
+        row.type = 'button';
+        row.dataset.model = item.id;
+        row.dataset.provider = 'bedrock';
+        row.onclick = handleModelItemClick;
+        row.title = 'Select without sending a request. Access has not been verified.';
+      }
+      row.textContent = item.id;
+      var reason = document.createElement('span');
+      reason.textContent = item.reason;
+      row.appendChild(reason);
+      group.appendChild(row);
+    }
+    if (count) {
+      summary.textContent = (status === 'unverified' ? 'Unverified' : 'Unavailable') + ' (' + count + ')';
+      container.appendChild(group);
+    }
+  }
+}
+
 // Populate model items inside a provider group container (called eagerly when expanded, lazily on click)
 function populateGroupItemsContainer(itemsContainer, providerName, filtered, provError) {
   if (!itemsContainer || itemsContainer.dataset.populated === 'true') return;
@@ -278,6 +345,9 @@ function populateGroupItemsContainer(itemsContainer, providerName, filtered, pro
     for (var oi = 0; oi < otherModels.length; oi++) {
       itemsContainer.appendChild(createModelItemElement(otherModels[oi], providerName, false));
     }
+  }
+  if (providerName === 'bedrock') {
+    appendAccessGroups(itemsContainer, hiddenMatches((ds.state.modelSearchFilter || '').toLowerCase()));
   }
 }
 
@@ -327,7 +397,8 @@ export function renderModelOptions() {
     var models = ds.state.modelsByProvider[providerName] || [];
     var provError = (ds.state.providerErrors && ds.state.providerErrors[providerName]) || '';
 
-    if (!models.length && !provError) continue;
+    var hidden = providerName === 'bedrock' ? hiddenMatches(filterQuery).length : 0;
+    if (!models.length && !provError && !hidden) continue;
 
     var filtered = [];
     for (var m = 0; m < models.length; m++) {
@@ -335,8 +406,8 @@ export function renderModelOptions() {
         filtered.push(models[m]);
       }
     }
-    if (!filtered.length && !provError) continue;
-    totalMatches += filtered.length;
+    if (!filtered.length && !provError && !hidden) continue;
+    totalMatches += filtered.length + hidden;
     if (provError && !models.length) errorCount++;
 
     var groupContainer = document.createElement("div");
@@ -375,6 +446,7 @@ export function renderModelOptions() {
     var foundModel = "";
     var foundProvider = "";
     for (var p = 0; p < providers.length; p++) {
+      if (ds.state.selectedProvider === 'bedrock' && providers[p] !== 'bedrock') continue;
       var mList = ds.state.modelsByProvider[providers[p]];
       if (mList && mList.length) {
         foundModel = mList[0];

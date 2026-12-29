@@ -2,6 +2,8 @@
 // Applies VS Code settings, switches providers, saves profiles, and manages saved provider cards.
 // Pure functions, traditional function declarations only.
 
+import * as bedrockRegions from './bedrockRegions.js';
+import * as aws from '../models/bedrockEndpoint.js';
 import * as cs from '../dashboard/conversationStore.js';
 import * as ds from '../dashboard/dashboardState.js';
 import * as ms from '../models/modelSelector.js';
@@ -97,7 +99,7 @@ export function updateSettingsUI() {
       '<option value="anthropic">Anthropic</option>' +
       '<option value="gemini">Google Gemini</option>' +
       '<option value="openrouter">OpenRouter</option>' +
-      '<option value="xai">xAI (Grok)</option>' +
+      '<option value="bedrock">AWS Bedrock</option><option value="xai">xAI (Grok)</option>' +
       '<option value="groq">Groq</option>';
 
     // Add custom compatible options
@@ -177,7 +179,21 @@ export function updateSettingsUI() {
   var apiKeyGroup = apiKeyEl ? apiKeyEl.closest('.cr-input-group') : null;
   var baseUrlGroup = baseUrlEl ? baseUrlEl.closest('.cr-input-group') : null;
   if (apiKeyGroup) apiKeyGroup.style.display = 'flex';
-  if (baseUrlGroup) baseUrlGroup.style.display = 'flex';
+  var bedrock = currentProvider === 'bedrock';
+  var awsGroup = document.getElementById('cfgBedrockGroup');
+  var awsAuth = document.getElementById('cfgBedrockAuth');
+  if (awsGroup) awsGroup.style.display = bedrock ? 'flex' : 'none';
+  if (baseUrlGroup) baseUrlGroup.style.display = bedrock ? 'none' : 'flex';
+  if (bedrock && awsAuth) {
+    var selectedEndpoint = aws.parseEndpoint(baseUrlEl.value);
+    bedrockRegions.setRegion(document.getElementById('cfgBedrockRegion'), document.getElementById('cfgBedrockCustom'), selectedEndpoint);
+    awsAuth.value = ds.state.settings.apiType === 'aws-iam' ? 'aws-iam' : 'openai';
+    function updateBedrockAuth() {
+      if (apiKeyGroup) apiKeyGroup.style.display = awsAuth.value === 'aws-iam' ? 'none' : 'flex';
+    }
+    awsAuth.onchange = updateBedrockAuth;
+    updateBedrockAuth();
+  }
 
   var modelVal = ds.state.settings.model || '';
   if (!modelVal && configs[currentProvider] && configs[currentProvider].model) {
@@ -443,6 +459,17 @@ export function handleSaveSettingsClick() {
     ? ds.PROVIDER_DEFAULT_URLS[newProvider]
     : (newProvider.indexOf('compatible:') === 0 ? '' : ds.DEFAULT_BASE_URL);
   var newBaseUrl = document.getElementById("cfgBaseUrl").value.trim();
+  if (newProvider === 'bedrock') {
+    var endpoint = aws.parseEndpoint(bedrockRegions.selectedRegion(
+      document.getElementById('cfgBedrockRegion'), document.getElementById('cfgBedrockCustom')
+    ));
+    if (!endpoint) {
+      window.webviewAlert('Enter an AWS Region or a Bedrock Runtime or Mantle URL.');
+      return;
+    }
+    newBaseUrl = endpoint.baseUrl;
+    customApiType = document.getElementById('cfgBedrockAuth').value;
+  }
   var newApiKey = document.getElementById("cfgApiKey").value.trim();
   var newModel = document.getElementById("cfgModel").value.trim();
   var reasoningEffortEl = document.getElementById("cfgReasoningEffort");
@@ -525,14 +552,14 @@ export function handleSaveSettingsClick() {
         apiType: customApiType,
         reasoningEffort: newReasoningEffort
       },
-      apiKey: apiKeyToSend
+      apiKey: customApiType === 'aws-iam' ? undefined : apiKeyToSend
     });
   } else {
     try {
       localStorage.setItem(ds.SETTINGS_KEY, JSON.stringify({
         provider: newProvider,
         baseUrl: newBaseUrl || defaultUrl,
-        apiKey: newApiKey,
+        apiKey: newProvider === 'bedrock' ? undefined : newApiKey,
         model: newModel
       }));
     } catch (_) {

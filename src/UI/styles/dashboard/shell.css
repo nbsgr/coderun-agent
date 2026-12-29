@@ -74,10 +74,12 @@
   background: #3fb950;
 }
 
+.cr-status-dot.unavailable,
 .cr-status-dot.offline {
   background: #f85149;
 }
 
+.cr-status-dot.unverified,
 .cr-status-dot.connecting {
   background: #d29922;
 }
@@ -612,6 +614,37 @@
 
 .cr-combobox-group-items {
   background: transparent;
+}
+
+.cr-bedrock-model,
+.cr-bedrock-notice {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+}
+
+button.cr-bedrock-model {
+  cursor: pointer;
+}
+
+button.cr-bedrock-model:hover,
+button.cr-bedrock-model:focus-visible {
+  background: var(--vscode-list-hoverBackground, #303030);
+}
+
+.cr-bedrock-model span,
+.cr-bedrock-notice {
+  display: block;
+  color: var(--vscode-descriptionForeground, #aaa);
+  font-size: 12px;
 }
 
 .cr-combobox-subgroup-title {

@@ -13,6 +13,7 @@ export const PROVIDERS = {
   ANTHROPIC: 'anthropic',
   GEMINI: 'gemini',
   OPENROUTER: 'openrouter',
+  BEDROCK: 'bedrock',
   XAI: 'xai',
   GROQ: 'groq',
   COMPATIBLE: 'compatible'
@@ -24,6 +25,7 @@ export const PROVIDER_LABELS = {
   anthropic: 'Anthropic',
   gemini: 'Google Gemini',
   openrouter: 'OpenRouter',
+  bedrock: 'AWS Bedrock',
   xai: 'xAI (Grok)',
   groq: 'Groq',
   compatible: 'OpenAI Compatible'
@@ -35,6 +37,7 @@ export const PROVIDER_DEFAULTS = {
   anthropic: { baseUrl: 'https://api.anthropic.com/v1', needsKey: true },
   gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta', needsKey: true },
   openrouter: { baseUrl: 'https://openrouter.ai/api/v1', needsKey: true },
+  bedrock: { baseUrl: 'https://bedrock-runtime.ap-southeast-2.amazonaws.com', needsKey: false },
   xai: { baseUrl: 'https://api.x.ai/v1', needsKey: true },
   groq: { baseUrl: 'https://api.groq.com/openai/v1', needsKey: true },
   compatible: { baseUrl: '', needsKey: true }

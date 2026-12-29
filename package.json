@@ -2,7 +2,7 @@
   "name": "ai-agent",
   "displayName": "CODERUN:AI-AGENT",
   "description": "Multi-provider AI coding agent with Ollama, OpenAI, Anthropic, Gemini, OpenRouter support. Copilot-style chat with tool permissions.",
-  "version": "2.0.9",
+  "version": "2.1.0",
   "publisher": "Bala-Siva-Ganesh",
   "icon": "icons/logo.png",
   "repository": {
@@ -289,7 +289,7 @@
         "coderun.provider": {
           "type": "string",
           "default": "ollama",
-          "description": "AI provider to use (e.g., ollama, openai, anthropic, gemini, openrouter, xai, groq, compatible, or compatible:<name>)"
+          "description": "AI provider to use (e.g., ollama, openai, anthropic, gemini, openrouter, bedrock, xai, groq, compatible, or compatible:<name>)"
         },
         "coderun.apiType": {
           "type": "string",
@@ -297,6 +297,7 @@
           "enum": [
             "openai",
             "openai-responses",
+            "aws-iam",
             "anthropic",
             "gemini",
             "gemini-chat"
@@ -552,6 +553,10 @@
     "vscode": "file:./test/mocks/vscode"
   },
   "dependencies": {
+    "@aws-sdk/client-bedrock": "^3.1198.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.1198.0",
+    "@aws-sdk/credential-providers": "^3.1198.0",
+    "@aws/bedrock-token-generator": "^1.1.0",
     "@kstonekuan/audio-capture": "^0.0.3",
     "foundry-local-sdk": "2.2.1",
     "openai": "^7.4.0",

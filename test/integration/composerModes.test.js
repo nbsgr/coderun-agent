@@ -57,7 +57,7 @@ async function checkModes() {
     at.equal((await run(parent, 'write', file)).denied, true);
     at.equal(prompts, 1);
     at.equal(modes.toolPolicy(parent, 'read', file, workspace), 'ask');
-    at.equal(modes.toolPolicy(parent, 'get_current_datetime', {}, workspace), 'ask');
+    at.equal(modes.toolPolicy(parent, 'get_current_datetime', {}, workspace), 'allow');
     at.equal((await run(parent, 'speak', { text: 'Status' })).muted, true);
     at.equal(select('autoRead'), 'autoRead');
     at.equal(modes.toolPolicy(parent, 'read', file, workspace), 'allow');

@@ -202,6 +202,12 @@ export function handleWindowMessage(event) {
     if (!ds.state.modelsByProvider) ds.state.modelsByProvider = {};
 
     var currentProv = message.provider || "ollama";
+    if (currentProv === 'bedrock') {
+      ds.state.bedrockHidden = message.hiddenModels || [];
+      ds.state.bedrockWarnings = message.discoveryWarnings || [];
+      ds.state.bedrockExpires = message.availabilityExpires || 0;
+      ds.state.modelsByProvider.bedrock = [];
+    }
     ds.state.providerHealth[currentProv] = message.online && message.models ? 'Online' : 'Offline';
 
     if (message.online && message.models) {

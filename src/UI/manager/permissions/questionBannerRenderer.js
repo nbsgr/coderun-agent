@@ -13,6 +13,13 @@ export function renderQuestionBanner(chatCtx, questionData) {
   if (!banner) return;
 
   var qId = questionData.id || ('q_' + Date.now());
+  // Concurrent subagents share one banner. Preserve the active answer while others wait.
+  if (banner.dataset.questionId) {
+    if (banner.dataset.questionId === qId) return;
+    if (!chatCtx.questionQueue) chatCtx.questionQueue = new Map();
+    chatCtx.questionQueue.set(qId, { ...questionData, id: qId });
+    return;
+  }
   var qText = questionData.question || 'Please answer the following question:';
   var rawOptions = Array.isArray(questionData.options) ? questionData.options : [];
 
@@ -112,13 +119,16 @@ export function renderQuestionBanner(chatCtx, questionData) {
     submitBtn.onclick = onSubmitClick;
 
     function onInputKeyDown(e) {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.stopPropagation();
         e.preventDefault();
         onSubmitClick();
       }
     }
     customInput.onkeydown = onInputKeyDown;
-    setTimeout(function onFocusCustom() { customInput.focus(); }, 60);
+    setTimeout(function onFocusCustom() {
+      if (banner.dataset.questionId === qId) customInput.focus();
+    }, 60);
   }
 
   cx.syncShortcutHints(banner);
@@ -154,13 +164,22 @@ export function clearQuestionBanner(chatCtx, expectedQuestionId) {
   if (!chatCtx) return;
   var banner = chatCtx.questionBanner;
   if (!banner) return;
-  if (expectedQuestionId && banner.dataset.questionId && banner.dataset.questionId !== expectedQuestionId) {
+  var queue = chatCtx.questionQueue;
+  if (!expectedQuestionId) queue?.clear();
+  if (expectedQuestionId && banner.dataset.questionId !== expectedQuestionId) {
+    queue?.delete(expectedQuestionId);
     return;
   }
   var wasVisible = banner.style.display !== 'none';
   banner.style.display = 'none';
   banner.innerHTML = '';
   banner.dataset.questionId = '';
+  if (queue?.size) {
+    var next = queue.values().next().value;
+    queue.delete(next.id);
+    renderQuestionBanner(chatCtx, next);
+    return;
+  }
   if (wasVisible && chatCtx.msgList) {
     cx.scrollBottom(chatCtx.msgList);
   }

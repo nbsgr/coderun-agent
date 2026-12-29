@@ -28,7 +28,7 @@ export async function* chat(config, messages, tools, reqOpts) {
   };
   if (config.apiKey) {
     headers['x-api-key'] = config.apiKey;
-    headers['Authorization'] = 'Bearer ' + config.apiKey;
+    if (config.provider !== 'bedrock') headers['Authorization'] = 'Bearer ' + config.apiKey;
   }
 
   var systemParts = [];
@@ -63,6 +63,7 @@ export async function* chat(config, messages, tools, reqOpts) {
   var response;
   try {
     response = await fetch(url, {
+      redirect: config.provider === 'bedrock' ? 'error' : 'follow',
       method: 'POST',
       headers: headers,
       body: JSON.stringify(body),
@@ -185,6 +186,7 @@ function extractAnthropicThinkingSignature(msg) {
   if (typeof sigs['0'] === 'string' && sigs['0']) return sigs['0'];
   var keys = Object.keys(sigs);
   for (var ki = 0; ki < keys.length; ki++) {
+    if (keys[ki] === 'bedrockResponses') continue;
     var val = sigs[keys[ki]];
     if (typeof val === 'string' && val) return val;
   }
@@ -203,10 +205,10 @@ export function convertMessages(messages) {
       var toolContentVal = (typeof m.content === 'string' || Array.isArray(m.content))
         ? m.content
         : JSON.stringify(m.content !== undefined && m.content !== null ? m.content : '');
-      converted.push({
-        role: 'user',
-        content: [{ type: 'tool_result', tool_use_id: m.tool_call_id, content: toolContentVal }]
-      });
+      var result = { type: 'tool_result', tool_use_id: m.tool_call_id, content: toolContentVal };
+      var previous = converted.at(-1);
+      if (previous?.content?.[0]?.type === 'tool_result') previous.content.push(result);
+      else converted.push({ role: 'user', content: [result] });
       continue;
     }
 

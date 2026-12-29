@@ -1,3 +1,4 @@
+import * as bedrockAccess from '../providers/bedrockAvailability.js';
 import * as inputStore from '../providers/inputCapabilityStore.js';
 // extension.js (extension side)
 // Main entry point for VS Code Extension Host.
@@ -86,6 +87,14 @@ export async function activate(context) {
   console.log('[CODERUN] Activating extension...');
   activeExtensionContext = context;
   inputStore.initialize(context);
+  function refreshBedrockAccess() {
+    invalidateHealthCache('bedrock');
+    function failed() {
+      console.warn('[BEDROCK] Could not refresh the model selector.');
+    }
+    checkProviderHealth(getActiveWebview(), null, context, null, { provider: 'bedrock' }).catch(failed);
+  }
+  bedrockAccess.initialize(context, refreshBedrockAccess);
   if (context && context.globalStorageUri) {
     csa.sweepStaleChatTempFiles(context.globalStorageUri).catch(function onSweepErr(swErr) {
       console.debug('[STORAGE] Startup temp sweep skipped:', swErr ? swErr.message : swErr);

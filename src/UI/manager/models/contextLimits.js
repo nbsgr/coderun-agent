@@ -1,5 +1,6 @@
 // Shared fallback only. An endpoint can expose a smaller window for the same model.
 var EXTENSION_MODEL_INPUT_LIMIT_RULES = [
+  { tokens: ['anthropic.claude-sonnet-5-6', 'anthropic.claude-opus-5-6', 'anthropic.claude-fable-5-2', 'amazon.ergo-1.0', 'moonshotai.kimi-k3.1'], limit: 1000000 },
   { tokens: ['gpt-6'], limit: 1047576 },
   { tokens: ['gpt-5'], limit: 272000 },
   { tokens: ['gpt-4.1'], limit: 1047576 },

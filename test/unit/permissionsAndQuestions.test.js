@@ -380,6 +380,19 @@ export async function runPermissionsAndQuestionsTests(ctx) {
     assert.strictEqual(vmQuestionBanner90.style.display, 'none', 'question_resolved clears questionBanner');
     assert.strictEqual(vmQuestionBanner90.dataset.questionId, '', 'question_resolved clears dataset.questionId');
 
+    var dispatchQuestion = vmSandbox90.activeChatStreamCallback;
+    dispatchQuestion({ type: 'ask_question', id: 'first', question: 'First?' });
+    dispatchQuestion({ type: 'ask_question', id: 'second', question: 'Second?' });
+    dispatchQuestion({ type: 'ask_question', id: 'third', question: 'Third?' });
+    dispatchQuestion({ type: 'tool_result', tool: 'ask_question', success: false });
+    assert.strictEqual(vmQuestionBanner90.dataset.questionId, 'first');
+    dispatchQuestion({ type: 'question_resolved', id: 'second', timedOut: true });
+    dispatchQuestion({ type: 'question_resolved', id: 'first', answered: true });
+    dispatchQuestion({ type: 'tool_result', tool: 'ask_question', questionId: 'first', success: true });
+    assert.strictEqual(vmQuestionBanner90.dataset.questionId, 'third');
+    dispatchQuestion({ type: 'tool_result', tool: 'ask_user', questionId: 'third', success: true });
+    assert.strictEqual(vmQuestionBanner90.dataset.questionId, '');
+
     // Case C: ask_question followed by failed tool_result clears banner
     vmSandbox90.activeChatStreamCallback({ type: 'ask_question', id: 'q_vm_2', question: 'Second question?', options: ['X'] });
     assert.strictEqual(vmQuestionBanner90.style.display, 'block', 'Second ask_question shows questionBanner');

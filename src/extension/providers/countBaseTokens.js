@@ -22,6 +22,7 @@ export function canCountRequest(config) {
 
 function buildRequest(config, messages, tools, full) {
   var route = support.family(config.provider, config.apiType);
+  if (route === 'bedrock') return null;
   if (route === 'gateway' || !config.model || !config.baseUrl) return null;
   var base = new URL(endpoint.base(config.baseUrl));
   if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password) return null;

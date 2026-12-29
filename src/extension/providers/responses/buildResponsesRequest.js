@@ -25,6 +25,10 @@ function normalizeReasoningEffort(rawEffort) {
 // Build optional reasoning object preserving server defaults when effort is unset (auto)
 function resolveReasoningPayload(config, omitReasoningSummary) {
   var effort = normalizeReasoningEffort(config && (config.reasoningEffort || config.reasoning_effort));
+  if (config?.bedrockResponses) {
+    if (effort === 'none' && config.model.endsWith('.amazon.ergo-1.0')) return null;
+    return effort ? { effort } : null;
+  }
   if (effort === 'none') {
     return { effort: 'none' };
   }
@@ -41,7 +45,7 @@ function resolveReasoningPayload(config, omitReasoningSummary) {
 // Assemble full OpenAI /v1/responses request payload from CodeRun messages and active tools
 export function buildResponsesRequest(config, messages, tools, options) {
   var opts = options || {};
-  var translated = ri.convertMessagesToResponsesInput(messages);
+  var translated = ri.convertMessagesToResponsesInput(messages, config);
   var body = {
     model: config && config.model ? config.model : '',
     input: translated.input,

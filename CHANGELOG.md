@@ -2,6 +2,17 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.1.0] - 2026-12-29
+
+### AWS Bedrock
+- Add Bedrock Runtime and Mantle model discovery, routing and account availability checks.
+- Support Responses API reasoning and tool continuations for Ergo and Kimi.
+
+### Chat and subagent permissions
+- Show clarification questions directly in all four modes, including questions sent through aliases.
+- Queue simultaneous questions and keep late results from dismissing another agent's question.
+- Skip redundant approval prompts for plan updates, tool discovery, the clock and subagent status checks.
+
 ## [2.0.9] - 2026-12-29
 
 ### Chat permissions and shortcuts

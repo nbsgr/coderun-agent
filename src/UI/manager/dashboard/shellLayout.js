@@ -2,6 +2,7 @@
 // Builds the main VS Code sidebar/panel shell, initializes DOM listeners, and routes views.
 // Pure functions, traditional function declarations only.
 
+import * as bedrockRegions from '../settings/bedrockRegions.js';
 import * as cq from '../subagents/childRequests.js';
 import * as cs from './conversationStore.js';
 import * as ds from './dashboardState.js';
@@ -127,9 +128,10 @@ function buildShell() {
           '</section>' +
           '<section id="panel-settings" class="cr-panel">' +
             '<div class="cr-settings">' +
-              '<div class="cr-input-group"><label>Provider</label><select id="cfgProvider"><option value="ollama">Ollama</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="openrouter">OpenRouter</option><option value="xai">xAI (Grok)</option><option value="groq">Groq</option><option value="compatible">OpenAI Compatible</option></select></div>' +
+              '<div class="cr-input-group"><label>Provider</label><select id="cfgProvider"><option value="ollama">Ollama</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="openrouter">OpenRouter</option><option value="bedrock">AWS Bedrock</option><option value="xai">xAI (Grok)</option><option value="groq">Groq</option><option value="compatible">OpenAI Compatible</option></select></div>' +
               '<div class="cr-input-group" id="cfgCompatibleNameGroup" style="display:none"><label>Custom Provider Name</label><input type="text" id="cfgCompatibleName" placeholder="e.g. Bynara, LM Studio"></div>' +
               '<div class="cr-input-group" id="cfgCompatibleApiTypeGroup" style="display:none"><label>API Type</label><select id="cfgCompatibleApiType"><option value="openai">OpenAI Compatible (/v1/chat/completions)</option><option value="openai-responses">OpenAI Responses (/v1/responses)</option><option value="anthropic">Anthropic Compatible</option><option value="gemini">Gemini Native (streamGenerateContent)</option><option value="gemini-chat">Gemini Chat Completions</option></select></div>' +
+              '<div class="cr-input-group" id="cfgBedrockGroup" style="display:none"><label for="cfgBedrockRegion">AWS Region</label><select id="cfgBedrockRegion">' + bedrockRegions.regionOptions() + '</select><input id="cfgBedrockCustom" style="display:none" aria-label="Custom AWS region or Bedrock URL" placeholder="Region or Bedrock Runtime / Mantle URL"><label for="cfgBedrockAuth">Authentication</label><select id="cfgBedrockAuth"><option value="openai">Bedrock API key</option><option value="aws-iam">AWS credentials (AWS_PROFILE or default chain)</option></select><small>Discover Runtime and Mantle where available. Choose mantle/ models for Mantle and global. profiles for Runtime. Only models with reported access appear by default. Expand other groups to inspect access checks. Check account access before use. Global profiles may process data outside your region.</small></div>' +
               '<div class="cr-input-group"><label>Base URL</label><input type="text" id="cfgBaseUrl" value="' + ds.esc(ds.state.baseUrl) + '" placeholder="e.g., https://api.example.com/v1"></div>' +
               '<div class="cr-input-group"><label>API Key</label><input type="password" id="cfgApiKey" value="" placeholder="sk-..."></div>' +
               '<div class="cr-input-group"><label>Model</label><input type="text" id="cfgModel" value="' + ds.esc(ds.state.settings.model) + '" placeholder="Model name (e.g., llama3, gpt-4)"></div>' +

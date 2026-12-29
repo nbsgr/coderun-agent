@@ -14,6 +14,7 @@ export var types = {
 export function family(provider, apiType) {
   if (apiType === 'gemini-chat' && (provider === 'gemini' || provider?.startsWith('compatible'))) return 'gemini-chat';
   if (provider === 'gemini' || provider === 'anthropic') return provider;
+  if (provider === 'bedrock') return 'bedrock';
   if (provider === 'openai') return apiType === 'openai-responses' ? 'responses' : 'openai';
   if (/^compatible(:|$)/.test(provider)) {
     if (apiType === 'openai-responses') return 'responses';
@@ -95,6 +96,6 @@ export function validSignature(mime, bytes) {
 }
 
 export function canUpload(route, kind) {
-  return (kind === 'pdf' && !['gateway', 'gemini-chat'].includes(route)) || (route === 'responses' && kind === 'office') ||
+  return (kind === 'pdf' && !['gateway', 'gemini-chat', 'bedrock'].includes(route)) || (route === 'responses' && kind === 'office') ||
     (route === 'gemini' && ['audio', 'video'].includes(kind));
 }

@@ -164,7 +164,7 @@ export function createResponsesStreamParser() {
       return { content: text };
     }
 
-    if (/^response\.reasoning(?:_summary)?_text\.(delta|done)$/.test(evType)) {
+    if (/^response\.reasoning(?:(?:_summary)?_text)?\.(delta|done)$/.test(evType)) {
       var thought = rp.readTextPart(reasoningParts, event, true);
       if (!thought) return null;
       var rIdx = event.output_index ?? 0;
@@ -222,7 +222,7 @@ export function createResponsesStreamParser() {
       return rc.completeResponse(event, parseOutputItemEvent, mappedUsage);
     }
 
-    if (evType === 'response.failed' || evType === 'response.error') {
+    if (evType === 'error' || evType === 'response.failed' || evType === 'response.error') {
       return { error: extractResponsesErrorMessage(event) };
     }
 

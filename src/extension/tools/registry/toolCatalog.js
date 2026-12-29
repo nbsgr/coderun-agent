@@ -458,6 +458,10 @@ export function getBuiltinToolDescriptors() {
     {
       name: 'ask_question',
       handler: askQuestionTool,
+      dangerous: false,
+      needsPermission: false,
+      concurrency: 'serialized',
+      sideEffect: 'interaction',
       aliases: ['ask_user_question', 'ask_user'],
       category: 'interaction',
       description: 'Ask the user a structured clarification question with selectable choices and descriptions when requirements or decisions are ambiguous. Pauses the agent turn until the user responds.',

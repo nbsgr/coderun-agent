@@ -1,7 +1,7 @@
 // Render the host-confirmed mode for one conversation.
 var choices = [
-  ['askFirst', 'Ask First', 'Ask before each tool except Spoken Update.'],
-  ['autoRead', 'Auto Read', 'Allow ordinary workspace reads. Ask before edits and other tools.'],
+  ['askFirst', 'Ask First', 'Ask before workspace access, commands and external tools. Questions and chat updates run directly.'],
+  ['autoRead', 'Auto Read', 'Also allow ordinary workspace reads. Ask before edits, commands and external tools.'],
   ['autoEdit', 'Auto Edit', 'Allow ordinary workspace reads, writes and edits. Ask before deletions, commands and sensitive files.'],
   ['fullAccess', 'Full Access', 'Allow all enabled tools, including terminal, browser and MCP.']
 ];

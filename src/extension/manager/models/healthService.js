@@ -46,11 +46,13 @@ function safeProviderName(provider) {
   return /^[a-z0-9_-]{1,32}$/i.test(name) ? name : 'custom';
 }
 
-async function executeHealthCheck(cfg) {
+async function executeHealthCheck(cfg, force) {
   try {
     var provider = pm.createProvider(cfg);
-    var models = await provider.listModels(cfg);
-    if ((!models || !models.length) && cfg.model) {
+    var report = { force };
+    var bedrock = cfg.provider === 'bedrock';
+    var models = bedrock ? await provider.listModels(cfg, report) : await provider.listModels(cfg);
+    if ((!models || !models.length) && cfg.model && !bedrock) {
       models = [{ id: cfg.model }];
     }
     for (var i = 0; i < models.length; i++) {
@@ -66,7 +68,8 @@ async function executeHealthCheck(cfg) {
         type: 'healthStatus',
         online: true,
         provider: cfg.provider,
-        models: models
+        models: models,
+        ...(bedrock ? { hiddenModels: report.hidden, discoveryWarnings: report.warnings, availabilityExpires: report.expires } : {})
       }
     };
     return onlineResult;
@@ -153,7 +156,7 @@ export async function checkProviderHealth(webview, overrideConfig, extensionCont
   var cacheKey = hc.buildHealthCacheKey(cfg);
   if (!forceRefresh) {
     var cached = hc.getCachedHealth(cacheKey);
-    if (cached) {
+    if (cached && (!cached.webviewPayload.availabilityExpires || cached.webviewPayload.availabilityExpires > Date.now())) {
       applyStatusBar(statusBarItem, cached.statusBar);
       wr.postWebviewMessage(webview, cached.webviewPayload, '[HEALTH]');
       return cached;
@@ -171,7 +174,7 @@ export async function checkProviderHealth(webview, overrideConfig, extensionCont
   // Only the latest request for this provider owns the cache and UI.
   if (!forceRefresh) hc.invalidateHealthCache(cfg.provider);
   async function publishCurrentCheck() {
-    var checked = await executeHealthCheck(cfg);
+    var checked = await executeHealthCheck(cfg, forceRefresh);
     if (hc.getInFlightHealth(cacheKey) !== pendingCheck) return null;
     hc.clearInFlightHealth(cacheKey);
     if (options?.isCurrent && !options.isCurrent()) return null;

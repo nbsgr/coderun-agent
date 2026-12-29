@@ -105,6 +105,7 @@ export function getProviderConfig() {
 // Get provider config with API key resolved from secrets.
 export async function getProviderConfigWithKey(context) {
   var cfg = getProviderConfig();
+  if (cfg.provider === 'bedrock') return getProviderConfigByName(context, cfg.provider);
   if (needsApiKey(cfg.provider)) {
     cfg.apiKey = await getApiKey(context, cfg.provider) || await getApiKey(context) || '';
   } else {
@@ -219,7 +220,9 @@ export async function getProviderConfigByName(context, providerName) {
   var defaults = isCompatible ? PROVIDER_DEFAULTS.compatible : (PROVIDER_DEFAULTS[providerName] || PROVIDER_DEFAULTS.ollama);
 
   var apiKey = '';
-  if (needsApiKey(providerName)) {
+  if (providerName === 'bedrock') {
+    if (saved.apiType !== 'aws-iam') apiKey = await getApiKey(context, providerName) || '';
+  } else if (needsApiKey(providerName)) {
     apiKey = await getApiKey(context, providerName) || await getApiKey(context) || '';
   }
 

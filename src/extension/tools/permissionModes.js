@@ -14,9 +14,18 @@ var names = ['readOnly', 'askFirst', 'autoRead', 'autoEdit', 'fullAccess'];
 var edits = new Set(['write_file', 'edit_file', 'patch_file', 'create_folder']);
 var reads = new Set(['read_file', 'read_file_lines', 'list_directory', 'get_file_info', 'search_files',
   'find_in_files', 'list_symbols', 'get_definition', 'find_references', 'document_symbols']);
-var inspection = new Set(['get_current_datetime', 'ask_question', 'create_plan', 'update_plan', 'query_project_db',
-  'spawn_subagent', 'subagent_status', 'subagents_list', 'wait_for_subagent', 'pause_subagent', 'resume_subagent',
-  'stop_subagent', 'discover_tools', 'list_attachments', 'recall_attachment', 'recall_tool_result', 'list_mcp_servers', 'check_terminal_state']);
+// These built-ins only interact with the user or the current agent session.
+// MCP read-only hints and aliases must never grant an external tool this exemption.
+var sessionTools = new Set(['speak', 'ask_question', 'get_current_datetime', 'create_plan', 'update_plan',
+  'discover_tools', 'subagent_status', 'subagents_list', 'wait_for_subagent']);
+var inspection = new Set(['query_project_db', 'spawn_subagent', 'pause_subagent', 'resume_subagent',
+  'stop_subagent', 'list_attachments', 'recall_attachment', 'recall_tool_result', 'list_mcp_servers', 'check_terminal_state']);
+
+function isSessionTool(name) {
+  if (!sessionTools.has(name)) return false;
+  var metadata = tr.get(name)?.metadata;
+  return metadata && metadata.category !== 'mcp' && !metadata.dangerous && !metadata.needsPermission;
+}
 
 // Hold the confirmed mode through replacements, cancellation and detached children.
 var runs = new Map();
@@ -99,7 +108,8 @@ export function visibleTools(id, definitions) {
   var allowed = [];
   for (var definition of definitions) {
     var name = definition.function?.name || definition.name;
-    if (reads.has(name) || inspection.has(name)) allowed.push(definition);
+    var tool = tr.resolveAlias(name) || name;
+    if (reads.has(tool) || inspection.has(tool) || isSessionTool(tool)) allowed.push(definition);
   }
   return allowed;
 }
@@ -108,10 +118,11 @@ export function toolPolicy(id, name, args, workspace, config) {
   var parent = owners.get(id) || rt.getSessionRuntime(id).parentSessionId;
   var mode = getPermissionMode(id);
   var tool = tr.resolveAlias(name) || name;
-  if (tool === 'speak') return pm.getRequestDecision(tool, args, id, parent) === 'deny' ? 'deny' : 'allow';
-  if (!mode) return ap.requiresApproval(name, args, config) ? 'ask' : 'allow';
   args = args || {};
+  var sessionTool = isSessionTool(tool);
+  if (!mode && !sessionTool) return ap.requiresApproval(name, args, config) ? 'ask' : 'allow';
   if (pm.getRequestDecision(tool, args, id, parent) === 'deny') return 'deny';
+  if (sessionTool) return 'allow';
   if (mode === 'fullAccess' && vs.workspace?.isTrusted !== false) return 'allow';
   if (mode === 'askFirst') return 'ask';
 

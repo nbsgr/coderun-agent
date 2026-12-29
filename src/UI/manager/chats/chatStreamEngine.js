@@ -881,6 +881,7 @@ export function doContinue(chatCtx) {
         var thCont = m.thinking || m.reasoning_content || m.reasoning || m.thought || m.thoughts || m.thinking_content || m.reasoning_text || (m.reasoning_summary && (typeof m.reasoning_summary === 'string' ? m.reasoning_summary : m.reasoning_summary.content)) || null;
         if (thCont) h.thinking = thCont;
         if (m.thinkingKey) h.thinkingKey = m.thinkingKey;
+        if (m.signatures) h.signatures = m.signatures;
         if (m.error) h.error = m.error;
         if (m.tool_calls) h.tool_calls = m.tool_calls;
         if (m.tool_call_id) h.tool_call_id = m.tool_call_id;
@@ -1161,7 +1162,7 @@ export function handleEvent(chatCtx, ev, S) {
         break;
       }
       case 'question_resolved': {
-        qb.clearQuestionBanner(chatCtx, ev.id || null);
+        if (ev.id) qb.clearQuestionBanner(chatCtx, ev.id);
         break;
       }
       case 'requestPermission': {
@@ -1277,8 +1278,8 @@ export function handleEvent(chatCtx, ev, S) {
         var resStatus = tx.resolveUiToolOutcomeStatus(ev);
         var resSuccess = resStatus === 'success';
 
-        if (resTool === 'ask_question') {
-          qb.clearQuestionBanner(chatCtx, ev.questionId || null);
+        if (ev.questionId && ['ask_question', 'ask_user', 'ask_user_question'].includes(resTool)) {
+          qb.clearQuestionBanner(chatCtx, ev.questionId);
         }
         if (ev.toolCallId) {
           var permSettlement = resStatus === 'denied'

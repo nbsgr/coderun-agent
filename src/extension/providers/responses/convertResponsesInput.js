@@ -1,3 +1,4 @@
+import * as bedrock from './bedrockReasoning.js';
 // ==========================================
 // CONVERT CHAT MESSAGES TO RESPONSES INPUT
 // Translates internal wire messages to OpenAI Responses API input & instructions
@@ -76,7 +77,7 @@ function convertUserMessageContent(msg) {
 }
 
 // Emit assistant text and function_call items for an assistant turn
-function appendAssistantInputItems(msg, inputItems, turnIdx) {
+function appendAssistantInputItems(msg, inputItems, turnIdx, config) {
   var assistantText = typeof msg.content === 'string'
     ? msg.content
     : (Array.isArray(msg.content) ? stringifySafeValue(msg.content) : '');
@@ -93,6 +94,7 @@ function appendAssistantInputItems(msg, inputItems, turnIdx) {
     return;
   }
 
+  var groups = bedrock.readGroups(config, msg);
   for (var ti = 0; ti < msg.tool_calls.length; ti++) {
     var tc = msg.tool_calls[ti];
     if (!tc) continue;
@@ -103,6 +105,11 @@ function appendAssistantInputItems(msg, inputItems, turnIdx) {
       argsText = '{}';
     }
     var callId = tc.id || ('call_' + turnIdx + '_' + ti);
+    var groupId = tc.providerCallId || callId;
+    if (groups.has(groupId)) {
+      for (var reasoning of groups.get(groupId)) inputItems.push(reasoning);
+      groups.delete(groupId);
+    }
     inputItems.push({
       type: 'function_call',
       call_id: String(callId),
@@ -113,7 +120,7 @@ function appendAssistantInputItems(msg, inputItems, turnIdx) {
 }
 
 // Convert Chat Completions style message array into OpenAI Responses instructions + input items
-export function convertMessagesToResponsesInput(messages) {
+export function convertMessagesToResponsesInput(messages, config) {
   var list = Array.isArray(messages) ? messages : [];
   var instructionParts = [];
   var inputItems = [];
@@ -148,7 +155,7 @@ export function convertMessagesToResponsesInput(messages) {
     }
 
     if (role === 'assistant') {
-      appendAssistantInputItems(msg, inputItems, i);
+      appendAssistantInputItems(msg, inputItems, i, config);
       continue;
     }
 

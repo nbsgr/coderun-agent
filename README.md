@@ -1,10 +1,10 @@
-# CodeRun AI Agent v2.0.9 🚀
+# CodeRun AI Agent v2.1.0 🚀
 
 <p align="center">
   <img src="./icons/logo.png" width="480" alt="CodeRun Logo"/>
 </p>
 
-[![Version](https://img.shields.io/badge/version-v2.0.9-blue.svg)](https://github.com/nbsgr/coderun-agent)
+[![Version](https://img.shields.io/badge/version-v2.1.0-blue.svg)](https://github.com/nbsgr/coderun-agent)
 [![VS Code Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code&label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![VS Code Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![Documentation](https://img.shields.io/badge/Documentation-GitHub%20Pages-blue?logo=github&logoColor=white)](https://nbsgr.github.io/coderun-agent/)
@@ -143,12 +143,12 @@ Choose a mode beside the attachment button before sending a message. The mode st
 
 | Mode | What runs without a prompt | What asks first |
 | --- | --- | --- |
-| Ask First (default) | Spoken updates | Other tools, including file reads |
-| Auto Read | Spoken updates and ordinary workspace reads | Edits, commands, MCP calls and sensitive paths |
+| Ask First (default) | Questions, spoken updates, time checks, chat plans, tool discovery and checking or waiting for existing subagents | Other tools, including file reads |
+| Auto Read | Ask First actions plus ordinary workspace reads | Edits, commands, MCP calls and sensitive paths |
 | Auto Edit | Auto Read actions plus ordinary file writes, edits, patches and folder creation | Deletions, commands, MCP calls and sensitive paths |
 | Full Access | All enabled tools, including terminal commands and MCP calls | Separate VS Code and operating system prompts can still appear |
 
-Full Access requires a trusted workspace. Explicit denials still apply. Subagents inherit the chat’s mode and restrictions. **Always Allow** remembers the exact tool and arguments for the requesting session only. **Always Deny** blocks that tool for the session and its children. Use **Reset remembered decisions** in the mode menu to clear those choices.
+Answering a question does not grant permission for a follow-up action. Full Access requires a trusted workspace. Explicit denials still apply. Subagents inherit the chat’s mode and restrictions. **Always Allow** remembers the exact tool and arguments for the requesting session only. **Always Deny** blocks that tool for the session and its children. Use **Reset remembered decisions** in the mode menu to clear those choices.
 
 The animated border surrounds the message and its controls while the agent works. Permission buttons wrap on narrow panels. **Allow ↵** approves once when the quick shortcut is active. In the message field, Enter sends and Shift+Enter inserts a line break. On a focused button, Enter activates that button. Holding the key won’t approve a queue of requests.
 
@@ -430,8 +430,8 @@ Install **"CodeRun AI Agent"** via the Extensions view (`Ctrl+Shift+X`) in VS Co
 code --install-extension Bala-Siva-Ganesh.ai-agent
 # Or install from local VSIX:
 # From the source checkout, verify the locally packaged archive before installing it.
-npm run verify:vsix -- ai-agent-2.0.9.vsix
-code --install-extension ai-agent-2.0.9.vsix
+npm run verify:vsix -- ai-agent-2.1.0.vsix
+code --install-extension ai-agent-2.1.0.vsix
 ```
 
 ### 2. Development Setup (From Source)

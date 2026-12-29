@@ -13,6 +13,7 @@ export var PROVIDER_DEFAULT_URLS = {
   anthropic: "https://api.anthropic.com/v1",
   gemini: "https://generativelanguage.googleapis.com/v1beta",
   openrouter: "https://openrouter.ai/api/v1",
+  bedrock: "https://bedrock-runtime.ap-southeast-2.amazonaws.com",
   xai: "https://api.x.ai/v1",
   groq: "https://api.groq.com/openai/v1",
   compatible: ""
@@ -29,6 +30,7 @@ export var API_TYPE_LABELS = {
 export function formatProviderDisplayLabel(providerName, savedCfg) {
   var nameStr = String(providerName || '');
   if (!nameStr) return '';
+  if (nameStr === 'bedrock') return 'AWS Bedrock';
   if (nameStr.startsWith('compatible:')) {
     var shortName = nameStr.substring(11);
     var apiType = (savedCfg && savedCfg.apiType) || 'openai';

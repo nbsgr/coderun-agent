@@ -24,6 +24,13 @@ export var KNOWN_PROVIDER_CAPS = {
     requiresAlternation: false,
     supportsResponsesApi: true
   },
+  bedrock: {
+    requiresActiveChainReasoning: true,
+    usageIncludesCachedTokens: true,
+    toolCallIdPattern: 'alnum40',
+    requiresAlternation: true,
+    supportsResponsesApi: true
+  },
   anthropic: {
     requiresActiveChainReasoning: true,
     usageIncludesCachedTokens: true,

@@ -9,6 +9,7 @@ import * as providerAnthropic from './providerAnthropic.js';
 import * as providerGemini from './providerGemini.js';
 import * as providerOpenRouter from './providerOpenRouter.js';
 import * as providerCompatible from './providerCompatible.js';
+import * as bedrock from './providerBedrock.js';
 import * as providerGroq from './providerGroq.js';
 
 function createCompatibleResponsesProvider() {
@@ -51,6 +52,8 @@ export function createProvider(config) {
   }
 
   switch (provider) {
+    case PROVIDERS.BEDROCK:
+      return bedrock;
     case PROVIDERS.OLLAMA:
       return providerOllama;
     case PROVIDERS.OPENAI:

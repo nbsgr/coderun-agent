@@ -1,3 +1,4 @@
+import * as bedrock from './responses/bedrockReasoning.js';
 import * as endpoint from './providerEndpoint.js';
 // ==========================================
 // OPENAI RESPONSES API PROVIDER ADAPTER
@@ -74,10 +75,21 @@ export async function* chat(config, messages, tools, reqOpts) {
   var streamSignal = (reqOpts && reqOpts.signal) ? reqOpts.signal : null;
   var monitoredStream = pu.withStreamTimeout(stream, initialTimeoutMs, idleTimeoutMs, streamSignal);
   var parser = sp.createResponsesStreamParser();
+  var collector = config.bedrockResponses ? bedrock.createCollector(config) : null;
+  var completed = false;
 
   try {
     for await (var ev of monitoredStream) {
+      if (collector && ev.type === 'response.completed') {
+        if (!ev.response || ev.response.error || (ev.response.status && ev.response.status !== 'completed')) {
+          throw new Error(ev.response?.error?.message || 'Bedrock returned an incomplete response.');
+        }
+        completed = true;
+      }
       var chunk = parser.parseEvent(ev);
+      var signature = collector?.accept(ev, chunk);
+      if (signature) chunk = { ...chunk, signature, blockIndex: bedrock.block };
+      if (!chunk && completed) break;
       if (!chunk) continue;
       if (chunk.error) {
         var streamFailErr = new Error(chunk.error);
@@ -87,8 +99,10 @@ export async function* chat(config, messages, tools, reqOpts) {
         throw streamFailErr;
       }
       yield chunk;
+      if (completed) break;
       if (chunk.incompleteReason) throw new Error('Incomplete provider response: ' + chunk.incompleteReason);
     }
+    if (collector && !completed) throw new Error('Bedrock stream ended before response.completed.');
   } catch (streamErr) {
     if (streamErr) {
       if (!streamErr.model) streamErr.model = config && config.model;
