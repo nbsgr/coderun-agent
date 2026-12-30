@@ -306,6 +306,8 @@ function renderBotMessagesSliceIntoBody(chatCtx, body, targetListContainer, botM
           }
 
           var cardKey = 'card_' + toolId + '_' + Date.now();
+          if (!Array.isArray(turnState.toolCalls)) turnState.toolCalls = [];
+          turnState.toolCalls.push({ name: toolName || 'tool', status: status });
           if (toolName === 'run_terminal') {
             var termCard = tr.appendTerminalCard(chatCtx.S, targetListContainer, body, cardKey, toolName, toolArgs, status, resultObj);
             if (termCard) {
@@ -351,7 +353,7 @@ function renderBotMessagesSliceIntoBody(chatCtx, body, targetListContainer, botM
         }
       }
       pl.appendHistory(body, m.completedPlan);
-      er.render(body, m.completionEvidence);
+      er.render(body, m.completionEvidence, turnToolRespMap, { toolCalls: turnState.toolCalls || [] });
     } else if (m.role === 'tool' && m.tool_name === 'subagent_response' && !matchedToolMsgSet[mi]) {
       var standaloneSrRes = m.result || { content: m.content || '', output: m.content || '', success: true };
       var standaloneStatus = standaloneSrRes.outcomeStatus

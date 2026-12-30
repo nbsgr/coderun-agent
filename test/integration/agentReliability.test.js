@@ -159,6 +159,50 @@ function browser() {
   at.equal(ba.evaluate({ backend: 'http' }, [{ kind: 'text', expected: 'Logged in' }]).status, 'unavailable');
 }
 
+function integratedChecks() {
+  var data = { backend: 'vscodeLm', pageId: 'shared', bodyText: 'Submitted' };
+  var expected = [{ kind: 'text', expected: 'Submitted' }, { kind: 'noOverflow' }, { kind: 'noErrors' }, { kind: 'noFailedRequests' }];
+  var mixed = ba.evaluate(data, expected);
+  at.equal(mixed.status, 'partial');
+  at.equal(mixed.passed, false);
+  at.equal(ba.evaluate(data, expected.slice(1)).status, 'unavailable');
+  at.equal(ba.evaluate({ ...data, bodyText: '' }, expected).status, 'failed');
+  at.equal(ba.evaluate({ ...data, bodyText: '', truncated: true }, expected).status, 'unavailable');
+  at.equal(ba.evaluate(data, [expected[0], { kind: 'title', expected: 'Page' }]).status, 'unavailable');
+  var result = { success: true, browserAssertion: mixed };
+  var ctx = { currentUserPrompt: 'Demonstrate browser form filling', executionBudget: sb.create({}) };
+  function mutation(tool, target, stamp) {
+    var args = tool.endsWith('folder') ? { folder_path: target } : { file_path: target };
+    ctx.executionBudget.fileStamps.set(target, stamp);
+    ml.observe(ctx, tool, args, { success: true, existed: false, workspaceStamp: stamp }, tool, true, true);
+    ctx.executionBudget.workspaceRevision++;
+  }
+  mutation('create_folder', 'demo', 'directory');
+  mutation('write_file', 'demo/index.html', '123');
+  ml.observe(ctx, 'readPage', {}, result, 'page', false, true);
+  mutation('delete_file', 'demo/index.html', 'missing');
+  at.equal(vl.summarize(ctx).passed, false);
+  mutation('delete_folder', 'demo', 'missing');
+  var evidence = eo.resolve(ctx, 'demo', { status: 'passed', issues: [] }, 2, false);
+  at.equal(evidence.taskStatus, 'completed');
+  var page = evidence.verification.checks[0];
+  at.equal(page.beforeCleanup, true);
+  at.deepEqual(page.assertions, ['text']);
+  at.deepEqual(page.unavailable, ['noOverflow', 'noErrors', 'noFailedRequests']);
+  ctx.mutations[0].createdFolder = false;
+  at.equal(vl.summarize(ctx).passed, false);
+  ctx.mutations[0].createdFolder = true;
+  vl.invalidate(ctx);
+  at.equal(vl.summarize(ctx).passed, false);
+  for (var prompt of ['Check console errors', 'Verify no horizontal overflow', 'Confirm no failed requests']) {
+    var explicit = { currentUserPrompt: prompt };
+    ml.observe(explicit, 'readPage', {}, result, 'page', false, true);
+    at.equal(vl.summarize(explicit).passed, false);
+  }
+}
+
+ts.test('integrated browser distinguishes optional diagnostics, requested checks and verified cleanup', integratedChecks);
+
 function requirementCoverage() {
   var ctx = { currentUserPrompt: 'Run all tests and lint' };
   var review = eo.evaluateReview(ctx, { passed: true });

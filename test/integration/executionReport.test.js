@@ -19,23 +19,52 @@ function reportLayout() {
   globalThis.document = { createElement: en.createVmMockElement };
   try {
     var body = en.createVmMockElement('div');
-    var evidence = { taskStatus: 'failed', reviewStatus: 'passed', requests: 76, tokens: 1770975,
-      unresolved: [{ tool: 'delete_file', filePath: 'demo/form.html' }],
+    var evidence = { taskStatus: 'verification_failed', reviewStatus: 'passed', requests: 76, tokens: 1770975,
+      toolCalls: [
+        { name: 'read_file', status: 'succeeded' },
+        { name: 'readPage', status: 'failed' },
+        { name: 'run_terminal', status: 'passed' }
+      ],
       items: [{ status: 'completed', description: '<svg> example' }],
-      verification: { checks: [{ kind: 'browser', status: 'unavailable', attempt: 1 }] },
       estimatedInput: { system: 8306, mcp: 3026 } };
     er.render(body, evidence);
     er.render(body, evidence);
     at.equal(body.children.length, 1);
     var report = body.children[0];
     at.equal(report.tagName, 'DETAILS');
-    at.equal(report.children[0].children[1].textContent, 'Failed');
-    at.match(report.children[1].textContent, /Delete file .*demo\/form.html/);
-    at.equal(report.children[2].children[1].children[0].textContent, 'Passed');
-    at.equal(report.children[2].children[2].children[0].textContent, 'Unavailable');
-    at.equal(report.children[3].children[0].textContent, 'Checklist · 1/1');
-    at.equal(report.children[3].children[1].children[1].textContent, '<svg> example');
-    at.equal(report.children[4].children[2].tagName, 'DETAILS');
+    at.equal(report.children[0].children[0].textContent, 'Execution report');
+    at.equal(report.children[0].children[1].textContent, '3 tools');
+    var tools = report.children[1];
+    at.equal(tools.children[0].textContent, 'Tools · 3');
+    at.equal(tools.children[1].children[0].children[0].textContent, 'Passed');
+    at.equal(tools.children[1].children[0].children[1].textContent, 'read_file');
+    at.equal(tools.children[1].children[1].children[0].textContent, 'Failed');
+    at.equal(tools.children[1].children[1].children[1].textContent, 'readPage');
+    at.equal(tools.children[1].children[2].children[0].textContent, 'Passed');
+    at.equal(tools.children[1].children[2].children[1].textContent, 'run_terminal');
+    at.equal(report.children[2].children[0].textContent, 'Checklist · 1/1');
+    at.equal(report.children[2].children[1].children[1].textContent, '<svg> example');
+    at.equal(report.children[3].children[0].textContent, 'Usage');
+    at.equal(report.children[3].children[2].tagName, 'DETAILS');
+
+    // Legacy saved runs fall back to tool calls collected from chat history.
+    var history = en.createVmMockElement('div');
+    er.render(history, { taskStatus: 'completed', verified: true, requests: 1, tokens: 420 }, null,
+      { toolCalls: [{ name: 'search_files', status: 'success' }] });
+    at.equal(history.children.length, 1);
+    at.equal(history.children[0].children[0].children[1].textContent, '1 tool');
+    at.equal(history.children[0].children[1].children[0].textContent, 'Tools · 1');
+    at.equal(history.children[0].children[1].children[1].children[0].children[0].textContent, 'Passed');
+    at.equal(history.children[0].children[1].children[1].children[0].children[1].textContent, 'search_files');
+    at.equal(history.children[0].children[2].children[0].textContent, 'Usage');
+
+    // Clean runs with no tools or checklist still show the report persistently.
+    var emptyRun = en.createVmMockElement('div');
+    er.render(emptyRun, { taskStatus: 'completed', verified: true });
+    at.equal(emptyRun.children.length, 1);
+    at.equal(emptyRun.children[0].children[0].children[1].textContent, '0 tools');
+    at.equal(emptyRun.children[0].children[1].children[1].textContent, 'No tools called');
+    at.equal(emptyRun.children[0].children[2].children[1].textContent, 'No usage recorded');
   } finally {
     globalThis.document = saved;
   }

@@ -738,11 +738,14 @@ export async function runVoiceAndMediaTests(ctx) {
     statusLog96.push(ev);
   });
 
+  function rejectSpeechPid() {
+    throw new Error('Speech cancellation must use the child handle');
+  }
+
   function createMockTtsSpawn96() {
     return function mockSpawn96(cmd, args, opts) {
       var listeners = {};
       var proc = {
-        pid: 9600 + spawnLog96.length,
         killed: false,
         on: function onEv96(name, fn) { listeners[name] = fn; },
         kill: function killProc96() {
@@ -753,6 +756,7 @@ export async function runVoiceAndMediaTests(ctx) {
           if (listeners.close) listeners.close(code);
         }
       };
+      Object.defineProperty(proc, 'pid', { get: rejectSpeechPid });
       spawnLog96.push({
         cmd: cmd,
         text: opts && opts.env ? opts.env.CODERUN_TTS_TEXT : (args[args.length - 1] || ''),
@@ -843,7 +847,6 @@ export async function runVoiceAndMediaTests(ctx) {
     return function delayedMockSpawn96(cmd, args, opts) {
       var listeners = {};
       var proc = {
-        pid: 9650 + delayedProcs96.length,
         killed: false,
         on: function onDelayedEv96(name, fn) { listeners[name] = fn; },
         kill: function killDelayed96() {
@@ -853,6 +856,7 @@ export async function runVoiceAndMediaTests(ctx) {
           if (listeners.close) listeners.close(code);
         }
       };
+      Object.defineProperty(proc, 'pid', { get: rejectSpeechPid });
       delayedProcs96.push({
         text: opts && opts.env ? opts.env.CODERUN_TTS_TEXT : (args[args.length - 1] || ''),
         proc: proc

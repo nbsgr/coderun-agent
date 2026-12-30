@@ -667,6 +667,13 @@ async function panel() {
 }
 
 async function run() {
+  function captureWarning(warning) {
+    if (warning.code !== 'DEP0169') return;
+    if (warning.stack.includes('useProxySettings') && warning.stack.includes('@vscode')) {
+      record('Host warning DEP0169 from VS Code proxy-agent useProxySettings');
+    } else record(warning.stack);
+  }
+  process.on('warning', captureWarning);
   var server = http.createServer(serve);
   function listen(resolve) { server.listen(0, '127.0.0.1', resolve); }
   try {
@@ -691,6 +698,7 @@ async function run() {
     record(error.stack);
     throw error;
   } finally {
+    process.off('warning', captureWarning);
     server.close();
   }
 }

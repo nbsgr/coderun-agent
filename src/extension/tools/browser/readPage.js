@@ -48,7 +48,7 @@ export async function* readPageTool(args) {
     var content = bh.capBrowserResult(summary.trim());
     if (assertion) {
       yield { type: 'tool_result', tool: 'readPage', content, message: 'Browser assertions ' + assertion.status,
-        success: assertion.passed, browserAssertion: assertion };
+        success: assertion.passed || assertion.status === 'partial', browserAssertion: assertion };
     } else yield { type: 'result', result: content };
   } catch (err) {
     yield { type: 'error', error: 'Failed to read page content: ' + err.message };

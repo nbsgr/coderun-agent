@@ -7,6 +7,33 @@ import * as pm from '../../context/planning/planningManager.js';
 import * as tua from './toolUsageAudit.js';
 import * as sel from './sideEffectLedger.js';
 
+// Check whether a recorded tool outcome should be reported as passed.
+function isToolOutcomePassed(tc) {
+  var tcOutcome = (tc && tc.outcomeStatus) ? String(tc.outcomeStatus).toLowerCase() : '';
+  if (tcOutcome) {
+    return tcOutcome === 'succeeded' || tcOutcome === 'completed' || tcOutcome === 'success' || tcOutcome === 'passed';
+  }
+  return Boolean(!tc || tc.success !== false);
+}
+
+// Build a compact ordered list of tool calls and pass/fail status for persistent execution reports.
+export function collectToolCallSummary(trace) {
+  var summary = [];
+  if (!trace || !Array.isArray(trace.steps)) return summary;
+  for (var i = 0; i < trace.steps.length; i++) {
+    var step = trace.steps[i];
+    if (!step || !Array.isArray(step.toolCalls)) continue;
+    for (var j = 0; j < step.toolCalls.length; j++) {
+      var tc = step.toolCalls[j];
+      summary.push({
+        name: (tc && tc.toolName) || 'tool',
+        status: isToolOutcomePassed(tc) ? 'passed' : 'failed'
+      });
+    }
+  }
+  return summary;
+}
+
 // Normalize trace steps into compact step entries for formatExecutionReport
 function collectTraceSteps(trace) {
   var stepsOut = [];
@@ -76,6 +103,7 @@ export function buildVerifiedExecutionReport(sessionId, sessionCtx, trace, activ
     status: verifiedCounts.failedMutationsCount > 0 ? 'completed_with_errors' : 'completed',
     totalDuration: totalDuration,
     steps: steps,
+    toolCalls: collectToolCallSummary(trace),
     verifiedCounts: verifiedCounts,
     toolCoverage: toolCoverage,
     persistedSideEffects: persistedSideEffects

@@ -172,7 +172,8 @@ export async function concludeTurnOrRequestRefinement(ctx) {
   verifiedReportData.status = evidence.taskStatus;
   var budget = sessionCtx.executionBudget;
   var completionEvidence = { ...evidence, requests: budget?.requests, tokens: budget?.tokens,
-    profile: config.resolvedProfile, estimatedInput: sessionCtx.requestBreakdown, verifiedCounts: verifiedReportData.verifiedCounts,
+    profile: config.resolvedProfile, estimatedInput: sessionCtx.requestBreakdown,
+    toolCalls: verifiedReportData.toolCalls, verifiedCounts: verifiedReportData.verifiedCounts,
     toolCoverage: verifiedReportData.toolCoverage, persistedSideEffects: verifiedReportData.persistedSideEffects };
   agentState.transitionWithTrace(finalStatus, sessionId, executionTrace);
   events.emit('state_changed', { state: finalStatus, sessionId: sessionId });

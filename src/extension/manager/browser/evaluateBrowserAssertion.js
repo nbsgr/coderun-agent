@@ -58,12 +58,24 @@ export function evaluate(data, assertions) {
     if (outcome === 'failed' || status === 'passed') status = outcome;
   }
   var pageId = data.pageId || null;
+  // Only these diagnostics require CDP. A truncated snapshot or a missing
+  // element is still inconclusive even when another assertion passed.
+  if (data.backend === 'vscodeLm' && pageId && status === 'unavailable') {
+    var observed = false;
+    var diagnosticsOnly = true;
+    for (var item of checks) {
+      if (item.status === 'passed') observed = true;
+      else if (!['noOverflow', 'noErrors', 'noFailedRequests'].includes(item.kind)) diagnosticsOnly = false;
+    }
+    if (observed && diagnosticsOnly) status = 'partial';
+  }
   var id = createHash('sha256').update(JSON.stringify([pageId, keys.sort()])).digest('hex').slice(0, 24);
   return { id, pageId, backend: data.backend || 'unavailable', checks, status, passed: status === 'passed' };
 }
 
 export function describe(data, assertion) {
   var lines = [];
+  if (data.backend === 'vscodeLm') lines.push('VS Code snapshot supports text, title and URL. Layout, console and network diagnostics require CDP. Report unavailable checks explicitly.');
   if (assertion) {
     lines.push('Browser assertions ' + assertion.status);
     var index = 0;

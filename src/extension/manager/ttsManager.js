@@ -161,23 +161,13 @@ export function buildTtsCommandSpec(utterance, platformOverride) {
 }
 
 function terminateChildProcess(child) {
-  if (!child) return;
+  // Speech runs in the direct child, including System.Speech on Windows.
+  // A numeric PID may already have been reused or belong to a test double.
+  if (!child || child.killed || child.exitCode != null || child.signalCode != null) return;
   try {
     child.kill();
   } catch (killErr) {
     console.debug('[TTS] Non-fatal error killing TTS child:', killErr ? killErr.message : killErr);
-  }
-  if (process.platform === 'win32' && child.pid) {
-    try {
-      var killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
-        shell: false,
-        windowsHide: true,
-        stdio: 'ignore'
-      });
-      killer.on('error', function onTaskkillErr() {});
-    } catch (tkErr) {
-      console.debug('[TTS] Non-fatal taskkill fallback error:', tkErr ? tkErr.message : tkErr);
-    }
   }
 }
 

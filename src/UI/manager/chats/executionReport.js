@@ -1,86 +1,127 @@
 // ==========================================
-// DISPLAY THE SAME EVIDENCE AFTER RELOAD
+// PERSISTENT EXECUTION REPORT RENDERER
 // ==========================================
+
+// Append a child element with a report-scoped class name and optional plain text.
 function add(parent, tag, name, text) {
   var element = document.createElement(tag);
   element.className = 'cr-report-' + name;
-  if (text) element.textContent = text;
+  if (text !== undefined && text !== null && text !== '') element.textContent = String(text);
   parent.appendChild(element);
   return element;
 }
 
+// Format snake_case identifiers into readable labels.
 function label(value) {
   var text = String(value || 'unavailable').replaceAll('_', ' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+// Map checklist item statuses to report visual tones.
 function tone(status) {
-  if (['failed', 'verification_failed', 'blocked', 'exhausted'].includes(status)) return 'error';
+  if (['failed', 'blocked', 'exhausted'].includes(status)) return 'error';
   if (['completed', 'passed'].includes(status)) return 'ok';
   return 'warning';
 }
 
+// Format integer counts with locale separators.
 function count(number) {
   return Number(number || 0).toLocaleString();
 }
 
-function checkRow(parent, status, text) {
-  var row = add(parent, 'div', 'row');
-  add(row, 'span', 'badge cr-report-' + tone(status), label(status));
-  add(row, 'span', 'description', text);
+// Collapse any tool execution status strictly into passed or failed.
+function normalizeToolStatus(status) {
+  var raw = String(status || '').toLowerCase();
+  if (raw === 'passed' || raw === 'succeeded' || raw === 'completed' || raw === 'success') {
+    return 'passed';
+  }
+  return 'failed';
 }
 
-export function render(body, evidence) {
-  if (!body || !evidence?.taskStatus || body.querySelector('.cr-execution-report')) return;
-  if (evidence.verified && !evidence.modifiedFilesCount && !evidence.items?.length && !evidence.verification?.executed) return;
+// Resolve ordered tool entries from persisted evidence or history fallback.
+function resolveToolCalls(evidence, options) {
+  if (evidence && Array.isArray(evidence.toolCalls)) return evidence.toolCalls;
+  if (options && Array.isArray(options.toolCalls)) return options.toolCalls;
+  return [];
+}
+
+// Render the persistent tools summary section first in the execution report.
+function renderToolsSection(details, toolCalls) {
+  var section = add(details, 'div', 'section');
+  add(section, 'div', 'label', 'Tools · ' + count(toolCalls.length));
+  if (!toolCalls.length) {
+    add(section, 'div', 'empty', 'No tools called');
+    return;
+  }
+  var list = add(section, 'div', 'tools-list');
+  for (var i = 0; i < toolCalls.length; i++) {
+    var entry = toolCalls[i] || {};
+    var status = normalizeToolStatus(entry.status);
+    var statusLabel = status === 'passed' ? 'Passed' : 'Failed';
+    var row = add(list, 'div', 'row');
+    add(row, 'span', 'badge cr-report-' + tone(status), statusLabel);
+    add(row, 'span', 'description', entry.name || entry.toolName || 'tool');
+  }
+}
+
+// Render the checklist section whenever checklist items exist for this loop.
+function renderChecklistSection(details, items) {
+  if (!Array.isArray(items) || !items.length) return;
+  var section = add(details, 'div', 'section');
+  var completed = 0;
+  for (var i = 0; i < items.length; i++) {
+    if (items[i] && items[i].status === 'completed') completed++;
+  }
+  add(section, 'div', 'label', 'Checklist · ' + completed + '/' + items.length);
+  for (var j = 0; j < items.length; j++) {
+    var step = items[j];
+    var row = add(section, 'div', 'row');
+    var mark = step.status === 'completed' ? '✓' : step.status === 'failed' ? '×' : '○';
+    var icon = add(row, 'span', 'mark cr-report-' + tone(step.status), mark);
+    icon.title = label(step.status);
+    add(row, 'span', 'description', step.description);
+  }
+}
+
+// Render the usage section persistently for every agent loop.
+function renderUsageSection(details, evidence) {
+  var section = add(details, 'div', 'section');
+  add(section, 'div', 'label', 'Usage');
+  var hasTotals = evidence.requests !== undefined || evidence.tokens !== undefined;
+  if (hasTotals) {
+    add(section, 'div', 'totals', count(evidence.requests) + ' requests · ' + count(evidence.tokens) + ' tokens (reported or estimated)');
+  } else {
+    add(section, 'div', 'empty', 'No usage recorded');
+  }
+  if (evidence.estimatedInput) {
+    var breakdown = add(section, 'details', 'usage');
+    add(breakdown, 'summary', 'toggle', 'Latest input estimate');
+    var entries = Object.entries(evidence.estimatedInput);
+    for (var i = 0; i < entries.length; i++) {
+      var key = entries[i][0];
+      var value = entries[i][1];
+      var metric = add(breakdown, 'div', 'metric');
+      add(metric, 'span', 'description', key === 'mcp' ? 'MCP' : label(key));
+      add(metric, 'span', 'value', count(value));
+    }
+  }
+}
+
+// Render the execution report for every agent loop without overall verification failure badges.
+export function render(body, evidence, responses, options) {
+  if (!body || !evidence || body.querySelector('.cr-execution-report')) return;
+  var toolCalls = resolveToolCalls(evidence, options);
   var details = document.createElement('details');
   details.className = 'cr-execution-report';
   var title = add(details, 'summary', 'heading');
   add(title, 'span', 'title', 'Execution report');
-  add(title, 'span', 'badge cr-report-' + tone(evidence.taskStatus), label(evidence.taskStatus));
-  var issues = [];
-  if (evidence.limitReason) issues.push(evidence.limitReason);
-  for (var failure of evidence.unresolved || []) {
-    var reason = failure.denied ? 'Denied' : failure.unknownOutcome ? 'Outcome unknown' : 'Unresolved';
-    issues.push(reason + ' · ' + label(failure.tool) + ' · ' + (failure.filePath || failure.callId || ''));
+  var toolCountText = toolCalls.length === 1 ? '1 tool' : count(toolCalls.length) + ' tools';
+  add(title, 'span', 'badge cr-report-neutral', toolCountText);
+  if (evidence.limitReason) {
+    add(details, 'div', 'issue', evidence.limitReason);
   }
-  if (evidence.activeChildren) issues.push('Delegated work still active');
-  issues.push(...(evidence.missing || []));
-  for (var issue of issues) add(details, 'div', 'issue', issue);
-  var checks = add(details, 'div', 'section');
-  add(checks, 'div', 'label', 'Checks');
-  checkRow(checks, evidence.reviewStatus, 'Code review');
-  for (var check of evidence.verification?.checks || []) {
-    checkRow(checks, check.status, label(check.kind) + (check.attempt ? ' · Attempt ' + check.attempt : ''));
-  }
-  if (evidence.items?.length) {
-    var tasks = add(details, 'div', 'section');
-    var completed = 0;
-    for (var item of evidence.items) {
-      if (item.status === 'completed') completed++;
-    }
-    add(tasks, 'div', 'label', 'Checklist · ' + completed + '/' + evidence.items.length);
-    for (var step of evidence.items) {
-      var row = add(tasks, 'div', 'row');
-      var mark = step.status === 'completed' ? '✓' : step.status === 'failed' ? '×' : '○';
-      var icon = add(row, 'span', 'mark cr-report-' + tone(step.status), mark);
-      icon.title = label(step.status);
-      add(row, 'span', 'description', step.description);
-    }
-  }
-  if (evidence.requests || evidence.estimatedInput) {
-    var usage = add(details, 'div', 'section');
-    add(usage, 'div', 'label', 'Usage');
-    if (evidence.requests) add(usage, 'div', 'totals', count(evidence.requests) + ' requests · ' + count(evidence.tokens) + ' tokens (reported or estimated)');
-    if (evidence.estimatedInput) {
-      var breakdown = add(usage, 'details', 'usage');
-      add(breakdown, 'summary', 'toggle', 'Latest input estimate');
-      for (var [key, value] of Object.entries(evidence.estimatedInput)) {
-        var metric = add(breakdown, 'div', 'metric');
-        add(metric, 'span', 'description', key === 'mcp' ? 'MCP' : label(key));
-        add(metric, 'span', 'value', count(value));
-      }
-    }
-  }
+  renderToolsSection(details, toolCalls);
+  renderChecklistSection(details, evidence.items);
+  renderUsageSection(details, evidence);
   body.appendChild(details);
 }

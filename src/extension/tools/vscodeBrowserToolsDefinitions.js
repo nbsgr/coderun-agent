@@ -79,7 +79,7 @@ export function getVscodeBrowserToolDefinitions() {
         },
         assertions: {
           type: 'array',
-          description: 'Check up to 12 expectations after interacting. text searches the current snapshot. url and title match exactly. CDP supports visible/enabled/value by element ID or ref, noOverflow, noErrors and noFailedRequests.',
+          description: 'Check up to 12 expectations after interacting. On the VS Code integrated browser use only text (snapshot substring), url or title (exact). Only on CDP use visible/enabled/value by element ID or ref, noOverflow, noErrors and noFailedRequests. Include only checks relevant to the task.',
           items: {
             type: 'object',
             properties: {

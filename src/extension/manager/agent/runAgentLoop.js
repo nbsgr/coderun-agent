@@ -4,6 +4,7 @@ import * as sb from '../subagents/sharedExecutionBudget.js';
 import * as mp from '../../agents/prompt/modelProfile.js';
 import * as tr from './taskRecord.js';
 import * as eo from './executionOutcome.js';
+import * as sg from './summaryGroundingService.js';
 import * as hd from '../hooks/hookDispatcher.js';
 import * as hk from '../../repository/hooks/hookStore.js';
 import * as progress from './compactionProgress.js';
@@ -658,6 +659,8 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
   var exhausted = eo.resolve(sessionCtx, sessionId, eo.evaluateReview(sessionCtx), sessionCtx.modifiedTargets?.size || 0, wm.planning(sessionId));
   exhausted.requests = sessionCtx.executionBudget.requests;
   exhausted.tokens = sessionCtx.executionBudget.tokens;
+  exhausted.estimatedInput = sessionCtx.requestBreakdown;
+  exhausted.toolCalls = sg.collectToolCallSummary(startupCtx.activeTrace);
   if (sessionCtx.limitReason) exhausted.limitReason = sessionCtx.limitReason;
   Object.assign(exhausted, { modelCompleted: false, taskStatus: stalled ? 'blocked' : 'max_iterations', verified: false, planComplete: false });
   sendEvent({

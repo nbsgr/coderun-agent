@@ -9,15 +9,20 @@ var patterns = [
   ['types', /\b(?:type[- ]?check|tsc)\b/i],
   ['build', /\b(?:compile|build)\b/i],
   ['browser', /\b(?:browser|viewport|rendered page)\b/i],
-  ['noOverflow', /\b(?:horizontal overflow|no overflow)\b/i],
-  ['noErrors', /\bconsole errors?\b/i],
-  ['noFailedRequests', /\bfailed requests?\b/i]
+  ['noOverflow', /\b(?:horizontal overflow|no overflow|noOverflow)\b/i],
+  ['noErrors', /\b(?:console errors?|noErrors)\b/i],
+  ['noFailedRequests', /\b(?:failed requests?|noFailedRequests)\b/i]
 ];
 
 export function required(text) {
   var kinds = new Set();
   for (var clause of text.split(/(?:[.!?;]\s+|\n|,\s*(?=(?:do not|never|skip|run|rerun|create|build|implement|write|edit|verify|check)\b)|\b(?:and |then |but )(?=(?:do not|never|skip|run|rerun|create|build|implement|write|edit|verify|check)\b))/i)) {
     var action = clause.split(/\b(?:skip|without|do not|don't|never|no (?:tests?|changes?|checks?))\b/i)[0];
+    if (/\b(?:check|verify|assert|validate|test|inspect|ensure|confirm)\b/i.test(action)) {
+      for (var [diagnostic, expression] of patterns) {
+        if (diagnostic.startsWith('no') && expression.test(action)) kinds.add(diagnostic);
+      }
+    }
     if (discovery.test(action.trim()) && !/\b(?:verify|assert|validate|run|rerun|execute)\b/i.test(action)) continue;
     if (!/\b(?:run|rerun|execute|verify|check|test|lint|typecheck)\b/i.test(action)) continue;
     if (/\b(?:run|rerun|execute)\b/i.test(action) && /\b(?:unit|integration|e2e)\b/i.test(action) && /\btests?\b/i.test(action)) {

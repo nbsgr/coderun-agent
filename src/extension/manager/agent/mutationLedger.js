@@ -22,6 +22,8 @@ function recordMutation(ctx, name, args, result, callId, succeeded) {
   }
   var operation = { key, tool: name, filePath: path, callId, succeeded, denied: !!(result.denied || result.cancelled || result.stopped), unknownOutcome: result.unknownOutcome === true };
   ctx.mutations ||= [];
+  if (succeeded && name === 'create_folder' && result.existed === false) operation.createdFolder = true;
+  if (succeeded && result.workspaceStamp === 'missing') operation.confirmedMissing = true;
   ctx.mutations.push(operation);
   if (!succeeded) {
     operation.message = result.message || result.error || 'Mutation failed';

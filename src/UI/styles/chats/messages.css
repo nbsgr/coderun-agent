@@ -930,6 +930,9 @@
 .cr-report-ok { color: var(--vscode-testing-iconPassed, #55b986); }
 .cr-report-error, .cr-report-issue { color: var(--vscode-errorForeground, #ed7777); }
 .cr-report-warning { color: var(--vscode-editorWarning-foreground, #dda742); }
+.cr-report-neutral { color: var(--vscode-descriptionForeground, #a0a0a0); }
+.cr-report-tools-list { max-height: 220px; overflow-y: auto; }
+.cr-report-empty { color: var(--vscode-descriptionForeground, #a0a0a0); margin-top: 5px; }
 .cr-report-mark { flex: 0 0 12px; }
 .cr-report-description { min-width: 0; }
 .cr-report-toggle { padding: 4px 0; }
