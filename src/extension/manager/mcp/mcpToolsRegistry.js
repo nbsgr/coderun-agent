@@ -186,6 +186,7 @@ export async function registerServerTools(client, serverConfig) {
         dangerous: isDangerous,
         needsPermission: true,
         readOnly: concurrencyMeta.readOnly,
+        researchEligible: concurrencyMeta.readOnly && t.annotations?.readOnlyHint === true && !t.annotations?.destructiveHint,
         concurrency: concurrencyMeta.concurrency,
         workspaceAccess: concurrencyMeta.workspaceAccess
       },

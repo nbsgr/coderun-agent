@@ -3,7 +3,7 @@ import * as modes from '../permissionModes.js';
 import * as te from '../../manager/agent/tokenEstimator.js';
 import * as caps from '../../providers/inputCapabilities.js';
 
-var core = new Set(['read_file', 'read_file_lines', 'write_file', 'edit_file', 'patch_file', 'list_directory',
+var core = new Set(['create_plan', 'update_plan', 'list_hook_events', 'read_file', 'read_file_lines', 'write_file', 'edit_file', 'patch_file', 'list_directory',
   'search_files', 'find_in_files', 'run_terminal', 'ask_question', 'recall_tool_result', 'discover_tools',
   'list_attachments', 'recall_attachment', 'wait_for_subagent', 'subagent_response', 'stop_subagent']);
 

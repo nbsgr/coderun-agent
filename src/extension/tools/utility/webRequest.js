@@ -3,6 +3,7 @@
 // ==========================================
 
 import * as us from '../urlSecurity.js';
+import * as wm from '../../manager/agent/workModes.js';
 
 // Perform an SSRF-validated HTTP request with manual redirect revalidation
 export async function* webRequestTool(args, context) {
@@ -70,6 +71,10 @@ export async function* webRequestTool(args, context) {
         var location = res.headers.get('location');
         var redirectUrl = new URL(location, currentUrl).toString();
 
+        if (!wm.permitted(context?.sessionId, 'web_request', null, { url: redirectUrl })) {
+          yield { type: 'tool_result', tool: 'web_request', success: false, message: 'Plan only follows public HTTPS redirects without credentials.' };
+          return;
+        }
         var redirectCheck = await us.validateExternalUrl(redirectUrl, { allowLocalhost: false });
         if (redirectCheck.blocked) {
           yield { type: 'tool_result', tool: 'web_request', success: false, message: 'SSRF Protection: Redirect destination blocked (' + redirectCheck.reason + ').' };

@@ -1,3 +1,5 @@
+import * as wm from '../manager/agent/workModes.js';
+import * as hk from '../repository/hooks/hookStore.js';
 import * as bedrockAccess from '../providers/bedrockAvailability.js';
 import * as inputStore from '../providers/inputCapabilityStore.js';
 // extension.js (extension side)
@@ -86,6 +88,8 @@ export function shouldRecheckProviderHealth(e) {
 export async function activate(context) {
   console.log('[CODERUN] Activating extension...');
   activeExtensionContext = context;
+  wm.initialize(context);
+  hk.initialize(context);
   inputStore.initialize(context);
   function refreshBedrockAccess() {
     invalidateHealthCache('bedrock');

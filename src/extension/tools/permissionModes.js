@@ -1,3 +1,5 @@
+import * as hk from '../repository/hooks/hookStore.js';
+import * as wm from '../manager/agent/workModes.js';
 // Chat-scoped policy. Only the extension host can authorize a tool.
 import * as wr from '../controller/ipc/webviewResponder.js';
 import * as vs from 'vscode';
@@ -16,7 +18,7 @@ var reads = new Set(['read_file', 'read_file_lines', 'list_directory', 'get_file
   'find_in_files', 'list_symbols', 'get_definition', 'find_references', 'document_symbols']);
 // These built-ins only interact with the user or the current agent session.
 // MCP read-only hints and aliases must never grant an external tool this exemption.
-var sessionTools = new Set(['speak', 'ask_question', 'get_current_datetime', 'create_plan', 'update_plan',
+var sessionTools = new Set(['list_hook_events', 'speak', 'ask_question', 'get_current_datetime', 'create_plan', 'update_plan',
   'discover_tools', 'subagent_status', 'subagents_list', 'wait_for_subagent']);
 var inspection = new Set(['query_project_db', 'spawn_subagent', 'pause_subagent', 'resume_subagent',
   'stop_subagent', 'list_attachments', 'recall_attachment', 'recall_tool_result', 'list_mcp_servers', 'check_terminal_state']);
@@ -39,28 +41,37 @@ export function publishMode(id, webview) {
   var run = runs.get(id);
   if (run && webview) run.webview = webview;
   wr.postWebviewMessage(webview, {
-    type: 'permissionModeState', conversationId: id, mode: ensurePermissionMode(id), locked: Boolean(run)
+    type: 'permissionModeState', conversationId: id, ...wm.state(id), mode: ensurePermissionMode(id), locked: Boolean(run)
   }, '[PERMISSION]');
 }
 
 export function reserveMode(id, webview, childId) {
   var owner = owners.get(id) || id;
   var run = runs.get(owner);
-  if (!run && childId) return;
+  // Directly spawned research must inherit Plan even without a chat runner.
+  if (!run && childId && !wm.planning(owner) && !modes.has(owner)) return;
   if (!run) {
     run = { count: 0, mode: ensurePermissionMode(owner), webview };
     runs.set(owner, run);
   }
   run.count++;
-  if (childId) owners.set(childId, owner);
+  if (childId) {
+    owners.set(childId, owner);
+    wm.link(childId, owner);
+  }
   else publishMode(owner, webview);
   var released = false;
   function release() {
     if (released) return;
     released = true;
-    if (childId) owners.delete(childId);
+    if (childId) {
+      owners.delete(childId);
+      wm.link(childId);
+    }
     if (--run.count) return;
     runs.delete(owner);
+    hk.reset(owner);
+    wm.released(owner);
     publishMode(owner, run.webview);
   }
   return release;
@@ -104,12 +115,19 @@ export function ordinaryPath(workspace, file, editing) {
 
 // Remove disallowed tools from the model's list as well as enforcing at dispatch.
 export function visibleTools(id, definitions) {
-  if (getPermissionMode(id) !== 'readOnly') return definitions;
+  var legacy = getPermissionMode(id) === 'readOnly';
+  if (!legacy && !wm.planning(id)) return definitions;
   var allowed = [];
   for (var definition of definitions) {
     var name = definition.function?.name || definition.name;
     var tool = tr.resolveAlias(name) || name;
-    if (reads.has(tool) || inspection.has(tool) || isSessionTool(tool)) allowed.push(definition);
+    if (!wm.permitted(id, tool, tr.get(tool)?.metadata)) continue;
+    if (tool === 'web_request' && definition.function && wm.planning(id)) {
+      var parameters = { type: 'object', properties: { url: { type: 'string', description: 'HTTPS URL' },
+        method: { type: 'string', enum: ['GET'] } }, required: ['url'], additionalProperties: false };
+      definition = { ...definition, function: { ...definition.function, description: 'Read a public HTTPS URL using GET.', parameters } };
+    }
+    if (!legacy || reads.has(tool) || inspection.has(tool) || isSessionTool(tool)) allowed.push(definition);
   }
   return allowed;
 }
@@ -119,12 +137,16 @@ export function toolPolicy(id, name, args, workspace, config) {
   var mode = getPermissionMode(id);
   var tool = tr.resolveAlias(name) || name;
   args = args || {};
+  var metadata = tr.get(tool)?.metadata;
+  if (parent && metadata?.rootOnly) return 'deny';
+  if (!wm.permitted(parent || id, tool, metadata, args)) return 'deny';
   var sessionTool = isSessionTool(tool);
   if (!mode && !sessionTool) return ap.requiresApproval(name, args, config) ? 'ask' : 'allow';
   if (pm.getRequestDecision(tool, args, id, parent) === 'deny') return 'deny';
   if (sessionTool) return 'allow';
   if (mode === 'fullAccess' && vs.workspace?.isTrusted !== false) return 'allow';
   if (mode === 'askFirst') return 'ask';
+  if (['list_hooks', 'get_hook_logs'].includes(tool) && tr.get(tool)?.metadata?.category === 'hooks') return 'allow';
 
   // Read Only remains restrictive for legacy callers. Auto Read can request edits.
   if (mode === 'readOnly' && inspection.has(tool)) return 'allow';

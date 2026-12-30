@@ -1839,6 +1839,7 @@
         <ul class="sidebar-menu">
           <li><a href="#providers-overview" class="sidebar-link">Supported Providers</a></li>
           <li><a href="#aws-bedrock" class="sidebar-link">AWS Bedrock</a></li>
+          <li><a href="#project-hooks" class="sidebar-link">Plan, Act &amp; Hooks</a></li>
           <li><a href="#chat-permissions" class="sidebar-link">Chat Permissions</a></li>
           <li><a href="#saving-providers" class="sidebar-link">How to Save Providers</a></li>
           <li><a href="#provider-reflection" class="sidebar-link">How Providers Reflect</a></li>
@@ -1874,7 +1875,7 @@
         <div class="sidebar-group-title">Tools & Execution</div>
         <ul class="sidebar-menu">
           <li><a href="#lsp-intelligence" class="sidebar-link">Native LSP &amp; Diagnostics</a></li>
-          <li><a href="#tools-matrix" class="sidebar-link">Complete 59-Tool Matrix</a></li>
+          <li><a href="#tools-matrix" class="sidebar-link">Complete 68-Tool Matrix</a></li>
           <li><a href="#ask-question" class="sidebar-link">Interactive User Questions</a></li>
           <li><a href="#copy-actions" class="sidebar-link">Message Copy Buttons</a></li>
           <li><a href="#terminal-repl" class="sidebar-link">Interactive Terminal REPLs</a></li>
@@ -2048,7 +2049,7 @@
 │   │   ├── mcp/                      ← MCP clients, Python venv manager &amp; builtinServers/fetchServer.cjs
 │   │   ├── media/                    ← Media extraction, formatting &amp; disk persistence
 │   │   ├── providers/                ← 9 provider options, providerUtils &amp; modelClassifier
-│   │   └── tools/                    ← 59 registered tools across 10 categories (browser/, fs/, interaction/, media/, planning/, registry/, search/, shared/, subagent/, terminal/, utility/)
+│   │   └── tools/                    ← 68 registered tools across 11 categories (browser/, fs/, hooks/, interaction/, media/, planning/, registry/, search/, shared/, subagent/, terminal/, utility/)
 │   │
 │   └── UI/                           ← 100% Frontend Webview ES Modules &amp; Modular CSS
 │       ├── main.js                   ← Unified ES module webview bootstrap
@@ -2941,7 +2942,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
                   <summary class="cr-builtin-summary">
                     <div class="cr-builtin-summary-left">
                       <span>⚡ Core Agent Built-in Tools</span>
-                      <span class="cr-builtin-badge" id="simBuiltinBadge">Built-in (59 registered)</span>
+                      <span class="cr-builtin-badge" id="simBuiltinBadge">Built-in (68 registered)</span>
                     </div>
                     <span style="font-size:11px;color:#8b949e;">Filesystem, Search, Terminal, Browser, Planning, Interaction, Utility, Sandbox, Database, Subagent, Media</span>
                   </summary>
@@ -3780,11 +3781,11 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
         </div>
       </section>
 
-      <!-- 59 Tools Matrix -->
+      <!-- 68 Tools Matrix -->
       <section id="tools-matrix">
-        <h2 class="section-heading">🧰 The Complete 59-Tool Matrix</h2>
+        <h2 class="section-heading">🧰 The Complete 68-Tool Matrix</h2>
         <p>
-          CodeRun registers 59 tools across 10 categories. The last column shows the first mode that skips a prompt for an ordinary request. Higher modes include lower ones. Direct tools run in every mode. Internal entries are hidden from the model. Sensitive paths, workspace trust, tool restrictions and explicit denials still apply. See <a href="#chat-permissions">chat permissions</a>.
+          CodeRun registers 68 tools across 11 categories. The last column shows the first mode that skips a prompt for an ordinary request. Higher modes include lower ones. Direct tools run in every mode. Internal entries are hidden from the model. Sensitive paths, workspace trust, tool restrictions and explicit denials still apply. See <a href="#chat-permissions">chat permissions</a>.
         </p>
 
         <div class="table-wrap">
@@ -4152,6 +4153,15 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
                 <td>Generate videos via <code>/v1/videos</code> and store to VS Code <code>globalStorage</code></td>
                 <td>Full Access</td>
               </tr>
+              <tr><td>⚡ Hooks</td><td><code>list_hook_events</code></td><td>Show supported triggers, variables and failure policies</td><td>Direct</td></tr>
+              <tr><td>⚡ Hooks</td><td><code>list_hooks</code></td><td>Inspect project hooks and approvals</td><td>Auto Read</td></tr>
+              <tr><td>⚡ Hooks</td><td><code>get_hook_logs</code></td><td>Read recent results and diagnostic output</td><td>Auto Read</td></tr>
+              <tr><td>⚡ Hooks</td><td><code>create_hook</code></td><td>Propose a project hook</td><td>Review</td></tr>
+              <tr><td>⚡ Hooks</td><td><code>update_hook</code></td><td>Revise a hook and review the changes</td><td>Review</td></tr>
+              <tr><td>⚡ Hooks</td><td><code>delete_hook</code></td><td>Remove a saved hook</td><td>Review</td></tr>
+              <tr><td>⚡ Hooks</td><td><code>enable_hook</code></td><td>Review and enable automation</td><td>Review</td></tr>
+              <tr><td>⚡ Hooks</td><td><code>disable_hook</code></td><td>Pause for this task or disable persistently</td><td>Review</td></tr>
+              <tr><td>⚡ Hooks</td><td><code>test_hook</code></td><td>Preview arguments or request a one-time run</td><td>Review</td></tr>
             </tbody>
           </table>
         </div>
@@ -4463,6 +4473,16 @@ node --check src/extension/tools/toolExecutor.js</code></pre>
       </section>
 
       <!-- Keyboard Shortcuts -->
+      <section id="project-hooks">
+        <h2 class="section-heading">Plan, Act and project hooks</h2>
+        <p>Open the workflow menu beside permissions and choose <strong>Plan</strong> to investigate a project. Use the arrow keys to switch options, Enter to select and Escape to close. Image and video generation require <strong>Act</strong>. Switching to Plan preserves your draft. CodeRun can inspect files, ask questions, maintain a checklist, delegate research and read public HTTPS URLs. Plan blocks commands, edits, media generation and executable hooks even with Full Access. In idle Act, use <strong>Project Hooks → Plan · MCP research access</strong> to allow a trusted read-only MCP tool until it reconnects.</p>
+        <p>Review the draft in the composer. Use <strong>Request changes</strong> to send feedback or <strong>Start Act</strong> to run the reviewed revision in this chat. You can switch the model at the top before starting. <strong>Act</strong> is the default and uses your selected permission level. Both selectors lock during the run, including background subagents.</p>
+        <p>In Act, try “Format Python files with Ruff after edits and run pytest before completing a task.” Review each proposed executable, argument, trigger and file filter. For example, use <code>afterFileEdit</code>, executable <code>ruff</code>, separate arguments <code>format</code> and <code>${file}</code>, and include <code>**/*.py</code>. Use <code>beforeAgentFinish</code> with <code>python</code> and arguments <code>-m</code> and <code>pytest</code> to check completion.</p>
+        <p>Open <strong>⚡ Project Hooks</strong> to filter, edit, preview, run once, disable, import, export or inspect results. Definitions live in <code>.coderun/hooks.json</code> in the workspace folder. Approvals stay local to VS Code. Imports start disabled. Changed commands require review even under Full Access. Only the main agent in Act can propose changes. Approved hooks run automatically in trusted workspaces, including matching subagent events.</p>
+        <p>Triggers cover Act, agent and subagent runs, tool calls, file creation, edits and deletion, errors and cancellation. File events follow CodeRun file tools. Terminal and external edits do not trigger a filesystem watcher. Plan events are internal. Use <code>list_hook_events</code> for exact names. Failures support <code>ignore</code>, <code>warn</code>, <code>block</code>, <code>retry</code> once or <code>ask</code>. A failing pre-completion check can return feedback to the agent. A later hook cannot reverse a completed operation.</p>
+        <p>Commands run with your local account permissions. Review scripts and their dependencies before approval. File undo covers a checkpointed target only. Other effects of commands can persist. Avoid printing secrets. The local log retains up to 100 results with bounded output.</p>
+      </section>
+
       <section id="chat-permissions">
         <h2 class="section-heading">Chat permissions and the input box</h2>
         <p>Choose a mode beside the attachment button before sending. The picker locks until the agent and its background subagents finish. You can then change modes in the same chat.</p>
@@ -4617,7 +4637,7 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
         <li class="toc-item"><a href="#subagent-tools" class="toc-link">Subagent Tools</a></li>
         <li class="toc-item"><a href="#subagent-traces" class="toc-link">Subagent Traces</a></li>
         <li class="toc-item"><a href="#lsp-intelligence" class="toc-link">LSP &amp; Diagnostics</a></li>
-        <li class="toc-item"><a href="#tools-matrix" class="toc-link">59-Tool Matrix</a></li>
+        <li class="toc-item"><a href="#tools-matrix" class="toc-link">68-Tool Matrix</a></li>
         <li class="toc-item"><a href="#ask-question" class="toc-link">User Questions</a></li>
         <li class="toc-item"><a href="#copy-actions" class="toc-link">Message Copy Buttons</a></li>
         <li class="toc-item"><a href="#terminal-repl" class="toc-link">Terminal REPLs</a></li>
@@ -4627,6 +4647,7 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
         <li class="toc-item"><a href="#context-optimization" class="toc-link">Context Optimization</a></li>
         <li class="toc-item"><a href="#rules-engine" class="toc-link">Rules Engine</a></li>
         <li class="toc-item"><a href="#engineering-contract" class="toc-link">Engineering Contract</a></li>
+        <li class="toc-item"><a href="#project-hooks" class="toc-link">Plan, Act &amp; Hooks</a></li>
         <li class="toc-item"><a href="#chat-permissions" class="toc-link">Chat Permissions</a></li>
         <li class="toc-item"><a href="#keyboard-shortcuts" class="toc-link">Keyboard Shortcuts</a></li>
         <li class="toc-item"><a href="#test-suite" class="toc-link">Regression tests</a></li>
@@ -4815,6 +4836,15 @@ node scripts/verifyChatDedupeDryRun.js</code></pre>
     ];
 
     var SIM_BUILTIN_TOOLS = [
+      { name: 'list_hook_events', cat: 'hooks', automatic: 'Direct' },
+      { name: 'list_hooks', cat: 'hooks', automatic: 'Auto Read' },
+      { name: 'get_hook_logs', cat: 'hooks', automatic: 'Auto Read' },
+      { name: 'create_hook', cat: 'hooks', automatic: 'Review' },
+      { name: 'update_hook', cat: 'hooks', automatic: 'Review' },
+      { name: 'delete_hook', cat: 'hooks', automatic: 'Review' },
+      { name: 'enable_hook', cat: 'hooks', automatic: 'Review' },
+      { name: 'disable_hook', cat: 'hooks', automatic: 'Review' },
+      { name: 'test_hook', cat: 'hooks', automatic: 'Review' },
       { name: 'read_file', cat: 'filesystem', automatic: 'Auto Read' },
       { name: 'read_file_lines', cat: 'filesystem', automatic: 'Auto Read' },
       { name: 'write_file', cat: 'filesystem', automatic: 'Auto Edit' },

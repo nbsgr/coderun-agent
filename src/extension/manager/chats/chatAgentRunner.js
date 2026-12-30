@@ -1,3 +1,4 @@
+import * as wm from '../agent/workModes.js';
 // chatAgentRunner.js
 // Manages active agent runs, abort controllers, streaming agent events, and stop controls.
 // Pure functions, traditional function declarations only.
@@ -155,11 +156,12 @@ export async function startChatSession(message, webview, extensionContext) {
     // Reserve before the first await. Replacement requests form an ordered chain.
     var previous = activeRunPromises[convSessionId];
     var mode = modes.ensurePermissionMode(convSessionId);
-    if (message.permissionMode && message.permissionMode !== mode) {
+    if ((message.permissionMode && message.permissionMode !== mode) ||
+        (message.workMode && message.workMode !== wm.state(convSessionId).workMode)) {
       modes.publishMode(convSessionId, webview);
       wr.postWebviewMessage(webview, { type: 'agentEvent', event: {
         type: 'stream_error', sessionId: convSessionId, nonRetryable: true,
-        error: 'Chat permissions changed. Check the selected mode and send again.'
+        error: 'Chat mode or permissions changed. Check the selected mode and send again.'
       } }, '[CHAT]');
       return;
     }

@@ -1,3 +1,4 @@
+import * as wp from '../permissions/workPicker.js';
 import * as compact from './compactionStatus.js';
 // chatViewManager.js
 // Builds the chat workspace DOM, mounts conversation contexts, and registers chat hooks.
@@ -53,6 +54,7 @@ function buildShell() {
           '<span class="cr-model-notice-text" role="status" aria-live="polite"></span>' +
           '<button type="button" class="cr-model-notice-action">Choose a language model</button>' +
         '</div>' +
+        wp.card() +
         '<div class="cr-composer-row">' +
           '<div class="cr-attachment-list"></div>' +
           '<div class="cr-attachment-options" hidden><label><input type="checkbox" class="cr-upload-files"> Use Files API for this run</label> <label><input type="checkbox" class="cr-share-files"> Share originals with same-model subagents</label></div>' +
@@ -62,7 +64,7 @@ function buildShell() {
           '</div>' +
           '<div class="cr-composer-actions">' +
             '<button type="button" class="cr-attach-btn" title="Attach images, documents, audio, video or text files">' + cx.I.attach + '</button>' +
-            cpick.permissionPicker() +
+            wp.picker() + cpick.permissionPicker() +
             '<span class="cr-action-space"></span>' +
             '<button type="button" class="cr-mic-btn" title="Voice dictation (on-device Nemotron 3.5 ASR — uses RAM &amp; CPU/GPU)" style="display:none" aria-hidden="true">' + cx.I.mic + '</button>' +
             '<button type="button" class="cr-send-btn" title="Send">' + cx.I.send + '</button>' +

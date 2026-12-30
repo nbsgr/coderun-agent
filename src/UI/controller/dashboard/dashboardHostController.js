@@ -1,3 +1,6 @@
+import * as mn from '../../manager/models/chatModelNotice.js';
+import * as wp from '../../manager/permissions/workPicker.js';
+import * as hd from '../../manager/hooks/hookDashboard.js';
 // dashboardHostController.js
 // Subscribes to extension host IPC messages and dispatches dashboard updates to managers.
 // Pure functions, traditional function declarations only.
@@ -55,6 +58,7 @@ export function handleWindowMessage(event) {
     ca.refreshAttachments(window._activeChatCtx, ds.getDashboardModel(), ds.getDashboardProvider());
     return;
   }
+  if (message.type === 'hookDashboardState') return hd.render(message);
   if (message.type === 'baseUsage') {
     return bu.displayBase(window._chatCtxRegistry?.[message.conversationId] || window._activeChatCtx, message);
   }
@@ -283,7 +287,15 @@ export function handleWindowMessage(event) {
     ms.updateModelStatus();
   }
   if (message.type === "permissionModeState") {
-    cpick.showPermissionMode(window._chatCtxRegistry?.[message.conversationId], message.mode, message.locked);
+    var ownerChat = window._chatCtxRegistry?.[message.conversationId];
+    cpick.showPermissionMode(ownerChat, message.mode, message.locked);
+    var changedMode = ownerChat?.workPicker?.dataset?.mode !== message.workMode || ownerChat?.planRevision !== message.revision || ownerChat?.planCompleted !== message.completed;
+    if (ownerChat) ownerChat.planCompleted = message.completed;
+    wp.render(ownerChat, message);
+    if (ownerChat && changedMode) {
+      if (ownerChat === window._activeChatCtx) mn.syncChatModel(ownerChat, ds.getDashboardModel(), ds.getDashboardProvider());
+      else bu.requestBase(ownerChat);
+    }
     return;
   }
   if (message.type === "permissionState") {

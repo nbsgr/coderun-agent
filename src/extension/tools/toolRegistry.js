@@ -1,3 +1,5 @@
+import * as wm from '../manager/agent/workModes.js';
+import * as hd from '../manager/hooks/hookDispatcher.js';
 // toolRegistry.js — Production-grade Unified Tool Registry
 //
 // SINGLE source of truth for all tools. Consolidates:
@@ -197,7 +199,7 @@ export function execute(name, args, context) {
 
   if (isRootOnly(tool)) {
     if (context.agentType === 'subagent') {
-      return validationErrorGenerator(canonicalName, ['Subagents cannot spawn or control other subagents.']);
+      return validationErrorGenerator(canonicalName, ['This tool is not available to subagents: ' + canonicalName + '.']);
     }
   }
 
@@ -208,7 +210,14 @@ export function execute(name, args, context) {
   var validation = validate(canonicalName, args);
   if (!validation.valid) return validationErrorGenerator(canonicalName, validation.errors);
 
-  return executeWithMiddleware(canonicalName, tool, args, context);
+  if (!wm.permitted(context.sessionId, canonicalName, tool.metadata, args)) {
+    return validationErrorGenerator(canonicalName, ['This action is unavailable in Plan mode.']);
+  }
+  function invoke() {
+    return executeWithMiddleware(canonicalName, tool, args, context);
+  }
+  if (!context.sessionId || !hd.configured(context.workspace) || tool.metadata.category === 'hooks' || wm.planning(context.sessionId)) return invoke();
+  return hd.around(canonicalName, args, context, invoke);
 }
 
 function isRootOnly(tool) {

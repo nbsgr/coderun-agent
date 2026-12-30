@@ -1,3 +1,4 @@
+import * as wp from './workPicker.js';
 // Render the host-confirmed mode for one conversation.
 var choices = [
   ['askFirst', 'Ask First', 'Ask before workspace access, commands and external tools. Questions and chat updates run directly.'],
@@ -10,6 +11,7 @@ export function syncPermissionLock(chat) {
   var picker = chat?.modePicker;
   if (!picker) return;
   var locked = Boolean(chat.S?.isStreaming || chat.modeLocked || chat.modePending);
+  wp.lock(chat, locked);
   var summary = picker.querySelector('summary');
   summary.setAttribute('aria-disabled', String(locked));
   summary.title = chat.modePending ? 'Updating permissions' : locked ? 'Permissions are locked while agents run' : 'Chat permissions';
@@ -58,6 +60,7 @@ export function mountPermissionPicker(chat) {
   var picker = chat.container.querySelector('.cr-mode');
   if (!picker || !window.VSCODE_API?.postMessage) return;
   chat.modePicker = picker;
+  wp.mount(chat, syncPermissionLock);
   var warning = picker.querySelector('.cr-mode-confirm');
   var summary = picker.querySelector('summary');
   function request(mode) {

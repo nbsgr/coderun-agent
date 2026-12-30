@@ -1,3 +1,5 @@
+import * as wm from '../agent/workModes.js';
+import * as pm from '../../tools/permissionModes.js';
 // conversationsService.js
 // Coordinates saving and loading conversation histories with webview media URI resolution.
 // Pure functions, traditional function declarations only.
@@ -1141,7 +1143,10 @@ export async function deleteConversationOnHost(extensionContext, conversationId)
     await flushChain;
     await awaitPendingDeltaChains();
     var result = await csa.deleteOffloadedConversationFile(extensionContext, conversationId);
-    if (result.ok) stripPendingConversationQueue();
+    if (result.ok) {
+      stripPendingConversationQueue();
+      wm.forget(conversationId, pm.isModeLocked);
+    }
     return result;
   } catch (delErr) {
     console.error('[CHAT] Failed deleting conversation ' + conversationId + ':', delErr ? delErr.message : delErr);
@@ -1166,6 +1171,7 @@ export async function clearAllConversationsOnHost(extensionContext) {
     throw error;
   }
   if (result.ok) {
+    wm.forget(null, pm.isModeLocked);
     pendingReceipts.clear();
     _dirtyConversationIds = {};
     _pendingPartialsById = {};

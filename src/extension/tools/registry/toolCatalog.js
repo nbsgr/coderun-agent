@@ -1,3 +1,4 @@
+import * as ht from '../hooks/hookTools.js';
 // ==========================================
 // DECLARATIVE TOOL DESCRIPTOR CATALOG (OCP)
 // ==========================================
@@ -59,6 +60,7 @@ import { resumeSubagentTool } from '../subagent/resumeSubagent.js';
 // Return the full list of built-in tool registration descriptors
 export function getBuiltinToolDescriptors() {
   return [
+    ...ht.descriptors(),
     // Filesystem
     {
       name: 'read_file',

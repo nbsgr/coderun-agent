@@ -184,6 +184,22 @@ export async function createCheckpoint(arg1, arg2, sessionId, labelOrAgentId, ma
   return resObj;
 }
 
+// Guard formatter undo against later edits to the same file.
+export async function finishHookCheckpoint(id, file) {
+  var checkpoint = projectKnowledge.getCheckpointById(String(id));
+  if (!checkpoint) throw new Error('[HOOK] Checkpoint unavailable.');
+  var bytes = existsSync(file) ? await of.readVerifiedFile(file, MAX_BINARY_SNAPSHOT_BYTES, 'hook result') : null;
+  if (bytes && bytes.equals(Buffer.from(checkpointToWritable(checkpoint)))) {
+    deleteCheckpoint(id);
+    return false;
+  }
+  var data = JSON.parse(checkpoint.extra_data || '{}');
+  data.afterHash = bytes ? ch.createHash('sha256').update(bytes).digest('hex') : null;
+  data.afterBytes = bytes?.length || 0;
+  projectKnowledge.addCheckpoint({ ...checkpoint, extra_data: JSON.stringify(data) });
+  return true;
+}
+
 export function deleteCheckpoint(id) {
   if (id) {
     projectKnowledge.deleteCheckpoint(String(id));

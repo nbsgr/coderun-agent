@@ -1,3 +1,5 @@
+import * as wm from '../../manager/agent/workModes.js';
+import * as et from '../../execution/executionTrace.js';
 // permissionController.js
 // Pure controller routing permission prompt, decision, and reset requests.
 // Pure functions, traditional function declarations only.
@@ -13,6 +15,9 @@ import * as modes from '../../tools/permissionModes.js';
 export function handlePermissionMode(message, webview) {
   var id = message.conversationId;
   if (!id || typeof id !== 'string') return;
+  if (message.workMode && !modes.isModeLocked(id) && wm.change(id, message.workMode, message.approveRevision)) {
+    if (message.approveRevision !== undefined) et.recordEvent(id, 'onPlanApproved', { revision: message.approveRevision });
+  }
   if (message.mode && message.mode !== 'readOnly' && (message.mode !== 'fullAccess' || message.confirmed === true)) {
     modes.setPermissionMode(id, message.mode);
   }

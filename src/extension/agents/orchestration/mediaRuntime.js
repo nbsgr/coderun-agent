@@ -1,3 +1,4 @@
+import * as hd from '../../manager/hooks/hookDispatcher.js';
 // mediaRuntime.js — Direct generation shortcircuit for image and video models
 // Extracted from agentLoop.js. Called at startup when the active model is not a chat model.
 // Returns a completed result object so agentLoop can return immediately without entering the loop.
@@ -32,19 +33,19 @@ export async function handleDirectGeneration(
     var imagePrompt = buildImagePrompt(effectivePrompt, turn?.history, turn?.promptId, workersPromptLimit(config));
     return handleImageGeneration(
       provider, config, effectivePrompt,
-      sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate, turn?.signal, imagePrompt
+      sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate, turn?.signal, imagePrompt, turn?.hookContext
     );
   }
 
   return handleVideoGeneration(
     provider, config, effectivePrompt,
-    sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate, turn?.signal
+    sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate, turn?.signal, turn?.hookContext
   );
 }
 
 async function handleImageGeneration(
   provider, config, effectivePrompt,
-  sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate, signal, imagePrompt
+  sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate, signal, imagePrompt, hookContext
 ) {
   console.log('[MEDIA RUNTIME] Direct Image Generation triggered for model: ' + config.model);
   sendEvent({
@@ -80,6 +81,8 @@ async function handleImageGeneration(
     };
     messages.push(assistantMediaMsg);
     sendHistoryUpdate();
+    await hd.finish(hookContext, agentIdentity?.agentType === 'subagent');
+    if (generationStopped(signal, sessionId)) return { content: '', thinking: '', done: false, stopped: true };
     agentState.transitionWithTrace('completed', sessionId, executionTrace);
     executionTrace.finishRun(sessionId, 'completed');
 
@@ -129,7 +132,7 @@ async function handleImageGeneration(
 
 async function handleVideoGeneration(
   provider, config, effectivePrompt,
-  sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate, signal
+  sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate, signal, hookContext
 ) {
   console.log('[MEDIA RUNTIME] Direct Video Generation triggered for model: ' + config.model);
   sendEvent({
@@ -165,6 +168,8 @@ async function handleVideoGeneration(
     };
     messages.push(assistantVidMsg);
     sendHistoryUpdate();
+    await hd.finish(hookContext, agentIdentity?.agentType === 'subagent');
+    if (generationStopped(signal, sessionId)) return { content: '', thinking: '', done: false, stopped: true };
     agentState.transitionWithTrace('completed', sessionId, executionTrace);
     executionTrace.finishRun(sessionId, 'completed');
 

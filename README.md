@@ -137,6 +137,20 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 *   **Top-Aligned Status Icons:** The error icon is neatly pinned to the top-left of multi-line error blocks rather than floating vertically in the center.
 *   **Deduplicated Error Pipeline:** Webview error handling unifies internal agent loop events and terminal stream failures, stripping redundant `"Error: "` prefixes and preventing duplicate stacked error cards.
 
+### Plan, Act and project hooks
+
+Open the workflow menu beside permissions and choose **Plan** to investigate a project. Use the arrow keys to switch options, Enter to select and Escape to close. Image and video generation require **Act**. Switching to Plan preserves your draft. CodeRun can inspect files, ask questions, maintain a checklist, delegate research and read public HTTPS URLs. Plan blocks commands, edits, media generation and executable hooks even with Full Access. In idle Act, use **Project Hooks → Plan · MCP research access** to allow a trusted read-only MCP tool until it reconnects.
+
+Review the draft in the composer. Use **Request changes** to send feedback or **Start Act** to run the reviewed revision in this chat. You can switch the model at the top before starting. **Act** is the default and uses your selected permission level. Both selectors lock during the run, including background subagents.
+
+In Act, try “Format Python files with Ruff after edits and run pytest before completing a task.” Review each proposed executable, argument, trigger and file filter. For example, use `afterFileEdit`, executable `ruff`, separate arguments `format` and `${file}`, and include `**/*.py`. Use `beforeAgentFinish` with `python` and arguments `-m` and `pytest` to check completion.
+
+Open **⚡ Project Hooks** to filter, edit, preview, run once, disable, import, export or inspect results. Definitions live in `.coderun/hooks.json` in the workspace folder. Approvals stay local to VS Code. Imports start disabled. Changed commands require review even under Full Access. Only the main agent in Act can propose changes. Approved hooks run automatically in trusted workspaces, including matching subagent events.
+
+Triggers cover Act, agent and subagent runs, tool calls, file creation, edits and deletion, errors and cancellation. File events follow CodeRun file tools. Terminal and external edits do not trigger a filesystem watcher. Plan events are internal. Use `list_hook_events` for exact names. Failures support `ignore`, `warn`, `block`, `retry` once or `ask`. A failing pre-completion check can return feedback to the agent. A later hook cannot reverse a completed operation.
+
+Commands run with your local account permissions. Review scripts and their dependencies before approval. File undo covers a checkpointed target only. Other effects of commands can persist. Avoid printing secrets. The local log retains up to 100 results with bounded output.
+
 ### Chat permissions and the input box
 
 Choose a mode beside the attachment button before sending a message. The mode stays locked while the agent or a background subagent is running. Once they finish, you can change it for the next message in the same chat.
@@ -333,9 +347,9 @@ Key architectural design decisions, technical capabilities, and built-in subsyst
 
 ---
 
-## 🧰 Complete Tool Matrix (59 Core, Browser & MCP Tools)
+## 🧰 Complete Tool Matrix (68 Core, Browser & MCP Tools)
 
-CodeRun exposes **59 registered tools** organized across **10 operational categories** (`query_project_db` is internal/hidden, and `generate_image`/`generate_video` are filtered out for chat-only models). Heavy index operations (such as SQLite indexing) run deterministically in the background.
+CodeRun exposes **68 registered tools** organized across **11 operational categories** (`query_project_db` is internal/hidden, and `generate_image`/`generate_video` are filtered out for chat-only models). Heavy index operations (such as SQLite indexing) run deterministically in the background.
 
 The last column shows the first mode that skips a prompt for an ordinary request. Higher modes include lower ones. Direct tools run in every mode. Internal entries are hidden from the model. Sensitive paths, workspace trust, tool restrictions and explicit denials still apply. See [Chat permissions](#chat-permissions-and-the-input-box).
 
@@ -399,6 +413,15 @@ The last column shows the first mode that skips a prompt for an ordinary request
 | | `list_attachments` | List saved attachments for this conversation and provider. Main agent only. | Full Access |
 | | `recall_attachment` | Retrieve a saved attachment by ID for the next request to the same provider. Main agent only. | Full Access |
 | **📜 History Recall** | `recall_tool_result` | Retrieve full uncompacted historical tool output by message `seq` or `tool_call_id` (`startChar`/`endChar` range) | Full Access |
+| ⚡ Hooks | `list_hook_events` | Show supported triggers, variables and failure policies | Direct |
+| ⚡ Hooks | `list_hooks` | Inspect project hooks and approvals | Auto Read |
+| ⚡ Hooks | `get_hook_logs` | Read recent results and diagnostic output | Auto Read |
+| ⚡ Hooks | `create_hook` | Propose a project hook | Review |
+| ⚡ Hooks | `update_hook` | Revise a hook and review the changes | Review |
+| ⚡ Hooks | `delete_hook` | Remove a saved hook | Review |
+| ⚡ Hooks | `enable_hook` | Review and enable automation | Review |
+| ⚡ Hooks | `disable_hook` | Pause for this task or disable persistently | Review |
+| ⚡ Hooks | `test_hook` | Preview arguments or request a one-time run | Review |
 | **🗄️ Database** | `query_project_db` | Execute safe read-only SQL queries on indexed file metadata, symbols, and checkpoint metadata | Internal |
 
 ### 🔌 Model Context Protocol (MCP) Dynamic Tools

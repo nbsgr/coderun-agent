@@ -1,3 +1,4 @@
+import * as wm from './workModes.js';
 import * as selection from '../../tools/registry/selectTools.js';
 import * as counter from '../../providers/countBaseTokens.js';
 import * as selected from '../../repository/models/selectedModelStore.js';
@@ -62,6 +63,7 @@ export async function estimateBase(sessionId, options) {
   for (var tool of tools) {
     if (tool.function.name.startsWith('mcp__')) mcp++;
   }
+  if (messages[0]?.role === 'system') messages[0].content += wm.prompt(sessionId);
   var system = te.estimatePromptTokens(messages, []);
   var total = te.estimatePromptTokens(messages, tools);
   var local = { total, system, schemas: total - system, count: tools.length, mcp };

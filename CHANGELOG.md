@@ -4,6 +4,10 @@ All notable changes to **CodeRun AI Agent** are documented in this file.
 
 ## [2.1.0] - 2026-12-29
 
+### Plan, Act and project hooks
+- Review and revise a plan before starting Act in the same chat. Keep subagent research within the parent workflow and permission level.
+- Manage project automation through nine chat tools and the Project Hooks dashboard. Review commands locally, preview arguments and inspect execution results.
+
 ### AWS Bedrock
 - Add Bedrock Runtime and Mantle model discovery, routing and account availability checks.
 - Support Responses API reasoning and tool continuations for Ergo and Kimi.

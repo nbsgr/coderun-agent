@@ -1,3 +1,6 @@
+import * as wm from './workModes.js';
+import * as hd from '../hooks/hookDispatcher.js';
+import * as hk from '../../repository/hooks/hookStore.js';
 import * as progress from './compactionProgress.js';
 // runAgentLoop.js
 // Orchestrates startup context, direct media generation, stop/pause checks, and main Think-Plan-Act-Verify loop.
@@ -116,6 +119,30 @@ export async function runAgentLoop(userPrompt, config, options) {
   var workspace = typeof rawWs === 'string' ? rawWs : (rawWs && (rawWs.fsPath || rawWs.workspace || rawWs.path || '')) || '';
   var history = options.history || [];
   var sessionId = options.sessionId || (history.length > 0 ? String(history[0].session_id || '') : '') || ('session_' + Date.now());
+  var child = options.agentIdentity?.agentType === 'subagent';
+  var ctx = { workspace, sessionId, planning: wm.planning(sessionId), signal: options.signal, sendEvent: options.sendEvent, agentName: options.agentIdentity?.name,
+    agentId: options.agentIdentity?.agentId, rootSessionId: options.agentIdentity?.rootSessionId || options.rootSessionId || sessionId };
+  try {
+    var result = await runTurn(userPrompt, config, options, ctx, history);
+    if (result?.stopped || signalStopped(ctx)) await hd.terminal('onAgentCancel', { ...ctx, signal: null });
+    else if (!result?.done && !result?.maxReached) await hd.terminal(child ? 'onSubagentError' : 'onAgentError', ctx);
+    else if (!child && result?.done) wm.complete(sessionId);
+    return result;
+  } catch (error) {
+    if (signalStopped(ctx)) await hd.terminal('onAgentCancel', { ...ctx, signal: null });
+    else await hd.terminal(child ? 'onSubagentError' : 'onAgentError', ctx);
+    throw error;
+  } finally {
+    if (!child && !modes.isModeLocked(sessionId)) hk.reset(sessionId);
+  }
+}
+
+function signalStopped(ctx) {
+  return ctx.signal?.aborted || ctx.signal?.stopped;
+}
+
+async function runTurn(userPrompt, config, options, hookContext, history) {
+  var { workspace, sessionId } = hookContext;
   var isContinuation = options.isContinuation || !userPrompt || (!options.promptId && userPrompt === 'Continue');
 
   var effectivePrompt = userPrompt || '';
@@ -182,6 +209,8 @@ export async function runAgentLoop(userPrompt, config, options) {
   var selectedModality = extractModelModality(config.model);
   var directMedia = selectedModality === 'image' || selectedModality === 'video';
 
+  if (directMedia && wm.planning(sessionId)) throw new Error('Plan requires a chat model. Switch to Act to generate media.');
+  hookContext.sendEvent = sendEvent;
   var startupCtx = await contextEngine.gatherStartupContext(
     effectivePrompt, userPrompt, workspace, sessionId,
     isContinuation, config, agentIdentity, options.images || [], sendEvent,
@@ -250,6 +279,7 @@ export async function runAgentLoop(userPrompt, config, options) {
     onV2Projection: function onV2ProjCapture(res) { latestV2Projection = res; }
   }).catch(startupFailed);
 
+  if (messages[0]?.role === 'system') messages[0].content += wm.prompt(sessionId);
   var initialLength = messages.length;
   var initialOriginalGoal = effectivePrompt;
   for (var ogi = 0; ogi < history.length; ogi++) {
@@ -345,26 +375,35 @@ export async function runAgentLoop(userPrompt, config, options) {
 
   // Note: mediaRuntime.handleDirectGeneration handles messages.push(assistantMediaMsg); and sendHistoryUpdate();
 
-  var modelError = chatModelError(config.model, selectedModality);
-  if (modelError) throw new Error(modelError);
-  if (selectedModality === 'image') {
-    console.log('[AGENT LOOP] Direct Image Generation triggered for model: ' + config.model);
-  } else if (selectedModality === 'video') {
-    console.log('[AGENT LOOP] Direct Video Generation triggered for model: ' + config.model);
-  }
-  if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
-  // Direct generation bypasses the chat loop's transition out of the previous turn.
-  if (directMedia) {
-    agentState.transitionWithTrace('thinking', sessionId, executionTrace);
-  }
-  var directMediaResult = await mediaRuntime.handleDirectGeneration(
-    selectedModality, provider, config, effectivePrompt,
-    sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate, { signal, history, promptId: options.promptId }
-  );
-  if (directMediaResult?.stopped) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
-  if (directMediaResult) return directMediaResult;
-
+  var mediaStarted = false;
+  sessionCtx.hookContext = hookContext;
   try {
+    var modelError = chatModelError(config.model, selectedModality);
+    if (modelError) throw new Error(modelError);
+    if (isManagedSubagent) await hd.dispatch('beforeSubagentStart', hookContext);
+    else {
+      await hd.dispatch('beforeActStart', hookContext);
+      await hd.dispatch('beforeAgentStart', hookContext);
+    }
+    if (selectedModality === 'image') {
+      console.log('[AGENT LOOP] Direct Image Generation triggered for model: ' + config.model);
+    } else if (selectedModality === 'video') {
+      console.log('[AGENT LOOP] Direct Video Generation triggered for model: ' + config.model);
+    }
+    if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
+    // Direct generation bypasses the chat loop's transition out of the previous turn.
+    if (directMedia) {
+      agentState.transitionWithTrace('thinking', sessionId, executionTrace);
+      mediaStarted = true;
+    }
+    var directMediaResult = await mediaRuntime.handleDirectGeneration(
+      selectedModality, provider, config, effectivePrompt,
+      sessionId, agentIdentity, sendEvent, messages, sendHistoryUpdate, { signal, history, hookContext, promptId: options.promptId }
+    );
+    if (directMediaResult) loopExitReason = directMediaResult.stopped ? 'stopped' : 'completed';
+    if (directMediaResult?.stopped) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
+    if (directMediaResult) return directMediaResult;
+
     while (iteration < maxIterations) {
       if (signal && (signal.stopped || signal.aborted)) {
         loopExitReason = 'stopped';
@@ -528,6 +567,8 @@ export async function runAgentLoop(userPrompt, config, options) {
       return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
     }
     loopExitReason = 'failed';
+    // The media runtime already closed its trace and published the error.
+    if (mediaStarted && agentState.isTerminal(sessionId)) throw err;
     console.error('[AGENT LOOP] Error in loop:', err);
     if (!agentState.isTerminal(sessionId)) {
       agentState.transitionWithTrace('failed', sessionId, executionTrace);
@@ -547,7 +588,7 @@ export async function runAgentLoop(userPrompt, config, options) {
   } finally {
     await uploads.release(sessionCtx);
     console.log('[AGENT LOOP] Loop exited: ' + loopExitReason + ' after ' + iteration + ' iteration(s).');
-    sendHistoryUpdate();
+    if (!mediaStarted) sendHistoryUpdate();
   }
 
   if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);

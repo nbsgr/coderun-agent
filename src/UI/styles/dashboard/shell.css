@@ -969,3 +969,57 @@ body.vscode-light .cr-traces-empty-title {
 body.vscode-light .cr-rules-divider {
   border-top-color: var(--vscode-widget-border, rgba(0, 0, 0, 0.1));
 }
+
+/* Project automation and chat workflow */
+.cr-hook-dashboard { display:flex; flex-direction:column; gap:12px; overflow:auto; padding:16px; }
+.cr-hook-dashboard article, .cr-work-card, .cr-hook-progress {
+  border:1px solid var(--vscode-panel-border,#41444a); border-radius:10px;
+  background:var(--vscode-editorWidget-background,#202124); padding:12px; overflow-wrap:anywhere;
+}
+.cr-hook-dashboard article { flex:none; }
+.cr-hook-dashboard h2, .cr-hook-dashboard h3 { margin:4px 0; }
+.cr-hook-dashboard label { display:grid; gap:5px; }
+.cr-hook-dashboard input,.cr-hook-dashboard textarea,.cr-hook-dashboard select {
+  padding:8px; min-width:0; background:var(--vscode-input-background); color:var(--vscode-input-foreground);
+  border:1px solid var(--vscode-input-border,#555); border-radius:6px;
+}
+.cr-hook-dashboard button,.cr-work-card button {
+  cursor:pointer; color:var(--vscode-button-secondaryForeground); background:var(--vscode-button-secondaryBackground,#383c43);
+  border:1px solid transparent; font:inherit; border-radius:6px; padding:5px 9px; overflow-wrap:anywhere;
+}
+.cr-hook-actions,.cr-work-card > div:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.cr-hook-dashboard summary,.cr-work-card summary,.cr-hook-progress summary { cursor:pointer; font-weight:600; }
+.cr-hook-dashboard details { margin:8px 0; }
+.cr-hook-dashboard pre,.cr-work-card pre,.cr-hook-progress pre { white-space:pre-wrap; overflow:auto; max-height:28vh; font:12px/1.5 var(--vscode-editor-font-family,monospace); }
+.cr-hook-error { color:var(--vscode-errorForeground); }
+.cr-hook-active { color:var(--vscode-testing-iconPassed,#64be90); }
+.cr-hook-dashboard button:hover,.cr-work-card button:hover { border-color:var(--vscode-focusBorder); }
+.cr-work-card .cr-start-act { background:var(--vscode-button-background); color:var(--vscode-button-foreground); }
+/* Keep both selectors aligned, with the menu inside the composer width. */
+.cr-work-switch { display:flex; font-size:12px; color:var(--vscode-foreground,#ddd); }
+.cr-composer .cr-work-mode {
+  display:flex; align-items:center; gap:4px; padding:4px 8px; min-height:26px;
+  color:inherit; font:inherit; line-height:16px; cursor:pointer; border-radius:16px;
+  background:var(--vscode-toolbar-hoverBackground,#8881); border:1px solid var(--vscode-widget-border,#8884);
+}
+.cr-work-mode span { display:flex; align-items:center; gap:5px; }
+.cr-work-mode span svg, .cr-work-menu svg { color:var(--vscode-charts-yellow,#e5b96b); }
+.cr-work-mode[data-mode=plan] span svg, .cr-work-menu [data-work=plan] svg { color:var(--vscode-textLink-foreground,#61bbf7); }
+.cr-work-mode[aria-expanded=true] > svg { transform:rotate(180deg); }
+.cr-composer .cr-work-mode:is(:hover,[aria-expanded=true]) { background:var(--vscode-list-hoverBackground,#8883); }
+.cr-composer .cr-work-menu { width:min(282px,100%); bottom:calc(100% + 6px); }
+.cr-composer-actions { position:relative; }
+.cr-composer .cr-mode-panel { bottom:calc(100% + 6px); }
+.cr-work-menu[hidden] { display:none; }
+.cr-work-menu button[data-work] { display:grid; grid-template-columns:16px 1fr 14px; gap:8px; align-items:start; font-weight:600; line-height:16px; }
+.cr-work-menu button svg { margin-top:1px; }
+.cr-work-menu small { font-weight:400; line-height:1.4; color:var(--vscode-descriptionForeground,#aaa); }
+.cr-work-menu [aria-checked=true] { background:var(--vscode-list-inactiveSelectionBackground,#8882); }
+.cr-work-menu [aria-checked=true]::after { content:'✓'; color:var(--vscode-textLink-foreground,#61bbf7); }
+@media (max-width:390px) {
+  .cr-composer .cr-work-mode,.cr-composer .cr-mode summary { padding-inline:5px; gap:3px; }
+  .cr-work-mode span svg,.cr-composer .cr-mode summary svg:first-child { display:none; }
+}
+.cr-composer .cr-work-mode:disabled, .cr-work-card button:disabled { opacity:.6; cursor:default; }
+.cr-work-card,.cr-hook-progress { margin:4px 0; max-height:36vh; overflow:auto; }
+.cr-hook-progress { font-size:12px; padding:7px 10px; }

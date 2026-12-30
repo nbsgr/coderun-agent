@@ -1,3 +1,4 @@
+import * as hk from '../hooks/hooksController.js';
 // routeRegistry.js
 // Open/Closed IPC message route registry dispatching webview messages to feature controllers.
 // Pure functions, traditional function declarations only. Zero direct vscode imports.
@@ -354,6 +355,7 @@ var IPC_ROUTE_TABLE = {
   startChat: routeStartChat,
   stopChat: routeStopChat,
   questionResponse: routeQuestionResponse,
+  hookDashboard: hk.handle,
   permissionMode: routePermissionMode,
   permissionResponse: routePermissionResponse,
   clearPermissionDecision: routeClearPermissionDecision,

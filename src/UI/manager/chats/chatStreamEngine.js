@@ -1,3 +1,4 @@
+import * as wp from '../permissions/workPicker.js';
 // chatStreamEngine.js
 // Drives SSE/NDJSON chat streaming, input composer controls, error recovery, and agent event dispatch.
 // Pure functions, traditional function declarations only.
@@ -417,6 +418,7 @@ export function handleActiveChatStream(chatCtx, ev) {
     ev.type === 'subagent_stopped' ||
     ev.type === 'requestPermission' ||
     ev.type === 'request_diff' ||
+    ev.type === 'hook_status' ||
     ev.type === 'ask_question' ||
     ev.type === 'question_resolved' ||
     ev.type === 'trace_updated' ||
@@ -435,6 +437,7 @@ export function handleActiveChatStream(chatCtx, ev) {
   }
   var S = chatCtx.S;
   var msgList = chatCtx.msgList;
+  if (ev.type === 'hook_status') return wp.status(chatCtx, ev.hook);
   if (ru.staleUsage(chatCtx, ev)) return;
   if (['stream_error', 'stream_end', 'agent_error', 'error'].includes(ev.type) && S.latestRequest?.pending) {
     ru.updateRequestUsage(chatCtx, ev);
@@ -744,6 +747,7 @@ export function doSend(chatCtx) {
 
       var startPayload = {
         type: "startChat",
+        workMode: chatCtx.workPicker?.value,
         permissionMode: chatCtx.modePicker?.dataset.current,
         conversationId: chatCtx.convId,
         sessionId: chatCtx.convId,
@@ -912,6 +916,7 @@ export function doContinue(chatCtx) {
 
       var continuePayload = {
         type: "startChat",
+        workMode: chatCtx.workPicker?.value,
         permissionMode: chatCtx.modePicker?.dataset.current,
         conversationId: chatCtx.convId,
         sessionId: chatCtx.convId,

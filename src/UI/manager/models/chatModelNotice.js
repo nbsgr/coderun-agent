@@ -14,8 +14,10 @@ function openModelList(event) {
 export function syncChatModel(chat, model, provider, attempted) {
   ca.refreshAttachments(chat, model, provider);
   var modality = ds.blockedChatModality(model, provider);
-  var blocked = Boolean(modality);
-  if (chat?.input) chat.input.placeholder = ds.getPromptPlaceholder(model, provider);
+  var planning = chat?.workPicker?.value === 'plan';
+  var media = planning && ['image', 'video'].includes(ds.getPromptModality(model, provider));
+  var blocked = Boolean(modality || media);
+  if (chat?.input) chat.input.placeholder = planning ? 'What would you like to plan?' : ds.getPromptPlaceholder(model, provider);
   var cache = chat?.container?.querySelector?.('.cr-cache-hit');
   if (cache && chat.S) {
     var selected = provider || ds.getDashboardProvider() || chat.conversation?.provider || '';
@@ -34,6 +36,7 @@ export function syncChatModel(chat, model, provider, attempted) {
   if (text) {
     var label = modality === 'embedding' ? 'an embedding' : 'a decision';
     var message = blocked ? model + ' is ' + label + ' model and cannot reply in chat.' : '';
+    if (media) message = 'Plan needs a chat model. Switch to Act to generate media.';
     if (blocked && attempted) message += ' Nothing was sent. Your draft is unchanged.';
     if (text.textContent !== message) text.textContent = message;
   }
