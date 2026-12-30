@@ -383,7 +383,7 @@ export function getBuiltinToolDescriptors() {
       handler: checkMcpPackageTool,
       category: 'utility',
       readOnly: true,
-      description: 'Read-only preflight check before calling add_mcp_server for a stdio MCP command or package. Checks whether the package is already installed (workspace, isolated, or global) and whether it exists on PyPI/npm without prompting for permission.',
+      description: 'Read-only preflight check before calling add_mcp_server for a stdio MCP command or package. Checks whether the package is already installed (workspace, isolated, or global) and whether it exists on PyPI/npm before installation.',
       parameters: {
         command: { type: 'string', description: 'Stdio command to inspect (e.g. "python", "npx", "uvx")' },
         args: { type: 'array', items: { type: 'string' }, description: 'Arguments array for the command (e.g. ["-m", "mcp_server_sqlite"])' },
@@ -401,11 +401,11 @@ export function getBuiltinToolDescriptors() {
       needsPermission: true,
       rootOnly: true,
       timeout: 120000,
-      description: 'Install a missing Python or npm MCP server package ONLY if it is not already installed. Before calling this tool, ALWAYS ask the user via ask_question whether they want a "global" or "isolated" install. Calling this tool prompts the user for permission.',
+      description: 'Install a missing Python or npm MCP server package ONLY if it is not already installed. Use the requested scope. If unspecified, default to isolated in Full Access and ask for the scope in other modes.',
       parameters: {
         package_name: { type: 'string', description: 'Package name to install (e.g. "mcp-server-sqlite" or "@modelcontextprotocol/server-github")' },
         ecosystem: { type: 'string', enum: ['python', 'npm'], description: 'Package ecosystem: "python" (pip) or "npm"' },
-        scope: { type: 'string', enum: ['global', 'isolated'], description: 'Installation scope chosen by the user: "global" (system Python / npm -g) or "isolated" (CodeRun ~/.coderun/python-env or ~/.coderun/npm-env)' }
+        scope: { type: 'string', enum: ['global', 'isolated'], description: 'Installation scope: "global" (system Python / npm -g) or "isolated" (CodeRun ~/.coderun/python-env or ~/.coderun/npm-env)' }
       },
       required: ['package_name', 'ecosystem', 'scope']
     },

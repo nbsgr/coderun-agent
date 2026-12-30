@@ -1,3 +1,4 @@
+import * as cu from '../cacheRead.js';
 import { appendToolArguments } from '../../tools/shared/appendToolArguments.js';
 import * as limits from '../../tools/shared/toolArgumentLimits.js';
 // ==========================================
@@ -21,13 +22,15 @@ function mapUsageTotals(rawUsage) {
     return null;
   }
   var usage = {};
-  if (Number.isFinite(rawUsage.input_tokens)) usage.prompt_tokens = rawUsage.input_tokens;
-  if (Number.isFinite(rawUsage.output_tokens)) usage.completion_tokens = rawUsage.output_tokens;
+  var input = rawUsage.input_tokens ?? rawUsage.prompt_tokens;
+  var output = rawUsage.output_tokens ?? rawUsage.completion_tokens;
+  if (Number.isFinite(input)) usage.prompt_tokens = input;
+  if (Number.isFinite(output)) usage.completion_tokens = output;
   if (Number.isFinite(rawUsage.total_tokens)) usage.total_tokens = rawUsage.total_tokens;
   else if (Number.isFinite(usage.prompt_tokens) && Number.isFinite(usage.completion_tokens)) {
     usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
   }
-  var cached = rawUsage.input_tokens_details?.cached_tokens;
+  var cached = cu.tokens(rawUsage);
   if (Number.isFinite(cached) && cached >= 0) usage.cached_input_tokens = cached;
   var rt = rawUsage.output_tokens_details && rawUsage.output_tokens_details.reasoning_tokens;
   if (typeof rt === 'number' && Number.isFinite(rt) && rt >= 0) {
@@ -151,6 +154,16 @@ export function createResponsesStreamParser() {
 
   // Parse one raw Responses API SSE event into a CodeRun chunk object or null
   function parseEvent(event) {
+    var chunk = parsePayload(event);
+    if (!event || chunk?.error || chunk?.usage) return chunk;
+    var usage = mapUsageTotals(event.response?.usage || event.usage);
+    // Ignore empty initialization snapshots. Preserve content delivered with usage.
+    if (!usage || !(usage.prompt_tokens > 0 || usage.completion_tokens > 0 ||
+        usage.cached_input_tokens > 0 || (usage.cached_input_tokens === 0 && usage.prompt_tokens === undefined))) return chunk;
+    return { ...chunk, usage };
+  }
+
+  function parsePayload(event) {
     if (!event || typeof event !== 'object') {
       return null;
     }
@@ -218,7 +231,7 @@ export function createResponsesStreamParser() {
     }
 
     if (evType === 'response.completed' || evType === 'response.incomplete') {
-      var mappedUsage = mapUsageTotals(event.response && event.response.usage);
+      var mappedUsage = mapUsageTotals(event.response?.usage || event.usage);
       return rc.completeResponse(event, parseOutputItemEvent, mappedUsage);
     }
 

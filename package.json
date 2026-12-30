@@ -2,7 +2,7 @@
   "name": "ai-agent",
   "displayName": "CODERUN:AI-AGENT",
   "description": "Multi-provider AI coding agent with Ollama, OpenAI, Anthropic, Gemini, OpenRouter support. Copilot-style chat with tool permissions.",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "publisher": "Bala-Siva-Ganesh",
   "icon": "icons/logo.png",
   "repository": {
@@ -48,6 +48,7 @@
     "test": "node test/runAllTests.js",
     "test:integration": "node --test --test-concurrency=1 test/integration/*.test.js",
     "verify:vsix": "node scripts/verifyVsix.js",
+    "test:live": "powershell.exe -NoProfile -File test/live/runWorkflows.ps1",
     "test:all": "npm run lint && npm test && npm run test:integration"
   },
   "main": "./src/extension/main/extension.js",

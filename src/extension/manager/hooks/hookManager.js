@@ -15,8 +15,11 @@ export var actions = ['create_hook', 'update_hook', 'delete_hook', 'enable_hook'
 async function confirm(title, root, details, label, ctx) {
   var detail = root + '\n' + JSON.stringify(details, null, 2);
   if (detail.length > 12000) throw new Error('Hook proposal too large to review.');
-  var decision = await vs.window.showWarningMessage(title, { modal: true, detail }, label);
-  if (decision !== label || hp.stopped(ctx) || !vs.workspace.isTrusted || wm.planning(ctx.sessionId)) throw new Error('Hook action cancelled.');
+  if (hp.stopped(ctx)) throw new Error('Hook action cancelled.');
+  var accepted = ctx.reviewHook
+    ? await ctx.reviewHook({ action: label, notice: title, workspace: root, definition: structuredClone(details) })
+    : await hp.untilStopped(ctx, vs.window.showWarningMessage(title, { modal: true, detail }, label)) === label;
+  if (!accepted || hp.stopped(ctx) || !vs.workspace.isTrusted || wm.planning(ctx.sessionId)) throw new Error('Hook action cancelled.');
 }
 
 export async function manage(name, args, ctx) {
@@ -43,7 +46,7 @@ export async function manage(name, args, ctx) {
     var preview = { command: old.command, args: hp.resolveArgs(old, test), timeoutMs: old.timeoutMs };
     if (args.dryRun !== false) return preview;
     await confirm('Run this hook once? It can change files and run project code.', root, preview, 'Run once', ctx);
-    return he.run(old, test, true);
+    return he.run(old, test, preview);
   }
   if (name === 'disable_hook' && args.duration === 'current_task') {
     await confirm('Pause this project hook for this task?', root, old, 'Pause', ctx);

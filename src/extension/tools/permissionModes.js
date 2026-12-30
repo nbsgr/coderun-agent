@@ -96,6 +96,18 @@ export function getPermissionMode(id) {
   return runs.get(owner)?.mode || modes.get(owner);
 }
 
+// Use the reserved host mode for both the model instructions and MCP setup.
+export function fullAccessActive(id) {
+  return Boolean(id && getPermissionMode(id) === 'fullAccess' && vs.workspace?.isTrusted === true && !wm.planning(id));
+}
+
+export function permissionPrompt(id) {
+  if (!fullAccessActive(id)) return '';
+  return '\nFull Access is active. Use permitted tools directly for the requested task, including MCP tools. ' +
+    'Do not ask for tool approval via ask_question. Ask only for missing information or decisions. ' +
+    'For requested MCP installations use the specified scope, defaulting to isolated. Respect explicit denials and tool restrictions.\n';
+}
+
 // Check the requested path and the resolved target, including links and sandbox paths.
 export function ordinaryPath(workspace, file, editing) {
   if (!workspace || typeof file !== 'string' || !file.trim()) return false;

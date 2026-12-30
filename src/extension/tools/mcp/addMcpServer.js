@@ -2,6 +2,7 @@
 // ADD MCP SERVER AGENT TOOL
 // ==========================================
 
+import * as mo from '../permissionModes.js';
 import * as mm from '../../mcp/mcpManager.js';
 import * as pi from '../../mcp/mcpPackageInstaller.js';
 
@@ -43,7 +44,7 @@ function validateAndNormalizeServerInput(args, existingServers) {
     return { valid: false, error: 'Invalid transport "' + transport + '". Expected one of: stdio, sse, http.' };
   }
 
-  // Enforce alwaysAllow: false on agent-added servers so discovered tools still prompt for user approval
+  // Enforce alwaysAllow: false on agent-added servers so the active chat policy governs discovered tools
   var serverData = {
     id: sanitizedId,
     name: rawName,
@@ -245,10 +246,10 @@ export async function* addMcpServerTool(args, context) {
           packageName: installTarget,
           moduleName: pkgStatus.packageName,
           message: 'MCP package "' + installTarget + '" (module "' + pkgStatus.packageName + '") is not installed in workspace, isolated CodeRun environment, or global ' + pkgStatus.ecosystem + '. Server "' + validation.serverData.name + '" was NOT saved.\n' +
-            'Next steps:\n' +
-            '1. Call ask_question to ask the user whether to install "' + installTarget + '" globally or in CodeRun\'s isolated environment (or cancel).\n' +
-            '2. If the user confirms, call install_mcp_package (which asks permission and installs only if missing).\n' +
-            '3. After installation succeeds, call add_mcp_server again.'
+            (mo.fullAccessActive(context?.sessionId)
+              ? 'Use the requested scope or isolated by default. '
+              : 'If the scope is unspecified, ask via ask_question whether to install globally, isolated or cancel. ') +
+            'For a verified package, call install_mcp_package and retry add_mcp_server after installation succeeds.'
         };
         return;
       }

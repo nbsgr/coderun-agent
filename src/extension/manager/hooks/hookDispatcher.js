@@ -13,7 +13,15 @@ import * as wm from '../agent/workModes.js';
 
 function matches(patterns, file) {
   for (var pattern of patterns) {
-    if (mm.minimatch(file, pattern, { dot: true, nonegate: true, nobrace: true, noext: true })) return true;
+    // Support a single extension list without general recursive brace expansion.
+    var extensions = /\.\{([\w-]+(?:,[\w-]+)+)\}$/.exec(pattern);
+    var options = { dot: true, nonegate: true, nobrace: true, noext: true };
+    if (extensions) {
+      var suffix = pa.extname(file).slice(1);
+      if (!extensions[1].split(',').includes(suffix)) continue;
+      pattern = pattern.slice(0, extensions.index) + '.' + suffix;
+    }
+    if (mm.minimatch(file, pattern, options)) return true;
   }
   return false;
 }
@@ -24,7 +32,7 @@ export function configured(root) {
 
 export async function dispatch(event, ctx) {
   var root = ctx.workspace;
-  if (ctx.planning || wm.planning(ctx.sessionId) || !configured(root)) return;
+  if (hp.stopped(ctx) || ctx.planning || wm.planning(ctx.sessionId) || !configured(root)) return;
   var hooks;
   try {
     hooks = hs.read(root);
@@ -36,25 +44,44 @@ export async function dispatch(event, ctx) {
   for (var hook of hooks) {
     if (hook.event !== event || !hook.enabled || hs.paused(ctx.rootSessionId || ctx.sessionId, hook.id)) continue;
     if (hp.stopped(ctx)) return;
-    if (hook.include.length && !matches(hook.include, file) || matches(hook.exclude, file)) continue;
+    if (hook.include.length && (!file || !matches(hook.include, file)) || matches(hook.exclude, file)) continue;
     if (!file && /\$\{(file|fileDir|fileName|relativeFile|extension)\}/.test(JSON.stringify(hook.args))) continue;
     if (!hs.approved(root, hook)) {
       await he.report(ctx, { event, hookId: hook.id, name: hook.name, status: 'approval required' });
       continue;
     }
     var result = await he.run(hook, ctx);
-    if (result.status === 'passed' || result.status === 'skipped' || hp.stopped(ctx)) continue;
-    if (hook.onFailure === 'retry') {
-      result = await he.run(hook, ctx);
+    if (hp.stopped(ctx) || result.status === 'cancelled') return;
+    if (result.status === 'passed' || result.status === 'skipped') continue;
+    if (hook.onFailure === 'retry' && event !== 'onAgentCancel') {
+      if (!hs.current(root, hook) || hs.paused(ctx.rootSessionId || ctx.sessionId, hook.id)) continue;
+      result = await he.run(hook, { ...ctx, retryOf: result.executionId });
       if (hp.stopped(ctx)) return;
       if (result.status === 'skipped') continue;
     }
     if (result.status === 'passed' || ['ignore', 'warn'].includes(hook.onFailure)) continue;
-    var detail = hook.name + ' (' + result.status + ') ' + result.output;
-    if (hook.onFailure === 'ask' && await vs.window.showWarningMessage('Hook failed', { modal: true, detail }, 'Continue') === 'Continue') continue;
+    var detail = hook.name + ' (' + result.status + (result.code != null ? ', exit ' + result.code : '') + ') ' + result.output;
+    if (hook.onFailure === 'ask' && event !== 'onAgentCancel') {
+      var question = vs.window.showWarningMessage('Hook failed', { modal: true, detail }, 'Continue');
+      var answer = await hp.untilStopped(ctx, question);
+      if (hp.stopped(ctx)) return;
+      if (answer === 'Continue') continue;
+    }
     var error = new Error('[HOOK] ' + detail);
     error.hookBlocked = true;
     throw error;
+  }
+}
+
+// Bound all cleanup hooks together after the original run was aborted.
+export async function cancel(ctx) {
+  var controller = new AbortController();
+  function expire() { controller.abort(); }
+  var timer = setTimeout(expire, 5000);
+  try {
+    await terminal('onAgentCancel', { ...ctx, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -99,8 +126,8 @@ export async function* around(name, args, context, invoke) {
     for await (var event of invoke()) {
       if (['tool_result', 'result', 'error'].includes(event.type)) {
         completed = event;
-        committed = event.type !== 'error' && event.success !== false && !event.denied && !event.cancelled &&
-          !['denied', 'failed', 'timeout', 'cancelled', 'stopped'].includes(event.outcomeStatus);
+        committed = event.type !== 'error' && event.success !== false && !event.denied && !event.cancelled && !event.stopped && !event.rejected &&
+          !['denied', 'failed', 'error', 'timeout', 'cancelled', 'stopped', 'rejected'].includes(event.outcomeStatus || event.status);
         if (committed && fileEvent) await dispatch('after' + fileEvent, ctx);
         await dispatch(committed ? 'afterToolCall' : 'onToolError', ctx);
       }
@@ -112,7 +139,7 @@ export async function* around(name, args, context, invoke) {
       throw error;
     }
     yield { ...completed, type: 'tool_result', tool: name, success: false, denied: !committed,
-      outcomeStatus: committed ? 'failed' : 'denied', toolCompleted: committed,
+      outcomeStatus: committed ? 'failed' : 'denied', toolCompleted: committed, hookBlocked: true,
       message: (committed ? 'Tool already completed. Do not repeat it. ' : '') + error.message };
   }
 }

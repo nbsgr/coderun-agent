@@ -36,6 +36,8 @@ export function renderUnifiedPermissionCard(chatCtx, targetParent, permRecord, o
     displayName = '[' + (permRecord.subagentRole ? String(permRecord.subagentRole).toUpperCase() : 'SUBAGENT') + ': ' + permRecord.subagentName + '] ' + displayName;
   }
   var subtitle = permRecord.target || tx.getToolSubtitle(tool, permRecord.args || {});
+  var proposal = tool.endsWith('_hook') && permRecord.args?.definition ? permRecord.args : null;
+  if (proposal) subtitle = proposal.notice;
   var isPending = !permRecord.decision || permRecord.decision === 'pending';
   var isEmbedded = Boolean(opts.isEmbedded);
   var shieldSvg = '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="#eab308" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
@@ -64,6 +66,7 @@ export function renderUnifiedPermissionCard(chatCtx, targetParent, permRecord, o
           '<span class="cr-perm-tool-badge">' + cx.esc(displayName) + '</span>' +
         '</div>' +
         (subtitle ? '<div class="cr-permission-prompt-desc">' + cx.esc(subtitle) + '</div>' : '<div class="cr-permission-prompt-desc">Allow agent to execute this tool?</div>') +
+        (proposal && isPending ? '<pre class="cr-permission-args"><code>' + cx.esc(JSON.stringify(proposal, null, 2)) + '</code></pre>' : '') +
       '</div>' +
       '<div class="cr-permission-actions" id="actions-' + cx.esc(id) + '">' + actionContentHtml + '</div>';
   } else {

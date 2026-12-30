@@ -188,6 +188,8 @@ export function updateAgentControlsPanel(chatCtx) {
         badgeText = tx.formatToolName(activePerm.tool);
       }
 
+      var review = activePerm.args;
+      var hookReview = activePerm.tool?.endsWith('_hook') && review?.definition && review?.notice;
       var queueText = '';
       if (pendingPermCount > 1) {
         queueText = ' (1 of ' + pendingPermCount + ')';
@@ -201,6 +203,8 @@ export function updateAgentControlsPanel(chatCtx) {
             (queueText ? '<span class="cr-controls-queue-count" style="margin-left:4px;color:#94a3b8;font-size:11px;">' + cx.esc(queueText) + '</span>' : '') +
           '</span>' +
         '</div>' +
+        (hookReview ? '<details class="cr-hook-review"><summary>' + cx.esc(review.action) + ' · Review hook</summary><pre>' +
+          cx.esc(JSON.stringify(review, null, 2)) + '</pre></details>' : '') +
         '<div class="cr-controls-buttons">' +
           '<button class="cr-btn cr-btn-allow cr-btn-continue-all" data-action="allow" data-id="' + cx.esc(activePerm.id) + '" title="Allow this call">Allow</button>' +
           '<button class="cr-btn cr-btn-deny cr-btn-quit-all" data-action="deny" data-id="' + cx.esc(activePerm.id) + '" title="Deny this call">Deny</button>' +

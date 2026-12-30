@@ -4,7 +4,7 @@ var choices = [
   ['askFirst', 'Ask First', 'Ask before workspace access, commands and external tools. Questions and chat updates run directly.'],
   ['autoRead', 'Auto Read', 'Also allow ordinary workspace reads. Ask before edits, commands and external tools.'],
   ['autoEdit', 'Auto Edit', 'Allow ordinary workspace reads, writes and edits. Ask before deletions, commands and sensitive files.'],
-  ['fullAccess', 'Full Access', 'Allow all enabled tools, including terminal, browser and MCP.']
+  ['fullAccess', 'Full Access', 'Allow all enabled tools, including terminal, browser, MCP and project hooks.']
 ];
 
 export function syncPermissionLock(chat) {
@@ -33,7 +33,7 @@ export function permissionPicker() {
     html += '<button type="button" data-mode="' + item[0] + '" aria-pressed="false">' + item[1] +
       '<small>' + item[2] + '</small></button>';
   }
-  return html + '<div class="cr-mode-confirm" hidden>This chat and its subagents can run commands, delete files and use external tools without asking. Only enable in a trusted workspace. Explicit denials still apply.' +
+  return html + '<div class="cr-mode-confirm" hidden>This chat and its subagents can run commands, delete files and use external tools without asking. The main agent can enable project hooks that run automatically in future Act tasks. Only enable in a trusted workspace. Explicit denials still apply.' +
     '<button type="button" class="cr-mode-enable">Enable Full Access</button>' +
     '<button type="button" class="cr-mode-cancel">Cancel</button></div>' +
     '<button type="button" class="cr-mode-reset">Reset remembered decisions</button></div></details>';

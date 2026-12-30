@@ -1,4 +1,5 @@
-import * as wp from '../permissions/workPicker.js';
+import * as pl from '../permissions/completedPlan.js';
+import * as hp from '../hooks/hookProgress.js';
 // chatStreamEngine.js
 // Drives SSE/NDJSON chat streaming, input composer controls, error recovery, and agent event dispatch.
 // Pure functions, traditional function declarations only.
@@ -418,7 +419,6 @@ export function handleActiveChatStream(chatCtx, ev) {
     ev.type === 'subagent_stopped' ||
     ev.type === 'requestPermission' ||
     ev.type === 'request_diff' ||
-    ev.type === 'hook_status' ||
     ev.type === 'ask_question' ||
     ev.type === 'question_resolved' ||
     ev.type === 'trace_updated' ||
@@ -437,7 +437,6 @@ export function handleActiveChatStream(chatCtx, ev) {
   }
   var S = chatCtx.S;
   var msgList = chatCtx.msgList;
-  if (ev.type === 'hook_status') return wp.status(chatCtx, ev.hook);
   if (ru.staleUsage(chatCtx, ev)) return;
   if (['stream_error', 'stream_end', 'agent_error', 'error'].includes(ev.type) && S.latestRequest?.pending) {
     ru.updateRequestUsage(chatCtx, ev);
@@ -461,6 +460,7 @@ export function handleActiveChatStream(chatCtx, ev) {
     }
     var wasStopped = Boolean(ev.stopped || (chatCtx && chatCtx.isUserStopped));
     finishStream(chatCtx, S, wasStopped);
+    pl.appendHistory(S.botBody, ev.completedPlan);
     setStreaming(chatCtx, false);
     chatCtx.onStreamEnd();
     saveBotResponse(chatCtx, S);
@@ -601,7 +601,7 @@ function handleFetchChatError(onStreamError, chatCtx, e) {
   }
 }
 
-export function doSend(chatCtx) {
+export function doSend(chatCtx, runRevision) {
   if (chatCtx.modePending) return;
   var S = chatCtx.S;
   var conversation = chatCtx.conversation;
@@ -646,7 +646,7 @@ export function doSend(chatCtx) {
       function resumeDoSendAfterJump() {
         if (window._activeChatCtx !== chatCtx || chatCtx.conversation !== conversation ||
             input.value !== text || chatCtx.pendingImage !== pendingImage || conversation.hasMoreNewer) return;
-        doSend(chatCtx);
+        doSend(chatCtx, runRevision);
       }
       sw.requestNewerWindowSlice(chatCtx, true, resumeDoSendAfterJump);
       return;
@@ -691,6 +691,7 @@ export function doSend(chatCtx) {
     clearStreamTurn(chatCtx);
     S.fullResponse = '';
     S.botBody = cb.appendBotWrapper(msgList);
+    hp.bindTurn(S.botBody, hp.lastPrompt(conversation), chatCtx.convId);
     cb.showRequestIndicator(S, currentModel, currentProvider);
     setStreaming(chatCtx, true);
     cx.scrollBottom(msgList, true);
@@ -747,6 +748,7 @@ export function doSend(chatCtx) {
 
       var startPayload = {
         type: "startChat",
+        runRevision,
         workMode: chatCtx.workPicker?.value,
         permissionMode: chatCtx.modePicker?.dataset.current,
         conversationId: chatCtx.convId,
@@ -766,6 +768,7 @@ export function doSend(chatCtx) {
         workspaceFolder: currentWorkspace
       };
 
+      pl.dismiss(chatCtx);
       window.VSCODE_API.postMessage(startPayload);
       return;
     }
@@ -850,9 +853,12 @@ export function doContinue(chatCtx) {
 
     clearStreamTurn(chatCtx);
     S.fullResponse = '';
-    if (!S.botBody || !S.botBody.parentNode) {
-      S.botBody = cb.findTrailingBotBody(msgList) || cb.appendBotWrapper(msgList);
-    }
+    var continuedPrompt = hp.lastPrompt(conversation);
+    var trailing = hp.mountedTurn(msgList, continuedPrompt) || cb.findTrailingBotBody(msgList);
+    if (trailing?.dataset?.hookPrompt && trailing.dataset.hookPrompt !== continuedPrompt?.msgId) trailing = null;
+    S.botBody = trailing || cb.appendBotWrapper(msgList);
+    hp.bindTurn(S.botBody, continuedPrompt, chatCtx.convId);
+    hp.render(S.botBody, hp.rowsFor(continuedPrompt, chatCtx.convId));
     if (S.botBody && typeof S.botBody.querySelector === 'function') {
       var prevFooter = S.botBody.querySelector('.cr-bot-footer');
       if (prevFooter && prevFooter.parentNode) {
@@ -915,6 +921,7 @@ export function doContinue(chatCtx) {
       window.activeChatStreamCallback = routeActiveChatEvent;
 
       var continuePayload = {
+        promptId: continuedPrompt?.msgId,
         type: "startChat",
         workMode: chatCtx.workPicker?.value,
         permissionMode: chatCtx.modePicker?.dataset.current,
@@ -933,6 +940,7 @@ export function doContinue(chatCtx) {
         workspaceFolder: currentWorkspace
       };
 
+      pl.dismiss(chatCtx);
       window.VSCODE_API.postMessage(continuePayload);
       return;
     }

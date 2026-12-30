@@ -119,8 +119,8 @@ export async function concludeTurnOrRequestRefinement(ctx) {
   var failedChild = sessionCtx.agentIdentity?.agentType === 'subagent' && sessionCtx.failedMutations?.length > 0;
   var child = sessionCtx.agentIdentity?.agentType === 'subagent';
   if (wm.planning(sessionId) && !child) {
-    wm.draft(sessionId, iterationContent || fullContent);
-    executionTrace.recordEvent(sessionId, 'onPlanCreated', { revision: wm.state(sessionId).revision });
+    var planDraft = (iterationContent || fullContent || '').trim();
+    if (planDraft) executionTrace.recordEvent(sessionId, 'onPlanCreated', { revision: wm.state(sessionId).revision + 1 });
   } else if (!failedChild && sessionCtx.hookContext) {
     var context = sessionCtx.hookContext;
     if (child) await hd.terminal('afterSubagentFinish', context);
@@ -223,6 +223,7 @@ export async function concludeTurnOrRequestRefinement(ctx) {
       content: fullContent,
       thinking: fullThinking,
       done: !failedChild,
+      planDraft,
       verified: completionEvidence.verified,
       completionEvidence: completionEvidence,
       report: executionReportText,

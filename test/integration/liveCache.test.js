@@ -46,7 +46,7 @@ async function checkLiveCache() {
     token.endRequest();
     token.beginRequest();
     show({ type: 'context_estimate' });
-    at.equal(receive({ prompt_tokens: 100 }), 'Last 0% · Cache-hit: …');
+    at.equal(receive({ prompt_tokens: 100 }), 'Cache-hit: 0% (last)');
     at.equal(show({ type: 'usage', usage: token.endRequest().currentUsage, requestComplete: true }), 'Last 0% · Cache-hit: NONE');
     at.match(hit.title, /did not report/);
     at.equal(hit.history, true);
@@ -101,3 +101,28 @@ function requestOrdering() {
 }
 
 ts.test('Cache-only usage chunks survive both delivery orders and old attempts cannot replace the current badge', requestOrdering);
+
+function earlyResponses() {
+  var stream = parser.createResponsesStreamParser();
+  var start = { type: 'response.in_progress', response: { usage: { input_tokens: 10000, input_tokens_details: { cached_tokens: 20 } } } };
+  var partial = stream.parseEvent(start);
+  at.equal(partial.usage.cached_input_tokens, 20);
+  var hit = {};
+  function querySelector(selector) { return selector === '.cr-cache-hit' ? hit : null; }
+  var chat = { S: {}, container: { querySelector } };
+  ru.updateRequestUsage(chat, { type: 'usage', usage: partial.usage });
+  ru.displayCache(chat);
+  at.equal(hit.textContent, 'Cache-hit: 0.2%');
+  var middle = stream.parseEvent({ type: 'response.output_text.delta', delta: 'hello',
+    usage: { prompt_tokens: 10000, prompt_cache_hit_tokens: 7750 } });
+  at.equal(middle.content, 'hello');
+  at.equal(middle.usage.cached_input_tokens, 7750);
+  var final = stream.parseEvent({ type: 'response.completed', response: { output: [],
+    usage: { input_tokens: 10000, prompt_tokens_details: { cached_tokens: 7750 } } } });
+  at.equal(final.usage.cached_input_tokens, 7750);
+  at.equal(pu.extractOpenAIStyleChunk({ usage: { prompt_cache_hit_tokens: 32 } }).usage.cached_input_tokens, 32);
+  at.equal(pu.extractOpenAIStyleChunk({ usage: { prompt_tokens: 100, cache_reported: false, cached_input_tokens: 0 } }).usage.cached_input_tokens, undefined);
+  at.equal(stream.parseEvent({ type: 'response.created', response: { usage: { input_tokens: 0, output_tokens: 0 } } }), null);
+}
+
+ts.test('Responses streams publish partial cache reports without dropping text or rounding small hits to zero', earlyResponses);

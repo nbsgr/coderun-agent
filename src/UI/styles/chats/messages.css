@@ -1125,7 +1125,8 @@
   .cr-context-now::after { content: " ctx"; }
   .cr-composer-footer .cr-commit-state { font-size: 10px; padding-inline: 4px; }
 }
-.cr-cache-hit { white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.cr-cache-hit { white-space: nowrap; text-align: left; color: var(--vscode-foreground, #ddd); }
+.cr-cache-hit.cr-cache-with-history { color: var(--vscode-descriptionForeground, #aaa); }
 .cr-request-info { white-space: pre-line; line-height: 1.6; }
 .cr-composer .cr-char-count, .cr-composer .cr-hint { display: none; }
 @media (max-width: 330px) {

@@ -124,12 +124,17 @@ export async function runAgentLoop(userPrompt, config, options) {
     agentId: options.agentIdentity?.agentId, rootSessionId: options.agentIdentity?.rootSessionId || options.rootSessionId || sessionId };
   try {
     var result = await runTurn(userPrompt, config, options, ctx, history);
-    if (result?.stopped || signalStopped(ctx)) await hd.terminal('onAgentCancel', { ...ctx, signal: null });
+    if (result?.stopped || signalStopped(ctx)) await hd.cancel(ctx);
     else if (!result?.done && !result?.maxReached) await hd.terminal(child ? 'onSubagentError' : 'onAgentError', ctx);
-    else if (!child && result?.done) wm.complete(sessionId);
+    else if (!child && result?.done) {
+      // Host turns publish workflow changes only after their transcript is durable.
+      if (result.planDraft && !options.journal) wm.draft(sessionId, result.planDraft);
+      var completedPlan = options.journal ? wm.pendingPlan(sessionId) : wm.complete(sessionId);
+      if (completedPlan) result.completedPlan = completedPlan;
+    }
     return result;
   } catch (error) {
-    if (signalStopped(ctx)) await hd.terminal('onAgentCancel', { ...ctx, signal: null });
+    if (signalStopped(ctx)) await hd.cancel(ctx);
     else await hd.terminal(child ? 'onSubagentError' : 'onAgentError', ctx);
     throw error;
   } finally {
@@ -138,7 +143,7 @@ export async function runAgentLoop(userPrompt, config, options) {
 }
 
 function signalStopped(ctx) {
-  return ctx.signal?.aborted || ctx.signal?.stopped;
+  return ctx.signal?.aborted || ctx.signal?.stopped || ctx.signal?.signal?.aborted;
 }
 
 async function runTurn(userPrompt, config, options, hookContext, history) {
@@ -279,7 +284,7 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
     onV2Projection: function onV2ProjCapture(res) { latestV2Projection = res; }
   }).catch(startupFailed);
 
-  if (messages[0]?.role === 'system') messages[0].content += wm.prompt(sessionId);
+  if (messages[0]?.role === 'system') messages[0].content += wm.prompt(sessionId) + modes.permissionPrompt(sessionId);
   var initialLength = messages.length;
   var initialOriginalGoal = effectivePrompt;
   for (var ogi = 0; ogi < history.length; ogi++) {

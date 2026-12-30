@@ -15,6 +15,10 @@ import * as modes from '../../tools/permissionModes.js';
 export function handlePermissionMode(message, webview) {
   var id = message.conversationId;
   if (!id || typeof id !== 'string') return;
+  if (message.dismissRevision !== undefined) {
+    wm.dismiss(id, message.dismissRevision);
+    return;
+  }
   if (message.workMode && !modes.isModeLocked(id) && wm.change(id, message.workMode, message.approveRevision)) {
     if (message.approveRevision !== undefined) et.recordEvent(id, 'onPlanApproved', { revision: message.approveRevision });
   }

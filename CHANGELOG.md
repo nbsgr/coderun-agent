@@ -2,6 +2,19 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.1.1] - 2026-12-30
+
+### Live cache usage and project hooks
+- Keep hook runs in chronological order in one expandable section per chat reply, including continuations and results from subagents.
+- Queue concurrent hooks targeting the same file, show failures alongside other runs, and stop pending work without replaying completed tools.
+- Resume stopped approvals explicitly, keep new tasks separate, and save plan revisions with the corresponding reply.
+- Review project hooks once in chat and see running commands, triggers and results in the owning conversation.
+- Keep completed plans in chat history. Clear the composer notice after 10 seconds, on the next send, or with the dismiss button.
+- Keep session totals in Session Info and show the latest provider cache percentage in the composer. Label the last report while waiting for the next request.
+- Read streaming usage from Responses events and compatible providers. Preserve small nonzero hits, explicit zero and absent reports.
+- Run one-time hooks with the exact arguments reviewed and cancel execution if the definition changes before launch.
+- Add a Windows VS Code Extension Host check for Plan, Act, all four permission modes, child agents, file hooks, the dashboard and live usage.
+
 ## [2.1.0] - 2026-12-29
 
 ### Plan, Act and project hooks

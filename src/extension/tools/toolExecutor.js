@@ -416,7 +416,10 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
   var decision = policy(toolName, args);
   var approved = decision === 'allow';
   var permissionPrompted = false;
-  if (decision === 'ask') {
+  // Review the normalized hook once, after resolving the stored definition and arguments.
+  var reviewHook = originalTool?.metadata?.category === 'hooks' && originalTool.metadata.rootOnly &&
+    !(toolName === 'test_hook' && args.dryRun !== false) && decision !== 'deny';
+  async function promptUser(input) {
     permissionPrompted = true;
     try {
       if (agentState.getState(sessionId) !== 'waiting') {
@@ -427,7 +430,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       console.debug('[TOOLS] State transition waiting fallback:', waitStateErr ? waitStateErr.message : waitStateErr);
     }
 
-    approved = await requestApproval(toolName, args, tcId);
+    approved = await requestApproval(toolName, input, tcId);
     if (sessionCtx?.journal) {
       sessionCtx.journal.record('permission', { sessionId, tcId, toolName, approved });
       await sessionCtx.journal.flush();
@@ -441,7 +444,16 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     } catch (execStateErr) {
       console.debug('[TOOLS] State transition executing fallback:', execStateErr ? execStateErr.message : execStateErr);
     }
+    return approved;
   }
+  async function reviewAutomation(proposal) {
+    // Full Access authorizes the normalized proposal without a second permission prompt.
+    var automatic = decision === 'allow' && modes.getPermissionMode(sessionId) === 'fullAccess';
+    var accepted = automatic || await promptUser(proposal);
+    return accepted && !stopped() && originalTool === toolRegistry.get(toolName) && policy(toolName, args) === decision;
+  }
+  if (reviewHook) approved = true;
+  else if (decision === 'ask') await promptUser(args);
   if (approved && (stopped() || originalTool !== toolRegistry.get(toolName) || policy(toolName, args) !== decision)) approved = false;
   if (!approved) {
     var denial = decision === 'deny' ? 'Blocked by chat permissions.' : 'Permission denied or approval expired.';
@@ -501,6 +513,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
   try {
     dbg('[AGENT LOOP] Calling toolRegistry.execute for', toolName);
     var toolContext = buildToolContext(workspace, sessionId, signal, sessionCtx, sendEvent, askPermission);
+    if (reviewHook) toolContext.reviewHook = reviewAutomation;
     var generator = toolRegistry.execute(toolName, args, toolContext);
     dbg('[AGENT LOOP] toolRegistry.execute returned generator');
     lastResult = await consumeToolGenerator(generator, {
@@ -588,7 +601,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       var obs = observationEngine.generateObservation(toolName, args, lastResult, Date.now() - startTime, sessionId);
       executionTrace.recordObservation(sessionId, obs);
 
-      if (!verification.verified && !(lastResult && lastResult.rejected)) {
+      if (!verification.verified && !reviewHook && !lastResult?.hookBlocked && !lastResult?.rejected && !stopped()) {
         var actualErrorMsg = (lastResult && lastResult.success === false && (lastResult.error || lastResult.message))
           || (verification.issues && verification.issues.length ? verification.issues.join('; ') : '')
           || verification.summary

@@ -2,11 +2,12 @@
 // CHECK MCP PACKAGE PREFLIGHT TOOL
 // ==========================================
 
+import * as mo from '../permissionModes.js';
 import * as pi from '../../mcp/mcpPackageInstaller.js';
 import * as pm from '../../mcp/pythonMcpManager.js';
 
 // Format a clear preflight report with next-step guidance for the LLM
-function formatPreflightMessage(status) {
+function formatPreflightMessage(status, sessionId) {
   if (!status.checkable && !status.npmCheckable && !status.packageName) {
     return 'No external package check required for this command (local script or direct executable). You can call add_mcp_server directly.';
   }
@@ -32,12 +33,18 @@ function formatPreflightMessage(status) {
       'Do NOT call add_mcp_server or install_mcp_package with "' + displayPkg + '". Check the workspace for a local script or ask the user for the exact package name, file path, or URL.';
   }
 
+  if (mo.fullAccessActive(sessionId)) {
+    return 'Package "' + displayPkg + '" is missing. ' + (status.publishedOnRegistry === true
+      ? 'Call install_mcp_package using the requested scope or isolated by default, then add_mcp_server.'
+      : 'Registry unavailable. Verify package availability before installation.');
+  }
+
   if (status.publishedOnRegistry === true) {
     return 'Package "' + displayPkg + '" (' + status.ecosystem + ') is NOT installed yet, and IS published on ' +
       (status.ecosystem === 'npm' ? 'npm' : 'PyPI') + (status.registrySummary ? (' (' + status.registrySummary + ')') : '') + '.\n' +
       'Next steps:\n' +
-      '1. Call ask_question to ask the user whether to install "' + displayPkg + '" globally or in CodeRun\'s isolated environment (or cancel).\n' +
-      '2. Only after the user chooses a scope, call install_mcp_package (which prompts for permission).\n' +
+      '1. If scope is unspecified, ask via ask_question whether to install "' + displayPkg + '" globally or in CodeRun\'s isolated environment (or cancel).\n' +
+      '2. Only after the user chooses a scope, call install_mcp_package.\n' +
       '3. Then call add_mcp_server.';
   }
 
@@ -117,7 +124,7 @@ export async function* checkMcpPackageTool(args, context) {
       status = await pi.checkMcpPackageStatus(cmd, cmdArgs, workspaceDir, { checkRegistry: true });
     }
 
-    var msg = formatPreflightMessage(status);
+    var msg = formatPreflightMessage(status, context?.sessionId);
     yield {
       type: 'tool_result',
       tool: 'check_mcp_package',

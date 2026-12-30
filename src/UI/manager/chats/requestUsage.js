@@ -67,7 +67,10 @@ export function updateRequestUsage(chat, event) {
 }
 
 function percentage(report) {
-  return Math.round(100 * report.cached / report.input) + '%';
+  var ratio = 100 * report.cached / report.input;
+  if (ratio > 0 && ratio < 0.1) return '<0.1%';
+  if (ratio > 99.9 && ratio < 100) return '>99.9%';
+  return Math.round(ratio * 10) / 10 + '%';
 }
 
 export function displayCache(chat) {
@@ -80,13 +83,14 @@ export function displayCache(chat) {
   var label = ds.formatProviderDisplayLabel(provider) || 'Unknown';
   var fallback = previous ? 'Last ' + percentage(previous) + ' · ' : '';
   var text = known ? 'Cache-hit: ' + percentage(latest) : fallback + (latest?.pending ? 'Cache-hit: …' : 'Cache-hit: NONE');
+  if (!known && latest?.pending && previous) text = 'Cache-hit: ' + percentage(previous) + ' (last)';
   var title = known ? latest.cached.toLocaleString() + ' of ' + latest.input.toLocaleString() + ' input tokens reused'
     : latest?.pending ? 'Waiting for ' + label + ' usage'
     : latest ? 'Provider ' + label + ' did not report cache usage in this response.'
     : 'No current cache report for ' + label + '.';
   if (!known && previous) title += ' Last reported for this provider in this chat: ' + percentage(previous) + '.';
   hit.classList?.toggle('cr-cache-with-history', Boolean(!known && previous));
-  hit.textContent = text;
+  if (hit.textContent !== text) hit.textContent = text;
   hit.title = title;
   var info = chat.container.querySelector('.cr-request-info');
   if (info) info.textContent = title;

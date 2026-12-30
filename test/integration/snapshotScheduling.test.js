@@ -1,10 +1,37 @@
 // ==========================================
 // CHECK SNAPSHOT ORDER AND USAGE DELTA ISOLATION
 // ==========================================
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as pa from 'node:path';
+import * as ca from '../../src/extension/repository/chats/conversationStorageAdapter.js';
 import * as ts from 'node:test';
 import * as at from 'node:assert/strict';
 import * as cs from '../../src/extension/manager/chats/conversationsService.js';
 import * as vs from '../../src/extension/manager/chats/merge/verifySnapshot.js';
+
+async function verifyProfile(t) {
+  var dir = fs.mkdtempSync(pa.join(os.tmpdir(), 'cr-profile-'));
+  function cleanup() { fs.rmSync(dir, { recursive: true, force: true }); }
+  t.after(cleanup);
+  var prompt = { role: 'user', content: 'Plan', msgId: 'user-1', seq: 1 };
+  var chat = { id: 'profile-plan', messages: [prompt] };
+  var values = { coderun_conversations: JSON.stringify([chat]) };
+  function get(key, fallback) { return values[key] ?? fallback; }
+  async function update(key, value) { values[key] = value; }
+  var context = { globalState: { get, update }, globalStorageUri: { scheme: 'vscode-userdata', fsPath: dir } };
+  var answer = { role: 'assistant', content: 'Done', msgId: 'reply-1', completedPlan: { revision: 1, text: 'Review' } };
+  var delta = { conversationId: chat.id, delta: { upsertMessages: [answer] } };
+  var results = await Promise.all([cs.saveConversations({ conversations: [chat] }, context), cs.saveConversationDeltaOnHost(delta, null, context)]);
+  at.ok(results[0].ok && results[1].ok);
+  at.equal(values.coderun_conversations_storage_index.mode, 'file_offloaded');
+  var restored = JSON.parse(await ca.loadStoredConversationsUnified(context))[0];
+  at.equal(restored.messages.length, 2);
+  at.equal(restored.messages[0].msgId, prompt.msgId);
+  at.deepEqual(restored.messages[1].completedPlan, answer.completedPlan);
+}
+
+ts.test('Local VS Code profile preserves approved revisions across the first disk migration', verifyProfile);
 
 function verifyOrder() {
   var stored = { id: 'image', revision: 3, messages: [

@@ -1,3 +1,4 @@
+import * as cu from './cacheRead.js';
 import * as endpoint from './providerEndpoint.js';
 import * as af from './appendChatFiles.js';
 import * as cf from './cloudflareImages.js';
@@ -406,8 +407,7 @@ function parseChunk(data) {
       typeof oaiOutputTok === 'number' && Number.isFinite(oaiOutputTok)) {
       result.usage.total_tokens = oaiPromptTok + oaiOutputTok;
     }
-    var oaiCachedInputTokens = data.usage.prompt_tokens_details?.cached_tokens ?? data.usage.input_tokens_details?.cached_tokens ??
-      data.usage.cached_input_tokens ?? data.usage.prompt_cache_hit_tokens;
+    var oaiCachedInputTokens = cu.tokens(data.usage);
     if (typeof oaiCachedInputTokens === 'number' && Number.isFinite(oaiCachedInputTokens)) {
       result.usage.cached_input_tokens = oaiCachedInputTokens;
     }

@@ -588,7 +588,6 @@ export async function runKnowledgeAndContextTests(ctx) {
 
   var chatViewMgr105 = await import('../../src/UI/manager/chats/chatViewManager.js');
   var origSwitchWin105 = globalThis.window;
-  var badgeTextEl105 = { textContent: '' };
   var ctxValEl105 = { textContent: '', title: '' };
   function findMeterPart105(sel) {
     if (sel === '.cr-context-description') return ctxValEl105;
@@ -599,7 +598,6 @@ export async function runKnowledgeAndContextTests(ctx) {
     conversation: { id: 'conv_switch_105', model: 'llama-3-8b', usage: null },
     container: {
       querySelector: function qsSwitch105(sel) {
-        if (sel === '.cr-usage-text') return badgeTextEl105;
         if (sel === '.cr-live-context') return { querySelector: findMeterPart105 };
         if (sel === '.cr-context-now') return {};
         return null;

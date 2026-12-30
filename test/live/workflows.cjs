@@ -1,0 +1,584 @@
+// ==========================================
+// ISOLATED VS CODE EXTENSION HOST WORKFLOW CHECKS
+// ==========================================
+var vs = require('vscode');
+var fs = require('node:fs');
+var pa = require('node:path');
+var at = require('node:assert/strict');
+var http = require('node:http');
+
+function record(message) {
+  fs.appendFileSync(process.env.CODERUN_TEST_RESULT, message + '\n');
+}
+
+var delayedAct = false;
+
+function serve(request, response) {
+  if (!request.url.endsWith('/chat/completions')) {
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify({ models: [{ name: 'fixture' }], data: [{ id: 'fixture' }] }));
+    return;
+  }
+  var body = '';
+  function isTool(message) { return message.role === 'tool'; }
+  function append(data) { body += data; }
+  function answer() {
+    var payload = JSON.parse(body);
+    at.doesNotMatch(body, /"(completedPlan|hookRuns)":/);
+    if (body.includes('fixture-parallel-workers')) {
+      var calls = [];
+      for (var worker of ['Atlas', 'Birch']) {
+        var args = { id: 'worker-' + worker, name: worker, task: 'Inspect fixture.txt for ' + worker, execution: 'background' };
+        calls.push({ index: calls.length, type: 'function', id: 'call_' + worker, function: { name: 'spawn_subagent', arguments: JSON.stringify(args) } });
+      }
+      var part = body.includes('Inspect fixture.txt for') ? { content: 'Workers launched.' } : { tool_calls: calls };
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      response.end('data: ' + JSON.stringify({ choices: [{ index: 0, delta: part }] }) + '\n\ndata: [DONE]\n\n');
+      return;
+    }
+    if (body.includes('fixture-hook-review')) {
+      var proposal = { event: 'beforeAgentFinish', name: 'Check Node version', command: 'node', args: ['--version'] };
+      var hookCall = { index: 0, type: 'function', id: 'call_review', function: { name: 'create_hook', arguments: JSON.stringify(proposal) } };
+      var part = payload.messages.some(isTool) ? { content: 'Hook prepared.' } : { tool_calls: [hookCall] };
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      response.end('data: ' + JSON.stringify({ choices: [{ index: 0, delta: part }] }) + '\n\ndata: [DONE]\n\n');
+      return;
+    }
+    if (body.includes('fixture-cache-stream') && !body.includes('fixture-plan-test')) {
+      var second = payload.messages.some(isTool);
+      var usage = { prompt_tokens: 20000, completion_tokens: 12, prompt_tokens_details: { cached_tokens: second ? 15000 : 5000 } };
+      var call = { index: 0, type: 'function', id: 'call_clock', function: { name: 'get_current_datetime', arguments: '{}' } };
+      var content = second ? { content: 'Cache check complete.' } : { tool_calls: [call] };
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      function sendUsage() {
+        response.write('data: ' + JSON.stringify({ choices: [], usage }) + '\n\n');
+      }
+      if (second) setTimeout(sendUsage, 350);
+      else sendUsage();
+      function finish() {
+        response.end('data: ' + JSON.stringify({ choices: [{ index: 0, delta: content, finish_reason: second ? 'stop' : 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n');
+      }
+      setTimeout(finish, 800);
+      return;
+    }
+    var system = payload.messages[0].content;
+    var planning = system.includes('PLAN MODE');
+    var last = payload.messages.at(-1);
+    if ((planning && last.content === 'cancel-this-plan') || (!delayedAct && system.includes('Approved plan revision 1') && body.includes('fixture-plan-test'))) {
+      if (!planning) delayedAct = true;
+      function lateReply() {
+        if (!response.destroyed) response.end('data: [DONE]\\n\\n');
+      }
+      setTimeout(lateReply, 4000);
+      return;
+    }
+    var tools = JSON.stringify(payload.tools || []);
+    if (planning) at.doesNotMatch(tools, /"name":"write_file"/);
+    else at.match(tools, /"name":"write_file"/);
+    var delta = { content: planning ? 'Inspect fixture.txt and test it.' : 'Fixture verified.' };
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    response.end('data: ' + JSON.stringify({ choices: [{ index: 0, delta }] }) + '\n\ndata: [DONE]\n\n');
+  }
+  request.on('data', append);
+  request.on('end', answer);
+}
+
+async function checkWrite(root, id, mode, workMode, child) {
+  var te = await import('../../src/extension/tools/toolExecutor.js');
+  var prompts = 0;
+  function deny() {
+    prompts++;
+    return false;
+  }
+  function receive(event) {
+    if (event.type === 'request_diff') event.deferred.resolve({ accepted: false });
+  }
+  var file = mode + '-' + workMode + (child ? '-child.txt' : '-parent.txt');
+  var args = { file_path: file, content: 'test write' };
+  var call = { id: file, function: { name: 'write_file', arguments: JSON.stringify(args) } };
+  var result = await te.executeSingleToolCall(root, id, 1, receive, deny, '', [],
+    { config: { enableTts: false }, agentIdentity: child }, call, 0);
+  var auto = workMode === 'act' && ['autoEdit', 'fullAccess'].includes(mode);
+  at.equal(result.result.success, auto, JSON.stringify(result.result));
+  at.equal(fs.existsSync(pa.join(root, file)), auto);
+  at.equal(prompts, !auto && workMode === 'act' ? 1 : 0);
+}
+
+// Exercise the real MCP adapter against a local fixture, including mutating aliases.
+async function checkMcp(root, id, child) {
+  var te = await import('../../src/extension/tools/toolExecutor.js');
+  var mr = await import('../../src/extension/manager/mcp/mcpToolsRegistry.js');
+  var tr = await import('../../src/extension/tools/toolRegistry.js');
+  var calls = 0;
+  var prompts = 0;
+  function listTools() {
+    return { tools: [{ name: 'write_fixture', description: 'Update fixture', annotations: { destructiveHint: true } }] };
+  }
+  function callTool() {
+    calls++;
+    return { content: [{ type: 'text', text: 'fixture updated' }] };
+  }
+  function deny() { prompts++; return false; }
+  function receive(event) {
+    if (event.type === 'requestPermission' || event.type === 'request_diff') prompts++;
+  }
+  try {
+    await mr.registerServerTools({ listTools, callTool }, { id: 'livefixture' });
+    for (var name of ['write_fixture', 'mcp__livefixture__write_fixture']) {
+      var call = { id: id + '-' + name, function: { name, arguments: '{}' } };
+      var reply = await te.executeSingleToolCall(root, id, 1, receive, deny, '', [], { config: {}, agentIdentity: child }, call, 0);
+      at.equal(reply.result.content, 'fixture updated');
+    }
+    at.equal(calls, 2);
+    at.equal(prompts, 0);
+    record('PASS Full Access MCP without prompting ' + (child ? 'child' : 'root'));
+  } finally {
+    tr.unregisterMcpServer('livefixture');
+  }
+}
+
+async function verify(root, config) {
+  var pm = await import('../../src/extension/tools/permissionModes.js');
+  var wm = await import('../../src/extension/manager/agent/workModes.js');
+  var pc = await import('../../src/extension/controller/permissions/permissionController.js');
+  var ar = await import('../../src/extension/manager/agent/runAgentLoop.js');
+  var sm = await import('../../src/extension/agents/subagents/subagentManager.js');
+  var hs = await import('../../src/extension/repository/hooks/hookStore.js');
+  var hv = await import('../../src/extension/manager/hooks/hookValidator.js');
+  var hc = await import('../../src/extension/controller/hooks/hooksController.js');
+  var tr = await import('../../src/extension/tools/toolRegistry.js');
+  var hooks = [];
+  for (var event of ['beforeAgentFinish', 'afterSubagentFinish', 'afterFileCreate']) {
+    hooks.push(hv.validate({ id: event, event, name: event, command: 'node', args: ['--version'], onFailure: 'block' }));
+  }
+  hs.write(root, hooks, '[]');
+  for (var hook of hooks) await hs.approve(root, hook);
+  var latest;
+  async function postMessage(message) { latest = message; return true; }
+  var webview = { postMessage };
+  async function runChild(task, settings, options) {
+    if (mode === 'fullAccess' && workMode === 'act') await checkMcp(root, options.sessionId, options.agentIdentity);
+    await checkWrite(root, options.sessionId, mode, workMode, options.agentIdentity);
+    return ar.runAgentLoop(task, settings, options);
+  }
+  for (var mode of ['askFirst', 'autoRead', 'autoEdit', 'fullAccess']) {
+    var id = 'live-' + mode;
+    for (var workMode of ['plan', 'act']) {
+      var message = { conversationId: id, workMode, mode, confirmed: true };
+      if (workMode === 'act') message.approveRevision = 1;
+      pc.handlePermissionMode(message, webview);
+      at.equal(latest.workMode, workMode);
+      at.equal(latest.mode, mode);
+      if (workMode === 'act') at.equal(latest.approvedRevision, 1);
+      var release = pm.reserveMode(id, webview);
+      var before = hs.logs(root).length;
+      try {
+        pc.handlePermissionMode({ conversationId: id, workMode: workMode === 'plan' ? 'act' : 'plan', mode: 'autoEdit' }, webview);
+        at.equal(latest.locked, true);
+        at.equal(latest.mode, mode);
+        at.equal(latest.workMode, workMode);
+        var child = sm.spawnSubagent({ task: 'Inspect fixture', execution: 'background', parentSessionId: id }, {
+          sessionId: id, workspace: root, agentRunner: runChild, config: { ...config }
+        });
+        for (var sid of [id, child.sessionId]) {
+          at.equal(wm.state(sid).workMode, workMode);
+          at.equal(pm.getPermissionMode(sid), mode);
+          at.equal(pm.toolPolicy(sid, 'read_file', { file_path: 'fixture.txt' }, root), mode === 'askFirst' ? 'ask' : 'allow');
+          at.equal(pm.toolPolicy(sid, 'write_file', { file_path: 'fixture.txt' }, root), workMode === 'plan' ? 'deny' : ['autoEdit','fullAccess'].includes(mode) ? 'allow' : 'ask');
+          at.equal(pm.toolPolicy(sid, 'run_terminal', {}, root), workMode === 'plan' ? 'deny' : mode === 'fullAccess' ? 'allow' : 'ask');
+          at.equal(pm.toolPolicy(sid, 'ask_question', {}, root), 'allow');
+        }
+        var result = await child.promise;
+        at.equal(result.status, 'completed', JSON.stringify(result.failure));
+        await checkWrite(root, id, mode, workMode);
+        if (mode === 'fullAccess' && workMode === 'act') {
+          await checkMcp(root, id);
+          var te = await import('../../src/extension/tools/toolExecutor.js');
+          var prompts = 0;
+          function rejectProposal() { prompts++; return false; }
+          function receiveHook() {}
+          var args = { hookId: 'beforeAgentFinish', changes: { timeoutMs: 25000 } };
+          var call = { id: 'live-hook-update', function: { name: 'update_hook', arguments: JSON.stringify(args) } };
+          var updated = await te.executeSingleToolCall(root, id, 1, receiveHook, rejectProposal, '', [], { config }, call, 0);
+          at.equal(prompts, 0);
+          at.equal(updated.result.success, true, updated.result.message);
+          at.equal(hs.read(root)[0].timeoutMs, 25000);
+          at.ok(hs.approved(root, hs.read(root)[0]));
+          record('PASS Full Access hook update without prompting');
+        }
+        var turn = await ar.runAgentLoop('Check fixture', { ...config }, { workspace: root, sessionId: id });
+        at.equal(turn.done, true);
+        at.equal(hs.logs(root).length, before + (workMode === 'plan' ? 0 : ['autoEdit', 'fullAccess'].includes(mode) ? 4 : 2));
+        for (var row of hs.logs(root)) at.equal(row.status, 'passed', JSON.stringify(row));
+      } finally {
+        release();
+      }
+      at.equal(latest.locked, false);
+      await hc.handle({ webview, message: { conversationId: id, action: 'refresh' } });
+      at.equal(latest.error, undefined);
+      at.equal(latest.hooks.length, 3);
+      at.equal(latest.hooks[0].approved, true);
+      record('PASS ' + mode + ' ' + workMode + ' root + child + hooks');
+    }
+  }
+  at.ok(tr.get('create_hook'));
+  at.equal(hs.logs(root).length, 12);
+  var stored = hs.read(root);
+  var workerHook = hv.validate({ ...stored[1], args: ['-e', 'setTimeout(process.exit, 1200, 0)'] });
+  await hs.approve(root, workerHook, stored[1]);
+  hs.write(root, [stored[0], workerHook, stored[2]], JSON.stringify(stored));
+}
+
+// Drive the production webview through DOM events, including the host round trips.
+async function exercisePanel(bubbles) {
+  function pause(resolve) { setTimeout(resolve, 75); }
+  async function waitFor(selector) {
+    for (var i = 0; i < 70; i++) {
+      var node = document.querySelector(selector);
+      if (node) return node;
+      await new Promise(pause);
+    }
+    throw new Error('Missing ' + selector + ' ' + document.body.innerText.slice(-330));
+  }
+  try {
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'started' });
+    var create = await waitFor('#newChatBtn');
+    await new Promise(pause);
+    create.click();
+    await waitFor('.cr-work-mode:enabled');
+    for (var mode of ['autoRead', 'autoEdit', 'fullAccess', 'askFirst']) {
+      var picker = await waitFor('.cr-mode');
+      picker.querySelector('summary').click();
+      picker.querySelector('[data-mode="' + mode + '"]').click();
+      if (mode === 'fullAccess') picker.querySelector('.cr-mode-enable').click();
+      window.VSCODE_API.postMessage({ type: 'workflowStage', status: mode });
+      await waitFor('.cr-mode[data-current="' + mode + '"]');
+      for (var target of ['plan', 'act']) {
+        var button = await waitFor('.cr-work-mode:enabled');
+        button.click();
+        var menu = await waitFor('.cr-work-menu:not([hidden])');
+        var bounds = menu.getBoundingClientRect();
+        if (!bounds.width || bounds.x < 0 || bounds.right > window.innerWidth || bounds.top < 0) throw new Error('Menu out of bounds ' + JSON.stringify(bounds));
+        menu.querySelector('[data-work="' + target + '"]').click();
+        await waitFor('.cr-work-mode[data-mode="' + target + '"]:enabled');
+      }
+    }
+    var chat = window._activeChatCtx;
+    var cache = chat.container.querySelector('.cr-cache-hit');
+    var labels = new Set();
+    chat.input.value = 'fixture-cache-stream';
+    chat.input.dispatchEvent(new Event('input'));
+    chat.sendBtn.click();
+    for (var index = 0; index < 120; index++) {
+      await new Promise(pause);
+      if (chat.S.isStreaming) labels.add(cache.textContent);
+      else if (index > 5) break;
+    }
+    var summary = Array.from(labels).join(' / ');
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'cache ' + summary });
+    if (!labels.has('Cache-hit: 25%') || !labels.has('Cache-hit: 75%') || !labels.has('Cache-hit: 25% (last)')) throw new Error('Live cache ' + summary + ' final ' + cache.textContent + ' ' + document.body.innerText.slice(-230));
+    if (chat.container.querySelector('.cr-usage-text') || !chat.container.querySelector('.cr-usage-val-total')?.textContent.replace(/[^0-9]/g, '').includes('40024')) throw new Error('Session total missing from usage card or still in footer ' + chat.container.querySelector('.cr-usage-val-total')?.textContent);
+    if (cache.hidden || !cache.getBoundingClientRect().width) throw new Error('Cache hidden');
+    function send(text) {
+      chat.input.value = text;
+      chat.input.dispatchEvent(new Event('input'));
+      chat.sendBtn.click();
+    }
+    for (var revision = 1; revision <= 3; revision++) {
+      (await waitFor('.cr-work-mode:enabled')).click();
+      (await waitFor('.cr-work-menu:not([hidden]) [data-work="plan"]')).click();
+      await waitFor('.cr-work-mode[data-mode="plan"]:enabled');
+      if (revision === 2) {
+        send('cancel-this-plan');
+        await waitFor('.cr-work-mode:disabled');
+        for (var tick = 0; tick < 7; tick++) await new Promise(pause);
+        var planningId = chat.convId;
+        create.click();
+        await waitFor('.cr-work-mode[data-mode="act"]:enabled');
+        if (!window._activeChatCtx.planReview.hidden || window._activeChatCtx.container.querySelector('.cr-hook-progress')) throw new Error('Another chat inherited workflow state');
+        (await waitFor('.cr-thread-item[data-id="' + planningId + '"]')).click();
+        await waitFor('.cr-work-mode[data-mode="plan"]:disabled');
+        chat = window._activeChatCtx;
+        if (!chat.S.isStreaming || chat.convId !== planningId) throw new Error('Lost running Plan on chat switch');
+        chat.stopBtn.click();
+        await waitFor('.cr-work-mode[data-mode="plan"]:enabled');
+        if (!chat.planReview.hidden || chat.planRevision !== 1) throw new Error('Cancelled draft replaced the plan');
+      }
+      send('fixture-plan-test ' + revision);
+      (await waitFor('.cr-work-card:not([hidden]) .cr-start-act:enabled')).click();
+      if (revision === 1) {
+        await waitFor('.cr-work-mode[data-mode="act"]:disabled');
+        for (var wait = 0; wait < 8; wait++) await new Promise(pause);
+        chat.stopBtn.click();
+        await waitFor('.cr-work-mode[data-mode="act"]:enabled');
+        var originalId = chat.convId;
+        create.click();
+        await waitFor('.cr-work-mode:enabled');
+        if (window._activeChatCtx.convId === originalId || !window._activeChatCtx.planReview.hidden) throw new Error('Approval leaked into new chat');
+        (await waitFor('.cr-thread-item[data-id="' + originalId + '"]')).click();
+        var resume = await waitFor('.cr-work-card:not([hidden]) div:not([hidden]) .cr-start-act:enabled');
+        chat = window._activeChatCtx;
+        if (resume.textContent !== 'Resume Act' || chat.convId !== originalId || chat.planRevision !== 1) throw new Error('Lost stopped approval');
+        resume.click();
+      }
+      var close = await waitFor('.cr-work-card:not([hidden]) .cr-dismiss-plan:not([hidden])');
+      var started = Date.now();
+      var copy = await waitFor('.cr-completed-plan[data-revision="' + revision + '"] pre');
+      if (!copy.textContent.includes('Inspect fixture.txt')) throw new Error('Missing approved plan');
+      await waitFor('.cr-work-mode[data-mode="act"]:enabled');
+      if (revision === 1) close.click();
+      if (revision === 2) {
+        send('Continue after completion');
+        await waitFor('.cr-work-mode:enabled');
+        chat = window._activeChatCtx;
+      }
+      if (revision === 3) {
+        while (!chat.planReview.hidden && Date.now() - started < 12000) await new Promise(pause);
+        if (Date.now() - started < 9300) throw new Error('Early dismissal');
+      }
+      await waitFor('.cr-work-card[hidden]');
+      await waitFor('.cr-work-mode:enabled');
+      window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'dismissed revision ' + revision });
+    }
+    picker = await waitFor('.cr-mode');
+    picker.querySelector('summary').click();
+    picker.querySelector('[data-mode="fullAccess"]').click();
+    picker.querySelector('.cr-mode-enable').click();
+    await waitFor('.cr-mode[data-current="fullAccess"]');
+    send('fixture-parallel-workers');
+    var pair = await waitFor('.cr-hook-runs [data-subagent-id][data-status="running"] ~ [data-subagent-id][data-status="running"]');
+    var workerGroup = pair.closest('details');
+    for (var worker of ['Atlas', 'Birch']) {
+      if (!workerGroup.textContent.includes('Subagent · ' + worker)) throw new Error('Missing worker ' + worker + ' ' + workerGroup.textContent);
+    }
+    workerGroup.querySelector('summary').click();
+    await waitFor('.cr-work-mode:enabled');
+    await waitFor('.cr-hook-runs [data-subagent-id="worker-Atlas"][data-status="passed"]');
+    await waitFor('.cr-hook-runs [data-subagent-id="worker-Birch"][data-status="passed"]');
+    await waitFor('.cr-hook-runs > div:nth-child(3)[data-status="passed"]');
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'Concurrent subagent hook attribution verified' });
+    function hasPlan(message) { return message.completedPlan?.text; }
+    var expected = [];
+    for (var msg of chat.conversation.messages) {
+      if (!msg.msgId) throw new Error('Missing turn identity');
+      expected.push(msg.msgId);
+    }
+    if (new Set(expected).size !== expected.length) throw new Error('Duplicate turn identity');
+    if (chat.conversation.messages.filter(hasPlan).length !== 3) throw new Error('Missing history copies');
+    var savedId = chat.convId;
+    var firstGroup = chat.msgList.querySelector('.cr-hook-progress');
+    firstGroup.querySelector('summary').click();
+    await new Promise(pause);
+    if (!firstGroup.open) throw new Error('Cannot open first group');
+    create.click();
+    await waitFor('.cr-work-mode:enabled');
+    chat = window._activeChatCtx;
+    var progress;
+    var running = false;
+    function observe() {
+      progress = chat.msgList.querySelector('.cr-bot-body .cr-hook-progress');
+      if (progress?.dataset.status === 'running' && progress.querySelector('summary').textContent.includes('Check Node version')) running = true;
+    }
+    var observer = new MutationObserver(observe);
+    observer.observe(chat.msgList, { childList: true, subtree: true });
+    send('fixture-hook-review');
+    var prompt = await waitFor('.cr-hook-review');
+    if (!prompt.textContent.includes('--version')) throw new Error('Missing normalized hook review');
+    (await waitFor('.cr-controls-buttons [data-action="allow"]')).click();
+    await waitFor('.cr-work-mode:enabled');
+    observer.disconnect();
+    if (!running || progress.hidden || progress.dataset.status !== 'passed' || !progress.textContent.includes('Check Node version')) throw new Error('Hook progress ' + running + ' ' + progress.textContent);
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'single approval and running hook verified' });
+    if (chat.container.querySelectorAll('.cr-hook-progress').length !== 1 || progress.querySelectorAll('.cr-hook-runs > div').length !== 2) throw new Error('Expected a single inline hook group');
+    var originalPrompt = progress.parentNode.dataset.hookPrompt;
+    if (progress.querySelector('.cr-hook-heading strong')?.textContent !== 'Hook executions (2)') throw new Error('Missing hook execution dropdown');
+    progress.querySelector('summary').click();
+    bubbles.appendContinueButton(chat, progress.parentNode);
+    progress.parentNode.querySelector('.cr-btn-continue-all').click();
+    await waitFor('.cr-hook-runs > div:nth-child(4)[data-status="passed"]');
+    await waitFor('.cr-work-mode:enabled');
+    chat = window._activeChatCtx;
+    progress = chat.msgList.querySelector('.cr-hook-progress');
+    if (!progress?.open || progress.parentNode.dataset.hookPrompt !== originalPrompt || chat.msgList.querySelectorAll('.cr-hook-progress').length !== 1 || progress.querySelectorAll('.cr-hook-runs > div').length !== 4) throw new Error('Continue lost expanded history ' + progress?.open + ' ' + progress?.textContent);
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'Continue retained the expanded hook group' });
+    window.VSCODE_API.postMessage({ type: 'workflowStressHooks', id: chat.convId, promptId: progress.parentNode.dataset.hookPrompt });
+    var parallel = await waitFor('.cr-hook-runs [data-status="running"] + [data-status="running"]');
+    var panel = parallel.closest('details');
+    if (!panel.querySelector('summary').textContent.includes('2 hooks running')) throw new Error('Missing concurrent hook count');
+    panel.open = true;
+    var preserved = panel.querySelector('.cr-hook-runs > div:first-child pre');
+    await waitFor('.cr-hook-runs [data-status="failed"]');
+    await waitFor('.cr-hook-runs [data-status="passed"] + [data-status="failed"]');
+    if (panel.dataset.status !== 'failed' || !panel.querySelector('summary').textContent.includes('Concurrent failure') || !panel.textContent.includes('Exit code 7') || panel.querySelector('[data-status="running"]')) throw new Error('Failure hidden by successful sibling');
+    if (preserved !== panel.querySelector('.cr-hook-runs > div:first-child pre')) throw new Error('Replaced unrelated hook output');
+    if (!panel.open || panel !== progress || panel.querySelectorAll('.cr-hook-runs > div').length !== 6) throw new Error('Duplicated or collapsed hook activity');
+    create.click();
+    await waitFor('.cr-work-mode:enabled');
+    chat = window._activeChatCtx;
+    send('Stop a long hook');
+    await waitFor('.cr-hook-runs [data-status="running"]');
+    panel = chat.msgList.querySelector('.cr-hook-progress');
+    if (!panel.textContent.includes('Long validation')) throw new Error('Wrong hook running');
+    await new Promise(pause);
+    chat.stopBtn.click();
+    await waitFor('.cr-hook-runs [data-status="cancelled"]');
+    await waitFor('.cr-work-mode:enabled');
+    if (panel.querySelector('[data-status="running"]') || panel.textContent.includes('Unexpected follow-up')) throw new Error('Hook still active after Stop');
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'concurrent hooks, failure and Stop verified' });
+    document.getElementById('rail-hooks').click();
+    await waitFor('#panel-hooks.active .cr-hook-dashboard article');
+    var preview = await waitFor('.cr-hook-dashboard article details button');
+    preview.closest('details').open = true;
+    preview.click();
+    await waitFor('.cr-hook-dashboard > pre');
+    var result = document.querySelector('.cr-hook-dashboard > pre').textContent;
+    if (!result.includes('--version')) throw new Error('Bad preview ' + result);
+    window.VSCODE_API.postMessage({ type: 'workflowTestReport', status: 'passed', id: savedId, expected });
+  } catch (error) {
+    window.VSCODE_API.postMessage({ type: 'workflowTestReport', status: error.message });
+  }
+}
+
+async function reopenPanel(id, expected) {
+  function pause(resolve) { setTimeout(resolve, 100); }
+  var selected = false;
+  for (var i = 0; i < 90; i++) {
+    await new Promise(pause);
+    var item = document.querySelector('.cr-thread-item[data-id="' + id + '"]');
+    if (!selected && item) {
+      selected = true;
+      item.click();
+    }
+    var chat = window._activeChatCtx;
+    if (chat?.convId !== id || chat.msgList.querySelectorAll('.cr-completed-plan').length !== 3) continue;
+    var last = chat.msgList.querySelector('.cr-completed-plan[data-revision="3"]');
+    if (!last || !chat.planReview.hidden) continue;
+    var restored = new Set();
+    var sequences = new Set();
+    for (var message of chat.conversation.messages) {
+      restored.add(message.msgId);
+      sequences.add(message.seq);
+    }
+    function missing(key) { return !restored.has(key); }
+    if (expected.some(missing) || sequences.size !== chat.conversation.messages.length) continue;
+    var groups = chat.msgList.querySelectorAll('.cr-bot-body .cr-hook-progress');
+    if (groups.length < 4 || groups.length !== document.querySelectorAll('.cr-hook-progress').length) throw new Error('Missing inline hook history ' + groups.length);
+    for (var group of groups) {
+      if (!group.textContent.includes('beforeAgentFinish') || group.parentNode.querySelectorAll('.cr-hook-progress').length !== 1) throw new Error('Misplaced hook activity');
+    }
+    var workerGroup = groups[groups.length - 1];
+    if (!workerGroup.open || workerGroup.querySelectorAll('.cr-hook-runs > div[data-status="passed"]').length !== 3 ||
+        !workerGroup.textContent.includes('Subagent · Atlas') || !workerGroup.textContent.includes('Subagent · Birch')) throw new Error('Lost worker hooks on reload ' + workerGroup.textContent);
+    if (!groups[0].open || groups[1].open) throw new Error('Hook expansion lost or leaked on reload');
+    groups[0].querySelector('summary').click();
+    if (groups[0].open) throw new Error('Saved hooks cannot collapse');
+    last.querySelector('summary').click();
+    if (last.open && last.querySelector('pre').textContent.includes('Inspect fixture.txt')) {
+      window.VSCODE_API.postMessage({ type: 'workflowTestReport', status: 'passed' });
+      return;
+    }
+  }
+  function row(m) { return [m.seq, m.role, m.msgId, m.completedPlan?.revision, m.content?.slice?.(0, 14)]; }
+  window.VSCODE_API.postMessage({ type: 'workflowStage', status: JSON.stringify(chat?.conversation?.messages?.map(row)) });
+  window.VSCODE_API.postMessage({ type: 'workflowTestReport', status: 'Reload failed ' + selected + ' ' + document.body.innerText.slice(-400) });
+}
+
+// Only the isolated live fixture grants these commands. Keep the user's profile untouched.
+async function stressHooks(view, id, promptId) {
+  var hd = await import('../../src/extension/manager/hooks/hookDispatcher.js');
+  var hs = await import('../../src/extension/repository/hooks/hookStore.js');
+  var hv = await import('../../src/extension/manager/hooks/hookValidator.js');
+  var root = vs.workspace.workspaceFolders[0].uri.fsPath;
+  at.equal(pa.relative(process.env.CODERUN_TEST_WORKSPACE, root), '');
+  var hooks = hs.read(root);
+  var previous = JSON.stringify(hooks);
+  var scenarios = [
+    ['Concurrent success', 'beforeToolCall', 'setTimeout(process.exit, 800, 0)'],
+    ['Concurrent failure', 'onToolError', 'setTimeout(process.exit, 350, 7)'],
+    ['Long validation', 'beforeAgentStart', 'setTimeout(process.exit, 15000, 0)'],
+    ['Unexpected follow-up', 'beforeAgentStart', 'process.exit(1)']
+  ];
+  for (var [name, event, script] of scenarios) {
+    var hook = hv.validate({ id: 'stress-' + hooks.length, name, event, command: 'node', args: ['-e', script], onFailure: 'warn' });
+    hooks.push(hook);
+    await hs.approve(root, hook);
+  }
+  hs.write(root, hooks, previous);
+  function sendEvent(payload) {
+    view.postMessage({ type: 'agentEvent', event: { ...payload, hookPromptId: promptId } });
+  }
+  var context = { workspace: root, sessionId: id, sendEvent };
+  await Promise.all([hd.dispatch('beforeToolCall', context), hd.dispatch('onToolError', { ...context, sessionId: id + '-child', rootSessionId: id })]);
+}
+
+async function panel() {
+  var av = await import('../../src/extension/main/agentview-manager.js');
+  var view = av.getActiveWebview();
+  at.ok(view);
+  var original = view.html;
+  var id;
+  var expected;
+  function check(resolve, reject) {
+    function timeout() {
+      handler.dispose();
+      reject(new Error('Live webview timeout'));
+    }
+    function receive(message) {
+      if (message.type === 'workflowStressHooks') {
+        stressHooks(view, message.id, message.promptId).catch(reject);
+        return;
+      }
+      if (message.type === 'workflowStage') record('Stage ' + message.status);
+      if (message.type !== 'workflowTestReport') return;
+      clearTimeout(timer);
+      handler.dispose();
+      id = message.id;
+      expected = message.expected;
+      resolve(message.status);
+    }
+    var timer = setTimeout(timeout, 60000);
+    var handler = view.onDidReceiveMessage(receive);
+    if (id) {
+      view.html = original.replace('bootstrapWebview();', 'bootstrapWebview();\n' + reopenPanel.toString() + '\nreopenPanel(' + JSON.stringify(id) + ',' + JSON.stringify(expected) + ');');
+      return;
+    }
+    at.ok(view.html.includes('bootstrapWebview();'));
+    view.html = view.html.replace(/import \{ bootstrapWebview \} from "([^"]+)main\.js[^"]*";/, '$&\nimport * as bubbles from "$1manager/chats/chatBubbles.js";').replace('window.vscode = vscode;', 'window.vscode = vscode; vscode.postMessage({type:"workflowStage",status:"loaded"}); window.addEventListener("error",function report(e){vscode.postMessage({type:"workflowStage",status:e.message})});').replace('bootstrapWebview();', 'bootstrapWebview();\n' + exercisePanel.toString() + '\nexercisePanel(bubbles);');
+  }
+  at.equal(await new Promise(check), 'passed');
+  record('PASS panel selectors, dashboard and preview');
+  at.ok(id);
+  at.equal(await new Promise(check), 'passed');
+  record('PASS completed plans after webview reload');
+}
+
+async function run() {
+  var server = http.createServer(serve);
+  function listen(resolve) { server.listen(0, '127.0.0.1', resolve); }
+  try {
+    var root = vs.workspace.workspaceFolders[0].uri.fsPath;
+    at.equal(pa.relative(process.env.CODERUN_TEST_WORKSPACE, root), '');
+    at.equal(vs.workspace.isTrusted, true);
+    at.deepEqual(fs.readdirSync(root), ['fixture.txt']);
+    var extension = vs.extensions.getExtension('Bala-Siva-Ganesh.ai-agent');
+    at.equal(pa.relative(extension.extensionPath, pa.resolve(__dirname, '../..')), '');
+    await new Promise(listen);
+    var defaults = await import('../../src/extension/agents/config/constants.js');
+    defaults.PROVIDER_DEFAULTS.ollama.baseUrl = 'http://127.0.0.1:' + server.address().port + '/v1';
+    await vs.workspace.getConfiguration('coderun').update('baseUrl', defaults.PROVIDER_DEFAULTS.ollama.baseUrl, vs.ConfigurationTarget.Global);
+    await vs.workspace.getConfiguration('coderun').update('model', 'fixture', vs.ConfigurationTarget.Global);
+    await extension.activate();
+    record('VS Code ' + vs.version + ' extension ' + extension.packageJSON.version);
+    await vs.commands.executeCommand('coderun.openPanel');
+    await verify(root, { provider: 'ollama', model: 'fixture', baseUrl: 'http://127.0.0.1:' + server.address().port, contextWindow: 32768, toolLoading: 'full' });
+    await panel();
+    record('PASS live host');
+  } catch (error) {
+    record(error.stack);
+    throw error;
+  } finally {
+    server.close();
+  }
+}
+
+module.exports = { run };

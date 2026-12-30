@@ -1,10 +1,10 @@
-# CodeRun AI Agent v2.1.0 🚀
+# CodeRun AI Agent v2.1.1 🚀
 
 <p align="center">
   <img src="./icons/logo.png" width="480" alt="CodeRun Logo"/>
 </p>
 
-[![Version](https://img.shields.io/badge/version-v2.1.0-blue.svg)](https://github.com/nbsgr/coderun-agent)
+[![Version](https://img.shields.io/badge/version-v2.1.1-blue.svg)](https://github.com/nbsgr/coderun-agent)
 [![VS Code Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code&label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![VS Code Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![Documentation](https://img.shields.io/badge/Documentation-GitHub%20Pages-blue?logo=github&logoColor=white)](https://nbsgr.github.io/coderun-agent/)
@@ -141,26 +141,28 @@ CodeRun provides dedicated one-click copy buttons across conversation messages, 
 
 Open the workflow menu beside permissions and choose **Plan** to investigate a project. Use the arrow keys to switch options, Enter to select and Escape to close. Image and video generation require **Act**. Switching to Plan preserves your draft. CodeRun can inspect files, ask questions, maintain a checklist, delegate research and read public HTTPS URLs. Plan blocks commands, edits, media generation and executable hooks even with Full Access. In idle Act, use **Project Hooks → Plan · MCP research access** to allow a trusted read-only MCP tool until it reconnects.
 
-Review the draft in the composer. Use **Request changes** to send feedback or **Start Act** to run the reviewed revision in this chat. You can switch the model at the top before starting. **Act** is the default and uses your selected permission level. Both selectors lock during the run, including background subagents.
+Review the draft in the composer. Use **Request changes** to send feedback or **Start Act** to run the reviewed revision in this chat. You can switch the model at the top before starting. **Act** is the default and uses your selected permission level. Both selectors lock during the run, including background subagents. The completed plan disappears from the composer after 10 seconds, when you send another message, or when you select ×. Expand the completed plan in the final reply to review it later. If you stop Act, use Resume Act to retry the approved revision. Sending a separate message starts independent work in the same chat.
 
 In Act, try “Format Python files with Ruff after edits and run pytest before completing a task.” Review each proposed executable, argument, trigger and file filter. For example, use `afterFileEdit`, executable `ruff`, separate arguments `format` and `${file}`, and include `**/*.py`. Use `beforeAgentFinish` with `python` and arguments `-m` and `pytest` to check completion.
 
-Open **⚡ Project Hooks** to filter, edit, preview, run once, disable, import, export or inspect results. Definitions live in `.coderun/hooks.json` in the workspace folder. Approvals stay local to VS Code. Imports start disabled. Changed commands require review even under Full Access. Only the main agent in Act can propose changes. Approved hooks run automatically in trusted workspaces, including matching subagent events.
+Open **⚡ Project Hooks** to filter, edit, preview, run once, disable, import, export or inspect results. Definitions live in `.coderun/hooks.json` in the workspace folder. Approvals stay local to VS Code. Imports start disabled. In trusted Act chats, Full Access lets the main agent create, update, enable, disable, delete and test hooks without asking. Other modes show the exact proposal for review. The dashboard uses a VS Code confirmation. Each reply with hooks has one expandable **Hook executions** section in chat history. Runs appear in start order and update in place. Continue adds to the same section. Expand it to see triggers, duration, exit codes and output. External changes to hook definitions invalidate their local approval. Only the main agent in Act can propose changes. Approved hooks run automatically in trusted workspaces, including matching subagent events.
 
-Triggers cover Act, agent and subagent runs, tool calls, file creation, edits and deletion, errors and cancellation. File events follow CodeRun file tools. Terminal and external edits do not trigger a filesystem watcher. Plan events are internal. Use `list_hook_events` for exact names. Failures support `ignore`, `warn`, `block`, `retry` once or `ask`. A failing pre-completion check can return feedback to the agent. A later hook cannot reverse a completed operation.
+Preview resolves arguments without executing the command. Run once asks for approval of those exact arguments and leaves disabled hooks disabled. If the definition changes during review, start a new preview. Subagents can inspect hooks and logs but cannot create, change or test hooks.
+
+Triggers cover Act, agent and subagent runs, tool calls, file creation, edits and deletion, errors and cancellation. File events follow CodeRun file tools. Terminal and external edits do not trigger a filesystem watcher. Plan events are internal. Use `list_hook_events` for exact names. Failures support `ignore`, `warn`, `block`, `retry` once or `ask`. A failing pre-completion check can return feedback to the agent. A later hook cannot reverse a completed operation. Hooks for one event run in order. Concurrent file hooks wait for earlier hooks on the same file in this Extension Host. The chat dropdown shows queued and running hooks and keeps failures visible after other hooks finish. Stop cancels active and queued work. Approved cancellation hooks share a five-second cleanup window and run without retries or prompts.
 
 Commands run with your local account permissions. Review scripts and their dependencies before approval. File undo covers a checkpointed target only. Other effects of commands can persist. Avoid printing secrets. The local log retains up to 100 results with bounded output.
 
 ### Chat permissions and the input box
 
-Choose a mode beside the attachment button before sending a message. The mode stays locked while the agent or a background subagent is running. Once they finish, you can change it for the next message in the same chat.
+Select Plan or Act, then choose a permission level from the shield menu before sending a message. The mode stays locked while the agent or a background subagent is running. Once they finish, you can change it for the next message in the same chat.
 
 | Mode | What runs without a prompt | What asks first |
 | --- | --- | --- |
-| Ask First (default) | Questions, spoken updates, time checks, chat plans, tool discovery and checking or waiting for existing subagents | Other tools, including file reads |
-| Auto Read | Ask First actions plus ordinary workspace reads | Edits, commands, MCP calls and sensitive paths |
+| Ask First (default) | Questions, spoken updates, time checks, chat plans, hook event discovery, tool discovery and checking or waiting for existing subagents | Other tools, including file reads |
+| Auto Read | Ask First actions plus ordinary workspace reads, hook lists and hook logs | Edits, commands, MCP calls and sensitive paths |
 | Auto Edit | Auto Read actions plus ordinary file writes, edits, patches and folder creation | Deletions, commands, MCP calls and sensitive paths |
-| Full Access | All enabled tools, including terminal commands and MCP calls | Separate VS Code and operating system prompts can still appear |
+| Full Access | All tools allowed by the workflow, including terminal commands and MCP calls in Act | Hook changes and one-time runs are automatic. VS Code and operating system prompts can still appear |
 
 For example, Auto Edit can update `src/app.js` without asking. Editing `package.json`, reading `.env`, running tests and starting a subagent still require approval. Checking an existing subagent’s status runs directly.
 
@@ -218,8 +220,8 @@ The animated border surrounds the message and its controls while the agent works
 
 ### 📊 Monotonic Token Tracking & Context Budgeting
 *   **Base** includes agent instructions and tool definitions, including MCP tools, before your message. CodeRun uses provider token counts where available and marks estimates with ~.
-*   **Context** shows the share of the current model window in use. **Session** adds usage across requests, so it can exceed the window size.
-*   **Cache-hit** shows the share of input tokens the provider reported as reused. **NONE** means no report. **Last** shows an earlier report from this provider in this chat. A reported zero appears as **0%**.
+*   **Context** shows the share of the current model window in use. Open Session Info to see cumulative token totals across requests.
+*   **Cache-hit** updates per request when the provider reports reused input tokens. Some providers send counts only at completion. While waiting, the footer labels the previous percentage as (last). **NONE** means no report. **Last** shows an earlier report from this provider in this chat. A reported zero appears as **0%**.
 *   Open the usage bar and select **Compact Conversation** to reduce what goes into future requests. A progress indicator runs during manual and automatic compaction. Expand the result to review the changes. The saved transcript stays intact.
 *   **Dynamic Context Limit Discovery & Conservative `32K` Fallback:** Automatically reads `contextLength`, `num_ctx`, `maxInputTokens`, and provider metadata (`context_length`, `context_window`, `input_token_limit`, `max_input_tokens`, plus Ollama live `/api/ps` and `/api/show` lookup) alongside ordered family rules (`8K`–`1M`). Unknown named models without explicit window metadata log a one-time `[CONTEXT]` warning and default to a conservative **`32768`-token (`32K`) window** (override by setting `contextLength` / `num_ctx` in model settings). Pre-flight budgeting drives turn-boundary auto-compaction (`80%` → `50%`) and emergency in-loop protection (`92%`).
 *   **Clean Session Info Popover:** Click the token badge anytime to inspect **Total Consumed**, **Input Consumed**, **Output Consumed**, **API Requests**, **Session Duration**, and trigger 1-click **Compact Conversation** (the cumulative Context Window bar/percentage UI section is intentionally hidden via `.cr-usage-context-section` while underlying state & pre-flight budgeting remain active).
@@ -266,7 +268,7 @@ The animated border surrounds the message and its controls while the agent works
 *   **Environment Isolation & Unbuffered Stdio:** Python MCP servers run in an isolated environment with automatic `PYTHONUNBUFFERED=1` and `PYTHONIOENCODING=utf-8` injection, preventing stdio buffer stalls on Windows, macOS, and Linux.
 *   **Actionable Missing Module Guidance:** If a Python module is not installed, CodeRun intercepts stderr and surfaces an immediate, actionable tip (e.g. `pip install <package>`, `uvx <package>`, or path to local script) right in the UI.
 *   **Zero-Config Browser Automation:** Embedded system browser discovery automatically locates installed Google Chrome, Microsoft Edge, Brave, or Chromium binaries across Windows, macOS, and Linux — no manual browser installation needed.
-*   **Custom & Agent-Managed MCP Servers:** Register custom stdio, SSE, or HTTP MCP servers from the MCP UI panel, or let the agent inspect, verify packages (`check_mcp_package`), ask scope & permission (`install_mcp_package` global vs isolated), connect (`add_mcp_server`), list (`list_mcp_servers`), and remove (`remove_mcp_server`) servers dynamically.
+*   **Custom & Agent-Managed MCP Servers:** Register custom stdio, SSE, or HTTP MCP servers from the MCP UI panel, or let the agent inspect, verify packages (`check_mcp_package`), install missing packages (`install_mcp_package` defaults to isolated in Full Access unless you specify a scope), connect (`add_mcp_server`), list (`list_mcp_servers`), and remove (`remove_mcp_server`) servers dynamically.
 
 ### 🤖 Autonomous Subagent Workers & Multi-Agent Delegation
 *   **Hierarchical Task Delegation:** Spawn child AI agents with `spawn_subagent` to tackle independent subtasks (architecture planning, code generation, test verification, security review) concurrently or synchronously.
@@ -488,8 +490,8 @@ Install **"CodeRun AI Agent"** via the Extensions view (`Ctrl+Shift+X`) in VS Co
 code --install-extension Bala-Siva-Ganesh.ai-agent
 # Or install from local VSIX:
 # From the source checkout, verify the locally packaged archive before installing it.
-npm run verify:vsix -- ai-agent-2.1.0.vsix
-code --install-extension ai-agent-2.1.0.vsix
+npm run verify:vsix -- ai-agent-2.1.1.vsix
+code --install-extension ai-agent-2.1.1.vsix
 ```
 
 ### 2. Development Setup (From Source)
@@ -523,6 +525,8 @@ node scripts/compareCompactionEngines.js
 ---
 
 ## 🧪 Verification, Test Suites & Known Limitations
+
+On Windows with VS Code and Node.js installed, run `npm run test:live` separately. It launches an isolated Extension Host in a temporary workspace, exercises Plan and Act with all four permission modes, and checks the hooks dashboard. A local HTTP fixture supplies model replies. The test checks file writes and live cache percentages across a tool call. It runs temporary Node.js hooks to verify concurrent execution, failure reporting and cancellation. Native approval dialogs and real provider responses still need manual checks.
 
 The [regression runner](test/runAllTests.js) reports completed suites and fails on unmatched filters. Run `npm run test:all` for lint, the 22 unit suites and the integration tests. See [history reliability](docs/history-reliability.md) for storage changes, verification and remaining limits.
 

@@ -1,3 +1,5 @@
+import * as mi from '../../src/extension/tools/mcp/installMcpPackage.js';
+import * as te from '../../src/extension/tools/toolExecutor.js';
 import * as mn from '../../src/UI/manager/models/chatModelNotice.js';
 import * as he from '../../src/extension/manager/hooks/hookExecutor.js';
 import * as al from '../../src/extension/manager/agent/runAgentLoop.js';
@@ -32,6 +34,7 @@ function fixture(t) {
   var ctx = { sessionId: root, workspace: root, sendEvent, events, context };
   async function confirm(title, opts, label) {
     at.equal(opts.modal, true);
+    if (ctx.review) await ctx.review(opts.detail);
     return ctx.reject ? undefined : label;
   }
   t.mock.method(vs.window, 'showWarningMessage', confirm);
@@ -51,10 +54,126 @@ async function call(ctx, name, args) {
   return result;
 }
 
+// Check every advertised tool without executing arbitrary project commands.
+async function fullAccessCatalog(t) {
+  var ctx = fixture(t);
+  var parent = ctx.sessionId;
+  var child = parent + '-child';
+  at.ok(pm.setPermissionMode(parent, 'fullAccess'));
+  var release = pm.reserveMode(parent, null, child);
+  var args = { package_name: 'fixture', ecosystem: 'npm' };
+  try {
+    for (var id of [parent, child]) {
+      at.match(pm.permissionPrompt(id), /Full Access/);
+      var definitions = tr.getDefinitions({ agentType: id === child ? 'subagent' : 'root', modelModality: 'image' });
+      at.ok(definitions.length > 30);
+      for (var definition of definitions) {
+        var name = definition.function.name;
+        at.equal(pm.toolPolicy(id, name, {}, ctx.workspace), 'allow', name);
+      }
+    }
+    at.equal(pm.toolPolicy(child, 'install_mcp_package', args, ctx.workspace), 'deny');
+    // Only inspect the first action. No installer or network request runs.
+    for (var scope of [undefined, 'global', 'isolated']) {
+      var generator = mi.installMcpPackageTool({ ...args, scope }, ctx);
+      var first = await generator.next();
+      await generator.return();
+      at.equal(first.value.type, 'action');
+      at.ok(first.value.message.endsWith('(' + (scope || 'isolated') + ')'));
+    }
+    vs.workspace.isTrusted = false;
+    at.equal(pm.permissionPrompt(parent), '');
+    at.equal((await mi.installMcpPackageTool(args, ctx).next()).value.success, false);
+  } finally {
+    vs.workspace.isTrusted = true;
+    release();
+  }
+  pm.setPermissionMode(parent, 'askFirst');
+  at.equal(pm.permissionPrompt(parent), '');
+  at.equal((await mi.installMcpPackageTool(args, ctx).next()).value.success, false);
+}
+
+ts.test('Full Access applies to the main and child catalogs and defaults missing MCP scope to isolated', fullAccessCatalog);
+
+async function chatHookReview(t) {
+  var ctx = fixture(t);
+  var reviews = [];
+  var accepted = true;
+  function review(name, proposal) {
+    reviews.push(proposal);
+    return accepted;
+  }
+  async function run(name, args) {
+    var tc = { id: 'hook-review-' + reviews.length, function: { name, arguments: JSON.stringify(args) } };
+    return te.executeSingleToolCall(ctx.workspace, ctx.sessionId, 1, ctx.sendEvent, review, '', [], { config: {} }, tc, 0);
+  }
+  pm.ensurePermissionMode(ctx.sessionId);
+  var created = await run('create_hook', { event: 'beforeAgentFinish', name: 'Validate', command: 'node', args: ['--version'] });
+  at.ok(created.result.success, created.result.message);
+  at.equal(reviews.length, 1);
+  at.equal(reviews[0].definition.proposed.command, 'node');
+  var hook = hs.read(ctx.workspace)[0];
+  at.ok(hs.approved(ctx.workspace, hook));
+  accepted = false;
+  await run('update_hook', { hookId: hook.id, changes: { name: 'Rejected' } });
+  at.equal(reviews.length, 2);
+  at.equal(reviews[1].definition.previous.name, 'Validate');
+  at.equal(hs.read(ctx.workspace)[0].name, 'Validate');
+  for (var mode of ['autoRead', 'autoEdit']) {
+    pm.setPermissionMode(ctx.sessionId, mode);
+    accepted = true;
+    var before = reviews.length;
+    var change = await run('update_hook', { hookId: hook.id, changes: { name: mode } });
+    at.ok(change.result.success);
+    at.equal(reviews.length, before + 1);
+    at.equal(reviews.at(-1).definition.proposed.name, mode);
+  }
+  pm.setPermissionMode(ctx.sessionId, 'fullAccess');
+  accepted = false;
+  var count = reviews.length;
+  for (var [name, args] of [
+    ['list_hook_events', {}], ['list_hooks', {}], ['get_hook_logs', {}],
+    ['update_hook', { hookId: hook.id, changes: { name: 'Automatic' } }],
+    ['test_hook', { hookId: hook.id }], ['test_hook', { hookId: hook.id, dryRun: false }],
+    ['disable_hook', { hookId: hook.id, duration: 'current_task' }],
+    ['disable_hook', { hookId: hook.id }], ['enable_hook', { hookId: hook.id }],
+    ['delete_hook', { hookId: hook.id }],
+    ['create_hook', { event: 'beforeAgentFinish', name: 'New hook', command: 'node', args: ['--version'] }]
+  ]) {
+    var action = await run(name, args);
+    at.ok(action.result.success, name + ' ' + action.result.message);
+    at.equal(reviews.length, count, name);
+  }
+  var saved = hs.read(ctx.workspace);
+  at.equal(saved.length, 1);
+  at.equal(saved[0].name, 'New hook');
+  at.ok(hs.approved(ctx.workspace, saved[0]));
+  at.equal(vs.window.showWarningMessage.mock.callCount(), 0);
+}
+
+ts.test('Hook management reviews the exact proposal once in chat', chatHookReview);
+
 async function workflows(t) {
   var ctx = fixture(t);
   var id = ctx.sessionId;
   var child = id + '-child';
+  var other = id + '-stopped';
+  wm.change(other, 'plan');
+  wm.draft(other, 'Retain the original approval');
+  wm.change(other, 'act', 1);
+  at.equal(wm.begin(other, 2), false);
+  at.equal(wm.begin(other, 1), true);
+  at.equal(wm.begin(other, undefined, true), true);
+  at.equal(wm.pendingPlan(other).revision, 1);
+  wm.initialize(ctx.context);
+  at.ok(wm.pendingPlan(other));
+  at.equal(wm.begin(other), true);
+  at.equal(wm.complete(other), undefined);
+  at.doesNotMatch(wm.prompt(other), /Retain the original/);
+  wm.change(other, 'plan');
+  wm.draft(other, 'Independent task');
+  at.equal(wm.state(other).revision, 2);
+  at.equal(wm.change(other, 'act', 1), false);
   at.equal(wm.state(id).workMode, 'act');
   wm.change(id, 'plan');
   wm.draft(id, 'first');
@@ -138,7 +257,8 @@ async function files(t) {
   fs.writeFileSync(source, 'before');
   var hook = await hm.manage('create_hook', { name: 'format', command: process.execPath, event: 'afterFileEdit',
     args: ['-e', 'require("fs").appendFileSync(process.argv[1], " formatted")', '${file}'],
-    include: ['**/*.js'], exclude: ['vendor/**'] }, ctx);
+    include: ['**/*.{js,jsx,ts,tsx,css,scss,html,md,yml,yaml}'], exclude: ['vendor/**'] }, ctx);
+  await hd.dispatch(hook.event, { ...ctx, file: pa.join(ctx.workspace, 'skip.txt') });
   await hd.dispatch(hook.event, { ...ctx, file: pa.join(ctx.workspace, 'vendor', 'other.js') });
   at.equal(ctx.events.length, 0);
   async function* invoke() {
@@ -253,6 +373,14 @@ async function handoff(t) {
   at.match(requests[1].messages[0].content, /Approved plan revision 1[\s\S]*Review parser/);
   at.match(JSON.stringify(requests[1].tools), /"name":"write_file"/);
   at.equal(wm.state(id).completed, true);
+  at.deepEqual(last.completedPlan, { revision: 1, text: 'Review parser and verify fixtures.' });
+  at.ok(wm.state(id).completedAt > 0);
+  at.equal(wm.complete(id), undefined);
+  wm.dismiss(id, 2);
+  at.ok(!wm.state(id).dismissed);
+  wm.dismiss(id, 1);
+  at.ok(wm.state(id).dismissed);
+  at.equal(wm.state(id).approved, last.completedPlan.text);
   at.equal(hs.logs(ctx.workspace).length, 1);
   wm.change(id, 'plan');
   var release = pm.reserveMode(id);
@@ -305,10 +433,13 @@ async function automatic(t) {
   }
   await run(success);
   await run(failed);
+  async function* rejected() { yield { type: 'tool_result', status: 'failed' }; }
+  await run(rejected);
   await at.rejects(run(thrown), /handler failure/);
   var logs = hs.logs(ctx.workspace);
-  at.equal(logs.length, 3);
-  at.equal(logs[2].event, 'afterToolCall');
+  at.equal(logs.length, 4);
+  at.equal(logs[3].event, 'afterToolCall');
+  at.equal(logs[2].event, 'onToolError');
   at.equal(logs[1].event, 'onToolError');
   at.equal(logs[0].event, 'onToolError');
   var rows = hs.read(ctx.workspace);
@@ -350,3 +481,128 @@ async function permissionMatrix(t) {
 ts.test('Plan preserves media drafts and refuses insecure research redirects', media);
 ts.test('Hook dispatch covers legacy and thrown tool results and rechecks queued approvals', automatic);
 ts.test('Both workflows retain all four permissions for directly spawned subagents', permissionMatrix);
+
+async function manualReview(t) {
+  var ctx = fixture(t);
+  var hook = await hm.manage('create_hook', { name: 'one time', event: 'beforeAgentFinish', enabled: false,
+    command: process.execPath, args: ['-e', 'console.log(process.argv[1])', '${timestamp}'] }, ctx);
+  var reviewed;
+  function delay(resolve) { setTimeout(resolve, 25); }
+  async function inspect(detail) {
+    reviewed = JSON.parse(detail.slice(detail.indexOf('\n') + 1)).args[2];
+    await new Promise(delay);
+  }
+  ctx.review = inspect;
+  var request = { hookId: hook.id, dryRun: false };
+  var result = await hm.manage('test_hook', request, ctx);
+  at.equal(result.output.trim(), reviewed);
+  at.equal(hs.approved(ctx.workspace, hook), false);
+  function remove() {
+    hs.write(ctx.workspace, [], JSON.stringify(hs.read(ctx.workspace)));
+  }
+  ctx.review = remove;
+  var stale = await hm.manage('test_hook', request, ctx);
+  at.equal(stale.status, 'failed');
+  at.match(stale.output, /changed during review/);
+}
+
+ts.test('One-time hooks keep reviewed arguments and reject removal during approval', manualReview);
+
+async function concurrentHooks(t) {
+  var ctx = fixture(t);
+  var first = pa.join(ctx.workspace, 'first.js');
+  var second = pa.join(ctx.workspace, 'second.js');
+  fs.writeFileSync(first, '');
+  fs.writeFileSync(second, '');
+  var hook = await hm.manage('create_hook', { name: 'format', event: 'afterFileEdit', command: process.execPath,
+    args: ['-e', 'setTimeout(require("fs").appendFileSync, 150, process.argv[1], process.argv[2])', '${file}', '${agentName}'] }, ctx);
+  var abort = new AbortController();
+  var firstRun = he.run(hook, { ...ctx, file: first, agentName: 'A' });
+  var pending = he.run(hook, { ...ctx, file: first, agentName: 'B', signal: abort });
+  var third = he.run(hook, { ...ctx, file: first, agentName: 'C' });
+  var independent = he.run(hook, { ...ctx, file: second, agentName: 'D' });
+  await Promise.resolve();
+  abort.abort();
+  var results = await Promise.all([firstRun, pending, third, independent]);
+  at.equal(results[1].status, 'cancelled');
+  at.equal(fs.readFileSync(first, 'utf8'), 'AC');
+  at.equal(fs.readFileSync(second, 'utf8'), 'D');
+  var runs = new Set();
+  var active = new Set();
+  var peak = 0;
+  for (var event of ctx.events) {
+    var row = event.hook;
+    if (row.status === 'queued') continue;
+    if (row.status === 'running') {
+      at.ok(!active.has(row.target));
+      active.add(row.target);
+      peak = Math.max(peak, active.size);
+    } else {
+      if (row.status !== 'cancelled') active.delete(row.target);
+      runs.add(row.executionId);
+    }
+  }
+  at.equal(active.size, 0);
+  at.equal(peak, 2);
+  at.equal(runs.size, 4);
+  hs.initialize(ctx.context);
+  at.equal(hs.logs(ctx.workspace).length, 4);
+}
+
+async function failurePolicies(t) {
+  var ctx = fixture(t);
+  var failed = { name: 'fail', event: 'afterToolCall', command: process.execPath,
+    args: ['-e', 'process.exit(7)'], onFailure: 'block' };
+  await hm.manage('create_hook', failed, ctx);
+  var calls = 0;
+  async function* invoke() {
+    calls++;
+    yield { type: 'tool_result', success: true };
+  }
+  for await (var result of hd.around('sample', {}, ctx, invoke)) {
+    at.ok(result.hookBlocked && result.toolCompleted);
+    at.match(result.message, /already completed.*exit 7/);
+  }
+  at.equal(calls, 1);
+  var retry = await hm.manage('create_hook', { ...failed, event: 'beforeAgentFinish', onFailure: 'retry',
+    args: ['-e', 'var fs=require("fs");if(!fs.existsSync("attempt")){fs.writeFileSync("attempt","1");process.exit(3)}'] }, ctx);
+  await hd.finish(ctx);
+  var rows = hs.logs(ctx.workspace, { hookId: retry.id });
+  at.equal(rows.length, 2);
+  at.equal(rows[0].status, 'passed');
+  at.equal(rows[0].retryOf, rows[1].executionId);
+  var ask = await hm.manage('create_hook', { ...failed, event: 'beforeAgentStart', onFailure: 'ask' }, ctx);
+  var controller = new AbortController();
+  function pending() {}
+  function waitForReview() {
+    controller.abort();
+    return new Promise(pending);
+  }
+  t.mock.method(vs.window, 'showWarningMessage', waitForReview);
+  await hd.dispatch(ask.event, { ...ctx, signal: controller.signal });
+  at.equal(hs.logs(ctx.workspace)[0].code, 7);
+}
+
+async function stopHooks(t) {
+  var ctx = fixture(t);
+  var args = { name: 'stop', event: 'beforeAgentFinish', command: process.execPath,
+    args: ['-e', 'setTimeout(process.exit, 10000)'], onFailure: 'retry' };
+  await hm.manage('create_hook', args, ctx);
+  await hm.manage('create_hook', { ...args, name: 'must not start', args: ['--version'] }, ctx);
+  var controller = new AbortController();
+  ctx.signal = controller;
+  function stop() { controller.abort(); }
+  setTimeout(stop, 150);
+  await hd.finish(ctx);
+  var rows = hs.logs(ctx.workspace);
+  at.equal(rows.length, 1);
+  at.equal(rows[0].status, 'cancelled');
+  at.equal(rows[0].name, 'stop');
+  var cleanup = await hm.manage('create_hook', { ...args, event: 'onAgentCancel', args: ['-e', 'process.exit(3)'] }, { ...ctx, signal: null });
+  await hd.cancel(ctx);
+  at.equal(hs.logs(ctx.workspace, { hookId: cleanup.id }).length, 1);
+}
+
+ts.test('Concurrent hooks isolate files and remove cancelled waiters without losing logs', concurrentHooks);
+ts.test('Post-tool failures preserve side effects, retry once and release pending questions on stop', failurePolicies);
+ts.test('Abort cancels the process and suppresses retries and remaining hooks', stopHooks);

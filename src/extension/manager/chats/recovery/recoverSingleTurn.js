@@ -1,6 +1,7 @@
 // ==========================================
 // ISOLATED CHECKSUM VERIFIED TURN RECOVERY
 // ==========================================
+import * as hr from '../hookHistory.js';
 import * as lj from '../../../repository/chats/journal/listTurnJournals.js';
 import * as re from '../../../repository/chats/journal/readTurnEvents.js';
 import * as ev from './recoverEvent.js';
@@ -22,8 +23,19 @@ export async function recoverSingleTurn(context, save, file) {
     // Append after reconciliation so a failed turn never owns pending tool results.
     if (state.failure) state.messages.set(state.failure.msgId, state.failure);
     records = Array.from(state.messages.values());
-    if (records.length) {
-      var result = await save({ conversationId: state.id, delta: { upsertMessages: records } }, null, context);
+    var updates = records.slice();
+    if (state.hooks?.size) {
+      // A continuation owns an existing prompt. Never echo its partial patch as a new message.
+      var prompt = state.messages.get(state.hookPromptId);
+      var patch = prompt || { role: 'user', msgId: state.hookPromptId };
+      for (var row of state.hooks.values()) {
+        if (['queued', 'running'].includes(row.status)) row.status = 'interrupted';
+      }
+      patch.hookRuns = hr.merge(patch.hookRuns, Array.from(state.hooks.values()));
+      if (!prompt) updates.push(patch);
+    }
+    if (updates.length) {
+      var result = await save({ conversationId: state.id, delta: { upsertMessages: updates } }, null, context);
       if (!result.ok || result.conflicts?.length) throw new Error('Unresolved history recovery for ' + state.id);
       for (var assignment of result.seqAssigns || []) {
         if (state.messages.has(assignment.msgId)) state.messages.get(assignment.msgId).seq = assignment.seq;

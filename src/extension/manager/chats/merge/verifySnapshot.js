@@ -1,3 +1,4 @@
+import * as hr from '../hookHistory.js';
 // ==========================================
 // REJECT STALE OR DESTRUCTIVE CHAT SNAPSHOTS
 // ==========================================
@@ -46,6 +47,7 @@ export function verifySnapshot(stored, incoming, options) {
         (previous.role === 'user' && !ut.isDeepStrictEqual(previous.content, next.content))) {
       throw new Error('Conflicting conversation snapshot. Reload before saving changes.');
     }
+    if (previous.hookRuns) next.hookRuns = hr.merge(previous.hookRuns, next.hookRuns);
     if (previous.role === 'tool' && previous.result && next.result) {
       next.result = Object.assign({}, previous.result, next.result);
     }

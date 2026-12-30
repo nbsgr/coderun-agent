@@ -1,3 +1,5 @@
+import * as hp from '../hooks/hookProgress.js';
+import * as pl from '../permissions/completedPlan.js';
 // chatHistoryLoader.js
 // Replays persisted user, assistant, thinking, tool, terminal, diff, checkpoint, and plan messages.
 // Pure functions, traditional function declarations only.
@@ -108,7 +110,7 @@ function collapseNonRunningDetails(rootEl) {
   var allDetails = rootEl.querySelectorAll('details');
   for (var i = 0; i < allDetails.length; i++) {
     var detEl = allDetails[i];
-    if (detEl.classList && (detEl.classList.contains('cr-checkpoint-bubble') || detEl.classList.contains('cr-diff-details'))) {
+    if (detEl.classList && (detEl.classList.contains('cr-hook-progress') || detEl.classList.contains('cr-checkpoint-bubble') || detEl.classList.contains('cr-diff-details'))) {
       continue;
     }
     if (detEl.dataset && detEl.dataset.status === 'running') {
@@ -347,6 +349,7 @@ function renderBotMessagesSliceIntoBody(chatCtx, body, targetListContainer, botM
           }
         }
       }
+      pl.appendHistory(body, m.completedPlan);
     } else if (m.role === 'tool' && m.tool_name === 'subagent_response' && !matchedToolMsgSet[mi]) {
       var standaloneSrRes = m.result || { content: m.content || '', output: m.content || '', success: true };
       var standaloneStatus = standaloneSrRes.outcomeStatus
@@ -360,6 +363,10 @@ function renderBotMessagesSliceIntoBody(chatCtx, body, targetListContainer, botM
       var srCardKey = 'card_sr_' + (m.tool_call_id || mi) + '_' + Date.now();
       var srCard = tx.appendToolCard(chatCtx.S, targetListContainer, body, srCardKey, 'subagent_response', standaloneArgs, standaloneStatus, standaloneSrRes);
       if (srCard) srCard.open = false;
+    }
+    if (turnState.hooks?.length && turnState.anchor === m.msgId) {
+      hp.render(body, turnState.hooks);
+      turnState.hooks = null;
     }
   }
 }
@@ -417,7 +424,9 @@ function renderMessagesSliceIntoContainer(chatCtx, sliceMessages, targetListCont
       }
     }
 
-    if (turn.botMessages && turn.botMessages.length) {
+    turnState.hooks = hp.rowsFor(turn.user, chatCtx.convId);
+    turnState.anchor = turnState.hooks[0]?.afterMessage;
+    if (turn.botMessages.length || turnState.hooks.length) {
       msgIndexTracker += turn.botMessages.length;
       for (var smi = 0; smi < turn.botMessages.length; smi++) {
         var seqM = turn.botMessages[smi];
@@ -427,6 +436,11 @@ function renderMessagesSliceIntoContainer(chatCtx, sliceMessages, targetListCont
         }
       }
       var body = cb.appendBotWrapper(targetListContainer);
+      hp.bindTurn(body, turn.user, chatCtx.convId);
+      if (turnState.hooks.length && !turnState.anchor) {
+        hp.render(body, turnState.hooks);
+        turnState.hooks = null;
+      }
       var combinedBotResponse = extractCombinedAssistantTextForTurn(turn.botMessages);
       var matchedToolMsgSet = {};
       var turnToolRespMap = buildTurnToolResponseMap(turn.botMessages);
@@ -443,6 +457,7 @@ function renderMessagesSliceIntoContainer(chatCtx, sliceMessages, targetListCont
         turnState
       );
 
+      hp.render(body, turnState.hooks);
       var tail = turn.botMessages.at(-1);
       if (tail?.turnError && tail.error) {
         cb.appendBotCopyButton(body, combinedBotResponse || tail.error, tail.timestamp);

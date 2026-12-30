@@ -11,6 +11,8 @@ export function trackTurnHistory(state, event) {
     var msg = event.messages[i];
     if (msg.role === 'user') break;
     if (!msg.msgId || (msg.role !== 'assistant' && msg.role !== 'tool')) continue;
+    // Continue reuses the user prompt, but provider iteration numbers restart at one.
+    if (state.priorIds?.has(msg.msgId)) continue;
     if (msg.role === 'tool') {
       var raw = state.journal.manifest.results.get(msg.tool_call_id);
       if (raw && msg.result?.status !== 'pending') {

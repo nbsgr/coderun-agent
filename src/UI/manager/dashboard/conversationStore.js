@@ -37,6 +37,7 @@ export function saveStateToVscode() {
     try {
       // Persist compact UI layout state only; full conversations reside solely on extension host storage (PR C)
       window.VSCODE_API.setState({
+        openHookTurns: window.VSCODE_API.getState?.()?.openHookTurns,
         sidebarOpen: ds.state.sidebarOpen,
         sidebarWidth: ds.state.sidebarWidth,
         activeConversationId: ds.state.activeConversationId,

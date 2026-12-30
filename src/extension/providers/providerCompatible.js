@@ -1,3 +1,4 @@
+import * as cu from './cacheRead.js';
 import * as endpoint from './providerEndpoint.js';
 import * as af from './appendChatFiles.js';
 import * as cf from './cloudflareImages.js';
@@ -538,11 +539,7 @@ function parseChunk(data) {
     } else if (compPromptTok !== null && compOutputTok !== null) {
       result.usage.total_tokens = compPromptTok + compOutputTok;
     }
-    var compCachedInputTokens = data.usage.input_tokens_details?.cached_tokens ?? data.usage.cached_input_tokens ??
-      data.usage.cache_read_input_tokens ?? data.usage.prompt_cache_hit_tokens;
-    if (data.usage.prompt_tokens_details && typeof data.usage.prompt_tokens_details.cached_tokens === 'number') {
-      compCachedInputTokens = data.usage.prompt_tokens_details.cached_tokens;
-    }
+    var compCachedInputTokens = cu.tokens(data.usage);
     if (Number.isFinite(compCachedInputTokens) && compCachedInputTokens >= 0) {
       result.usage.cached_input_tokens = compCachedInputTokens;
     }

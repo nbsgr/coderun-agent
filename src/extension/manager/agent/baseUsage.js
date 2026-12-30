@@ -63,7 +63,7 @@ export async function estimateBase(sessionId, options) {
   for (var tool of tools) {
     if (tool.function.name.startsWith('mcp__')) mcp++;
   }
-  if (messages[0]?.role === 'system') messages[0].content += wm.prompt(sessionId);
+  if (messages[0]?.role === 'system') messages[0].content += wm.prompt(sessionId) + modes.permissionPrompt(sessionId);
   var system = te.estimatePromptTokens(messages, []);
   var total = te.estimatePromptTokens(messages, tools);
   var local = { total, system, schemas: total - system, count: tools.length, mcp };

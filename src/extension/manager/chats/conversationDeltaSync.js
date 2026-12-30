@@ -1,3 +1,4 @@
+import * as hr from './hookHistory.js';
 // conversationDeltaSync.js
 // Applies host-authoritative delta upserts and explicit seq rewinds onto stored conversations without truncating history.
 // Pure functions, traditional function declarations only.
@@ -188,6 +189,7 @@ export function applyConversationDeltaToRecord(existingConv, delta) {
         ? Object.assign({}, nextMessages[matchedIdx], { content: inc.content })
         : nextMessages[matchedIdx];
       var updatedEntry = mergeDeltaMessagePreservingHostData(mergeBase, inc, convId);
+      if (inc.hookRuns) updatedEntry.hookRuns = hr.merge(mergeBase.hookRuns, inc.hookRuns);
       if (allowEdit) {
         var previous = nextMessages[matchedIdx];
         updatedEntry.content = inc.content;
@@ -200,6 +202,8 @@ export function applyConversationDeltaToRecord(existingConv, delta) {
       continue;
     }
 
+    // A late child update must not recreate a deleted or rewound prompt.
+    if (inc.hookRuns && inc.role === 'user' && !Object.hasOwn(inc, 'content')) continue;
     var clonedNew = Object.assign({}, inc);
     var assignedSeq = (incSeq > maxSeq && !Object.prototype.hasOwnProperty.call(indices.bySeq, incSeq))
       ? incSeq

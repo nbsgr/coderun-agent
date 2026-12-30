@@ -2,6 +2,7 @@
 // INSTALL MCP PACKAGE AGENT TOOL
 // ==========================================
 
+import * as mo from '../permissionModes.js';
 import * as pi from '../../mcp/mcpPackageInstaller.js';
 
 // Validate arguments for install_mcp_package
@@ -22,7 +23,7 @@ function validateInstallArgs(args) {
 
   var scope = typeof args.scope === 'string' ? args.scope.trim().toLowerCase() : '';
   if (scope !== 'global' && scope !== 'isolated') {
-    return { valid: false, error: 'Scope is required and must be "global" or "isolated". Ask the user before installing.' };
+    return { valid: false, error: 'Scope is required and must be "global" or "isolated". Use isolated by default in Full Access.' };
   }
 
   return {
@@ -33,8 +34,9 @@ function validateInstallArgs(args) {
   };
 }
 
-// Install a missing MCP package into global or isolated environment after user confirmation and permission approval
+// Install a missing MCP package into global or isolated environment under the active chat policy
 export async function* installMcpPackageTool(args, context) {
+  if (args && args.scope === undefined && mo.fullAccessActive(context?.sessionId)) args = { ...args, scope: 'isolated' };
   var parsed = validateInstallArgs(args);
   if (!parsed.valid) {
     yield {

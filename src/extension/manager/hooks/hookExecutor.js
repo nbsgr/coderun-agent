@@ -1,11 +1,13 @@
 // ==========================================
 // TRUST, APPROVAL AND EXECUTION EVIDENCE
 // ==========================================
+import * as cr from 'node:crypto';
 import * as vs from 'vscode';
 import * as fs from 'node:fs';
 import * as pa from 'node:path';
 import * as hs from '../../repository/hooks/hookStore.js';
 import * as hp from './hookProcess.js';
+import * as hq from './hookQueue.js';
 import * as et from '../../execution/executionTrace.js';
 import * as cm from '../../tools/checkpointManager.js';
 import * as wm from '../agent/workModes.js';
@@ -25,26 +27,65 @@ export function filePath(root, input) {
 
 export async function report(ctx, item) {
   var row = { ...item, root: ctx.workspace, sessionId: ctx.sessionId, timestamp: new Date().toISOString() };
-  et.recordEvent(ctx.sessionId, 'hook', row);
-  ctx.sendEvent?.({ type: 'hook_status', hook: row });
-  if (item.status !== 'running') await hs.log(row);
+  try {
+    et.recordEvent(ctx.sessionId, 'hook', row);
+  } catch (error) {
+    console.warn('[HOOK] Trace unavailable:', error.message);
+  }
+  try {
+    ctx.sendEvent?.({ type: 'hook_status', sessionId: ctx.sessionId, rootSessionId: ctx.rootSessionId || ctx.sessionId, hook: row });
+  } catch (error) {
+    console.warn('[HOOK] Progress unavailable:', error.message);
+  }
+  if (item.status !== 'running' && item.status !== 'queued') {
+    try {
+      await hs.log(row);
+    } catch (error) {
+      console.warn('[HOOK] Could not save run log:', error.message);
+    }
+  }
 }
 
-export async function run(hook, ctx, manual) {
+export async function run(hook, ctx, preview) {
+  var manual = Boolean(preview);
   if (vs.workspace.isTrusted !== true || wm.planning(ctx.sessionId)) throw new Error('Hooks require Act in a trusted workspace.');
   if (!manual && !hs.approved(ctx.workspace, hook)) throw new Error('Hook has not been approved.');
-  var args = hp.resolveArgs(hook, ctx);
-  var item = { hookId: hook.id, name: hook.name, event: hook.event, status: 'running' };
+  // Dynamic arguments must match what the user reviewed.
+  var args = manual ? preview.args : hp.resolveArgs(hook, ctx);
+  var item = { executionId: cr.randomUUID(), hookId: hook.id, name: hook.name, event: hook.event, status: 'running',
+    agentName: ctx.agentName, target: ctx.file ? pa.relative(ctx.workspace, ctx.file) : ctx.toolName };
+  if (ctx.retryOf) item.retryOf = ctx.retryOf;
+  var release;
+  if (ctx.file && !hp.stopped(ctx)) {
+    await report(ctx, { ...item, status: 'queued' });
+    release = await hq.acquire(ctx);
+  }
+  try {
+    if (hp.stopped(ctx) || (ctx.file && !release)) {
+      var cancelled = { ...item, status: 'cancelled', durationMs: 0 };
+      await report(ctx, cancelled);
+      return cancelled;
+    }
+    return await execute(hook, ctx, item, manual, args);
+  } finally {
+    release?.();
+  }
+}
+
+async function execute(hook, ctx, item, manual, args) {
   var start = Date.now();
   await report(ctx, item);
   var cp;
   var result;
   try {
+    if (ctx.file) filePath(ctx.workspace, ctx.file);
     if (ctx.file && fs.existsSync(ctx.file) && fs.statSync(ctx.file).isFile()) {
       cp = await cm.createCheckpoint(ctx.file, ctx.workspace, ctx.sessionId, 'Hook: ' + hook.name, ctx.agentId);
       if (!cp) throw new Error('Could not checkpoint hook target.');
     }
     if (vs.workspace.isTrusted !== true || wm.planning(ctx.sessionId)) throw new Error('Workspace trust or workflow changed.');
+    if (manual && !hs.unchanged(ctx.workspace, hook)) throw new Error('Hook changed during review. Preview the new version before running.');
+    if (ctx.file) filePath(ctx.workspace, ctx.file);
     if (!manual && (!hs.current(ctx.workspace, hook) || hs.paused(ctx.rootSessionId || ctx.sessionId, hook.id))) {
       if (cp) cm.deleteCheckpoint(cp);
       var skipped = { ...item, status: 'skipped', output: 'Hook changed or paused before execution.' };
@@ -58,7 +99,7 @@ export async function run(hook, ctx, manual) {
     }
   } catch (error) {
     if (cp) cm.deleteCheckpoint(cp);
-    result = { status: 'failed', output: error.message };
+    result = { status: hp.stopped(ctx) ? 'cancelled' : 'failed', output: error.message };
   }
   var row = { ...item, ...result, durationMs: Date.now() - start };
   await report(ctx, row);

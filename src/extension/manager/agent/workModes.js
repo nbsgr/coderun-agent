@@ -106,6 +106,10 @@ export function change(id, mode, revision) {
     delete next.approved;
     delete next.approvedRevision;
   }
+  if (!next.completed) {
+    delete next.completedAt;
+    delete next.dismissed;
+  }
   persist(id, next);
   return true;
 }
@@ -116,9 +120,35 @@ export function draft(id, text) {
   persist(id, { ...current, draft: text.trim(), revision: current.revision + 1 });
 }
 
-export function complete(id) {
+// A stopped approval can be resumed explicitly. Ordinary messages start independent work.
+export function begin(id, revision, continuation) {
   var current = state(id);
-  if (!parents.has(id) && current.approved && !current.completed) persist(id, { ...current, completed: true });
+  if (parents.has(id)) return false;
+  if (revision !== undefined) {
+    return Boolean(current.approved && !current.completed && current.approvedRevision === revision && current.workMode === 'act');
+  }
+  if (current.completed) dismiss(id, current.approvedRevision);
+  else if (current.approved && !continuation) persist(id, { workMode: 'act', revision: current.revision });
+  return true;
+}
+
+export function pendingPlan(id) {
+  var current = state(id);
+  if (parents.has(id) || !current.approved || current.completed) return;
+  return { revision: current.approvedRevision, text: current.approved };
+}
+
+export function complete(id) {
+  var plan = pendingPlan(id);
+  if (!plan) return;
+  persist(id, { ...state(id), completed: true, completedAt: Date.now() });
+  return plan;
+}
+
+export function dismiss(id, revision) {
+  var current = state(id);
+  if (!current.completed || current.dismissed || current.approvedRevision !== revision) return;
+  persist(id, { ...current, dismissed: true });
 }
 
 export function prompt(id) {

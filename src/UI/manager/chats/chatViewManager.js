@@ -1,3 +1,4 @@
+import * as hp from '../hooks/hookProgress.js';
 import * as wp from '../permissions/workPicker.js';
 import * as compact from './compactionStatus.js';
 // chatViewManager.js
@@ -78,8 +79,7 @@ function buildShell() {
               '<span class="cr-usage-icon">' + cx.I.database + '</span>' +
               '<span class="cr-base-usage" hidden>Base …</span>' +
               '<span class="cr-context-now" hidden></span>' +
-              '<span class="cr-usage-text">Session 0</span>' +
-              '<span class="cr-cache-hit">Cache-hit: NONE</span>' +
+              '<span class="cr-cache-hit" aria-live="polite" aria-atomic="true">Cache-hit: NONE</span>' +
             '</button>' +
             '<div class="cr-usage-card">' +
               '<div class="cr-usage-card-header">' +
@@ -161,6 +161,11 @@ export function renderChatSpace(container, conversation, options) {
     var onStreamEnd = options.onStreamEnd || cx.noop;
     var onStreamError = options.onStreamError || cx.noop;
 
+    var previousChat = window._activeChatCtx;
+    if (previousChat) {
+      clearTimeout(previousChat.planTimer);
+      previousChat.startRevision = null;
+    }
     container.innerHTML = buildShell();
 
     var msgList    = container.querySelector('.cr-msg-list');
@@ -319,7 +324,7 @@ export function renderChatSpace(container, conversation, options) {
     function onDoSendAction() { se.doSend(chatCtx); }
     function onInputKeyDown(e) { se.handleInputKeyDown(onDoSendAction, e); }
     input.addEventListener('keydown', onInputKeyDown);
-    function onSendBtnClick() { se.doSend(chatCtx); }
+    function onSendBtnClick() { se.doSend(chatCtx, chatCtx.launchRevision); }
     sendBtn.addEventListener('click', onSendBtnClick);
     if (micBtn) {
       if (typeof window.registerDictationUI === 'function') {
@@ -508,6 +513,8 @@ export function renderChatSpace(container, conversation, options) {
     }
 
     if (prevStreamCtx && prevStreamCtx.S && prevStreamCtx.S.isStreaming) {
+      S.runId = prevStreamCtx.S.runId;
+      S.lastEventSequence = prevStreamCtx.S.lastEventSequence;
       S.fullThinking = prevStreamCtx.S.fullThinking || '';
       S.thinkText = prevStreamCtx.S.thinkText || '';
       S.fullResponse = prevStreamCtx.S.fullResponse || '';
@@ -518,8 +525,9 @@ export function renderChatSpace(container, conversation, options) {
       if (Array.isArray(prevStreamCtx.permissionQueue) && prevStreamCtx.permissionQueue.length) {
         chatCtx.permissionQueue = prevStreamCtx.permissionQueue.slice();
       }
-      var reusedActiveBody = cb.findTrailingBotBody(msgList);
+      var reusedActiveBody = hp.mountedTurn(msgList, hp.lastPrompt(conversation)) || cb.findTrailingBotBody(msgList);
       S.botBody = reusedActiveBody || cb.appendBotWrapper(msgList);
+      hp.bindTurn(S.botBody, hp.lastPrompt(conversation), chatCtx.convId);
       if (reusedActiveBody && typeof reusedActiveBody.querySelector === 'function') {
         var staleFooter = reusedActiveBody.querySelector('.cr-bot-footer');
         if (staleFooter && staleFooter.parentNode) staleFooter.parentNode.removeChild(staleFooter);

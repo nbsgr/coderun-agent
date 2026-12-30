@@ -1,3 +1,4 @@
+import * as hp from '../../manager/hooks/hookProgress.js';
 import * as compact from '../../manager/chats/compactionStatus.js';
 import * as meter from '../../manager/chats/contextUsage.js';
 // chatHostController.js
@@ -14,6 +15,7 @@ import * as ck from '../../manager/diffs/checkpointRenderer.js';
 export function handleWindowMessage(event) {
   var message = event.data || {};
   var ev = message.type === 'agentEvent' ? message.event : message;
+  if (ev?.type === 'hook_status') return hp.receive(ev);
   if (ev?.type === 'compactionProgress') {
     compact.update(ev, window._chatCtxRegistry?.[ev.conversationId] || window._activeChatCtx);
     return;

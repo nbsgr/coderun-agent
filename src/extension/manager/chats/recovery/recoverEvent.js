@@ -13,6 +13,11 @@ export function recoverEvent(state, event) {
   state.manifest ||= ot.createManifest(state.id);
   ot.observeTurn(state.manifest, event.type, data);
   if (data?.sessionId && data.sessionId !== state.id) return;
+  if (event.type === 'hook_run' && data?.promptId && data.row?.executionId) {
+    state.hookPromptId = data.promptId;
+    state.hooks ||= new Map();
+    state.hooks.set(data.row.executionId, data.row);
+  }
   if (event.type === 'prompt' && data.msgId) state.messages.set(data.msgId, data);
   if (event.type === 'history') {
     for (var message of data) {

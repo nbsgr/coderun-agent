@@ -1,3 +1,4 @@
+import * as cu from './cacheRead.js';
 // providerUtils.js — Shared streaming timeouts, SSE JSON framing, thinking extraction, and OpenAI message conversion
 // Pure module functions, traditional function declarations only.
 
@@ -334,13 +335,7 @@ export function extractOpenAIStyleChunk(data) {
     var rt = (data.usage.completion_tokens_details && typeof data.usage.completion_tokens_details.reasoning_tokens === 'number' && Number.isFinite(data.usage.completion_tokens_details.reasoning_tokens))
       ? data.usage.completion_tokens_details.reasoning_tokens
       : ((typeof data.usage.reasoning_tokens === 'number' && Number.isFinite(data.usage.reasoning_tokens)) ? data.usage.reasoning_tokens : null);
-    var cachedTok = (data.usage.prompt_tokens_details && typeof data.usage.prompt_tokens_details.cached_tokens === 'number' && Number.isFinite(data.usage.prompt_tokens_details.cached_tokens))
-      ? data.usage.prompt_tokens_details.cached_tokens
-      : ((data.usage.input_tokens_details && typeof data.usage.input_tokens_details.cached_tokens === 'number' && Number.isFinite(data.usage.input_tokens_details.cached_tokens))
-        ? data.usage.input_tokens_details.cached_tokens
-        : ((typeof data.usage.cached_input_tokens === 'number' && Number.isFinite(data.usage.cached_input_tokens))
-          ? data.usage.cached_input_tokens
-          : ((typeof data.usage.cache_read_input_tokens === 'number' && Number.isFinite(data.usage.cache_read_input_tokens)) ? data.usage.cache_read_input_tokens : null)));
+    var cachedTok = cu.tokens(data.usage);
 
     if (pt !== null || ct !== null || tt !== null || cachedTok !== null) {
       result.usage = {};

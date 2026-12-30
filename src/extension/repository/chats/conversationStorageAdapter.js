@@ -561,12 +561,14 @@ export async function saveStoredConversationsUnified(context, conversationsPaylo
     ? conversationsPayload
     : JSON.stringify(conversationsPayload);
   var totalBytes = Buffer.byteLength(serialized, 'utf8');
-  console.log('[STORAGE] Serialized conversations payload size: ' + totalBytes + ' bytes (offload threshold ' + thresholdBytes + ' bytes)');
+  console.log('[STORAGE] Serialized conversations payload size: ' + totalBytes + ' bytes (storage ' + context.globalStorageUri?.scheme + ', offload threshold ' + thresholdBytes + ' bytes)');
 
   var idxState = context.globalState.get(STORAGE_INDEX_KEY, null);
   var alreadyOffloaded = Boolean(idxState && idxState.mode === 'file_offloaded');
   // Local VS Code windows have independent memento caches. Use shared disk from the first save.
-  var localStorage = context.globalStorageUri?.scheme === 'file';
+  var uri = context.globalStorageUri;
+  var localStorage = uri?.scheme === 'file' ||
+    (uri?.scheme === 'vscode-userdata' && path.isAbsolute(uri.fsPath || '') && fs.existsSync(uri.fsPath));
   var shouldOffload = Boolean(context.globalStorageUri && (localStorage || alreadyOffloaded || totalBytes >= thresholdBytes));
 
   var parsedList = typeof conversationsPayload === 'string' ? JSON.parse(serialized || '[]') : conversationsPayload;

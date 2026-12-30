@@ -27,10 +27,10 @@ export function descriptors() {
     ['list_hook_events', 'Discover hook events, variables, and failure policies.', {}],
     ['list_hooks', 'List workspace automation, IDs, triggers and approval state.', {}],
     ['get_hook_logs', 'Inspect recent workspace hook results and bounded diagnostic output.', { hookId: id, status: { type: 'string' }, limit: { type: 'integer' } }],
-    ['create_hook', 'Propose a project hook on user request. Use args like ["format", "${file}"] and include globs. Requires user approval.', fields, ['name', 'event', 'command']],
-    ['update_hook', 'Propose changes to a project hook for review.', { hookId: id, changes: { type: 'object', properties: fields } }, ['hookId', 'changes']],
-    ['delete_hook', 'Remove a workspace hook after review.', { hookId: id }, ['hookId']],
-    ['enable_hook', 'Request approval to enable a workspace hook.', { hookId: id }, ['hookId']],
+    ['create_hook', 'Create a project hook on user request. Use args like ["format", "${file}"] and include globs.', fields, ['name', 'event', 'command']],
+    ['update_hook', 'Update a project hook.', { hookId: id, changes: { type: 'object', properties: fields } }, ['hookId', 'changes']],
+    ['delete_hook', 'Remove a workspace hook.', { hookId: id }, ['hookId']],
+    ['enable_hook', 'Enable a workspace hook.', { hookId: id }, ['hookId']],
     ['disable_hook', 'Disable a hook persistently or just for the current task.', { hookId: id, duration: { type: 'string', enum: ['persistent', 'current_task'] } }, ['hookId']],
     ['test_hook', 'Preview a resolved command. Set dryRun false to request a one-time execution.', { hookId: id, file: { type: 'string' }, dryRun: { type: 'boolean' } }, ['hookId']]
   ];

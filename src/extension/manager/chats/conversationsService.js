@@ -61,9 +61,16 @@ function enqueueConversationDeltaWrite(convId, deltaTaskFn, serializeGlobalState
   if (!serializeGlobalState) {
     return enqueuePerConversationDeltaWrite(convId, deltaTaskFn);
   }
-  var next = _inlineGlobalStateDeltaChain.catch(function ignorePriorInlineDeltaErr() { return null; }).then(function runInlineDelta() {
+  function runInlineDelta() {
     return enqueuePerConversationDeltaWrite(convId, deltaTaskFn);
-  });
+  }
+  return enqueueInlineWrite(runInlineDelta);
+}
+
+// Snapshots, renames and deltas all rewrite the same inline conversation array.
+// Serialize the entire read/modify/write, including the first migration to disk.
+function enqueueInlineWrite(write) {
+  var next = _inlineGlobalStateDeltaChain.then(write, write);
   _inlineGlobalStateDeltaChain = next.then(function clearInlineSuccess() { return null; }, function clearInlineFailure() { return null; });
   return next;
 }
@@ -238,6 +245,14 @@ function detectChangedConversationIds(existingRaw, nextRaw) {
 
 // Persist conversations immediately through unified adapter (supports full payload or single-chat partial updates)
 export async function saveConversations(message, extensionContext, opts) {
+  function save() {
+    return saveSnapshot(message, extensionContext, opts);
+  }
+  if (extensionContext?.globalStorageUri && extensionContext.globalState?.get?.('coderun_conversations_storage_index')?.mode === 'file_offloaded') return save();
+  return enqueueInlineWrite(save);
+}
+
+async function saveSnapshot(message, extensionContext, opts) {
   if (!message || (!message.conversations && !message.partialConversations) || !extensionContext) {
     return { ok: false };
   }
@@ -1066,6 +1081,14 @@ export async function loadAndSendToolOutputBlob(message, webview, extensionConte
 
 // Rename a single conversation safely on disk without overwriting unloaded messages
 export async function renameConversationOnHost(extensionContext, conversationId, title) {
+  function rename() {
+    return renameStoredConversation(extensionContext, conversationId, title);
+  }
+  if (extensionContext?.globalStorageUri && extensionContext.globalState?.get?.('coderun_conversations_storage_index')?.mode === 'file_offloaded') return rename();
+  return enqueueInlineWrite(rename);
+}
+
+async function renameStoredConversation(extensionContext, conversationId, title) {
   if (!extensionContext || !conversationId || !title) return { ok: false };
   try {
     var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'

@@ -13,8 +13,9 @@ export function createSubagentEventForwarder(identity, parentSessionId, subagent
   return function subagentSendEvent(event) {
     if (!event) return;
     var record = getRecord();
-    // Disposal may precede the commit barrier. Only the committed stop can pass after detach.
-    if (record?.detached && !(record.committed && event.type === 'subagent_stopped' &&
+    // Let the parent settle an existing hook indicator even after the worker detaches.
+    var hookFinished = event.type === 'hook_status' && event.hook?.executionId && !['running', 'queued'].includes(event.hook.status);
+    if (record?.detached && !hookFinished && !(record.committed && event.type === 'subagent_stopped' &&
         event.subagentSessionId === subagentSessionId && event.result === record.result)) return;
     if (record && event.type === 'agent_done' && !record.committed) {
       record.pendingDone = event;

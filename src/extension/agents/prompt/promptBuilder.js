@@ -328,7 +328,15 @@ export async function buildMessages(userPrompt, options) {
   // 2. Single unified wire projection pipeline (sanitize + compact via buildWireMessages across all thresholds)
   var v2Record = options.v2CompactionRecord || null;
   if (options.previewBaseOnly) return [{ role: 'system', content: systemContent }];
-  var immutableSource = history.slice();
+  // Transcript-only details are not model input.
+  function modelMessage(message) {
+    if (!message?.completedPlan && !message?.hookRuns) return message;
+    var copy = { ...message };
+    delete copy.completedPlan;
+    delete copy.hookRuns;
+    return copy;
+  }
+  var immutableSource = history.map(modelMessage);
   var nextSeqCounter = immutableSource.length + 1;
   if (immutableSource.length > 0 && typeof immutableSource[immutableSource.length - 1].seq === 'number') {
     nextSeqCounter = Math.max(nextSeqCounter, immutableSource[immutableSource.length - 1].seq + 1);

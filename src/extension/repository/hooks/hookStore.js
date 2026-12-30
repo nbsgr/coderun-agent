@@ -9,6 +9,7 @@ import * as hv from '../../manager/hooks/hookValidator.js';
 var storage;
 var key = 'coderun.hooks.v1';
 var records = [];
+var logWrites = Promise.resolve();
 var grants = new Set();
 var suspended = new Map();
 
@@ -24,12 +25,15 @@ export function approved(root, hook) {
 }
 
 // A queued or retried command may have been disabled or edited during an earlier hook.
-export function current(root, hook) {
-  if (!approved(root, hook)) return false;
+export function unchanged(root, hook) {
   for (var candidate of read(root)) {
-    if (candidate.id === hook.id) return candidate.enabled && hv.fingerprint(root, candidate) === hv.fingerprint(root, hook);
+    if (candidate.id === hook.id) return hv.fingerprint(root, candidate) === hv.fingerprint(root, hook);
   }
   return false;
+}
+
+export function current(root, hook) {
+  return hook.enabled && approved(root, hook) && unchanged(root, hook);
 }
 
 export async function approve(root, hook, previous) {
@@ -63,7 +67,13 @@ export function logs(root, args = {}) {
 
 export async function log(item) {
   records = [item, ...records.slice(0, 99)];
-  await storage?.update(key + '.logs', records);
+  var target = storage;
+  var snapshot = records;
+  function save() {
+    return target?.update(key + '.logs', snapshot);
+  }
+  logWrites = logWrites.then(save, save);
+  await logWrites;
 }
 
 export function read(root) {

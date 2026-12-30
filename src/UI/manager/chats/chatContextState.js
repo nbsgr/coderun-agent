@@ -451,9 +451,6 @@ export function updateUsageDisplay(chatCtx, usage) {
     return String(n);
   }
 
-  var badgeText = chatCtx.container.querySelector('.cr-usage-text');
-  if (badgeText) badgeText.textContent = 'Session ' + (usage.usage_estimated || estimatedPromptTokens || estimatedCompletionTokens ? '~' : '') + fmtNum(totalTokens);
-
   var valTotal = chatCtx.container.querySelector('.cr-usage-val-total');
   if (valTotal) valTotal.textContent = (usage.usage_estimated || estimatedPromptTokens || estimatedCompletionTokens ? '~' : '') + totalTokens.toLocaleString() + ' tokens';
 
