@@ -208,7 +208,8 @@ export function getToolIcon(name) {
 function formatToolResultText(toolName, result) {
   if (!result) return '';
   if (toolName === 'create_plan' || toolName === 'update_plan') {
-    var planVal = (result && result.plan) || (result && result.args && result.args.plan) || '';
+    if (result.success === false || result.error) return result.message || result.error || 'Plan change rejected.';
+    var planVal = result.plan;
     if (planVal) {
       return typeof planVal === 'string' ? planVal : JSON.stringify(planVal, null, 2);
     }
@@ -389,15 +390,15 @@ export function getLastPendingCard(S) {
   return null;
 }
 
-export function findPendingCardByToolName(S, toolName, toolId) {
+export function findPendingCardByToolName(S, toolName, toolId, indexKey) {
   for (var cardKey in S.toolCards) {
     var card = S.toolCards[cardKey];
     if (card && card.dataset && card.dataset.toolName === toolName &&
         !cx.isTerminalCardStatus(card.dataset.status)) {
       var cid = card.dataset.toolCallId;
       var pid = card.dataset.permissionId;
-      var isTemp = cid && (cid.indexOf('tool_') === 0 || cid.indexOf('term_') === 0 || cid.indexOf('perm_') === 0);
-      if (!cid || isTemp || (toolId && (cid === toolId || pid === toolId))) {
+      if (indexKey && card.dataset.streamSlot && card.dataset.streamSlot !== indexKey) continue;
+      if (!cid || (toolId && (cid === toolId || pid === toolId))) {
         return card;
       }
     }
@@ -463,6 +464,14 @@ function isPotentialVisualMediaResult(toolName, result, resText) {
   return txt.indexOf('![') !== -1;
 }
 
+function statusText(toolName, meta, result) {
+  if (ti.isPlanTool(toolName) && result?.success && result.plan) {
+    if (result.pending_evidence?.length) return 'Pending evidence · ' + result.pending_evidence.join(', ');
+    return 'Applied';
+  }
+  return meta.label;
+}
+
 export function appendToolCard(S, msgList, body, cardKey, toolName, args, status, result) {
   if (!body) return null;
   status = status || 'running';
@@ -485,8 +494,8 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
   var subtitle = getToolSubtitle(toolName, args);
   var iconHtml = getToolIcon(toolName);
 
-  var statusLabel = meta.label;
-  var statusClass = 'cr-tool-card-status--' + meta.norm;
+  var statusLabel = statusText(toolName, meta, result);
+  var statusClass = 'cr-tool-card-status--' + (result?.pending_evidence?.length ? 'pending' : meta.norm);
   var iconClass = 'cr-tool-card-icon--' + meta.iconState;
 
   var head = cx.mk('summary', 'cr-tool-card-head');
@@ -526,9 +535,7 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
   }
   if (argsStr && argsStr !== '{}') {
     var inputBlock = cx.mk('div', 'cr-tool-card-input-block');
-    inputBlock.innerHTML =
-      '<div class="cr-tool-card-block-label">Tool Input</div>' +
-      '<pre class="cr-tool-card-args-pre"><code>' + cx.esc(argsStr) + '</code></pre>';
+    inputBlock.innerHTML = ti.inputMarkup(toolName, cx.esc(argsStr));
     cardBody.appendChild(inputBlock);
   }
 
@@ -539,8 +546,7 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
 
   var resultContainer = cx.mk('div', 'cr-tool-card-result cr-tool-card-output-block');
   resultContainer.style.display = 'none';
-  var planFromArgs = (toolName === 'create_plan' || toolName === 'update_plan') && args && args.plan ? args.plan : '';
-  var resText = (result || planFromArgs) ? (formatToolResultText(toolName, result) || planFromArgs) : '';
+  var resText = result ? formatToolResultText(toolName, result) : '';
   var blobRef = (result && typeof result === 'object' && result.blobRef && result.blobRef.hash) ? result.blobRef : null;
   var shouldDeferLargeOutput = Boolean(
     S && S.isHistoryReplay === true &&
@@ -579,7 +585,7 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
     }
   }
 
-  if (result || planFromArgs) {
+  if (result) {
     if (shouldDeferLargeOutput) {
       card.dataset.deferredBody = '1';
       if (toolName === 'spawn_subagent' || toolName === 'wait_for_subagent' || toolName === 'subagent_response') {
@@ -687,8 +693,9 @@ export function reuseOrCreateToolCard(S, msgList, toolName, toolArgs, toolId, to
     return card;
   }
 
-  var existingCard = findPendingCardByToolName(S, toolName, toolId);
+  var existingCard = findPendingCardByToolName(S, toolName, toolId, indexKey);
   if (existingCard) {
+    existingCard.dataset.streamSlot = indexKey;
     S._seenToolIds[indexKey] = true;
     if (idKey) {
       S._seenToolIds[idKey] = true;
@@ -710,6 +717,7 @@ export function reuseOrCreateToolCard(S, msgList, toolName, toolArgs, toolId, to
   var cardKey = toolName + '_' + (++S._toolIdCounter) + '_' + Date.now();
   var targetMsgList = msgList || (window._activeChatCtx && window._activeChatCtx.msgList) || null;
   var cardElement = appendToolCard(S, targetMsgList, S.botBody, cardKey, toolName, toolArgs, 'running');
+  cardElement.dataset.streamSlot = indexKey;
   if (toolId) {
     cardElement.dataset.toolCallId = toolId;
   }
@@ -752,8 +760,8 @@ export function updateToolCard(chatCtx, card, status, result) {
 
   var statusEl = card.querySelector('.cr-tool-card-status');
   if (statusEl) {
-    statusEl.className = 'cr-tool-card-status cr-tool-card-status--' + normStatus;
-    statusEl.textContent = meta.label;
+    statusEl.className = 'cr-tool-card-status cr-tool-card-status--' + (result?.pending_evidence?.length ? 'pending' : normStatus);
+    statusEl.textContent = statusText(toolName, meta, result);
   }
 
   var subtitleEl = card.querySelector('.cr-tool-card-subtitle');

@@ -32,6 +32,7 @@ export async function runAgent(message, model, workspace, history, config, sendE
     isContinuation: options.isContinuation,
     agentIdentity: options.agentIdentity,
     agentRunner: options.agentRunner,
+    executionBudget: options.executionBudget,
     pauseSignal: options.pauseSignal,
     rootSessionId: options.rootSessionId,
     extensionContext: options.extensionContext || null,

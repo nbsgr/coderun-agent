@@ -5,7 +5,7 @@
 import * as tc from '../../agents/prompt/toolContextBuilder.js';
 
 // Partition ordered tool calls into parallel read-only runs and sequential stateful barriers
-export function partitionToolCallBatch(completedToolCalls) {
+export function partitionToolCallBatch(completedToolCalls, sequential) {
   var list = Array.isArray(completedToolCalls) ? completedToolCalls : [];
   if (list.length === 0) return [];
 
@@ -25,7 +25,7 @@ export function partitionToolCallBatch(completedToolCalls) {
   for (var i = 0; i < list.length; i++) {
     var call = list[i];
     var fnName = (call && call.function && call.function.name) || '';
-    if (tc.isReadOnlyTool(fnName)) {
+    if (!sequential && tc.isReadOnlyTool(fnName)) {
       readRun.push({ call: call, index: i });
     } else {
       flushReadRun();

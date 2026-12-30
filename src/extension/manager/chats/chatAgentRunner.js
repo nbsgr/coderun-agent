@@ -140,6 +140,7 @@ export async function startChatSession(message, webview, extensionContext) {
   var journal;
   var committed = false;
   var savingTurn = false;
+  var terminalError;
   var capture;
   var runPromise = null;
   var resolveRunDone = null;
@@ -455,6 +456,10 @@ export async function startChatSession(message, webview, extensionContext) {
       flushLiveArchiveAndPrune: flushLiveArchiveAndPrune
     });
 
+    // A finished turn is already saving. A late Stop must not split its transcript
+    // and approved revision into completed and interrupted states.
+    var turnEnded = outcome?.turnEnded || outcome?.done;
+    if (turnEnded && !abortCtrl.stopped) abortCtrl.finalizing = true;
     if (extensionContext && extensionContext.globalStorageUri) {
       try {
         await et.saveTraceToDisk(extensionContext.globalStorageUri.fsPath, convSessionId);
@@ -462,17 +467,15 @@ export async function startChatSession(message, webview, extensionContext) {
         console.warn('[CHAT] Trace save error on runAgent complete:', trSaveErr ? trSaveErr.message : trSaveErr);
       }
     }
-    // A finished turn is already saving. A late Stop must not split its transcript
-    // and approved revision into completed and interrupted states.
-    if (outcome?.done && !abortCtrl.stopped) abortCtrl.finalizing = true;
     // Keep the approved text on the original reply, using its existing ID and journal.
     var completedPlan = abortCtrl.stopped ? undefined : outcome?.completedPlan;
-    if (journal && completedPlan) {
+    var completionEvidence = outcome?.completionEvidence;
+    if (journal && (completedPlan || completionEvidence)) {
       var reply;
       for (var record of capture.messages.values()) {
         if (record.role === 'assistant') reply = record;
       }
-      if (reply) onAgentEvent({ type: 'chat_history_update', messages: [{ ...reply, completedPlan }], plan: capture.plan });
+      if (reply) onAgentEvent({ type: 'chat_history_update', messages: [{ ...reply, completedPlan, completionEvidence }], plan: capture.plan });
     }
     savingTurn = true;
     // Snapshot receipts belong to the originating view. Only the verified journal
@@ -481,7 +484,7 @@ export async function startChatSession(message, webview, extensionContext) {
     if (!journal && finalSave.result && !finalSave.result.ok) throw new Error('Failed to commit chat history');
     if (journal) {
       await journal.flush();
-      if (outcome?.done && !abortCtrl.stopped) {
+      if (turnEnded && !abortCtrl.stopped) {
         vt.verifyTurn(capture.messages.values(), journal.manifest);
       }
       var updates = Array.from(capture.messages.values());
@@ -498,18 +501,18 @@ export async function startChatSession(message, webview, extensionContext) {
         }
         if (!saved.ok || saved.conflicts?.length || assigned.size !== capture.messages.size) throw new Error('Chat commit failed. Recovery journal retained.');
       }
-      if (outcome && outcome.done && !abortCtrl.stopped) {
-        journal.record('committed', { status: 'completed' });
+      if (turnEnded && !abortCtrl.stopped) {
+        journal.record('committed', { status: outcome.taskStatus || 'completed' });
         await journal.flush();
         committed = true;
-        if (outcome.planDraft) wm.draft(convSessionId, outcome.planDraft);
-        if (completedPlan) wm.complete(convSessionId);
+        if (outcome.done && outcome.planDraft) wm.draft(convSessionId, outcome.planDraft);
+        if (completedPlan) wm.complete(convSessionId, completedPlan.revision);
       }
     }
     wr.postWebviewMessage(webview, {
       type: 'agentEvent',
       event: {
-        type: 'stream_end', sessionId: convSessionId, runId, committed, completedPlan,
+        type: 'stream_end', sessionId: convSessionId, runId, committed, completedPlan, completionEvidence,
         stopped: abortCtrl.stopped
       }
     }, '[CHAT]');
@@ -518,7 +521,8 @@ export async function startChatSession(message, webview, extensionContext) {
     var errMsg = redactor.redactSensitiveData(String(err?.message || err || 'Unknown error'));
     var mismatch = /is an? (decision|embedding) model|use the (decision|embedding) generation api/i.exec(errMsg);
     var blockedModality = mismatch ? (mismatch[1] || mismatch[2]).toLowerCase() : '';
-    var nonRetryable = Boolean(blockedModality || err?.attachmentRejected) || err?.status === 400;
+    // Retrying a failed commit as a model turn could repeat completed operations.
+    var nonRetryable = Boolean(savingTurn || blockedModality || err?.attachmentRejected) || err?.status === 400;
     if (capture?.hooks.size && !capture.finished) {
       capture.finished = true;
       await saveHookHistory();
@@ -543,17 +547,14 @@ export async function startChatSession(message, webview, extensionContext) {
         console.debug('[CHAT] Failed trace save error:', failedTrErr ? failedTrErr.message : failedTrErr);
       }
     }
-    wr.postWebviewMessage(webview, {
-      type: 'agentEvent',
-      event: {
+    terminalError = {
         type: 'stream_error', sessionId: convSessionId, runId,
         error: errMsg, nonRetryable, attachmentRejected: Boolean(err?.attachmentRejected), blockedModality, blockedModel: blockedModality ? providerConfig?.model : undefined,
         provider: providerConfig?.provider, saveFailed: savingTurn, stopped: Boolean(abortCtrl?.stopped),
         isAuthError: Boolean(err && err.isAuthError),
         isCaptcha: Boolean(err && err.isCaptcha),
         captchaUrl: (err && err.captchaUrl) || ''
-      }
-    }, '[CHAT]');
+    };
   } finally {
     if (journal) {
       try {
@@ -567,10 +568,13 @@ export async function startChatSession(message, webview, extensionContext) {
         }
       } catch (error) {
         console.error('[CHAT] Journal close failed:', error.message);
-        wr.postWebviewMessage(webview, { type: 'agentEvent', event: { type: 'stream_error',
-          sessionId: convSessionId, runId, saveFailed: true, error: 'Chat journal could not be saved: ' + error.message } }, '[CHAT]');
+        terminalError = { ...terminalError, type: 'stream_error', sessionId: convSessionId, runId,
+          saveFailed: true, nonRetryable: true,
+          error: (terminalError?.error ? terminalError.error + '\n' : '') + 'Chat journal could not be saved: ' + error.message };
       }
     }
+    // Merge recovery into the still-streaming chat before exposing retry controls.
+    if (terminalError) wr.postWebviewMessage(webview, { type: 'agentEvent', event: terminalError }, '[CHAT]');
     if (convSessionId && abortCtrl && abortControllers[convSessionId] === abortCtrl) {
       delete abortControllers[convSessionId];
     }

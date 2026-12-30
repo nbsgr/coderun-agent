@@ -17,7 +17,7 @@ import * as cs from '../../src/extension/manager/chats/conversationsService.js';
 tl.registerAllTools();
 
 // Supply deterministic provider chunks and capture only outbound IPC events.
-async function runOfflineTurn(suffix, echo, failureModel) {
+async function runOfflineTurn(suffix, echo, failureModel, retry) {
   var root = await fs.mkdtemp(pa.join(os.tmpdir(), 'coderun-offline-'));
   var previous = globalThis.fetch;
   var values = {};
@@ -47,6 +47,7 @@ async function runOfflineTurn(suffix, echo, failureModel) {
     var body = '';
     var chunks = [{ reasoning_content: 'first ' }, { reasoning_content: 'second' }, { content: 'answer' }];
     if (suffix) chunks.push({ reasoning_content: suffix, content: suffix });
+    if (retry && calls === 2) chunks = [{ content: 'The requested check is blocked.' }];
     if (!calls++) {
       chunks = [{ reasoning_content: 'read' }, { tool_calls: [{ index: 0, id: 'read1', type: 'function',
         thoughtSignature: 'original', function: { name: 'read_file', arguments: rawArgs } }] }];
@@ -69,7 +70,7 @@ async function runOfflineTurn(suffix, echo, failureModel) {
   globalThis.fetch = provider;
   try {
     await ar.startChatSession({ conversationId: 'offline', promptId: 'prompt-1', provider: 'ollama',
-      workspaceFolder: root, model: failureModel || 'fixture', contextWindow: 32768, history: [], message: '  hi\n' }, { postMessage }, context);
+      workspaceFolder: root, model: failureModel || 'fixture', contextWindow: 32768, history: [], message: retry ? 'Run unit tests.' : '  hi\n' }, { postMessage }, context);
     var end = events.at(-1);
     if (failureModel) {
       var expected = failureModel === 'opaque-vector' || failureModel === 'alibaba/qwen3-embedding-0.6b' ? 'embedding' : 'decision';
@@ -81,11 +82,12 @@ async function runOfflineTurn(suffix, echo, failureModel) {
         return;
       }
       at.equal(calls, 1);
-      at.equal(events.at(-2).type, 'stream_error');
-      at.equal(events.at(-2).blockedModel, failureModel);
-      at.equal(events.at(-2).blockedModality, expected);
-      at.equal(events.at(-2).nonRetryable, true);
-      at.equal(end.type, 'recoveredTurn');
+      at.equal(end.type, 'stream_error');
+      at.equal(end.blockedModel, failureModel);
+      at.equal(end.blockedModality, expected);
+      at.equal(end.nonRetryable, true);
+      var recovery = events.at(-2);
+      at.equal(recovery.type, 'recoveredTurn');
       var transcript = (await ca.loadSingleOffloadedConversation(context, 'offline')).messages;
       at.equal(transcript.length, 2);
       at.equal(transcript[0].content, '  hi\n');
@@ -93,8 +95,8 @@ async function runOfflineTurn(suffix, echo, failureModel) {
       at.ok(transcript[1].error.includes(expected + ' model'));
       at.equal(transcript[1].nonRetryable, true);
       var recovered = { conversation: { id: 'offline', messages: [transcript[0]] } };
-      ad.applyTurnDelta(recovered, end);
-      ad.applyTurnDelta(recovered, end);
+      ad.applyTurnDelta(recovered, recovery);
+      ad.applyTurnDelta(recovered, recovery);
       at.equal(recovered.conversation.messages.length, 2);
       at.equal(recovered.conversation.messages[1].error, transcript[1].error);
       await cs.deleteConversationOnHost(context, 'offline');
@@ -109,6 +111,15 @@ async function runOfflineTurn(suffix, echo, failureModel) {
       at.equal((await cs.flushDirtyConversations(context)).flushed, 0);
       var journals = await fs.readdir(pa.join(root, 'chats', 'journal'));
       at.ok(journals.some(function committed(name) { return name.endsWith('.events'); }));
+    }
+    if (retry) {
+      at.equal(calls, 3);
+      at.equal(records[3].iteration, 2);
+      at.equal(records[3].content, 'answer');
+      at.equal(records[4].iteration, 3);
+      at.equal(records[4].content, 'The requested check is blocked.');
+      await cs.deleteConversationOnHost(context, 'offline');
+      return;
     }
     at.equal(records.length, 4);
     at.equal(records[0].content, '  hi\n');
@@ -151,6 +162,10 @@ async function checkLargeTurn() {
 }
 
 ts.test('extension manager commits provider text with no UI echo', checkNormalTurn);
+async function checkCorrectionTurn() {
+  await runOfflineTurn('', false, null, true);
+}
+ts.test('verification retry commits both assistant iterations', checkCorrectionTurn);
 ts.test('compaction cannot replace the saved answer with a shortened wire message', checkLargeTurn);
 
 async function checkLateSnapshot() {

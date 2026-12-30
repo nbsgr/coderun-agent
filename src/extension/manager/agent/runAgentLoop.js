@@ -1,4 +1,9 @@
 import * as wm from './workModes.js';
+import * as we from './workspaceEvidence.js';
+import * as sb from '../subagents/sharedExecutionBudget.js';
+import * as mp from '../../agents/prompt/modelProfile.js';
+import * as tr from './taskRecord.js';
+import * as eo from './executionOutcome.js';
 import * as hd from '../hooks/hookDispatcher.js';
 import * as hk from '../../repository/hooks/hookStore.js';
 import * as progress from './compactionProgress.js';
@@ -129,7 +134,9 @@ export async function runAgentLoop(userPrompt, config, options) {
     else if (!child && result?.done) {
       // Host turns publish workflow changes only after their transcript is durable.
       if (result.planDraft && !options.journal) wm.draft(sessionId, result.planDraft);
-      var completedPlan = options.journal ? wm.pendingPlan(sessionId) : wm.complete(sessionId);
+      var pending = wm.pendingPlan(sessionId);
+      var completedPlan = result.completionEvidence?.planComplete === true && pending && pending.revision === result.completionEvidence.approvedRevision
+        ? (options.journal ? pending : wm.complete(sessionId, pending.revision)) : undefined;
       if (completedPlan) result.completedPlan = completedPlan;
     }
     return result;
@@ -210,6 +217,7 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
   var signal = options.signal || null;
   var pauseSignal = options.pauseSignal || null;
   var maxIterations = config.maxIterations || MAX_ITERATIONS;
+  var childGraceLimit = maxIterations + 2;
   var provider = createProvider(config);
   var selectedModality = extractModelModality(config.model);
   var directMedia = selectedModality === 'image' || selectedModality === 'video';
@@ -238,8 +246,12 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
       });
   initialToolDefinitions = modes.visibleTools(sessionId, initialToolDefinitions);
   config.toolLoading ||= liveStartupCfg.toolLoading;
+  for (var option of ['agentProfile', 'resourcePreset', 'taskTimeLimitSeconds', 'requestBudget', 'tokenBudget', 'providerConcurrency']) {
+    config[option] ??= liveStartupCfg[option];
+  }
   config.workingCeiling ||= liveStartupCfg.workingCeiling;
   config.tokenSaver ??= liveStartupCfg.tokenSaver;
+  mp.configure(config);
   initialToolDefinitions = selection.select(config, initialToolDefinitions, userPrompt);
   var initialToolSchemaTokens = initialToolDefinitions.length > 0
     ? Math.ceil(JSON.stringify(initialToolDefinitions).length / 3.8)
@@ -298,6 +310,9 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
     }
   }
   var sessionCtx = {
+    approvedRevision: wm.pendingPlan(sessionId)?.revision,
+    approvedObjective: wm.pendingPlan(sessionId)?.text,
+    executionBudget: options.executionBudget || sb.create(config),
     plan: startupCtx.currentPlan,
     originalGoal: initialOriginalGoal,
     journal: options.journal,
@@ -328,6 +343,8 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
     failedMutations: [],
     rootSessionId: options.rootSessionId || (agentIdentity && agentIdentity.rootSessionId) || (agentIdentity && agentIdentity.parentSessionId) || sessionId
   };
+  tr.restore(sessionCtx, history);
+  await we.restore(sessionCtx, workspace);
   if (latestV2Projection && latestV2Projection.nextRecord && sessionCtx.extensionContext && sessionId) {
     ccs.saveCompactionCheckpoint(sessionCtx.extensionContext, sessionId, ccs.scoped(latestV2Projection.nextRecord, config)).catch(function onV2SaveErr(cpErr) {
       console.warn('[COMPACTION] Failed persisting external v2 checkpoint:', cpErr ? cpErr.message : cpErr);
@@ -409,7 +426,7 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
     if (directMediaResult?.stopped) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
     if (directMediaResult) return directMediaResult;
 
-    while (iteration < maxIterations) {
+    while (iteration < maxIterations && !(sessionCtx.stallCount >= 2)) {
       if (signal && (signal.stopped || signal.aborted)) {
         loopExitReason = 'stopped';
         return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
@@ -479,6 +496,21 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
         handleStopRequest: handleStopRequest
       });
 
+      if (turnOutcome.limitReason) {
+        sessionCtx.limitReason = turnOutcome.limitReason;
+        break;
+      }
+      if (turnOutcome.switchProvider) {
+        config = turnOutcome.switchProvider.config;
+        mp.configure(config);
+        provider = turnOutcome.switchProvider.provider;
+        sessionCtx.config = config;
+        sessionUsage = tokenManager.getSessionUsage();
+        lastActualPromptTokens = 0;
+        lastRawPromptEstimate = 0;
+        iteration--;
+        continue;
+      }
       if (turnOutcome.terminalResult) {
         loopExitReason = agentState.getState(sessionId);
         return turnOutcome.terminalResult;
@@ -512,7 +544,7 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
         );
         if (subagentConsumed) {
           fullContent = '';
-          maxIterations = Math.max(maxIterations, iteration + 2);
+          maxIterations = Math.min(childGraceLimit, Math.max(maxIterations, iteration + 2));
           continue;
         }
 
@@ -536,6 +568,10 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
           fullContent: fullContent,
           fullThinking: fullThinking
         });
+        if (conclusionOutcome.limitReason) {
+          sessionCtx.limitReason = conclusionOutcome.limitReason;
+          break;
+        }
         if (conclusionOutcome.result?.stopped) {
           loopExitReason = 'stopped';
           return handleStopRequest(sessionId, sendEvent, conclusionOutcome.result.content, conclusionOutcome.result.thinking);
@@ -597,25 +633,39 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
   }
 
   if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
+  var stalled = sessionCtx.stallCount >= 2 || !!sessionCtx.limitReason;
+  var terminalState = stalled ? 'failed' : 'max_iterations';
+  var limitMessage = sessionCtx.limitReason || (stalled
+    ? 'Stopped repeated operations without progress. Review the last tool result before continuing.'
+    : 'Maximum agent iterations reached (' + maxIterations + '). The task may not be complete. Do you want me to continue?');
+  // A budget can expire before the first response. Keep the notice separate from provider iterations.
+  messages.push({ role: 'assistant', content: limitMessage, runtimeLimit: true });
+  sendHistoryUpdate();
   if (!agentState.isTerminal(sessionId)) {
-    agentState.transitionWithTrace('max_iterations', sessionId, executionTrace);
-    events.emit('state_changed', { state: 'max_iterations', sessionId: sessionId });
+    agentState.transitionWithTrace(terminalState, sessionId, executionTrace);
+    events.emit('state_changed', { state: terminalState, sessionId: sessionId });
   }
   try {
     executionTrace.recordFinalResponse(sessionId, { text: fullContent, thinking: fullThinking, durationMs: 0 });
     var effMaxUsage = te.getEffectiveSessionUsage(sessionUsage, startupCtx.activeTrace);
-    var maxTrace = executionTrace.finishRun(sessionId, 'max_iterations', { totalTokens: effMaxUsage });
+    var maxTrace = executionTrace.finishRun(sessionId, terminalState, { totalTokens: effMaxUsage, error: sessionCtx.limitReason });
     executionTrace.saveTraceToDisk(null, sessionId);
     if (maxTrace) sendEvent({ type: 'trace_updated', sessionId: sessionId, trace: maxTrace });
   } catch (maxTraceErr) {
     console.debug('[AGENT LOOP] Max iterations trace save skipped:', maxTraceErr ? maxTraceErr.message : maxTraceErr);
   }
 
+  var exhausted = eo.resolve(sessionCtx, sessionId, eo.evaluateReview(sessionCtx), sessionCtx.modifiedTargets?.size || 0, wm.planning(sessionId));
+  exhausted.requests = sessionCtx.executionBudget.requests;
+  exhausted.tokens = sessionCtx.executionBudget.tokens;
+  if (sessionCtx.limitReason) exhausted.limitReason = sessionCtx.limitReason;
+  Object.assign(exhausted, { modelCompleted: false, taskStatus: stalled ? 'blocked' : 'max_iterations', verified: false, planComplete: false });
   sendEvent({
     type: EVENT_TYPES.AGENT_DONE,
-    reason: 'max_iterations',
-    content: fullContent + '\n\nMaximum agent iterations reached (' + maxIterations + '). The task may not be complete. Do you want me to continue?',
+    reason: exhausted.taskStatus,
+    completionEvidence: exhausted,
+    content: fullContent ? fullContent + '\n\n' + limitMessage : limitMessage,
     thinking: fullThinking
   });
-  return { content: fullContent, thinking: fullThinking, done: false, maxReached: true, toolFailures: sessionCtx.failedMutations };
+  return { content: fullContent, thinking: fullThinking, done: false, maxReached: !stalled, turnEnded: true, taskStatus: exhausted.taskStatus, completionEvidence: exhausted, toolFailures: sessionCtx.failedMutations };
 }

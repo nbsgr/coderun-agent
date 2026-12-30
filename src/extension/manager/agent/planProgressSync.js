@@ -1,143 +1,81 @@
-// planProgressSync.js
-// Advances plan checklist progress on subagent completion and final completion, and detects verification runs.
-// Pure functions, traditional function declarations only.
+// Plan items advance only through explicit updates.
+// Starting, waiting for, or observing a child never advances a parent's checklist.
+import * as ph from '../../tools/shared/planHelpers.js';
+import * as wm from './workModes.js';
+import * as vl from './verificationLedger.js';
 
-import * as runtime from '../../agents/state/runtime.js';
-import * as planningManager from '../../context/planning/planningManager.js';
-
-// ==========================================
-// PLAN CHECKLIST & VERIFICATION TRACKING
-// ==========================================
-
-function advancePlanChecklist(rawPlanStr, markAllComplete) {
-  if (typeof rawPlanStr !== 'string' || !rawPlanStr.trim()) return null;
-  var lines = rawPlanStr.split('\n');
-  var updated = false;
-  var foundIncomplete = false;
-
-  for (var i = 0; i < lines.length; i++) {
-    var line = lines[i];
-    var m = line.match(/^([-*]\s*\[)([ \/xX!→>✓])(\]\s*(?:#?[0-9a-zA-Z_.-]+\s*:?|\b\d+[.)]\s*)?\s*.*)$/);
-    if (m) {
-      var prefix = m[1];
-      var mark = m[2];
-      var rest = m[3];
-      var isDone = (mark === 'x' || mark === 'X' || mark === '✓');
-      if (markAllComplete) {
-        if (!isDone) {
-          lines[i] = prefix + 'x' + rest;
-          updated = true;
-        }
-      } else if (!isDone) {
-        if (!foundIncomplete) {
-          lines[i] = prefix + 'x' + rest;
-          updated = true;
-          foundIncomplete = true;
-        } else {
-          if (mark === ' ') lines[i] = prefix + '/' + rest;
-          break;
-        }
-      }
+export function restoreEvidence(ctx, previous) {
+  if (!previous || previous.version !== 1 || previous.approvedRevision !== ctx.approvedRevision) return;
+  vl.restore(ctx, previous);
+  ctx.resumeEvidence = previous;
+  if (Array.isArray(previous.reviewAttempts)) ctx.reviewAttempts = new Map(previous.reviewAttempts);
+  ctx.failedMutations = Array.isArray(previous.unresolved) ? previous.unresolved.slice() : [];
+  for (var operation of ctx.failedMutations) {
+    if (operation.unknownOutcome) ctx.executionBudget?.unknown.add(operation.key);
+  }
+  ctx.restoredItems = Array.isArray(previous.items) ? previous.items : [];
+  if (ctx.restoredItems.length) {
+    ctx.originalItems = [];
+    for (var item of ctx.restoredItems) {
+      if (typeof item?.description === 'string') ctx.originalItems.push({ description: item.description, explicitId: item.explicitId });
     }
   }
-  return updated ? lines.join('\n') : null;
+  ctx.restoredChanges = previous.modifiedFilesCount > 0;
 }
 
-function syncPlanStringWithRuntime(newPlanStr, sessionId, markAllComplete) {
-  try {
-    var activePlan = runtime.getCurrentPlan(sessionId);
-    if (activePlan) {
-      activePlan.rawPlan = newPlanStr;
-      var hasIncomplete = /[-*]\s*\[[ \/]\]/.test(newPlanStr);
-      if (markAllComplete || !hasIncomplete) {
-        activePlan.status = 'completed';
-        try {
-          planningManager.updatePlanStatus(activePlan.id, 'completed');
-        } catch (planErr) {
-          console.debug('[AGENT LOOP] Plan status sync skipped:', planErr ? planErr.message : planErr);
-        }
-      }
-      runtime.updatePlan(activePlan);
-    }
-  } catch (rtErr) {
-    console.debug('[AGENT LOOP] Runtime plan sync skipped:', rtErr ? rtErr.message : rtErr);
+function itemId(item, index) {
+  return item.explicitId || vl.identity([item.description.toLowerCase().trim(), index]).slice(0, 12);
+}
+
+function checklist(text) {
+  return /^\s*[-*]\s*\[[ /xX!→>✓]\]/m.test(text || '') ? ph.extractChecklistItems(text) : [];
+}
+
+export function recordPlanUpdates(ctx, results) {
+  if (!ctx) return;
+  for (var entry of results) {
+    if (!['update_plan', 'create_plan'].includes(entry.tool_name) || !entry.result?.success || !entry.result.plan) continue;
+    ctx.updatedPlan = entry.result.plan;
+    if (!ctx.originalItems?.length) ctx.originalItems = checklist(ctx.updatedPlan);
   }
 }
 
-function extractRawPlanString(sessionCtx, sessionId) {
-  var planSource = sessionCtx.plan;
-  if (!planSource) {
-    var rtPlan = runtime.getCurrentPlan(sessionId);
-    if (rtPlan && rtPlan.rawPlan) planSource = rtPlan.rawPlan;
-  }
-  if (typeof planSource === 'string') return planSource;
-  if (planSource && typeof planSource.rawPlan === 'string') return planSource.rawPlan;
-  return '';
-}
-
-export function autoUpdatePlanOnToolSuccess(sessionCtx, sessionId, results, sendEvent) {
-  if (!sessionCtx || !results || !results.length || typeof sendEvent !== 'function') return;
-  var hadExplicitPlanTool = false;
-  var hadRelevantSuccess = false;
-  for (var i = 0; i < results.length; i++) {
-    var tName = results[i].tool_name;
-    if (tName === 'create_plan' || tName === 'update_plan') {
-      hadExplicitPlanTool = true;
-      break;
-    }
-    var res = results[i].result;
-    if (res && res.success !== false) {
-      if (tName === 'spawn_subagent' || tName === 'wait_for_subagent' || (tName === 'subagent_status' && res.progress === 'completed')) {
-        hadRelevantSuccess = true;
-      }
-    }
-  }
-  if (hadExplicitPlanTool || !hadRelevantSuccess) return;
-  var rawStr = extractRawPlanString(sessionCtx, sessionId);
-  if (!rawStr) return;
-  var updatedStr = advancePlanChecklist(rawStr, false);
-  if (updatedStr) {
-    if (typeof sessionCtx.plan === 'string' || !sessionCtx.plan) {
-      sessionCtx.plan = updatedStr;
-    } else if (typeof sessionCtx.plan === 'object') {
-      sessionCtx.plan.rawPlan = updatedStr;
-    }
-    syncPlanStringWithRuntime(updatedStr, sessionId, false);
-    sendEvent({ type: 'plan_updated', plan: updatedStr });
+function matchItem(item, candidates, used) {
+  for (var candidate of candidates) {
+    if (used.has(candidate)) continue;
+    if (item.explicitId) {
+      if (candidate.explicitId !== item.explicitId) continue;
+    } else if (candidate.description.trim().toLowerCase() !== item.description.trim().toLowerCase()) continue;
+    used.add(candidate);
+    return candidate;
   }
 }
 
-export function autoCompletePlanOnDone(sessionCtx, sessionId, sendEvent) {
-  if (!sessionCtx || typeof sendEvent !== 'function') return;
-  var rawStr = extractRawPlanString(sessionCtx, sessionId);
-  if (!rawStr) return;
-  var updatedStr = advancePlanChecklist(rawStr, true);
-  if (updatedStr) {
-    if (typeof sessionCtx.plan === 'string' || !sessionCtx.plan) {
-      sessionCtx.plan = updatedStr;
-    } else if (typeof sessionCtx.plan === 'object') {
-      sessionCtx.plan.rawPlan = updatedStr;
-      sessionCtx.plan.status = 'completed';
-    }
-    syncPlanStringWithRuntime(updatedStr, sessionId, true);
-    sendEvent({ type: 'plan_updated', plan: updatedStr });
+export function evaluate(ctx, id) {
+  var pending = wm.pendingPlan(id);
+  var revisionChanged = ctx.approvedRevision !== pending?.revision;
+  var current = ctx.updatedPlan || (ctx.isContinuation && (ctx.plan?.rawPlan || ctx.plan)) || '';
+  var actual = typeof current === 'string' ? checklist(current) : [];
+  if (!actual.length && ctx.restoredItems) actual = ctx.restoredItems;
+  var original = checklist(pending?.text);
+  if (!original.length && pending?.text) original = ph.extractChecklistItems(pending.text);
+  if (!original.length) original = ctx.originalItems || [];
+  if (!original.length && ctx.currentUserPrompt && !ctx.isContinuation) original = checklist(ctx.currentUserPrompt);
+  var items = [];
+  var used = new Set();
+  var sequence = original.slice();
+  for (var item of original) matchItem(item, actual, used);
+  for (var extra of actual) {
+    if (!used.has(extra)) sequence.push(extra);
   }
-}
-
-export function isVerificationToolOrCommand(toolName, args) {
-  var name = String(toolName || '').toLowerCase();
-  if (name === 'verify' || name === 'test' || name === 'run_tests') return true;
-  if (name === 'run_command' || name === 'run_terminal_command' || name === 'run_terminal' || name === 'terminal') {
-    var rawCmd = '';
-    if (typeof args === 'string') {
-      rawCmd = args;
-    } else if (args && typeof args === 'object') {
-      rawCmd = args.command || args.cmd || args.action || '';
-    }
-    var cmd = String(rawCmd).toLowerCase();
-    return cmd.indexOf('test') !== -1 || cmd.indexOf('pytest') !== -1 || cmd.indexOf('jest') !== -1 ||
-      cmd.indexOf('vitest') !== -1 || cmd.indexOf('mocha') !== -1 || cmd.indexOf('check') !== -1 ||
-      cmd.indexOf('cargo test') !== -1 || cmd.indexOf('go test') !== -1;
+  used.clear();
+  var outstanding = 0;
+  for (var spec of sequence) {
+    var match = matchItem(spec, actual, used);
+    var key = itemId(spec, items.length);
+    var status = match?.status || 'pending';
+    if (status !== 'completed') outstanding++;
+    items.push({ id: key, explicitId: spec.explicitId, description: (match || spec).description.slice(0, 300), status });
   }
-  return false;
+  return { items, outstanding, revisionChanged };
 }

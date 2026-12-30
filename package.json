@@ -2,7 +2,7 @@
   "name": "ai-agent",
   "displayName": "CODERUN:AI-AGENT",
   "description": "Multi-provider AI coding agent with Ollama, OpenAI, Anthropic, Gemini, OpenRouter support. Copilot-style chat with tool permissions.",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "publisher": "Bala-Siva-Ganesh",
   "icon": "icons/logo.png",
   "repository": {
@@ -54,6 +54,10 @@
   "main": "./src/extension/main/extension.js",
   "contributes": {
     "commands": [
+      {
+        "command": "coderun.resetModelBehavior",
+        "title": "CodeRun: Reset Learned Model Behavior"
+      },
       {
         "command": "coderun.openSidebar",
         "title": "CodeRun: Open Sidebar",
@@ -328,6 +332,59 @@
           "type": "string",
           "default": "",
           "description": "Model name to use"
+        },
+        "coderun.providerFallback": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["disabled", "ask", "automatic"],
+          "default": "disabled",
+          "markdownDescription": "If a chat provider is unavailable before it produces output, use only saved destinations in `#coderun.fallbackTargets#`. Automatic mode authorizes sharing conversation and workspace content with listed endpoints. Charges may apply."
+        },
+        "coderun.fallbackTargets": {
+          "type": "array",
+          "scope": "application",
+          "default": [],
+          "maxItems": 8,
+          "description": "Ordered approved chat destinations. Match the saved provider ID, URL, API type and model exactly. Never include credentials. Review costs before enabling automatic fallback.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["provider", "model", "baseUrl", "apiType"],
+            "properties": {
+              "provider": { "type": "string", "minLength": 1 },
+              "model": { "type": "string", "minLength": 1 },
+              "baseUrl": { "type": "string", "minLength": 1 },
+              "apiType": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "coderun.requestBudget": {
+          "type": "integer", "minimum": 0, "default": 0,
+          "description": "Maximum chat generation requests per run across the parent and children. Zero allows unlimited requests."
+        },
+        "coderun.tokenBudget": {
+          "type": "integer", "minimum": 0, "default": 0,
+          "description": "Shared token budget for chat generation. Input is estimated before dispatch and usage reconciled after generation. Zero disables this limit."
+        },
+        "coderun.providerConcurrency": {
+          "type": "integer", "minimum": 0, "default": 0,
+          "description": "Maximum simultaneous chat generations per provider per run. Zero disables this limit."
+        },
+        "coderun.resourcePreset": {
+          "type": "string",
+          "enum": ["economy", "balanced", "performance"],
+          "default": "performance",
+          "description": "Limit active children per task tree to one or three, or retain configured limits."
+        },
+        "coderun.taskTimeLimitSeconds": {
+          "type": "integer", "minimum": 0, "default": 0,
+          "description": "Stop dispatching new work after the shared task time limit. Zero disables the limit."
+        },
+        "coderun.agentProfile": {
+          "type": "string",
+          "enum": ["automatic", "lightweight", "balanced", "advanced"],
+          "default": "automatic",
+          "description": "Select the agent's execution profile for the current model."
         },
         "coderun.maxIterations": {
           "type": "integer",

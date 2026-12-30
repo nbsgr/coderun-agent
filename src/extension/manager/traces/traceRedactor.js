@@ -69,6 +69,7 @@ export function generateAsciiTree(trace) {
 }
 
 export function redactSensitiveData(obj, seen) {
+  if (typeof obj === 'function' || typeof obj === 'symbol') return undefined;
   if (obj === null || obj === undefined) return obj;
   if (typeof obj === 'string') {
     return obj
@@ -98,7 +99,8 @@ export function redactSensitiveData(obj, seen) {
   }
   if (typeof obj === 'object') {
     var out = {};
-    for (var k in obj) {
+    for (var k of Object.keys(obj)) {
+      if (k === '__proto__' || typeof obj[k] === 'function' || typeof obj[k] === 'symbol') continue;
       var lk = k.toLowerCase();
       var isTokenCount = (lk === 'tokens' || lk === 'totaltokens' || lk === 'prompttokens' || lk === 'completiontokens' || lk === 'systemprompttokens' || lk === 'inputtokens' || lk === 'outputtokens' || lk === 'prompt_tokens' || lk === 'completion_tokens' || lk === 'total_tokens');
       if (!isTokenCount && (lk === 'token' || lk === 'access_token' || lk === 'refresh_token' || lk === 'auth_token' || lk === 'api_token' || lk.includes('password') || lk.includes('apikey') || lk.includes('secret') || lk === 'authorization' || lk.includes('cookie') || lk.includes('database_url'))) {

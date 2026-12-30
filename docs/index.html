@@ -1789,10 +1789,10 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
       </button>
       <a href="#introduction" class="nav-brand">
-        <img src="logo.png?v=2.1.1" alt="CodeRun AI Agent" class="nav-logo-img">
+        <img src="logo.png?v=2.1.2" alt="CodeRun AI Agent" class="nav-logo-img">
         <div class="nav-title">
           CodeRun AI Agent
-          <span class="nav-badge">v2.1.1</span>
+          <span class="nav-badge">v2.1.2</span>
         </div>
       </a>
     </div>
@@ -1919,7 +1919,7 @@
           The comprehensive developer reference manual and architecture specification for <strong>CodeRun AI Agent</strong> (<code>AI-AGENT</code>) — Visual Studio Code's multi-provider autonomous software engineer.
         </p>
         <div class="hero-logo-banner-wrap" style="margin: 28px 0 12px 0; text-align: center;">
-          <img src="logo.png?v=2.1.1" alt="CodeRun: AI Agent for Software Engineering" style="max-width: 620px; width: 100%; height: auto; aspect-ratio: 1536 / 1024; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(56, 189, 248, 0.25); display: inline-block;" />
+          <img src="logo.png?v=2.1.2" alt="CodeRun: AI Agent for Software Engineering" style="max-width: 620px; width: 100%; height: auto; aspect-ratio: 1536 / 1024; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(56, 189, 248, 0.25); display: inline-block;" />
         </div>
       </section>
 
@@ -1927,6 +1927,18 @@
       <section id="architecture">
         <h2 class="section-heading">🧠 Architecture & The Agentic Loop</h2>
         <span id="planning-todos"></span>
+        <h3>Execution reports and local budgets</h3>
+        <p>Checklist marks reflect explicit agent updates after execution. The report shows review results, tool failures and verification checks separately. Rerun stale checks after edits. Starting a child does not complete a checklist item.</p>
+        <p>Set <code>coderun.requestBudget</code>, <code>coderun.tokenBudget</code> and <code>coderun.providerConcurrency</code> in VS Code to limit a task and its children. Zero disables each limit. Usage is estimated before dispatch and reconciled afterward. Output can exceed estimates. Try <code>coderun.agentProfile</code> set to <code>lightweight</code> for smaller models.</p>
+        <p><code>coderun.resourcePreset</code> caps active children across the task tree. <code>economy</code> allows one, <code>balanced</code> allows three, and <code>performance</code> keeps your configured limits. <code>coderun.taskTimeLimitSeconds</code> stops new model and tool calls after the deadline. Zero disables it. Calls already running can finish. A provider at capacity queues requests until a slot opens.</p>
+        <p>Automatic profiles remember a bounded error score for each model and endpoint in VS Code global state. The score store saves hashed identifiers and counters. Use <strong>CodeRun: Reset Learned Model Behavior</strong> to clear it.</p>
+        <p>On explicit continuation, CodeRun checks saved file metadata before reusing matching edits. Earlier passing checks become stale and need a rerun. Use a separate checklist item for each deliverable or check. Free-form instructions can be ambiguous, so review the affected files and test results before relying on a completion report.</p>
+        <h3>Optional provider fallback</h3>
+        <p><code>coderun.providerFallback</code> defaults to <code>disabled</code>. Choose <code>ask</code> to review each switch. For <code>coderun.fallbackTargets</code>, list objects with the exact saved <code>provider</code>, <code>model</code>, <code>baseUrl</code> and <code>apiType</code> in preference order. Never include API keys.</p>
+        <p><strong>Automatic mode authorizes sharing conversation and workspace content with listed providers. Charges may apply.</strong> Switching requires an eligible failure before output starts. For active attachments or partial responses, review the conversation and switch manually.</p>
+        <h3>Application checks</h3>
+        <p>Use <code>run_terminal</code> with <code>background: true</code> and a local HTTP <code>readyUrl</code> such as <code>http://127.0.0.1:5173/</code>. Navigate to the app and pass <code>assertions</code> to <code>readPage</code>, for example <code>[{"kind":"text","expected":"Dashboard"},{"kind":"noOverflow"}]</code>. Unsupported observations remain unavailable.</p>
+        <p>Check external state before retrying an MCP mutation whose response was lost. A connection failure can happen after the action succeeded.</p>
         <p>
           CodeRun operates on a rigorous multi-step cognitive pipeline: <strong>Think → Plan → Act → Verify</strong>. Rather than streaming text directly into your editor, CodeRun acts as an autonomous agent reasoning over project context, proposing structured tool actions, enforcing permission safety boundaries, and verifying changes on disk.
         </p>
@@ -2307,7 +2319,7 @@
               <span>VSIX Installation</span>
               <button type="button" class="copy-btn" onclick="copyCode(this)">Copy</button>
             </div>
-            <pre><code>code --install-extension ai-agent-2.1.1.vsix</code></pre>
+            <pre><code>code --install-extension ai-agent-2.1.2.vsix</code></pre>
           </div>
           <p style="font-size: 13px; color: var(--text-muted); margin-top: 6px;">Or in VS Code: open the Extensions view &rarr; click the <strong>···</strong> (More Actions) menu &rarr; select <strong>Install from VSIX...</strong>.</p>
         </div>
@@ -2882,7 +2894,7 @@ var saved = await mediaManager.saveMediaFromDataOrUrl(null, sessionId, vidResult
         <div class="feature-card" style="margin-top: 16px; margin-bottom: 24px; border-left: 3px solid var(--accent-blue);">
           <div style="font-weight: 700; color: var(--accent-blue); font-size: 15px; margin-bottom: 6px;">🐍 Multi-Runtime Architecture: Node.js (npx) &amp; Python (uvx / python)</div>
           <p style="color: var(--text-secondary); margin-bottom: 8px;">
-            CodeRun v2.1.1 supports Python and Node.js as <strong>execution runtimes</strong>. You can switch between them when adding or editing an MCP server (GitHub, PostgreSQL, MySQL, Web Fetch, Memory, or Custom).
+            CodeRun v2.1.2 supports Python and Node.js as <strong>execution runtimes</strong>. You can switch between them when adding or editing an MCP server (GitHub, PostgreSQL, MySQL, Web Fetch, Memory, or Custom).
           </p>
           <ul style="color: var(--text-secondary); font-size: 13.5px; margin-left: 20px; line-height: 1.6;">
             <li><strong>Node.js (npx / node):</strong> Spawns MCP packages directly via <code>npx -y &lt;package&gt;</code> or local scripts via <code>node script.js</code>.</li>

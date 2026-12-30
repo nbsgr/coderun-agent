@@ -258,6 +258,7 @@ export function getBuiltinToolDescriptors() {
         cwd: { type: 'string', description: 'Optional working directory. Defaults to workspace root, or can be set to sandbox ~/.coderun/sandbox' },
         is_interactive: { type: 'boolean', description: 'Explicitly specify whether the command is interactive and expects user prompt/input (e.g. Read-Host, prompts, interactive CLI questionnaires). Set false for commands that run to completion and return output.' },
         timeout: { type: 'integer', description: 'Max seconds before timeout (default 30)' },
+        readyUrl: { type: 'string', description: 'Optional for background dev servers. Check port before launch and wait for local HTTP 2xx/3xx, e.g. http://127.0.0.1:5173/.' },
         background: { type: 'boolean', description: 'Explicitly specify whether the command should run in the background without waiting for it to finish (e.g. dev servers, watchers, long-running services). Set false for normal commands that finish.' }
       },
       required: [],
@@ -285,6 +286,7 @@ export function getBuiltinToolDescriptors() {
       category: 'terminal',
       description: 'Send Ctrl+C to stop a running terminal command. Specify target as "foreground" (default, stops active command in CodeRun(main) without killing background servers), "background" (stops background server in CodeRun(BG)), or "all" (stops both).',
       parameters: {
+        task_id: { type: 'string', description: 'Stop only this running background task in this session. Takes precedence over target.' },
         target: {
           type: 'string',
           enum: ['foreground', 'background', 'all'],
@@ -429,7 +431,7 @@ export function getBuiltinToolDescriptors() {
       name: 'create_plan',
       handler: createPlanTool,
       category: 'planning',
-      description: "Sets up and initializes the initial checklist goals plan card string. The plan MUST contain a bulleted list of tasks, where each task starts with '- [ ]' (or '- [/]' or '- [x]') followed by a unique numeric ID (e.g. '1', '2', '3') and description, so that the tasks can be referenced and updated later using their IDs.",
+      description: "Create a checklist before execution. Start each item with '- [ ]', a unique sequential number and one independently verifiable task. Leave every item pending.",
       parameters: { plan: { type: 'string', description: 'Checklist card contents description' } },
       required: ['plan']
     },
@@ -437,7 +439,7 @@ export function getBuiltinToolDescriptors() {
       name: 'update_plan',
       handler: updatePlanTool,
       category: 'planning',
-      description: "Modifies and updates the active checklist goals plan card string status. Provide the complete updated plan containing the task checklist items with sequential numeric IDs (e.g. '1', '2', '3') and status boxes updated as necessary (e.g. changing '[ ]' to '[/]' or '[x]').",
+      description: "Call update_plan alone after execution. Wait for the results of every step and inspect them first. Submit the full checklist with stable IDs and descriptions. Use [x] only for confirmed success, [/] for work underway, [!] for failure and [ ] for unstarted work.",
       parameters: { plan: { type: 'string', description: 'Checklist card contents description' } },
       required: ['plan']
     },

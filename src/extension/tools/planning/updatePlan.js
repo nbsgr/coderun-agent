@@ -2,6 +2,7 @@
 // UPDATE PLAN TOOL
 // ==========================================
 
+import * as rc from './reconcileChecklist.js';
 import * as rt from '../../agents/state/runtime.js';
 import * as pm from '../../context/planning/planningManager.js';
 import * as pe from '../../context/planning/planningEngine.js';
@@ -25,9 +26,10 @@ export async function* updatePlanTool(args, context) {
   try {
     var activePlan = rt.getCurrentPlan(sessionId);
     var existingTasks = ph.getExistingPlanTasks(activePlan);
-    var parsedItems = ph.extractChecklistItems(planText);
+    var accepted = rc.reconcile(planText, context);
+    planText = accepted.text;
+    var parsedItems = accepted.items;
     var usedTaskIds = {};
-
     var totalTasks = parsedItems.length;
     var completedTasks = 0;
 
@@ -45,14 +47,12 @@ export async function* updatePlanTool(args, context) {
       }
     }
 
-    var allDone = (totalTasks > 0 && completedTasks === totalTasks) || (args && args.status === 'completed');
+    var allDone = totalTasks > 0 && completedTasks === totalTasks && !accepted.outstanding;
 
     if (activePlan) {
       activePlan.rawPlan = planText;
-      if (allDone) {
-        activePlan.status = 'completed';
-        pm.updatePlanStatus(activePlan.id, 'completed');
-      }
+      activePlan.status = allDone ? 'completed' : 'in_progress';
+      pm.updatePlanStatus(activePlan.id, activePlan.status);
       rt.updatePlan(activePlan);
     } else {
       var planObj = pe.buildPlanFromChecklist(planText, sessionId);

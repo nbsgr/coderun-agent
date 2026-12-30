@@ -73,7 +73,10 @@ export function reconcileRecoveredTools(state) {
   for (var entry of tools.values()) {
     if (entry.result?.status === 'pending') {
       entry.result = Object.assign({}, entry.result, { status: 'interrupted' });
-      entry.content = 'Execution interrupted';
+      if (entry.tool_name?.startsWith('mcp__')) {
+        entry.result.unknownOutcome = true;
+        entry.content = 'External outcome unknown after interruption. Inspect external state before retrying.';
+      } else entry.content = 'Execution interrupted';
     }
   }
   // Restore execution order before the storage adapter assigns monotonically increasing sequences.

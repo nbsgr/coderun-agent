@@ -55,7 +55,7 @@ async function formatMcpContent(result, serverId) {
   return { text: JSON.stringify(result, null, 2), media: null, mediaList: [] };
 }
 
-function createMcpHandler(client, rawToolName, serverId) {
+function createMcpHandler(client, rawToolName, serverId, safeRead) {
   var namespacedName = 'mcp__' + serverId + '__' + rawToolName;
   async function* mcpToolGenerator(args, context) {
     var tcId = (context && context.toolCallId) || undefined;
@@ -69,7 +69,7 @@ function createMcpHandler(client, rawToolName, serverId) {
     };
 
     try {
-      var result = await mr.callMcpToolWithRecovery(client, serverId, rawToolName, args);
+      var result = await mr.callMcpToolWithRecovery(client, serverId, rawToolName, args, { safeRead, signal: context?.signal });
       var formattedObj = await formatMcpContent(result, serverId);
       var formatted = formattedObj.text;
       var isError = !!(result && result.isError);
@@ -105,6 +105,7 @@ function createMcpHandler(client, rawToolName, serverId) {
         tool: namespacedName,
         toolCallId: tcId,
         content: errText,
+        unknownOutcome: callErr.unknownOutcome === true,
         isError: true,
         isMcpTool: true,
         outcomeStatus: 'failed',
@@ -190,7 +191,7 @@ export async function registerServerTools(client, serverConfig) {
         concurrency: concurrencyMeta.concurrency,
         workspaceAccess: concurrencyMeta.workspaceAccess
       },
-      handler: createMcpHandler(client, t.name, serverId)
+      handler: createMcpHandler(client, t.name, serverId, concurrencyMeta.readOnly && t.annotations?.readOnlyHint === true && !t.annotations?.destructiveHint && /^(get|read|list|search|find|describe)(_|[A-Z]|$)/.test(t.name))
     };
 
 

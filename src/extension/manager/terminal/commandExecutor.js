@@ -133,11 +133,9 @@ export async function executeCommand(command, timeout, background, isInteractive
 
   var shellIntegration = terminal ? terminal.shellIntegration : null;
   if (!shellIntegration && terminal && typeof vscode.window.onDidChangeTerminalShellIntegration === 'function') {
-    try {
-      shellIntegration = await sd.waitForShellIntegration(terminal, 150);
-    } catch (catchErr) {
-      console.debug('[TERMINAL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
-    }
+    var launch = await ss.awaitIntegration(sess, false, sd.waitForShellIntegration(terminal, 1500));
+    if (launch.cancelled) return { command, success: false, stopped: true, status: 'stopped', exitCode: 130 };
+    shellIntegration = launch.integration;
   }
 
   if (shellIntegration) {

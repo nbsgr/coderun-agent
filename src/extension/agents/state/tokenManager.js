@@ -1,3 +1,5 @@
+import * as cu from '../../providers/cacheRead.js';
+
 function readTokenCount(value) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
   return value;
@@ -19,17 +21,8 @@ function extractUsage(response) {
   var totalTokens = inputReported && outputReported ? readTokenCount(usage.total_tokens) : null;
   if (totalTokens === null) totalTokens = inputTokens + outputTokens;
 
-  var cachedInputTokens = readTokenCount(usage.cached_input_tokens);
-  if (cachedInputTokens === null) {
-    cachedInputTokens = readTokenCount(usage.cache_read_input_tokens);
-  }
-  if (cachedInputTokens === null && usage.prompt_tokens_details && typeof usage.prompt_tokens_details === 'object') {
-    cachedInputTokens = readTokenCount(usage.prompt_tokens_details.cached_tokens);
-  }
-  if (cachedInputTokens === null && usage.input_tokens_details && typeof usage.input_tokens_details === 'object') {
-    cachedInputTokens = readTokenCount(usage.input_tokens_details.cached_tokens);
-  }
-  var cacheReported = usage.cache_reported !== false && Number.isSafeInteger(cachedInputTokens);
+  var cachedInputTokens = cu.tokens(usage);
+  var cacheReported = cachedInputTokens !== null;
   if (!inputReported && !outputReported && !cacheReported) return null;
   if (!cacheReported) cachedInputTokens = 0;
   if (inputReported && cachedInputTokens > inputTokens) {

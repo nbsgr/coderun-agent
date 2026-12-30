@@ -28,7 +28,7 @@ if (!$process.WaitForExit(90000)) { throw "Timed out. Check $root" }
 if (!(Test-Path $env:CODERUN_TEST_RESULT)) { throw "Host did not run. Check $root" }
 Write-Output "VS Code exit $($process.ExitCode)"
 Get-Content -Encoding UTF8 $env:CODERUN_TEST_RESULT
-if (Select-String -Path "$root\err.log" -Pattern '\[EXTENSION\] Agent error:|\[STORAGE\] Failed saving|\[RECOVERY\] Failed journal') {
+if (Select-String -Path "$root\err.log" -Pattern '\[EXTENSION\] Agent error:(?! Error: API Error \(HTTP 422 - Error\): Fixture interruption\s*$)|\[STORAGE\] Failed saving|\[RECOVERY\] Failed journal') {
     throw "Agent or persistence error. Check $root"
 }
 if ($process.ExitCode -ne 0 -or !(Select-String -Path $env:CODERUN_TEST_RESULT -Pattern '^PASS live host$')) {

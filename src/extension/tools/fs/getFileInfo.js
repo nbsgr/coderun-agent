@@ -3,7 +3,6 @@
 // ==========================================
 
 import * as fs from 'fs/promises';
-import { existsSync } from 'fs';
 import * as th from '../shared/toolHelpers.js';
 
 // Return size, timestamps, and file/directory type metadata for a workspace path
@@ -13,8 +12,11 @@ export async function* getFileInfoTool(args, context) {
   yield { type: 'action', action: 'get_file_info', message: 'Getting file info: ' + filePath };
   try {
     var target = th.resolveToolPath(workspace, filePath);
-    if (!existsSync(target)) {
-      yield { type: 'tool_result', tool: 'get_file_info', success: false, message: 'Path not found: ' + filePath };
+    try {
+      await fs.lstat(target);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      yield { type: 'tool_result', tool: 'get_file_info', success: false, info: { file_path: filePath, exists: false }, message: 'Path not found: ' + filePath };
       return;
     }
     var stat = await fs.stat(target);

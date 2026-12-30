@@ -12,6 +12,7 @@ function record(message) {
 }
 
 var delayedAct = false;
+var retryAttempts = 0;
 
 function serve(request, response) {
   if (!request.url.endsWith('/chat/completions')) {
@@ -21,10 +22,36 @@ function serve(request, response) {
   }
   var body = '';
   function isTool(message) { return message.role === 'tool'; }
+  function isInspection(message) {
+    return message.role === 'user' && String(message.content).includes('Inspect fixture.txt for ');
+  }
   function append(data) { body += data; }
   function answer() {
     var payload = JSON.parse(body);
+    if (body.includes('fixture-retry-controls')) {
+      if (retryAttempts++ === 0 || body.includes('fixture-quit-controls')) {
+        response.writeHead(422, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: 'Fixture interruption' } }));
+      } else {
+        function resumedAnswer() {
+          response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          response.end('data: {"choices":[{"index":0,"delta":{"content":"Recovered fixture."}}]}\n\ndata: [DONE]\n\n');
+        }
+        setTimeout(resumedAnswer, 500);
+      }
+      return;
+    }
     at.doesNotMatch(body, /"(completedPlan|hookRuns)":/);
+    if (payload.messages.some(isInspection)) {
+      var read = { index: 0, type: 'function', id: 'worker_read', function: { name: 'read_file', arguments: '{"file_path":"fixture.txt"}' } };
+      var result = payload.messages.at(-1);
+      var inspected = result.role === 'tool' && result.tool_call_id === read.id;
+      if (inspected) at.match(result.content, /\bok\b/);
+      var inspection = inspected ? { content: 'The file contains ok.' } : { tool_calls: [read] };
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      response.end('data: ' + JSON.stringify({ choices: [{ index: 0, delta: inspection }] }) + '\n\ndata: [DONE]\n\n');
+      return;
+    }
     if (body.includes('fixture-parallel-workers')) {
       var calls = [];
       for (var worker of ['Atlas', 'Birch']) {
@@ -47,8 +74,8 @@ function serve(request, response) {
     if (body.includes('fixture-cache-stream') && !body.includes('fixture-plan-test')) {
       var second = payload.messages.some(isTool);
       var usage = { prompt_tokens: 20000, completion_tokens: 12, prompt_tokens_details: { cached_tokens: second ? 15000 : 5000 } };
-      var call = { index: 0, type: 'function', id: 'call_clock', function: { name: 'get_current_datetime', arguments: '{}' } };
-      var content = second ? { content: 'Cache check complete.' } : { tool_calls: [call] };
+      var call = { index: 0, type: 'function', id: 'tool_clock_first', function: { name: 'get_current_datetime', arguments: '{}' } };
+      var content = second ? { content: 'Cache check complete.' } : { tool_calls: [call, { ...call, index: 1, id: 'tool_clock_second' }] };
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       function sendUsage() {
         response.write('data: ' + JSON.stringify({ choices: [], usage }) + '\n\n');
@@ -75,7 +102,17 @@ function serve(request, response) {
     var tools = JSON.stringify(payload.tools || []);
     if (planning) at.doesNotMatch(tools, /"name":"write_file"/);
     else at.match(tools, /"name":"write_file"/);
-    var delta = { content: planning ? 'Inspect fixture.txt and test it.' : 'Fixture verified.' };
+    var delta = { content: planning ? 'Inspect fixture.txt and verify it contains ok.' : 'Fixture verified.' };
+    var revision = system.match(/Approved plan revision (\d+)/);
+    if (revision && !planning && (body.includes('fixture-plan-test') || body.includes('Check fixture'))) {
+      var id = 'inspect_revision_' + revision[1];
+      if (last.role === 'tool') {
+        at.match(last.content, /\bok\b/);
+        record('PASS approved plan inspected fixture ' + revision[1]);
+      } else {
+        delta = { tool_calls: [{ index: 0, type: 'function', id, function: { name: 'read_file', arguments: '{"file_path":"fixture.txt"}' } }] };
+      }
+    }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     response.end('data: ' + JSON.stringify({ choices: [{ index: 0, delta }] }) + '\n\ndata: [DONE]\n\n');
   }
@@ -206,7 +243,10 @@ async function verify(root, config) {
           at.ok(hs.approved(root, hs.read(root)[0]));
           record('PASS Full Access hook update without prompting');
         }
-        var turn = await ar.runAgentLoop('Check fixture', { ...config }, { workspace: root, sessionId: id });
+        function allowInspection(name) {
+          return name === 'read_file';
+        }
+        var turn = await ar.runAgentLoop('Check fixture', { ...config }, { workspace: root, sessionId: id, askPermission: allowInspection });
         at.equal(turn.done, true);
         at.equal(hs.logs(root).length, before + (workMode === 'plan' ? 0 : ['autoEdit', 'fullAccess'].includes(mode) ? 4 : 2));
         for (var row of hs.logs(root)) at.equal(row.status, 'passed', JSON.stringify(row));
@@ -246,7 +286,7 @@ async function exercisePanel(bubbles) {
     await new Promise(pause);
     create.click();
     await waitFor('.cr-work-mode:enabled');
-    for (var mode of ['autoRead', 'autoEdit', 'fullAccess', 'askFirst']) {
+    for (var mode of ['autoEdit', 'fullAccess', 'askFirst', 'autoRead']) {
       var picker = await waitFor('.cr-mode');
       picker.querySelector('summary').click();
       picker.querySelector('[data-mode="' + mode + '"]').click();
@@ -264,6 +304,53 @@ async function exercisePanel(bubbles) {
       }
     }
     var chat = window._activeChatCtx;
+    var retryBars = [];
+    var timeline = [];
+    function watchRetry(event) {
+      var data = event.data;
+      if (data.type === 'recoveredTurn' || ['run_started', 'stream_end', 'stream_error', 'agent_done'].includes(data.event?.type)) timeline.push(data.event?.type || data.type);
+    }
+    function changes(records) {
+      for (var change of records) {
+        for (var added of change.addedNodes) {
+          var bar = added.matches?.('.cr-continue-container') ? added : added.querySelector?.('.cr-continue-container');
+          if (bar && !retryBars.includes(bar)) {
+            retryBars.push(bar);
+            timeline.push('mounted-' + chat.S.isStreaming);
+          }
+        }
+      }
+    }
+    var monitor = new MutationObserver(changes);
+    monitor.observe(chat.msgList, { subtree: true, childList: true });
+    window.addEventListener('message', watchRetry);
+    send('fixture-retry-controls');
+    await waitFor('.cr-continue-container');
+    for (var tick = 0; tick < 50 && !timeline.includes('recoveredTurn'); tick++) await new Promise(pause);
+    await new Promise(pause);
+    var controls = chat.msgList.querySelector('.cr-continue-container');
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'Retry timeline ' + timeline.join(' ') });
+    if (!controls || retryBars.length !== 1 || !timeline.includes('recoveredTurn') || timeline.includes('mounted-true')) throw new Error('Retry controls flashed during recovery ' + timeline.join(' '));
+    controls.querySelector('.cr-btn-continue-all').click();
+    await waitFor('.cr-work-mode:enabled');
+    await new Promise(pause);
+    monitor.disconnect();
+    window.removeEventListener('message', watchRetry);
+    if (retryBars.length !== 1 || !chat.msgList.textContent.includes('Recovered fixture.') || chat.msgList.querySelector('.cr-continue-container')) throw new Error('Unexpected resume ' + timeline.join(' '));
+    send('fixture-quit-controls');
+    var quit = await waitFor('.cr-continue-container .cr-btn-quit-all');
+    quit.click();
+    await new Promise(pause);
+    if (chat.S.isStreaming || chat.msgList.querySelector('.cr-continue-container') || !chat.msgList.querySelector('.cr-stopped-tag')) throw new Error('Quit did not settle');
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'Single retry mount, Continue and Quit verified' });
+    create.click();
+    await waitFor('.cr-work-mode:enabled');
+    chat = window._activeChatCtx;
+    picker = await waitFor('.cr-mode');
+    picker.querySelector('summary').click();
+    picker.querySelector('[data-mode="autoRead"]').click();
+    await waitFor('.cr-mode[data-current="autoRead"]');
+    monitor.observe(chat.msgList, { subtree: true, childList: true });
     var cache = chat.container.querySelector('.cr-cache-hit');
     var labels = new Set();
     chat.input.value = 'fixture-cache-stream';
@@ -279,6 +366,12 @@ async function exercisePanel(bubbles) {
     if (!labels.has('Cache-hit: 25%') || !labels.has('Cache-hit: 75%') || !labels.has('Cache-hit: 25% (last)')) throw new Error('Live cache ' + summary + ' final ' + cache.textContent + ' ' + document.body.innerText.slice(-230));
     if (chat.container.querySelector('.cr-usage-text') || !chat.container.querySelector('.cr-usage-val-total')?.textContent.replace(/[^0-9]/g, '').includes('40024')) throw new Error('Session total missing from usage card or still in footer ' + chat.container.querySelector('.cr-usage-val-total')?.textContent);
     if (cache.hidden || !cache.getBoundingClientRect().width) throw new Error('Cache hidden');
+    var clocks = chat.msgList.querySelectorAll('.cr-tool-card[data-tool-name="get_current_datetime"]');
+    var ids = new Set(['tool_clock_first', 'tool_clock_second']);
+    for (var clock of clocks) {
+      if (!ids.delete(clock.dataset.toolCallId) || !['success', 'completed'].includes(clock.dataset.status)) throw new Error('Unexpected clock card ' + JSON.stringify(clock.dataset));
+    }
+    if (ids.size) throw new Error('Missing clock cards ' + Array.from(ids).join(','));
     function send(text) {
       chat.input.value = text;
       chat.input.dispatchEvent(new Event('input'));
@@ -357,6 +450,9 @@ async function exercisePanel(bubbles) {
     await waitFor('.cr-hook-runs [data-subagent-id="worker-Birch"][data-status="passed"]');
     await waitFor('.cr-hook-runs > div:nth-child(3)[data-status="passed"]');
     window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'Concurrent subagent hook attribution verified' });
+    monitor.disconnect();
+    if (retryBars.length !== 1) throw new Error('Retry controls appeared during ordinary work ' + timeline.join(' '));
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'No retry controls during streaming, plan execution or subagent work' });
     function hasPlan(message) { return message.completedPlan?.text; }
     var expected = [];
     for (var msg of chat.conversation.messages) {
@@ -461,6 +557,24 @@ async function reopenPanel(id, expected) {
     }
     function missing(key) { return !restored.has(key); }
     if (expected.some(missing) || sequences.size !== chat.conversation.messages.length) continue;
+    var usage = chat.conversation.usage;
+    function cachedRequest(report) {
+      return report.cached === 15000 && report.input === 20000;
+    }
+    if (!usage?.cacheReports?.some(cachedRequest) || usage.cached_input_tokens !== 20000 ||
+        !chat.container.querySelector('.cr-cache-hit')?.textContent.includes('75%')) {
+      throw new Error('Cache report or session totals lost on reload ' + JSON.stringify(usage?.cacheReports) + ' ' + usage?.cached_input_tokens);
+    }
+    for (var clockId of ['tool_clock_first', 'tool_clock_second']) {
+      var clockCalls = 0;
+      var clockResults = 0;
+      for (var row of chat.conversation.messages) {
+        for (var call of row.tool_calls || []) if (call.id === clockId) clockCalls++;
+        if (row.role === 'tool' && row.tool_call_id === clockId && row.result?.success) clockResults++;
+      }
+      if (clockCalls !== 1 || clockResults !== 1) throw new Error('Tool pairing after reload ' + clockId + ' ' + clockCalls + '/' + clockResults);
+    }
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'Cache ratio, cumulative reads and tool pair restored after reload' });
     var groups = chat.msgList.querySelectorAll('.cr-bot-body .cr-hook-progress');
     if (groups.length < 4 || groups.length !== document.querySelectorAll('.cr-hook-progress').length) throw new Error('Missing inline hook history ' + groups.length);
     for (var group of groups) {

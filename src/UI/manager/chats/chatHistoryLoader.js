@@ -1,5 +1,6 @@
 import * as hp from '../hooks/hookProgress.js';
 import * as pl from '../permissions/completedPlan.js';
+import * as er from './executionReport.js';
 // chatHistoryLoader.js
 // Replays persisted user, assistant, thinking, tool, terminal, diff, checkpoint, and plan messages.
 // Pure functions, traditional function declarations only.
@@ -350,6 +351,7 @@ function renderBotMessagesSliceIntoBody(chatCtx, body, targetListContainer, botM
         }
       }
       pl.appendHistory(body, m.completedPlan);
+      er.render(body, m.completionEvidence);
     } else if (m.role === 'tool' && m.tool_name === 'subagent_response' && !matchedToolMsgSet[mi]) {
       var standaloneSrRes = m.result || { content: m.content || '', output: m.content || '', success: true };
       var standaloneStatus = standaloneSrRes.outcomeStatus
@@ -461,12 +463,16 @@ function renderMessagesSliceIntoContainer(chatCtx, sliceMessages, targetListCont
       var tail = turn.botMessages.at(-1);
       if (tail?.turnError && tail.error) {
         cb.appendBotCopyButton(body, combinedBotResponse || tail.error, tail.timestamp);
-        if (!tail.nonRetryable && !chatCtx.conversation?.hasMoreNewer &&
+        if (!chatCtx.S?.isStreaming && !tail.nonRetryable && !chatCtx.conversation?.hasMoreNewer &&
             tail === chatCtx.conversation?.messages?.at(-1)) cb.appendContinueButton(chatCtx, body);
       } else if (combinedBotResponse || body.querySelector('.cr-content-block')) {
         var lastBotMsg = turn.botMessages[turn.botMessages.length - 1];
         var botTimestamp = (lastBotMsg && (lastBotMsg.timestamp || lastBotMsg.createdAt || lastBotMsg.time)) || null;
         cb.appendBotCopyButton(body, combinedBotResponse, botTimestamp);
+        if (!chatCtx.S?.isStreaming && !chatCtx.conversation?.hasMoreNewer &&
+            tail?.completionEvidence?.taskStatus === 'max_iterations' && tail === chatCtx.conversation?.messages?.at(-1)) {
+          cb.appendContinueButton(chatCtx, body);
+        }
       }
     }
 

@@ -273,7 +273,8 @@ export function escapeIdSelector(prefix, rawId) {
 }
 
 export function isTerminalCardStatus(status) {
-  return status === 'success' ||
+  return ['denied', 'rejected', 'timeout', 'timed_out', 'timedout', 'unknown', 'max_iterations', 'canceled', 'succeeded'].includes(status) ||
+    status === 'success' ||
     status === 'completed' ||
     status === 'error' ||
     status === 'failed' ||

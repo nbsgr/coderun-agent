@@ -1,3 +1,4 @@
+import * as mb from '../repository/settings/modelBehaviorStore.js';
 import * as wm from '../manager/agent/workModes.js';
 import * as hk from '../repository/hooks/hookStore.js';
 import * as bedrockAccess from '../providers/bedrockAvailability.js';
@@ -89,6 +90,8 @@ export async function activate(context) {
   console.log('[CODERUN] Activating extension...');
   activeExtensionContext = context;
   wm.initialize(context);
+  mb.initialize(context);
+  context.subscriptions.push(vscode.commands.registerCommand('coderun.resetModelBehavior', mb.reset));
   hk.initialize(context);
   inputStore.initialize(context);
   function refreshBedrockAccess() {
@@ -356,6 +359,7 @@ export async function activate(context) {
 }
 
 export async function deactivate() {
+  await mb.flush();
   if (dictationPreloadTimer) {
     clearTimeout(dictationPreloadTimer);
     dictationPreloadTimer = null;

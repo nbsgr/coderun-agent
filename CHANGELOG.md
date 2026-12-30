@@ -2,6 +2,18 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.1.2] - 2026-12-30
+
+### Plan progress and verification
+- Keep explicit checklist updates independent of tool choice. Reject duplicate IDs and stale revisions. Show retry controls once after chat recovery.
+- Distinguish browser inventory, rendered page assertions and Puppeteer actions. Show failed, stale and unavailable checks in the execution report.
+- Preserve short tool results during compaction and recheck saved file metadata on continuation.
+
+### Terminal and agent reliability
+- Show foreground and background fallback output in VS Code. Keep running commands visible across agent steps and isolate each active server's output.
+- Respect stop and reset requests during shell startup. Avoid repeating a command after a shell tracking error.
+- Share task budgets across child agents, remember local model behavior and support opt-in provider continuation before output begins.
+
 ## [2.1.1] - 2026-12-30
 
 ### Live cache usage and project hooks

@@ -5,6 +5,7 @@
 import * as ps from '../pathSecurity.js';
 import * as tm from '../terminalManager.js';
 import * as th from '../shared/toolHelpers.js';
+import * as server from '../../manager/terminal/applicationServer.js';
 
 // Execute or inspect foreground/background commands in session-scoped VS Code terminals
 export async function* runTerminalTool(args, context) {
@@ -71,6 +72,11 @@ export async function* runTerminalTool(args, context) {
   yield { type: 'action', action: 'run_terminal', message: 'Running command: ' + command };
 
   try {
+    var url;
+    if (args.readyUrl) {
+      if (!background) throw new Error('readyUrl requires background=true.');
+      url = await server.checkPort(args.readyUrl, context);
+    }
     var result = await tm.executeCommand(command, timeout, background, isInteractive, sessionId, workspace, requestedCwd);
     var toolSuccess = result.exitCode === 0 || (result.exitCode == null && result.success === true &&
       Boolean(result.waitingForInput || result.submitted || result.status === 'running' || background));
@@ -98,10 +104,21 @@ export async function* runTerminalTool(args, context) {
       termOutcome = 'failed';
     }
 
+    var readiness;
+    if (url && toolSuccess) {
+      var task = result.taskId && tm.getBackgroundTaskStatus(result.taskId, sessionId);
+      readiness = await server.waitForServer(url, task, context);
+      result.message = readiness.message + ' Task ID: ' + (result.taskId || 'unavailable');
+      if (readiness.status !== 'ready') {
+        toolSuccess = false;
+        termOutcome = readiness.status === 'cancelled' ? 'cancelled' : 'failed';
+      }
+    }
     yield {
       type: 'tool_result',
       tool: 'run_terminal',
       success: toolSuccess,
+      serverReadiness: readiness,
       status: status,
       outcomeStatus: termOutcome,
       interactive: interactive,
@@ -117,7 +134,7 @@ export async function* runTerminalTool(args, context) {
       waiting_for_input: waitingForInput,
       background: result.background === true,
       task_id: result.taskId || undefined,
-      url: result.url || undefined,
+      url: readiness?.url || result.url || undefined,
       message: waitingForInput
         ? ('The command is waiting for your input:\n' + (toolStdout || '(no output yet)') + '\n\nStatus: ' + status +
            ' | Interactive: ' + interactive + ' | Prompt detected: ' + promptDetected +
@@ -141,6 +158,7 @@ export async function* runTerminalTool(args, context) {
       success: false,
       command: command,
       stdout: '',
+      serverReadiness: args.readyUrl ? { status: 'failed' } : undefined,
       stderr: err.message,
       exit_code: null,
       duration_ms: 0,

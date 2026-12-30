@@ -52,6 +52,9 @@ export async function* spawnSubagentTool(args, context) {
 
   try {
     var parentCtx = {
+      executionBudget: context?.executionBudget,
+      acceptDelivery: context?.acceptDelivery,
+      extensionContext: context?.extensionContext,
       journal: context?.journal,
       workspace: context ? context.workspace : '',
       sessionId: context?.sessionId || 'default',

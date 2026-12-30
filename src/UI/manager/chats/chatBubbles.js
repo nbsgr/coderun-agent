@@ -538,9 +538,7 @@ export function appendContinueButton(chatCtx, parent) {
   if (!parent) return;
   if (typeof parent.querySelector === 'function') {
     var existingWrap = parent.querySelector('.cr-continue-container');
-    if (existingWrap && existingWrap.parentNode) {
-      existingWrap.parentNode.removeChild(existingWrap);
-    }
+    if (existingWrap && existingWrap.parentNode) return;
     var existingStatus = parent.querySelector('.cr-continue-status');
     if (existingStatus && existingStatus.parentNode) {
       existingStatus.parentNode.removeChild(existingStatus);
@@ -567,6 +565,7 @@ export function appendContinueButton(chatCtx, parent) {
 }
 
 function handleContinueClick(btnContainer, chatCtx) {
+  if (chatCtx.S?.isStreaming || chatCtx.modePending) return;
   if (mn.syncChatModel(chatCtx, window.getDashboardModel?.() || chatCtx.model, window.getDashboardProvider?.(), true)) return;
   var parent = btnContainer ? btnContainer.parentNode : null;
   // History replay replaces the live bubble. Resume in the mounted one.
@@ -582,6 +581,7 @@ function handleContinueClick(btnContainer, chatCtx) {
 }
 
 function handleQuitClick(btnContainer, chatCtx) {
+  if (chatCtx.S?.isStreaming) return;
   var parent = btnContainer ? btnContainer.parentNode : null;
   if (btnContainer) btnContainer.remove();
   if (chatCtx && chatCtx.S) {

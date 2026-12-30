@@ -2,7 +2,7 @@ import OpenAI from 'openai';
 import { extractModelModality, getProviderTimeout } from './modelClassifier.js';
 import { withStreamTimeout, extractOpenAIStyleChunk, convertOpenAIStyleMessages } from './providerUtils.js';
 
-function createClient(config) {
+function createClient(config, reqOpts) {
   var baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : 'https://openrouter.ai/api/v1';
   if (baseUrl && !baseUrl.startsWith('http://') && !baseUrl.startsWith('https://')) {
     baseUrl = 'https://' + baseUrl;
@@ -11,7 +11,8 @@ function createClient(config) {
     baseURL: baseUrl,
     apiKey: config.apiKey || '',
     timeout: getProviderTimeout(config),
-    maxRetries: 2,
+    maxRetries: reqOpts?.managedRetries ? 0 : 2,
+    fetch: reqOpts?.generationFetch,
     defaultHeaders: {
       'HTTP-Referer': 'https://coderun-agent.dev',
       'X-Title': 'CodeRun Agent',
@@ -22,7 +23,7 @@ function createClient(config) {
 }
 
 export async function* chat(config, messages, tools, reqOpts) {
-  var client = createClient(config);
+  var client = createClient(config, reqOpts);
   var body = {
     model: config.model,
     messages: convertMessages(messages),

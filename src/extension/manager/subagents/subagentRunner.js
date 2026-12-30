@@ -47,6 +47,10 @@ export function spawnSubagent(options, parentContext) {
   }
 
   var activeList = sr.listSubagents(parentSessionId);
+  var assignments = parentCtx.executionBudget?.assignments;
+  var assignment = JSON.stringify([parentSessionId, task.trim().replace(/\s+/g, ' '), opt.context || '', role]);
+  if (assignments?.size >= parentCtx.executionBudget?.childLimit) throw new Error('Resource preset child limit reached. Wait for an active child.');
+  if (assignments?.has(assignment)) throw new Error('An identical assignment is already active. Wait for its result.');
   var activeCount = 0;
   for (var a = 0; a < activeList.length; a++) {
     if (['running', 'paused', 'pausing', 'waiting', 'starting'].includes(activeList[a].status)) activeCount++;
@@ -241,6 +245,8 @@ export function spawnSubagent(options, parentContext) {
         pauseSignal: pauseSignal,
         agentIdentity: identity,
         rootSessionId: identity.rootSessionId,
+        executionBudget: parentCtx.executionBudget,
+        extensionContext: parentCtx.extensionContext,
         agentRunner: runner,
         images: share ? parentCtx.images || [] : [],
         attachments: share ? parentCtx.attachments || [] : [],
@@ -251,6 +257,7 @@ export function spawnSubagent(options, parentContext) {
       failure = error;
     }
     // Notification or storage failures must never turn a settled success into another outcome.
+    if (!failure && !parentSignal?.aborted) parentCtx.acceptDelivery?.(subagentSessionId, loopResult?.completionEvidence, identity.execution);
     return fn.settleSubagent(record, loopResult, failure);
   }
 
@@ -273,7 +280,12 @@ export function spawnSubagent(options, parentContext) {
     return result;
   }
   var releaseMode = modes.reserveMode(parentSessionId, null, subagentSessionId);
-  record.promise = Promise.race([runSubagentTask(), stopped]).then(waitForCommit).finally(releaseMode);
+  function releaseAssignment() {
+    assignments?.delete(assignment);
+    releaseMode?.();
+  }
+  assignments?.add(assignment);
+  record.promise = Promise.race([runSubagentTask(), stopped]).then(waitForCommit).finally(releaseAssignment);
   function reportChildError(error) {
     record.persistenceFailed = true;
     console.error('[SUBAGENT] Child could not be committed:', error.message);

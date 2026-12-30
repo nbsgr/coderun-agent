@@ -116,7 +116,14 @@ export async function attachTarget(targetInfo) {
         return;
       }
 
-      if (msg.method === 'Runtime.consoleAPICalled' && msg.params) {
+      if (msg.method === 'Network.responseReceived' && msg.params?.response?.status >= 400) {
+        var response = msg.params.response;
+        pageState.failedRequests.push({ loader: msg.params.loaderId, status: response.status, type: msg.params.type });
+        if (pageState.failedRequests.length > 30) pageState.failedRequests.shift();
+      } else if (msg.method === 'Network.loadingFailed' && !msg.params?.canceled) {
+        pageState.failedRequests.push({ status: 'failed', type: msg.params?.type });
+        if (pageState.failedRequests.length > 30) pageState.failedRequests.shift();
+      } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params) {
         var logArgs = Array.isArray(msg.params.args) ? msg.params.args : [];
         var parts = [];
         for (var ai = 0; ai < logArgs.length; ai++) {
@@ -124,18 +131,27 @@ export async function attachTarget(targetInfo) {
           parts.push(arg.value !== undefined ? String(arg.value) : (arg.description || ''));
         }
         var level = msg.params.type || 'log';
+        if (level === 'error' || level === 'assert') pageState.errorCount++;
         pageState.consoleLogs.push('[' + level + '] ' + parts.join(' '));
         if (pageState.consoleLogs.length > 100) {
           pageState.consoleLogs.shift();
         }
       } else if (msg.method === 'Runtime.exceptionThrown' && msg.params && msg.params.exceptionDetails) {
         var det = msg.params.exceptionDetails;
+        pageState.errorCount++;
         var excText = (det.exception && det.exception.description) || det.text || 'Uncaught exception';
         pageState.consoleLogs.push('[error] ' + excText);
         if (pageState.consoleLogs.length > 100) {
           pageState.consoleLogs.shift();
         }
       } else if (msg.method === 'Page.frameNavigated' && msg.params && msg.params.frame && !msg.params.frame.parentId) {
+        pageState.errorCount = 0;
+        pageState.consoleLogs = [];
+        var currentFailures = [];
+        for (var failure of pageState.failedRequests) {
+          if (failure.loader && failure.loader === msg.params.frame.loaderId) currentFailures.push(failure);
+        }
+        pageState.failedRequests = currentFailures;
         if (msg.params.frame.url) {
           pageState.url = msg.params.frame.url;
         }
@@ -173,7 +189,15 @@ export async function attachTarget(targetInfo) {
   state.pages[pageId] = pageState;
   state.activePageId = pageId;
 
+  pageState.failedRequests = [];
+  pageState.errorCount = 0;
   await sendCdpCommand(pageState, 'Page.enable');
+  try {
+    await sendCdpCommand(pageState, 'Network.enable');
+    pageState.networkEnabled = true;
+  } catch (error) {
+    console.debug('[CDP] Network monitoring unavailable', error.message);
+  }
   await sendCdpCommand(pageState, 'Runtime.enable');
   await sendCdpCommand(pageState, 'DOM.enable');
 

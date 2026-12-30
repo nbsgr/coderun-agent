@@ -47,12 +47,17 @@ function findSubsequentSettlement(turnBotMessages, currentIndex, toolName, toolA
     }
   }
 
-  if (toolName === 'run_terminal') {
+  if (toolName === 'run_terminal' && TRANSIENT_HISTORY_STATUS_SET[resultObj.status] && resultObj.success !== false) {
     var isBg = Boolean((resultObj && resultObj.background === true) || (toolArgs && (toolArgs.background === true || toolArgs.is_background === true)));
     for (var ti = currentIndex + 1; ti < turnBotMessages.length; ti++) {
       var tm = turnBotMessages[ti];
-      if (!tm || tm.role !== 'tool' || tm.tool_name !== 'stop_terminal') continue;
+      if (!tm || tm.role !== 'tool' || tm.tool_name !== 'stop_terminal' || tm.result?.success !== true) continue;
       var tArgs = (tm.args && typeof tm.args === 'object') ? tm.args : ((tm.result && tm.result.args) || {});
+      var task = tArgs.task_id || tm.result.task_id || tm.result.taskId;
+      if (task) {
+        if (task === (resultObj.task_id || resultObj.taskId)) return 'stopped';
+        continue;
+      }
       var target = String((tArgs && tArgs.target) || (tm.result && tm.result.target) || 'foreground').toLowerCase();
       if (target === 'all' || (isBg && (target === 'background' || target === 'bg')) || (!isBg && (target === 'foreground' || target === 'main'))) {
         return 'stopped';
@@ -81,6 +86,10 @@ export function resolveHistoryToolStatus(turnBotMessages, currentIndex, toolName
   if (rawOutcome === 'timeout' || rawOutcome === 'timed_out' || rawOutcome === 'timedout' || resultObj.timedOut === true || resultObj.timeout === true) return 'timeout';
   if (rawOutcome === 'unknown') return 'unknown';
   if (rawOutcome === 'failed' || rawOutcome === 'fail' || rawOutcome === 'error') return 'error';
+  if (toolName === 'run_terminal' && TRANSIENT_HISTORY_STATUS_SET[resultObj.status] &&
+      resultObj.success !== false && resultObj.exit_code == null && resultObj.exitCode == null && isActiveLiveChat) {
+    return resultObj.waiting_for_input || ['waiting_for_input', 'waiting'].includes(resultObj.status) ? 'waiting' : 'running';
+  }
   if (rawOutcome === 'succeeded' || rawOutcome === 'success' || rawOutcome === 'completed') return 'success';
 
   var rawStatus = String(resultObj.status || '').toLowerCase();

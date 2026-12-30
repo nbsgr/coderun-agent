@@ -1,10 +1,10 @@
-# CodeRun AI Agent v2.1.1 🚀
+# CodeRun AI Agent v2.1.2 🚀
 
 <p align="center">
   <img src="./icons/logo.png" width="480" alt="CodeRun Logo"/>
 </p>
 
-[![Version](https://img.shields.io/badge/version-v2.1.1-blue.svg)](https://github.com/nbsgr/coderun-agent)
+[![Version](https://img.shields.io/badge/version-v2.1.2-blue.svg)](https://github.com/nbsgr/coderun-agent)
 [![VS Code Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code&label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![VS Code Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![Documentation](https://img.shields.io/badge/Documentation-GitHub%20Pages-blue?logo=github&logoColor=white)](https://nbsgr.github.io/coderun-agent/)
@@ -22,13 +22,37 @@ Whether you are running completely offline with local models via **Ollama**, lev
 ```bash
 code --install-extension Bala-Siva-Ganesh.ai-agent
 # Or build/test locally from source:
-npm install && npm run lint && npm test
+npm install && npm run test:all
 ```
-Press `F5` in VS Code to launch the Extension Development Host, open CodeRun from the Activity Bar, and configure your provider (local **Ollama** or cloud API keys). Read [CONTRIBUTING.md](CONTRIBUTING.md) for the complete plain-JavaScript style contract (`Controller → Manager → Repository` / UI `Controller → Manager`, no TypeScript/arrows/classes) and all **144** test groups.
+Press `F5` in VS Code to launch the Extension Development Host, open CodeRun from the Activity Bar, and configure your provider (local **Ollama** or cloud API keys). Read [CONTRIBUTING.md](CONTRIBUTING.md) for the complete plain-JavaScript style contract (`Controller → Manager → Repository` / UI `Controller → Manager`, no TypeScript/arrows/classes) and the test matrix.
 
 ---
 
 ## 🌟 Key Highlights & Features
+
+### Execution reports and local budgets
+
+Checklist marks reflect explicit agent updates after execution. The report shows review results, tool failures and verification checks separately. Rerun stale checks after edits. Starting a child does not complete a checklist item.
+
+Set `coderun.requestBudget`, `coderun.tokenBudget` and `coderun.providerConcurrency` in VS Code to limit a task and its children. Zero disables each limit. Usage is estimated before dispatch and reconciled afterward. Output can exceed estimates. Try `coderun.agentProfile` set to `lightweight` for smaller models.
+
+`coderun.resourcePreset` caps active children across the task tree. `economy` allows one, `balanced` allows three, and `performance` keeps your configured limits. `coderun.taskTimeLimitSeconds` stops new model and tool calls after the deadline. Zero disables it. Calls already running can finish. A provider at capacity queues requests until a slot opens.
+
+Automatic profiles remember a bounded error score for each model and endpoint in VS Code global state. The score store saves hashed identifiers and counters. Use **CodeRun: Reset Learned Model Behavior** to clear it.
+
+On explicit continuation, CodeRun checks saved file metadata before reusing matching edits. Earlier passing checks become stale and need a rerun. Use a separate checklist item for each deliverable or check. Free-form instructions can be ambiguous, so review the affected files and test results before relying on a completion report.
+
+### Optional provider fallback
+
+`coderun.providerFallback` defaults to `disabled`. Choose `ask` to review each switch. For `coderun.fallbackTargets`, list objects with the exact saved `provider`, `model`, `baseUrl` and `apiType` in preference order. Never include API keys.
+
+**Automatic mode authorizes sharing conversation and workspace content with listed providers. Charges may apply.** Switching requires an eligible failure before output starts. For active attachments or partial responses, review the conversation and switch manually.
+
+### Application checks
+
+Use `run_terminal` with `background: true` and a local HTTP `readyUrl` such as `http://127.0.0.1:5173/`. Navigate to the app and pass `assertions` to `readPage`, for example `[{"kind":"text","expected":"Dashboard"},{"kind":"noOverflow"}]`. Unsupported observations remain unavailable.
+
+Check external state before retrying an MCP mutation whose response was lost. A connection failure can happen after the action succeeded.
 
 ### 🤖 Multi-Provider Model Orchestration
 *   **Nine provider options** include Ollama, OpenAI, Anthropic Claude, Google Gemini, [AWS Bedrock](#aws-bedrock), Groq, OpenRouter, xAI (Grok) and compatible endpoints.
@@ -490,8 +514,8 @@ Install **"CodeRun AI Agent"** via the Extensions view (`Ctrl+Shift+X`) in VS Co
 code --install-extension Bala-Siva-Ganesh.ai-agent
 # Or install from local VSIX:
 # From the source checkout, verify the locally packaged archive before installing it.
-npm run verify:vsix -- ai-agent-2.1.1.vsix
-code --install-extension ai-agent-2.1.1.vsix
+npm run verify:vsix -- ai-agent-2.1.2.vsix
+code --install-extension ai-agent-2.1.2.vsix
 ```
 
 ### 2. Development Setup (From Source)
@@ -527,6 +551,8 @@ node scripts/compareCompactionEngines.js
 ## 🧪 Verification, Test Suites & Known Limitations
 
 On Windows with VS Code and Node.js installed, run `npm run test:live` separately. It launches an isolated Extension Host in a temporary workspace, exercises Plan and Act with all four permission modes, and checks the hooks dashboard. A local HTTP fixture supplies model replies. The test checks file writes and live cache percentages across a tool call. It runs temporary Node.js hooks to verify concurrent execution, failure reporting and cancellation. Native approval dialogs and real provider responses still need manual checks.
+
+For offline workflow timings and scoring matched model runs, see the [benchmark protocol](test/benchmarks/README.md).
 
 The [regression runner](test/runAllTests.js) reports completed suites and fails on unmatched filters. Run `npm run test:all` for lint, the 22 unit suites and the integration tests. See [history reliability](docs/history-reliability.md) for storage changes, verification and remaining limits.
 

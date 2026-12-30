@@ -33,6 +33,12 @@ export function buildSubagentResult(record, loop, error) {
     files_modified: files, files_created: mm.getFilesCreated(record.sessionId),
     tools_executed: record.toolsExecuted, duration_ms: duration, metrics, args: record.args
   };
+  if (loop?.completionEvidence) {
+    var evidence = loop.completionEvidence;
+    result.delivery = { taskStatus: evidence.taskStatus, verified: evidence.verified,
+      outstanding: evidence.outstanding, reviewStatus: evidence.reviewStatus,
+      checks: evidence.verification?.checks || [], unresolved: evidence.unresolved || [] };
+  }
   if (!result.success) {
     result.failure = {
       type: status === 'failed' && error?.name ? error.name : status,

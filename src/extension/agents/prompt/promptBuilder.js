@@ -5,6 +5,7 @@ import * as attachmentPolicy from '../../providers/attachmentPolicy.js';
 import { SYSTEM_PROMPT, SUBAGENT_SYSTEM_PROMPT, TTS_SYSTEM_GUIDANCE } from '../config/constants.js';
 import { loadRules } from '../../context/workspace/rulesLoader.js';
 import * as pathSecurity from '../../tools/pathSecurity.js';
+import * as ap from './adaptivePrompt.js';
 import * as bw from '../../context/compaction/engine/buildWireMessages.js';
 import * as pct from '../../providers/capabilities/providerCapsTable.js';
 import * as te from '../../manager/agent/tokenEstimator.js';
@@ -151,7 +152,7 @@ export async function buildMessages(userPrompt, options) {
     )
   );
   var isSubagent = Boolean(hasSubagentIdentity || (options && options.agentType === 'subagent'));
-  var systemContent = isSubagent ? SUBAGENT_SYSTEM_PROMPT : SYSTEM_PROMPT;
+  var systemContent = ap.build(isSubagent ? SUBAGENT_SYSTEM_PROMPT : SYSTEM_PROMPT, userPrompt, options);
   if (!isSubagent && options.enableTts !== false) {
     systemContent += '\n\n' + TTS_SYSTEM_GUIDANCE;
   }
@@ -228,19 +229,19 @@ export async function buildMessages(userPrompt, options) {
     '- `[/]` = in progress (currently working on)\n' +
     '- `[x]` = completed (done)\n' +
     'You MUST include ALL tasks in the updated plan (not just the changed ones).\n' +
-    'Example after completing task 1 and starting task 2:\n' +
+    'Example after inspecting the project structure and before starting task 2:\n' +
     '```\n' +
     '- [x] 1 Analyze the project structure\n' +
-    '- [/] 2 Create the component files\n' +
+    '- [ ] 2 Create the component files\n' +
     '- [ ] 3 Write unit tests\n' +
     '- [ ] 4 Update documentation\n' +
     '```\n' +
     '\n' +
     '### STRICT PLAN UPDATE RULES:\n' +
-    '1. NEVER skip calling `update_plan` during a multi-step task.\n' +
-    '2. When you start working on a task, call `update_plan` marking it as `[/]` (in progress).\n' +
-    '3. As soon as you complete the action(s) for a task, call `update_plan` immediately to mark it `[x]` (completed) and mark the next task `[/]` before proceeding.\n' +
-    '4. DO NOT batch all actions together and only update the plan at the end. The user monitors the live Todos checklist in real time as each step executes.';
+    '1. Split independently verifiable actions into separate items. Create the plan with every item pending. Execute the first item before calling `update_plan`.\n' +
+    '2. Wait for tool results and inspect them. Only mark [x] when every part succeeded. Listing tools or checking sandbox status does not create assets. A launch is not a finished job.\n' +
+    '3. Call `update_plan` alone in a later response after execution. Never batch it with the work. Leave unstarted items pending and use [/] only for work already underway.\n' +
+    '4. Keep IDs and descriptions stable. Choose tools appropriate to the task. Report blockers and unfinished work honestly. Include a requested summary in your visible response before marking its item complete.';
   if (skills.length) {
     systemContent += '\n\n## SKILLS\n' + capSystemSectionText(skills.join('\n'), SYSTEM_SECTION_CAPS.skills, 'skills');
   }
@@ -330,9 +331,10 @@ export async function buildMessages(userPrompt, options) {
   if (options.previewBaseOnly) return [{ role: 'system', content: systemContent }];
   // Transcript-only details are not model input.
   function modelMessage(message) {
-    if (!message?.completedPlan && !message?.hookRuns) return message;
+    if (!message?.completedPlan && !message?.hookRuns && !message?.completionEvidence) return message;
     var copy = { ...message };
     delete copy.completedPlan;
+    delete copy.completionEvidence;
     delete copy.hookRuns;
     return copy;
   }

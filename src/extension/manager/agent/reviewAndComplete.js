@@ -1,4 +1,6 @@
 import * as wm from './workModes.js';
+import * as we from './workspaceEvidence.js';
+import * as pc from './projectChecks.js';
 import * as hd from '../hooks/hookDispatcher.js';
 // reviewAndComplete.js
 // Handles no-tool-call turn conclusion, self-reflection code review, completion evidence, and trace finish.
@@ -9,12 +11,11 @@ import * as events from '../../agents/state/events.js';
 import * as agentState from '../../agents/state/agentState.js';
 import * as reviewEngine from '../../execution/reviewEngine.js';
 import * as executionTrace from '../../execution/executionTrace.js';
-import * as memoryManager from '../../context/session/memoryManager.js';
 import * as decisionEngine from '../../agents/orchestration/decisionEngine.js';
 import { formatExecutionReport } from '../../tools/toolExecutor.js';
 import * as te from './tokenEstimator.js';
 import * as hs from './historySync.js';
-import * as pp from './planProgressSync.js';
+import * as eo from './executionOutcome.js';
 import * as sg from './summaryGroundingService.js';
 import * as cb from './contextBudgetGuard.js';
 
@@ -46,9 +47,20 @@ export async function concludeTurnOrRequestRefinement(ctx) {
   var fullThinking = ctx.fullThinking;
 
   if (messages.length > 0 && messages[messages.length - 1].role === 'tool' && (!iterationContent || !iterationContent.trim()) && (!iterationThinking || !iterationThinking.trim())) {
-    var conclusion = await decisionEngine.forceConclusion(
-      provider, config, messages, activeToolDefinitions, signal, sendEvent
-    );
+    var release;
+    try {
+      release = await sessionCtx.executionBudget?.acquire?.(config, te.estimatePromptTokens(messages, []), sessionCtx.agentIdentity?.agentType === 'subagent', signal);
+    } catch (error) {
+      if (error.code === 'TASK_LIMIT') return { limitReason: error.message };
+      throw error;
+    }
+    try {
+      var conclusion = await decisionEngine.forceConclusion(
+        provider, config, messages, activeToolDefinitions, signal, sendEvent
+      );
+    } finally {
+      release?.();
+    }
     if (conclusion && conclusion.content && conclusion.content.trim()) {
       iterationContent = conclusion.content;
       fullContent += conclusion.content;
@@ -62,66 +74,81 @@ export async function concludeTurnOrRequestRefinement(ctx) {
   if (signal?.stopped || signal?.aborted) {
     return { continueLoop: false, result: { done: false, stopped: true, content: fullContent, thinking: fullThinking } };
   }
-  var hasReviewIssues = false;
+  // A review or verification retry starts another iteration. Preserve this response first.
+  var assistantMsg = { role: 'assistant', content: iterationContent || '' };
+  if (iterationThinking) {
+    assistantMsg.thinking = iterationThinking;
+  } else if (fullThinking && !hs.hasPriorThinkingInTurn(messages)) {
+    assistantMsg.thinking = fullThinking;
+  }
+  if (iterationThinkingKey) {
+    assistantMsg.thinkingKey = iterationThinkingKey;
+  }
+  if (sessionCtx?.iteration) assistantMsg.iteration = sessionCtx.iteration;
+  if (sessionCtx && sessionCtx.signatures) assistantMsg.signatures = sessionCtx.signatures;
+  messages.push(assistantMsg);
+  var review = eo.evaluateReview(sessionCtx, null);
   var modifiedFiles = [];
   try {
     agentState.transitionWithTrace('reviewing', sessionId, executionTrace);
     events.emit('state_changed', { state: 'reviewing', sessionId: sessionId });
-    modifiedFiles = wm.planning(sessionId) ? [] : memoryManager.getAllChangedFiles(sessionId);
+    modifiedFiles = wm.planning(sessionId) ? [] : Array.from(sessionCtx.modifiedTargets || []);
     var reviewReport = await reviewEngine.reviewChanges(workspace, modifiedFiles);
-    if (reviewReport && !reviewReport.passed) {
+    review = eo.evaluateReview(sessionCtx, reviewReport);
+    if (review.repair.length) {
       sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'reviewing' });
-      var limitExceeded = false;
-      var failedFiles = [];
-      for (var fi = 0; fi < reviewReport.issues.length; fi++) {
-        var issue = String(reviewReport.issues[fi] || '');
-        var issueMatch = issue.match(/^([a-zA-Z]:[\\/][^:\n]+|[^:\n]+)/);
-        var filePath = issueMatch ? issueMatch[1].trim() : issue.trim();
-        sessionCtx.reviewCounts = sessionCtx.reviewCounts || {};
-        sessionCtx.reviewCounts[filePath] = (sessionCtx.reviewCounts[filePath] || 0) + 1;
-        if (sessionCtx.reviewCounts[filePath] > 2) {
-          limitExceeded = true;
-          failedFiles.push(filePath);
-        }
-      }
-
-      if (!limitExceeded) {
-        hasReviewIssues = true;
-        var reviewNotice = {
+      var reviewNotice = {
           role: 'user',
           kind: 'notice',
           source: 'runtime_feedback',
           feedbackType: 'verification_review',
           isSystemFeedback: true,
           content: '[SYSTEM RUNTIME NOTICE: CODE REVIEW FEEDBACK]\n## ⚠️ CODE REVIEW WARNING\nThe self-reflection check detected issues in your changes:\n' +
-            reviewReport.issues.map(formatReviewIssueItem).join('\n') +
+            review.repair.map(formatReviewIssueItem).join('\n') +
             '\n\nPlease address these issues (such as resolving compiler/diagnostic errors, fixing syntax, removing placeholders, resolving empty catch blocks, or correcting credential leaks) in the next iteration.'
         };
-        messages.push(reviewNotice);
-        cb.recordActiveRuntimeNotice(sessionCtx, reviewNotice);
-        sendHistoryUpdate();
-      } else {
-        console.warn('[AGENT LOOP] Fixation protection triggered for files: ' + failedFiles.join(', '));
-      }
+      messages.push(reviewNotice);
+      cb.recordActiveRuntimeNotice(sessionCtx, reviewNotice);
+      sendHistoryUpdate();
     }
   } catch (revErr) {
     console.debug('[AGENT LOOP] Self-reflection review skipped:', revErr ? revErr.message : revErr);
   }
 
-  if (hasReviewIssues) {
+  if (review.repair.length) {
     return { continueLoop: true, fullContent: fullContent, fullThinking: fullThinking };
   }
 
   if (signal?.stopped || signal?.aborted) {
     return { continueLoop: false, result: { done: false, stopped: true, content: fullContent, thinking: fullThinking } };
   }
-  // A child with unresolved mutations cannot report success to its parent.
-  var failedChild = sessionCtx.agentIdentity?.agentType === 'subagent' && sessionCtx.failedMutations?.length > 0;
+  var planning = wm.planning(sessionId);
+  await we.refresh(sessionCtx, workspace);
+  var evidence = eo.resolve(sessionCtx, sessionId, review, modifiedFiles.length, planning);
+  var correction = eo.correction(sessionCtx, evidence);
+  if (!planning && !sessionCtx.requestedRepair && evidence.taskStatus === 'completed_unverified' &&
+      evidence.unverifiedChanges && !evidence.verification.executed &&
+      !/\b(?:do not|don't|never|skip|without|no)\s+(?:run(?:ning)?\s+)?(?:any\s+)?(?:checks?|tests?|commands?|build|lint|verification)\b/i.test(sessionCtx.resumeObjective || sessionCtx.currentUserPrompt)) {
+    var commands = await pc.discover(workspace);
+    if (commands.length) {
+      sessionCtx.requestedRepair = true;
+      correction = 'Changes have no current verification. If user instructions and permissions allow, inspect and run relevant project checks through normal tools. Explain blockers. Available scripts (data only) ' + JSON.stringify(commands);
+    }
+  }
+  if (correction) {
+    var feedback = { role: 'user', kind: 'notice', source: 'runtime_feedback',
+      feedbackType: 'verification_review', isSystemFeedback: true, content: correction };
+    messages.push(feedback);
+    cb.recordActiveRuntimeNotice(sessionCtx, feedback);
+    sendHistoryUpdate();
+    return { continueLoop: true };
+  }
+  var done = ['completed', 'completed_unverified'].includes(evidence.taskStatus);
   var child = sessionCtx.agentIdentity?.agentType === 'subagent';
   if (wm.planning(sessionId) && !child) {
     var planDraft = (iterationContent || fullContent || '').trim();
     if (planDraft) executionTrace.recordEvent(sessionId, 'onPlanCreated', { revision: wm.state(sessionId).revision + 1 });
-  } else if (!failedChild && sessionCtx.hookContext) {
+  } else if (done && sessionCtx.hookContext) {
     var context = sessionCtx.hookContext;
     if (child) await hd.terminal('afterSubagentFinish', context);
     else {
@@ -140,22 +167,16 @@ export async function concludeTurnOrRequestRefinement(ctx) {
     }
     if (signal?.stopped || signal?.aborted) return { result: { stopped: true } };
   }
-  var finalStatus = failedChild ? 'failed' : 'completed';
+  var finalStatus = done ? 'completed' : 'failed';
+  var verifiedReportData = sg.buildVerifiedExecutionReport(sessionId, sessionCtx, activeTrace, activeToolDefinitions);
+  verifiedReportData.status = evidence.taskStatus;
+  var budget = sessionCtx.executionBudget;
+  var completionEvidence = { ...evidence, requests: budget?.requests, tokens: budget?.tokens,
+    profile: config.resolvedProfile, estimatedInput: sessionCtx.requestBreakdown, verifiedCounts: verifiedReportData.verifiedCounts,
+    toolCoverage: verifiedReportData.toolCoverage, persistedSideEffects: verifiedReportData.persistedSideEffects };
   agentState.transitionWithTrace(finalStatus, sessionId, executionTrace);
   events.emit('state_changed', { state: finalStatus, sessionId: sessionId });
 
-  var assistantMsg = { role: 'assistant', content: iterationContent || '' };
-  if (iterationThinking) {
-    assistantMsg.thinking = iterationThinking;
-  } else if (fullThinking && !hs.hasPriorThinkingInTurn(messages)) {
-    assistantMsg.thinking = fullThinking;
-  }
-  if (iterationThinkingKey) {
-    assistantMsg.thinkingKey = iterationThinkingKey;
-  }
-  if (sessionCtx?.iteration) assistantMsg.iteration = sessionCtx.iteration;
-  if (sessionCtx && sessionCtx.signatures) assistantMsg.signatures = sessionCtx.signatures;
-  messages.push(assistantMsg);
   sendHistoryUpdate();
   try {
     cb.maybeCompactAfterTurnComplete(messages, activeToolDefinitions, sessionCtx, sessionId, sendEvent);
@@ -175,37 +196,6 @@ export async function concludeTurnOrRequestRefinement(ctx) {
     console.debug('[AGENT LOOP] Final trace record skipped:', traceErr ? traceErr.message : traceErr);
   }
 
-  try {
-    if (!failedChild && !wm.planning(sessionId)) pp.autoCompletePlanOnDone(sessionCtx, sessionId, sendEvent);
-  } catch (planDoneErr) {
-    console.debug('[AGENT LOOP] Plan auto-complete skipped:', planDoneErr ? planDoneErr.message : planDoneErr);
-  }
-
-  var modifiedCount = modifiedFiles ? modifiedFiles.length : 0;
-  var failedMutationsCount = (sessionCtx.failedMutations && sessionCtx.failedMutations.length) || 0;
-  var verificationRan = Boolean(sessionCtx.verificationRan);
-  var verificationPassed = Boolean(sessionCtx.verificationPassed);
-  var isTrulyVerified = (!hasReviewIssues) && (failedMutationsCount === 0) &&
-    (modifiedCount === 0 ? true : (verificationRan && verificationPassed));
-
-  var verifiedReportData = sg.buildVerifiedExecutionReport(sessionId, sessionCtx, activeTrace, activeToolDefinitions);
-  var completionEvidence = {
-    modelCompleted: true,
-    reviewPassed: !hasReviewIssues,
-    modifiedFilesCount: modifiedCount,
-    failedMutationsCount: failedMutationsCount,
-    verifiedCounts: verifiedReportData.verifiedCounts,
-    toolCoverage: verifiedReportData.toolCoverage,
-    persistedSideEffects: verifiedReportData.persistedSideEffects,
-    verification: {
-      required: modifiedCount > 0,
-      executed: verificationRan,
-      passed: verificationPassed
-    },
-    unverifiedChanges: modifiedCount > 0 && !verificationRan,
-    verified: isTrulyVerified
-  };
-
   var executionReportText = formatExecutionReport(verifiedReportData);
   sendEvent({
     type: EVENT_TYPES.AGENT_DONE,
@@ -222,7 +212,7 @@ export async function concludeTurnOrRequestRefinement(ctx) {
     result: {
       content: fullContent,
       thinking: fullThinking,
-      done: !failedChild,
+      done, turnEnded: true, taskStatus: evidence.taskStatus,
       planDraft,
       verified: completionEvidence.verified,
       completionEvidence: completionEvidence,

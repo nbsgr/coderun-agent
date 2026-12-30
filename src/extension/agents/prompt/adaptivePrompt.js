@@ -1,0 +1,21 @@
+// ==========================================
+// RETAIN ESSENTIAL RULES ACROSS ALL PROFILES
+// ==========================================
+export function build(base, request, options) {
+  var light = options.providerConfig?.resolvedProfile === 'lightweight';
+  var browser = /\b(web|website|app|application|frontend|ui|browser|responsive|page|dom)\b/i.test(request);
+  var external = browser || options.mcpContext || /\b(mcp|github)\b/i.test(request);
+  var parts = [];
+  for (var section of base.split(/\n(?=## )/)) {
+    if (light && !external && section.startsWith('## MODEL CONTEXT PROTOCOL')) continue;
+    if (light && !browser && section.startsWith('## INTEGRATED BROWSER')) continue;
+    parts.push(section);
+  }
+  if (light) parts.push('Choose one concrete action at a time. Use discover_tools for missing tools. Check required arguments. Prefer text observations. Avoid optional delegation.');
+  if (options.providerConfig?.resolvedProfile === 'advanced') parts.push('Group independent reads. Delegate distinct work only where it saves time. Check child deliverables against each requested behavior.');
+  if (browser) parts.push('For requested UI verification, use readPage assertions after interactions. Check errors and mobile overflow if applicable. HTTP readiness alone cannot confirm rendered behavior.');
+  if (/\b(build|implement|develop|create|fix|repair|test)\b/i.test(request)) {
+    parts.push('For multi-step implementation, use a checklist with one stable #ID per deliverable and separate checks for each acceptance criterion. Map requested behavior to observable checks. Respect all execution limits. Inspect project scripts before choosing checks. Rerun affected checks after final edits. Report unavailable checks and outstanding work.');
+  }
+  return parts.join('\n');
+}

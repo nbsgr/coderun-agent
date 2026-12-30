@@ -13,7 +13,7 @@ export function extractChecklistItems(text) {
     var trimmed = rawLine.trim();
     if (!trimmed) continue;
 
-    var match = trimmed.match(/^[-*]\s*\[([ /xX!→>✓])\]\s*(?:#([0-9a-zA-Z_.-]+)\s*:?|\b([0-9a-zA-Z_.-]+)[:.)]\s*)?\s*(.*)$/);
+    var match = trimmed.match(/^[-*]\s*\[([ /xX!→>✓])\]\s*(?:#([\w.-]+?)[.):]?(?=\s|$)|(\d+|[\w.-]+?(?=[:.)](?:\s|$)))[.):]?(?=\s|$))?\s*(.*)$/);
     if (match) {
       if (currentItem) {
         items.push(currentItem);

@@ -3,6 +3,9 @@
 
 import * as toolRegistry from '../../tools/toolRegistry.js';
 import * as tor from '../../tools/shared/toolOutputReader.js';
+import * as pg from '../../manager/agent/progressSignature.js';
+import * as pp from '../../manager/agent/planProgressSync.js';
+import * as ml from '../../manager/agent/mutationLedger.js';
 
 /**
  * Build the context object passed to every tool execution.
@@ -10,8 +13,17 @@ import * as tor from '../../tools/shared/toolOutputReader.js';
  */
 export function buildToolContext(workspace, sessionId, signal, sessionCtx, sendEvent, askPermission) {
   var identity = sessionCtx && sessionCtx.agentIdentity ? sessionCtx.agentIdentity : {};
+  function acceptDelivery(childId, evidence, execution) {
+    ml.acceptDelivery(sessionCtx, childId, evidence, execution);
+  }
+  function assessChecklist(text) {
+    return pp.evaluate({ ...sessionCtx, updatedPlan: text }, sessionId);
+  }
   return {
+    assessChecklist: sessionCtx?.executionBudget ? assessChecklist : undefined,
     loadedTools: sessionCtx?.loadedTools,
+    acceptDelivery,
+    executionBudget: sessionCtx?.executionBudget,
     recalled: sessionCtx?.recalled,
     journal: sessionCtx?.journal,
     workspace: workspace,
@@ -147,18 +159,23 @@ export function checkLoopHygiene(sessionCtx, toolName, args, result, formattedRe
   sessionCtx.consecutiveToolInvocations = sessionCtx.consecutiveToolInvocations || [];
 
   var cleanArgsObj = cleanToolArgs(args);
-  var serializedArgs = JSON.stringify(cleanArgsObj);
+  var serializedArgs = JSON.stringify(cleanArgsObj).slice(0, 160);
   var normalizedOutput = normalizeToolOutput(result, formattedResult);
-  var signature = toolName + '|||' + serializedArgs + '|||' + normalizedOutput;
+  if (pg.polling(toolName, result)) {
+    sessionCtx.consecutiveToolInvocations = [];
+    return null;
+  }
+  var key = pg.operation(toolRegistry.resolveAlias(toolName) || toolName, cleanArgsObj);
+  var signature = pg.signature(key, normalizedOutput, sessionCtx.executionBudget?.workspaceRevision);
 
   sessionCtx.consecutiveToolInvocations.push({
     signature: signature,
     toolName: toolName,
-    args: cleanArgsObj,
-    serializedArgs: serializedArgs
+    key
   });
 
   var list = sessionCtx.consecutiveToolInvocations;
+  if (list.length > 12) list.shift();
   if (list.length >= 3) {
     var count = 0;
     for (var i = list.length - 1; i >= 0; i--) {
@@ -175,14 +192,14 @@ export function checkLoopHygiene(sessionCtx, toolName, args, result, formattedRe
 
   if (list.length >= 6) {
     var len = list.length;
-    var tA = list[len - 1].toolName;
-    var tB = list[len - 2].toolName;
+    var tA = list[len - 1].signature;
+    var tB = list[len - 2].signature;
     if (tA !== tB) {
-      if (list[len - 3].toolName === tA &&
-          list[len - 4].toolName === tB &&
-          list[len - 5].toolName === tA &&
-          list[len - 6].toolName === tB) {
-        return '⚠️ RUNTIME PROGRESS STALL: Detected alternating sequence between "' + tB + '" and "' + tA + '" with no progress advancement. Please break the cycle, re-inspect your approach, or formulate a concrete new strategy.';
+      if (list[len - 3].signature === tA &&
+          list[len - 4].signature === tB &&
+          list[len - 5].signature === tA &&
+          list[len - 6].signature === tB) {
+        return 'Repeated unchanged operations. Use the previous results or change strategy.';
       }
     }
   }
@@ -205,10 +222,12 @@ export function checkToolFailureRepetition(sessionCtx, toolName, args, result) {
   }
   sessionCtx.recentFailuresByTool = sessionCtx.recentFailuresByTool || {};
   sessionCtx.recentFailures = sessionCtx.recentFailures || [];
-  var key = toolName + ':' + JSON.stringify(cleanToolArgs(args));
+  var key = pg.operation(toolName, cleanToolArgs(args));
   sessionCtx.recentFailures.push(key);
+  if (sessionCtx.recentFailures.length > 12) sessionCtx.recentFailures.shift();
   var perToolList = sessionCtx.recentFailuresByTool[toolName] || [];
   perToolList.push(key);
+  if (perToolList.length > 3) perToolList.shift();
   sessionCtx.recentFailuresByTool[toolName] = perToolList;
 
   if (perToolList.length >= 3) {

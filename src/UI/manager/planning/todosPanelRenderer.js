@@ -15,7 +15,7 @@ function parseChecklistItems(planStr) {
   var autoId = 0;
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i].trim();
-    var match = line.match(/^[-*]\s*\[([ \/xX!→>✓])\]\s*(?:#?([0-9a-zA-Z_.-]+)\s*:?|\b(\d+)[.)]\s*)?\s*(.*)$/);
+    var match = line.match(/^[-*]\s*\[([ /xX!→>✓])\]\s*(?:#([\w.-]+?)[.):]?(?=\s|$)|(\d+|[\w.-]+?(?=[:.)](?:\s|$)))[.):]?(?=\s|$))?\s*(.*)$/);
     if (match) {
       autoId++;
       items.push({
@@ -54,7 +54,7 @@ export function mergeChatPlan(existingPlan, newPlan) {
   if (!existingItems.length) return newStr;
   if (!newItems.length) return existingStr;
 
-  var mergedMap = {};
+  var mergedMap = Object.create(null);
   var orderList = [];
 
   for (var i = 0; i < existingItems.length; i++) {
@@ -78,7 +78,8 @@ export function mergeChatPlan(existingPlan, newPlan) {
   for (var k = 0; k < orderList.length; k++) {
     var key = orderList[k];
     var itm = mergedMap[key];
-    lines.push('- [' + itm.mark + '] ' + itm.id + ' ' + itm.desc);
+    var prefix = /^\d+$/.test(itm.id) ? '' : '#';
+    lines.push('- [' + itm.mark + '] ' + prefix + itm.id + ' ' + itm.desc);
   }
   return lines.join('\n');
 }
@@ -98,22 +99,13 @@ export function renderTodos(chatCtx, plan) {
   var planString = extractPlanString(plan);
 
   if (planString) {
-    var lines = planString.split('\n');
-    var autoId = 0;
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i].trim();
-      var match = line.match(/^[-*]\s*\[([ \/xX!→>✓])\]\s*(?:#?([0-9a-zA-Z_.-]+)\s*:?|\b(\d+)[.)]\s*)?\s*(.*)$/);
-      if (match) {
-        autoId++;
-        var mark = match[1];
-        var id = match[2] || match[3] || String(autoId);
-        var desc = match[4] || '';
-        var status = 'pending';
-        if (mark === '/' || mark === '→' || mark === '>') status = 'active';
-        if (mark === 'x' || mark === 'X' || mark === '✓') status = 'completed';
-        if (mark === '!') status = 'failed';
-        steps.push({ id: id, description: desc, status: status });
-      }
+    for (var item of parseChecklistItems(planString)) {
+      var mark = item.mark;
+      var status = 'pending';
+      if (mark === '/' || mark === '→' || mark === '>') status = 'active';
+      if (mark === 'x' || mark === 'X' || mark === '✓') status = 'completed';
+      if (mark === '!') status = 'failed';
+      steps.push({ id: item.id, description: item.desc, status: status });
     }
   } else if (plan.phases && plan.phases.length) {
     for (var pi = 0; pi < plan.phases.length; pi++) {

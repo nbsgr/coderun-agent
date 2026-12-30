@@ -126,3 +126,48 @@ function earlyResponses() {
 }
 
 ts.test('Responses streams publish partial cache reports without dropping text or rounding small hits to zero', earlyResponses);
+
+async function lateCache() {
+  var original = globalThis.fetch;
+  var events = [
+    { type: 'message_start', message: { usage: { input_tokens: 30, output_tokens: 0 } } },
+    { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'first', name: 'read_file', input: { file_path: 'fixture.txt' } } },
+    { type: 'message_delta', usage: { cache_read_input_tokens: 60, cache_creation_input_tokens: 10, output_tokens: 7 } },
+    { type: 'message_delta', usage: { output_tokens: 8 } }
+  ];
+  async function respond() {
+    var body = '';
+    for (var event of events) body += 'data: ' + JSON.stringify(event) + '\n\n';
+    return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+  }
+  var token = tm.createTokenManager();
+  async function consume() {
+    var calls = [];
+    for await (var chunk of ant.chat({ model: 'fixture', baseUrl: 'https://offline.invalid' }, [], [])) {
+      if (chunk.usage) token.updateUsage(chunk.usage);
+      if (chunk.tool_calls) calls.push(...chunk.tool_calls);
+    }
+    return calls;
+  }
+  try {
+    globalThis.fetch = respond;
+    token.beginRequest();
+    var calls = await consume();
+    at.deepEqual(JSON.parse(calls[0].function.arguments), { file_path: 'fixture.txt' });
+    var report = token.endRequest();
+    at.equal(report.currentUsage.prompt_tokens, 100);
+    at.equal(report.currentUsage.cached_input_tokens, 60);
+    at.equal(report.sessionUsage.total_tokens, 108);
+    at.equal(report.sessionUsage.cached_input_tokens, 60);
+    token.beginRequest();
+    var alias = token.updateUsage({ prompt_tokens: 50, prompt_cache_hit_tokens: 0 });
+    at.equal(alias.currentUsage.cache_reported, true);
+    at.equal(alias.currentUsage.cached_input_tokens, 0);
+    events = [{ type: 'content_block_delta', index: 4, delta: { type: 'input_json_delta', partial_json: '{}' } }];
+    await at.rejects(consume, /without a matching tool start/);
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+ts.test('Anthropic late cache reads include writes only in the denominator and preserve tool identity', lateCache);

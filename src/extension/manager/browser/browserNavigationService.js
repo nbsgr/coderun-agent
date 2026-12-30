@@ -368,7 +368,7 @@ export async function readPageContent(pageId, includeConsole, maxElements, optio
         pageId: null,
         elements: [],
         bodyText: 'Shared browser tab active. Inspecting page elements...',
-        backend: 'cdp',
+        backend: 'unavailable',
         consoleLogs: state.recentConsoleLogs.slice(-20)
       };
     }
@@ -394,8 +394,10 @@ export async function readPageContent(pageId, includeConsole, maxElements, optio
     var parsedId = bp.extractPageId(nativeOutput);
     if (parsedId) state.activePageId = parsedId;
     else if (pageId || state.activePageId || attemptedPageId) state.activePageId = pageId || state.activePageId || attemptedPageId;
-    state.currentUrl = bp.extractSummaryField(nativeOutput, 'URL') || state.currentUrl;
-    state.currentPageTitle = bp.extractSummaryField(nativeOutput, 'Page Title') || state.currentPageTitle || 'Integrated Browser';
+    var observedUrl = bp.extractSummaryField(nativeOutput, 'URL');
+    var observedTitle = bp.extractSummaryField(nativeOutput, 'Page Title');
+    state.currentUrl = observedUrl || state.currentUrl;
+    state.currentPageTitle = observedTitle || state.currentPageTitle || 'Integrated Browser';
     state.isPageLoaded = true;
     return {
       title: state.currentPageTitle,
@@ -403,6 +405,9 @@ export async function readPageContent(pageId, includeConsole, maxElements, optio
       pageId: state.activePageId || pageId || null,
       elements: [],
       bodyText: bp.capBrowserSnapshotText(nativeOutput, bp.MAX_BROWSER_SNAPSHOT_CHARS),
+      observedUrl,
+      observedTitle,
+      truncated: nativeOutput.length > bp.MAX_BROWSER_SNAPSHOT_CHARS,
       backend: 'vscodeLm',
       consoleLogs: state.recentConsoleLogs.slice(-20)
     };
@@ -430,6 +435,7 @@ export async function readPageContent(pageId, includeConsole, maxElements, optio
         url: state.currentUrl,
         pageId: state.activePageId,
         elements: hf.parseInteractiveElementsFromHtml(rawHtml),
+        backend: 'http',
         bodyText: cleanText || ('Loaded HTML from ' + state.currentUrl),
         consoleLogs: state.recentConsoleLogs.slice(-20)
       };

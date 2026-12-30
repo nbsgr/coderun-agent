@@ -24,6 +24,7 @@ export async function* checkTerminalStateTool(args, context) {
       tool: 'check_terminal_state',
       success: true,
       terminal: state.terminal || termType,
+      task_id: state.taskId,
       terminal_name: state.terminalName || (isBackground ? 'CodeRun(BG)' : 'CodeRun(main)'),
       command: state.command || '',
       last_command: state.command || '',

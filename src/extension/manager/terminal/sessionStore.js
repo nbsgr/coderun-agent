@@ -3,6 +3,7 @@
 // Pure functions, traditional function declarations only.
 
 import * as vscode from 'vscode';
+import * as pt from './processTerminal.js';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
 
@@ -45,6 +46,26 @@ function createSessionState(sessionId) {
 export function nextExecutionId(prefix) {
   executionCounter++;
   return (prefix || 'term_') + executionCounter;
+}
+
+export function cancelLaunches(sess, background) {
+  for (var launch of sess.launches || []) {
+    if (background === undefined || launch.background === background) launch.cancelled = true;
+  }
+}
+
+export async function awaitIntegration(sess, background, pending) {
+  var launch = { background, cancelled: false };
+  sess.launches ||= new Set();
+  sess.launches.add(launch);
+  try {
+    launch.integration = await pending;
+  } catch (error) {
+    console.debug('[TERMINAL] Integration unavailable:', error.message);
+  } finally {
+    sess.launches.delete(launch);
+  }
+  return launch;
 }
 
 export function getAllSessions() {
@@ -102,6 +123,8 @@ export function removeSession(sessionId) {
   if (!sessionId) return;
   var sess = sessions[sessionId];
   if (sess) {
+    cancelLaunches(sess);
+    pt.dispose(sess);
     if (sess.activeChildProcess) {
       killChildProcess(sess.activeChildProcess);
       sess.activeChildProcess = null;
@@ -203,18 +226,22 @@ export function onTerminalClosed(terminal) {
   for (var sid in sessions) {
     var sess = sessions[sid];
     if (sess && sess.terminal === terminal) {
+      cancelLaunches(sess, false);
       console.log('[TERMINAL] Main terminal closed for session:', sid);
       sess.terminal = null;
       sess.currentCwd = null;
+      if (sess.activeChildProcess) continue;
       sess.lastSessionActive = false;
       sess.activeExecId = null;
       sess.pendingInteractiveReader = null;
       sess.pendingInteractiveExecution = null;
     }
     if (sess && sess.backgroundTerminal === terminal) {
+      cancelLaunches(sess, true);
       console.log('[TERMINAL] Background terminal closed for session:', sid);
       sess.backgroundTerminal = null;
       sess.backgroundCwd = null;
+      if (sess.backgroundTasks[sess.activeBackgroundExecId]?.childProcess) continue;
       sess.lastBackgroundActive = false;
       sess.activeBackgroundExecId = null;
     }

@@ -463,7 +463,10 @@ function runEmergencyStage6(groups, foldFrontierSeq, ledgerMsg, activeGroup, pro
         var oBefore = gh.estimateMessageRawTokens(om);
         if (om.role === 'tool') {
           var oSeq = om.seq || oEx.startSeq || 0;
-          om.content = 'recall_tool_result(seq=' + oSeq + ')';
+          var stub = 'recall_tool_result(seq=' + oSeq + ')';
+          // Keep the latest short observation usable even when fixed prompt costs exceed the budget.
+          var keep = oi === tailExchanges.length - 1 ? 180 : stub.length;
+          if (typeof om.content !== 'string' || om.content.length > keep) om.content = stub;
         } else if (om.role === 'assistant') {
           if (om.reasoning_content) delete om.reasoning_content;
           if (om.thinking) delete om.thinking;

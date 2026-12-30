@@ -41,12 +41,12 @@ async function tryReconnectClient(serverId, isCurrent) {
 }
 
 // Call an MCP tool and automatically recover once if the backing server crashed mid-session
-export async function callMcpToolWithRecovery(client, serverId, rawToolName, args) {
+export async function callMcpToolWithRecovery(client, serverId, rawToolName, args, policy) {
   var state = mc.getMcpRuntimeState();
   var generation = state.generation;
   var version = state.serverGenerations.get(serverId);
   function isCurrent() {
-    return generation === state.generation && version === state.serverGenerations.get(serverId);
+    return !policy?.signal?.aborted && !policy?.signal?.stopped && generation === state.generation && version === state.serverGenerations.get(serverId);
   }
   var activeClient = client;
   var needsInitialReconnect = !activeClient ||
@@ -60,14 +60,23 @@ export async function callMcpToolWithRecovery(client, serverId, rawToolName, arg
     }
   }
 
+  if (!isCurrent() || !activeClient) throw new Error('[MCP] Tool unavailable before dispatch');
   try {
     return await activeClient.callTool(rawToolName, args);
   } catch (firstErr) {
-    if (!isRecoverableMcpError(firstErr)) {
+    if (!isCurrent()) {
+      if (!policy?.safeRead && firstErr instanceof Error) firstErr.unknownOutcome = true;
       throw firstErr;
     }
+    // Transport loss after dispatch cannot prove that a mutation failed.
+    if (policy?.safeRead !== true) {
+      var uncertain = new Error('MCP outcome unknown after dispatch. Inspect external state before retrying ' + rawToolName + '.');
+      uncertain.unknownOutcome = true;
+      throw uncertain;
+    }
+    if (!isRecoverableMcpError(firstErr)) throw firstErr;
     var recovered = await tryReconnectClient(serverId, isCurrent);
-    if (!recovered) {
+    if (!recovered || !isCurrent()) {
       throw firstErr;
     }
     return await recovered.callTool(rawToolName, args);

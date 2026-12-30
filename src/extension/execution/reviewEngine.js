@@ -11,7 +11,7 @@ var MAX_REVIEW_FILE_BYTES = 524288; // 512 KB cap for reviewEngine static text s
 // PUBLIC API
 // ═══════════════════════════════════════════════════════════
 
-export function checkCompilerDiagnostics(fullPath, relPath) {
+export function checkCompilerDiagnostics(fullPath, relPath, availability) {
   var diagIssues = [];
   try {
     var vs = (typeof globalThis !== 'undefined' && globalThis.vscode && globalThis.vscode.languages) ? globalThis.vscode : vscode;
@@ -31,7 +31,7 @@ export function checkCompilerDiagnostics(fullPath, relPath) {
       }
     }
   } catch (_) {
-    // Intentionally ignored if diagnostics API is unavailable in test environment
+    if (availability) availability.incomplete = true;
   }
   return diagIssues;
 }
@@ -41,6 +41,7 @@ export async function reviewChanges(workspaceRoot, modifiedFiles) {
   var issues = [];
   var warnings = [];
   var passed = true;
+  var availability = { incomplete: false };
   var reflection = 'Self-reflection: User goal successfully satisfied with no regressions.';
 
   if (!modifiedFiles || !modifiedFiles.length) {
@@ -54,6 +55,7 @@ export async function reviewChanges(workspaceRoot, modifiedFiles) {
       var stat = await fs.stat(fullPath);
       if (!stat.isFile()) continue;
       if (stat.size > MAX_REVIEW_FILE_BYTES) {
+        availability.incomplete = true;
         warnings.push(relPath + ': Skipped deep text scan (' + stat.size + ' bytes exceeds 512 KB review limit).');
         continue;
       }
@@ -91,7 +93,7 @@ export async function reviewChanges(workspaceRoot, modifiedFiles) {
       }
 
       // 5. Check for Compiler & LSP Diagnostics (Errors/Syntax/Broken imports)
-      var diagErrors = checkCompilerDiagnostics(fullPath, relPath);
+      var diagErrors = checkCompilerDiagnostics(fullPath, relPath, availability);
       if (diagErrors && diagErrors.length) {
         for (var de = 0; de < diagErrors.length; de++) {
           issues.push(diagErrors[de]);
@@ -114,6 +116,7 @@ export async function reviewChanges(workspaceRoot, modifiedFiles) {
 
   return {
     passed: passed,
+    incomplete: availability.incomplete,
     issues: issues,
     warnings: warnings,
     reflection: reflection

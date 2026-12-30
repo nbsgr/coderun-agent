@@ -143,7 +143,7 @@ export async function* chat(config, messages, tools, reqOpts) {
   var nativeComposite = createCompositeTimeoutSignal(reqOpts && reqOpts.signal, timeoutMs);
   var response;
   try {
-    response = await fetch(url, {
+    response = await (reqOpts?.generationFetch || fetch)(url, {
       method: 'POST',
       headers: geminiHeaders,
       body: JSON.stringify(nativeBody),

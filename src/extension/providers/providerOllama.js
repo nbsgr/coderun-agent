@@ -21,18 +21,19 @@ function getV1OllamaBaseUrl(baseUrl) {
   return clean + '/v1';
 }
 
-function createClient(config) {
+function createClient(config, reqOpts) {
   return new OpenAI({
     baseURL: getV1OllamaBaseUrl(config.baseUrl),
     apiKey: config.apiKey || 'ollama',
     timeout: 600000,
     maxRetries: 0,
+    fetch: reqOpts?.generationFetch,
     dangerouslyAllowBrowser: true
   });
 }
 
 export async function* chat(config, messages, tools, reqOpts) {
-  var client = createClient(config);
+  var client = createClient(config, reqOpts);
   var body = {
     model: config.model,
     messages: convertMessages(messages),

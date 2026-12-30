@@ -2,6 +2,18 @@
 // LIVE TOOL INPUT & SUBTITLE UPDATER
 // ==========================================
 
+export function isPlanTool(name) {
+  return name === 'update_plan' || name === 'create_plan';
+}
+
+export function inputMarkup(name, escaped) {
+  var pre = '<pre class="cr-tool-card-args-pre"><code>' + escaped + '</code></pre>';
+  if (isPlanTool(name)) {
+    return '<details><summary class="cr-tool-card-block-label">Requested plan</summary>' + pre + '</details>';
+  }
+  return '<div class="cr-tool-card-block-label">Tool Input</div>' + pre;
+}
+
 // Parse raw streaming or completed tool arguments safely without throwing on partial JSON
 function parseToolArgsSafely(rawArgs) {
   if (!rawArgs) return null;
@@ -48,7 +60,9 @@ export function syncToolCardInputAndSubtitle(card, toolName, rawArgs, sanitizeAr
         inputBlock.className = 'cr-tool-card-input-block';
         cardBody.insertBefore(inputBlock, cardBody.firstChild);
       }
-      if (inputBlock && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      if (inputBlock && isPlanTool(toolName)) {
+        inputBlock.innerHTML = inputMarkup(toolName, escapeHtmlFn(argsJson));
+      } else if (inputBlock && typeof document !== 'undefined' && typeof document.createElement === 'function') {
         inputBlock.innerHTML = '';
         var labelEl = document.createElement('div');
         labelEl.className = 'cr-tool-card-block-label';

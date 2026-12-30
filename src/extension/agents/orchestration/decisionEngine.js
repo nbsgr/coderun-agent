@@ -24,7 +24,7 @@ export async function forceConclusion(provider, config, messages, activeToolDefi
     var concludingMessages = messages.slice();
     concludingMessages.push({
       role: 'user',
-      content: 'The verification tool execution is completed. Please write a brief concluding response to the user confirming the final outcome of the task.'
+      content: 'Summarize only observed results. Explicitly identify unresolved errors, remaining work and checks that were not run.'
     });
 
     var concludingChatSignal = (signal && signal.signal) ? signal.signal : signal;

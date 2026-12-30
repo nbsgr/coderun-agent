@@ -1,5 +1,7 @@
 import * as attachments from '../../providers/attachmentPolicy.js';
 import * as crypto from 'node:crypto';
+import * as tr from './taskRecord.js';
+import * as rb from './requestBreakdown.js';
 import * as recall from '../../tools/history/attachmentRecall.js';
 import * as capabilities from '../../providers/inputCapabilities.js';
 import * as counter from '../../providers/countBaseTokens.js';
@@ -20,6 +22,10 @@ import * as te from './tokenEstimator.js';
 import * as cb from './contextBudgetGuard.js';
 import * as tp from './thinkTagParser.js';
 import * as ae from './apiErrorFormatter.js';
+import * as pf from '../../providers/recovery/classifyProviderFailure.js';
+import * as pc from '../../providers/recovery/projectContinuation.js';
+import * as rc from './resolveProviderContinuation.js';
+import * as cs from '../../repository/settings/configStore.js';
 
 // ==========================================
 // STREAMING MODEL TURN & RECOVERY
@@ -84,17 +90,29 @@ export async function executeStreamingModelTurn(turnCtx) {
   var currentOutputReservation = 0;
   var requestUsageStarted = false;
   var requestUsageFinalized = false;
+  var release;
+  var transport;
+  var generationFailure;
+  var switchProvider;
   function finishAttempt(status, outputEstimate) {
     if (!requestUsageStarted || requestUsageFinalized) return;
     var completed = tokenManager.endRequest(currentPromptEstimate, outputEstimate, status);
     requestUsageFinalized = true;
     sessionUsage = completed.sessionUsage;
     sessionUsage.context_limit = modelInputLimit;
-    sendEvent({ type: 'usage', requestId, status, requestComplete: true, usage: completed.currentUsage, totalUsage: sessionUsage });
+    release?.(completed.currentUsage.context_tokens || currentPromptEstimate + outputEstimate);
+    release = null;
+    sendEvent({ type: 'usage', provider: config.provider, model: config.model, requestId, status, requestComplete: true, usage: completed.currentUsage, totalUsage: sessionUsage });
   }
 
   try {
     var chatSignal = (signal && signal.signal) ? signal.signal : signal;
+    var cooldown = rc.cooling(config);
+    if (cooldown && cs.readFallbackPolicy()) {
+      switchProvider = await rc.resolve(turnCtx, cooldown);
+      if (switchProvider) return { switchProvider };
+      throw new Error('Provider cooldown active. Retry in ' + Math.ceil(cooldown.delay / 1000) + 's or select another model.');
+    }
     var reqBudgetInfo = te.resolveUnifiedCompactionBudget(config, Object.assign({
       observedReasoning: Boolean(fullThinking),
       learnedCap: (sessionCtx && sessionCtx.learnedContextCap) || 0
@@ -144,7 +162,10 @@ export async function executeStreamingModelTurn(turnCtx) {
     var outboundWireSerialized = '';
     var requestId;
     var countSource;
-    function beginAttempt(retry) {
+    async function beginAttempt(retry) {
+      var budget = sessionCtx?.executionBudget;
+      var child = sessionCtx?.agentIdentity?.agentType === 'subagent';
+      release = budget?.acquire ? await budget.acquire(config, currentPromptEstimate, child, signal) : budget?.reserve(config, currentPromptEstimate, child);
       tokenManager.beginRequest();
       requestUsageStarted = true;
       requestUsageFinalized = false;
@@ -153,9 +174,10 @@ export async function executeStreamingModelTurn(turnCtx) {
       sessionUsage.context_limit = modelInputLimit;
       var estimatedContextUsage = getContextUsage(modelInputLimit, currentPromptEstimate, currentOutputReservation);
       sendEvent({
-        type: 'context_estimate', requestId, countSource, approximate: retry || !measured || measured.approximate,
+        type: 'context_estimate', provider: config.provider, requestId, countSource, approximate: retry || !measured || measured.approximate,
         context_tokens: estimatedContextUsage.requiredTokens,
         estimated_input_tokens: estimatedContextUsage.estimatedInput,
+        breakdown: sessionCtx?.requestBreakdown,
         reserved_output_tokens: estimatedContextUsage.reservedOutput,
         input_budget: availableInputBudget,
         context_limit: modelInputLimit,
@@ -167,9 +189,19 @@ export async function executeStreamingModelTurn(turnCtx) {
     var measured;
     var projected;
     var receivedOutput = false;
+    function projectHistory() {
+      var history = attachments.projectHistory(messages, config, sessionCtx);
+      var reminder = tr.reminder(sessionCtx);
+      if (reminder && history[0]?.role === 'system' && typeof history[0].content === 'string') {
+        history = history.slice();
+        history[0] = { ...history[0], content: history[0].content + reminder };
+      }
+      return sessionCtx?.switchIteration ? pc.project(history, sessionCtx.switchIteration, sessionCtx.previousProviderMessages) : history;
+    }
     async function* requestStream() {
       finishAttempt('retried', 0);
-      projected = attachments.projectHistory(messages, config, sessionCtx);
+      generationFailure = null;
+      projected = projectHistory();
       var wire = recall.append(await uploads.prepareMessages(config, projected, sessionCtx, chatSignal, tokenManager.countOperation), sessionCtx, config);
       currentRawPromptEstimate = te.estimatePromptTokens(recall.append(projected, sessionCtx, config), activeToolDefinitions);
       if (projected !== messages || requestUsageFinalized || sessionCtx?.recalled?.size) currentPromptEstimate = currentRawPromptEstimate;
@@ -181,7 +213,7 @@ export async function executeStreamingModelTurn(turnCtx) {
           var recovery = cb.tryCompactOnOverflow(messages, activeToolDefinitions, availableInputBudget,
             'maximum context length is ' + modelInputLimit + ' tokens', sessionCtx, sessionId);
           if (recovery.compacted) {
-            projected = attachments.projectHistory(messages, config, sessionCtx);
+            projected = projectHistory();
             wire = recall.append(await uploads.prepareMessages(config, projected, sessionCtx, chatSignal, tokenManager.countOperation), sessionCtx, config);
             currentRawPromptEstimate = te.estimatePromptTokens(recall.append(projected, sessionCtx, config), activeToolDefinitions);
             var recount = await counter.countRequest(config, wire, activeToolDefinitions, chatSignal, tokenManager.countOperation);
@@ -197,18 +229,23 @@ export async function executeStreamingModelTurn(turnCtx) {
         }
       }
       if (measured) currentPromptEstimate = measured.total;
+      if (sessionCtx) sessionCtx.requestBreakdown = rb.estimate(projected, activeToolDefinitions);
       countSource = measured?.source || 'Local estimate';
       if (chatSignal?.aborted || signal?.stopped) throw new Error('Request stopped');
       var sent = false;
-      function generationFetch(url, options) {
+      async function generationFetch(url, options) {
         if (sent) {
           finishAttempt('retried', 0);
-          beginAttempt(true);
+          await beginAttempt(true);
         }
         sent = true;
-        return fetch(url, options);
+        transport = null;
+        var response = await fetch(url, options);
+        if (response.status === 429) sessionCtx?.executionBudget?.throttle?.(config, pf.retryDelay(response.headers));
+        if (!response.ok) transport = { status: response.status, delay: pf.retryDelay(response.headers) };
+        return response;
       }
-      beginAttempt(false);
+      await beginAttempt(false);
       try {
         outboundWireSerialized = JSON.stringify(wire).slice(0, 1024);
       } catch {
@@ -216,11 +253,14 @@ export async function executeStreamingModelTurn(turnCtx) {
       }
       if (sessionCtx) sessionCtx.signatures = null;
       try {
-        yield* provider.chat(config, wire, activeToolDefinitions, { signal: chatSignal, generationFetch });
+        yield* provider.chat(config, wire, activeToolDefinitions, {
+          signal: chatSignal, generationFetch, managedRetries: Boolean(cs.readFallbackPolicy())
+        });
       } catch (failure) {
         if (receivedOutput || chatSignal?.aborted || signal?.stopped) throw failure;
         var kind = publishSupport(failure);
         if (kind) throw capabilities.attachmentError(config, kind);
+        generationFailure = pf.classify(failure, transport);
         throw failure;
       }
       if (iterationContent || iterationThinking || streamBuffer || toolCalls.length) publishSupport();
@@ -265,7 +305,7 @@ export async function executeStreamingModelTurn(turnCtx) {
             if (sessionCtx) {
               sessionCtx.lastRequestContextTokens = (usageUpdate.currentUsage.prompt_tokens || 0) + (usageUpdate.currentUsage.completion_tokens || 0);
             }
-            sendEvent({ type: 'usage', requestId, usage: usageUpdate.currentUsage, totalUsage: sessionUsage });
+            sendEvent({ type: 'usage', provider: config.provider, model: config.model, requestId, usage: usageUpdate.currentUsage, totalUsage: sessionUsage });
           }
         }
         if (chunk.thinking) {
@@ -321,7 +361,7 @@ export async function executeStreamingModelTurn(turnCtx) {
         sendEvent({ type: 'status', message: 'This model rejected earlier attachments. Retrying without unsupported inputs. The original chat is preserved.' });
         stream = requestStream();
         await consumeProviderStream(stream);
-      } else if (!overflowRetried && !iterationContent && !iterationThinking && toolCalls.length === 0) {
+      } else if (!overflowRetried && !receivedOutput && !iterationContent && !iterationThinking && toolCalls.length === 0) {
         var overflowRecovery = cb.tryCompactOnOverflow(messages, activeToolDefinitions, availableInputBudget, rawStreamMsg, sessionCtx, sessionId);
         if (overflowRecovery && overflowRecovery.compacted) {
           overflowRetried = true;
@@ -356,6 +396,11 @@ export async function executeStreamingModelTurn(turnCtx) {
   } catch (err) {
     var partial = iterationContent || iterationThinking || streamBuffer || toolCalls.length;
     finishAttempt(partial || signal?.stopped || signal?.aborted ? 'interrupted' : 'failed', 0);
+    if (err?.code === 'TASK_LIMIT') return { limitReason: err.message };
+    if (!partial && !receivedOutput && generationFailure) {
+      switchProvider = await rc.resolve(turnCtx, generationFailure);
+      if (switchProvider) return { switchProvider };
+    }
     var errMsg = (err && err.message) ? err.message : String(err);
     var recoveredMedia = err?.attachmentRejected || signal?.stopped || signal?.aborted ? null : await ae.attemptMediaAutoRecovery(errMsg, provider, config, effectivePrompt, sessionId, sendEvent, signal, turnCtx);
     if (recoveredMedia) {
@@ -373,7 +418,7 @@ export async function executeStreamingModelTurn(turnCtx) {
     var effectiveErrorLimit = parsedStreamLimit.limitTokens > 0 ? parsedStreamLimit.limitTokens : te.getExtensionModelInputLimit(config && config.model, config);
     if (effectiveErrorTokens > 0 || (sessionUsage && sessionUsage.requests > 0)) {
       sendEvent({
-        type: 'context_estimate',
+        type: 'context_estimate', provider: config.provider,
         failed: true, count_calls: sessionUsage.count_calls, upload_calls: sessionUsage.upload_calls,
         context_tokens: effectiveErrorTokens + currentOutputReservation,
         estimated_input_tokens: effectiveErrorTokens,
@@ -395,7 +440,7 @@ export async function executeStreamingModelTurn(turnCtx) {
     throw err;
   } finally {
     // Clear active runtime notices once this turn exits (after any internal overflow/vision retry completes or fails)
-    if (sessionCtx && Array.isArray(sessionCtx.activeRuntimeNotices) && sessionCtx.activeRuntimeNotices.length > 0) {
+    if (!switchProvider && sessionCtx && Array.isArray(sessionCtx.activeRuntimeNotices) && sessionCtx.activeRuntimeNotices.length > 0) {
       sessionCtx.activeRuntimeNotices = [];
     }
   }

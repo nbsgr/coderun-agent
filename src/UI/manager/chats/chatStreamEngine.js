@@ -1,4 +1,5 @@
 import * as pl from '../permissions/completedPlan.js';
+import * as er from './executionReport.js';
 import * as hp from '../hooks/hookProgress.js';
 // chatStreamEngine.js
 // Drives SSE/NDJSON chat streaming, input composer controls, error recovery, and agent event dispatch.
@@ -80,10 +81,18 @@ function clearStreamTurn(chatCtx) {
   S.toolCallBlocks = {};
   S.iterationCount = 0;
   cx.clearStatusLines(S);
-  S._terminalCards = {};
+  var liveTerminals = {};
+  for (var terminalKey of Object.keys(S._terminalCards || {})) {
+    var previousTerminal = S._terminalCards[terminalKey];
+    if (previousTerminal?.isConnected && ['running', 'waiting'].includes(previousTerminal.dataset.status)) {
+      liveTerminals[terminalKey] = previousTerminal;
+    }
+  }
+  S._terminalCards = liveTerminals;
   S._activeTerminalId = null;
   S._terminalCardOrder = [];
   S.toolCards = {};
+  S.startingTerminal = null;
   S._toolQueue = [];
   S._toolIdCounter = 0;
   S._seenToolIds = {};
@@ -438,6 +447,8 @@ export function handleActiveChatStream(chatCtx, ev) {
   var S = chatCtx.S;
   var msgList = chatCtx.msgList;
   if (ru.staleUsage(chatCtx, ev)) return;
+  // Host runs end with stream_error or stream_end. Intermediate errors can be recovered.
+  if ((ev.runId || S.runId) && S.isStreaming && (ev.type === 'agent_error' || ev.type === 'error')) return;
   if (['stream_error', 'stream_end', 'agent_error', 'error'].includes(ev.type) && S.latestRequest?.pending) {
     ru.updateRequestUsage(chatCtx, ev);
     cx.updateUsageDisplay(chatCtx, S.sessionUsage || {});
@@ -461,7 +472,9 @@ export function handleActiveChatStream(chatCtx, ev) {
     var wasStopped = Boolean(ev.stopped || (chatCtx && chatCtx.isUserStopped));
     finishStream(chatCtx, S, wasStopped);
     pl.appendHistory(S.botBody, ev.completedPlan);
+    er.render(S.botBody, ev.completionEvidence);
     setStreaming(chatCtx, false);
+    if (!wasStopped && ev.completionEvidence?.taskStatus === 'max_iterations') cb.appendContinueButton(chatCtx, S.botBody);
     chatCtx.onStreamEnd();
     saveBotResponse(chatCtx, S);
 
@@ -685,6 +698,8 @@ export function doSend(chatCtx, runRevision) {
       });
     }
 
+    // A retry action is valid only for the last turn of this conversation.
+    for (var controls of msgList?.querySelectorAll?.('.cr-continue-container') || []) controls.remove();
     cb.appendUserBubble(msgList, text, images);
     cx.scrollBottom(msgList, true);
 
@@ -1223,7 +1238,7 @@ export function handleEvent(chatCtx, ev, S) {
         var toolIndex = ev.index;
 
         if (toolName === 'run_terminal') {
-          tr.reuseOrCreateTerminalCard(S, chatCtx.msgList, toolName, toolArgs, toolId, toolIndex);
+          S.startingTerminal = tr.reuseOrCreateTerminalCard(S, chatCtx.msgList, toolName, toolArgs, toolId, toolIndex);
           cb.closeThinkBlock(S);
           cx.closeCurrentContentBlock(S);
         } else {
@@ -1302,27 +1317,39 @@ export function handleEvent(chatCtx, ev, S) {
         }
         
         if (resTool === 'run_terminal') {
-          var termCardToUpdate = null;
+          var termCardToUpdate = S._terminalCards?.[ev.task_id || ev.taskId || ev.terminalId] || null;
           if (ev.toolCallId && S.toolCards[ev.toolCallId]) {
             termCardToUpdate = S.toolCards[ev.toolCallId];
           }
           if (!termCardToUpdate) {
             var termCards = S.botBody ? S.botBody.querySelectorAll('.cr-terminal-details') : [];
-            if (termCards.length > 0) {
-              termCardToUpdate = termCards[termCards.length - 1];
+            for (var slot = termCards.length - 1; slot >= 0; slot--) {
+              if (ev.toolCallId && termCards[slot].dataset.toolCallId !== ev.toolCallId) continue;
+              termCardToUpdate = termCards[slot];
+              break;
+            }
+          }
+          if (termCardToUpdate === S.startingTerminal) S.startingTerminal = null;
+          if (!termCardToUpdate && S.botBody) {
+            termCardToUpdate = tr.appendTerminalCard(S, chatCtx.msgList, S.botBody, ev.toolCallId || 'terminal_result', resTool, ev.args || {}, resStatus, ev);
+            if (ev.toolCallId) {
+              termCardToUpdate.dataset.toolCallId = ev.toolCallId;
+              S.toolCards[ev.toolCallId] = termCardToUpdate;
             }
           }
           if (termCardToUpdate) {
-            var bgRunningStatus = (ev.background === true && (ev.status === 'running' || ev.status === 'submitted_to_terminal'))
-              ? 'running'
-              : resStatus;
+            var bgRunningStatus = resStatus;
+            if (resSuccess && ev.exit_code == null && ev.exitCode == null) {
+              if (ev.waiting_for_input || ev.status === 'waiting_for_input') bgRunningStatus = 'waiting';
+              else if (ev.status === 'running' || ev.status === 'submitted_to_terminal') bgRunningStatus = 'running';
+            }
             var resBgTaskId = ev.task_id || ev.taskId || '';
             if (resBgTaskId) {
               termCardToUpdate.dataset.taskId = resBgTaskId;
               S._terminalCards[resBgTaskId] = termCardToUpdate;
             }
             tr.updateTerminalCardResult(termCardToUpdate, bgRunningStatus, ev);
-            tr.setTerminalCardStatus(termCardToUpdate, bgRunningStatus, ev.exitCode != null ? ev.exitCode : (resSuccess ? 0 : 1), ev.durationMs || 0, ev);
+            tr.setTerminalCardStatus(termCardToUpdate, bgRunningStatus, ev.exitCode ?? ev.exit_code ?? null, ev.durationMs ?? ev.duration_ms ?? 0, ev);
           }
           break;
         }
@@ -1363,6 +1390,7 @@ export function handleEvent(chatCtx, ev, S) {
             if (cand && cand.dataset && !cx.isTerminalCardStatus(cand.dataset.status)) {
               var cName = (cand.dataset.toolName || '').toLowerCase();
               var rName = (resTool || '').toLowerCase();
+              if (ev.toolCallId && cand.dataset.toolCallId && ev.toolCallId !== cand.dataset.toolCallId) continue;
               if (cName === rName ||
                   (rName === 'generate_image' && (cName.indexOf('generating image') === 0 || cName.indexOf('image') !== -1)) ||
                   (rName === 'generate_video' && (cName.indexOf('generating video') === 0 || cName.indexOf('video') !== -1)) ||
@@ -1400,7 +1428,7 @@ export function handleEvent(chatCtx, ev, S) {
           for (var di = domCards.length - 1; di >= 0; di--) {
             var dc = domCards[di];
             if (dc && dc.dataset && dc.dataset.toolName === resTool) {
-              var matchTarget = true;
+              var matchTarget = ev.toolCallId ? ev.toolCallId === dc.dataset.toolCallId : !cx.isTerminalCardStatus(dc.dataset.status);
               if (resTool === 'subagent_response' || resTool === 'spawn_subagent' || resTool === 'wait_for_subagent') {
                 var rawSub = (ev.args && (ev.args.id || ev.args.agentId || ev.args.subagent_id)) || (ev.result && (ev.result.id || ev.result.agentId || ev.result.subagent_id)) || '';
                 if (rawSub && dc.dataset.subagentId && dc.dataset.subagentId !== rawSub) {
@@ -1462,6 +1490,10 @@ export function handleEvent(chatCtx, ev, S) {
           cx.closeCurrentContentBlock(S);
           var fallbackKey = (resTool === 'subagent_response') ? (ev.tool_call_id || 'subagent_response_' + ((ev.args && (ev.args.id || ev.args.agentId)) || Date.now())) : ('tr_' + Date.now());
           var addedCard = tx.appendToolCard(S, chatCtx.msgList, S.botBody, fallbackKey, resTool, ev.args || {}, resStatus, ev);
+          if (addedCard && ev.toolCallId) {
+            addedCard.dataset.toolCallId = ev.toolCallId;
+            S.toolCards[ev.toolCallId] = addedCard;
+          }
           if (addedCard && (ev.args || ev.result)) {
             var sId = (ev.args && (ev.args.id || ev.args.agentId || ev.args.subagent_id)) || (ev.result && (ev.result.id || ev.result.agentId || ev.result.subagent_id)) || '';
             if (sId) addedCard.dataset.subagentId = sId;
@@ -1801,9 +1833,9 @@ export function handleEvent(chatCtx, ev, S) {
         var runningCards = S.botBody ? S.botBody.querySelectorAll('.cr-tool-card') : [];
         for (var rci = 0; rci < runningCards.length; rci++) {
           var rCard = runningCards[rci];
+          if (rCard?.classList?.contains('cr-terminal-details')) continue;
           if (rCard && rCard.dataset && !cx.isTerminalCardStatus(rCard.dataset.status)) {
-            tx.updateToolCard(chatCtx, rCard, 'success', { result: 'Completed' });
-            rCard.dataset.status = 'success';
+            tx.updateToolCard(chatCtx, rCard, 'interrupted', { message: 'No tool result received.' });
           }
         }
         S.toolCards = {};
@@ -1822,9 +1854,9 @@ export function handleEvent(chatCtx, ev, S) {
         var unclosedCards = S.botBody ? S.botBody.querySelectorAll('.cr-tool-card') : [];
         for (var uci = 0; uci < unclosedCards.length; uci++) {
           var uCard = unclosedCards[uci];
+          if (uCard?.classList?.contains('cr-terminal-details')) continue;
           if (uCard && uCard.dataset && !cx.isTerminalCardStatus(uCard.dataset.status)) {
-            tx.updateToolCard(chatCtx, uCard, 'success', { result: 'Completed' });
-            uCard.dataset.status = 'success';
+            tx.updateToolCard(chatCtx, uCard, ev.reason === 'stopped' ? 'stopped' : 'interrupted', { message: 'No tool result received.' });
           }
         }
         var finalContent = ev.content || ev.full_content;
@@ -1838,7 +1870,7 @@ export function handleEvent(chatCtx, ev, S) {
           S.sources = ev.sources;
           cb.appendSources(S.botBody, ev.sources);
         }
-        if (ev.reason === 'max_iterations') {
+        if (ev.reason === 'max_iterations' && !ev.runId) {
           cb.appendContinueButton(chatCtx, S.botBody);
         }
         if (ev.reason === 'stopped' || (chatCtx && chatCtx.isUserStopped)) {
@@ -2120,23 +2152,8 @@ export function handleEvent(chatCtx, ev, S) {
         var termId = ev.terminalId || 'term_' + Date.now();
         S._activeTerminalId = termId;
 
-        var termCard = null;
-        var lastPending = tx.getLastPendingCard(S);
-        if (lastPending && lastPending.dataset.toolName === 'run_terminal') {
-          termCard = lastPending;
-        }
-        if (!termCard) {
-          if (S._terminalCardOrder.length > 0) {
-            var lastTermKey = S._terminalCardOrder[S._terminalCardOrder.length - 1];
-            termCard = S._terminalCards[lastTermKey];
-          }
-        }
-        if (!termCard) {
-          var termCards = S.botBody ? S.botBody.querySelectorAll('.cr-terminal-details') : [];
-          if (termCards.length > 0) {
-            termCard = termCards[termCards.length - 1];
-          }
-        }
+        var termCard = S._terminalCards[termId] || S.startingTerminal;
+        S.startingTerminal = null;
 
         if (termCard) {
           termCard.dataset.terminalId = termId;

@@ -4,6 +4,7 @@
 
 import * as bm from '../../manager/vscodeBrowserToolsManager.js';
 import * as bh from './browserResultHelper.js';
+import * as ba from '../../manager/browser/evaluateBrowserAssertion.js';
 
 // Read DOM, interactive elements, accessibility tree, and console logs from browser page
 export async function* readPageTool(args) {
@@ -14,10 +15,12 @@ export async function* readPageTool(args) {
   yield { type: 'action', action: 'Reading browser page DOM and live state...' };
 
   try {
+    ba.validateAssertions(args?.assertions);
     var data = await bm.readPageContent(pageId, includeConsole, maxElements);
-    var summary = 'Page Title: ' + data.title + '\nURL: ' + data.url + '\n';
+    var assertion = args?.assertions ? ba.evaluate(data, args.assertions) : null;
+    var summary = ba.describe(data, assertion) + 'Page Title: ' + data.title + '\nURL: ' + data.url + '\n';
     if (data.backend) {
-      summary += 'Backend: ' + (data.backend === 'cdp' ? 'separate CDP browser session' : 'VS Code integrated browser') + '\n';
+      summary += 'Backend: ' + (data.backend === 'cdp' ? 'separate CDP browser session' : data.backend === 'vscodeLm' ? 'VS Code integrated browser' : data.backend) + '\n';
     }
     if (data.pageId) {
       summary += 'Page ID: ' + data.pageId + '\n';
@@ -32,7 +35,8 @@ export async function* readPageTool(args) {
       summary += 'Interactive Elements (' + data.elements.length + '):\n';
       for (var i = 0; i < data.elements.length; i++) {
         var el = data.elements[i];
-        summary += ' - [' + el.refId + '] <' + el.tag + '> ' + (el.text ? ('"' + el.text + '"') : '') + (el.id ? (' id=' + el.id) : '') + '\n';
+        summary += ' - [' + el.refId + '] <' + el.tag + '> ' + (el.text ? ('"' + el.text + '"') : '') + (el.id ? (' id=' + el.id) : '') +
+          (el.visible === false ? ' hidden' : '') + (el.enabled === false ? ' disabled' : '') + '\n';
       }
       summary += '\n';
     }
@@ -41,10 +45,11 @@ export async function* readPageTool(args) {
       summary += 'Recent Console Messages:\n' + data.consoleLogs.join('\n') + '\n';
     }
 
-    yield {
-      type: 'result',
-      result: bh.capBrowserResult(summary.trim())
-    };
+    var content = bh.capBrowserResult(summary.trim());
+    if (assertion) {
+      yield { type: 'tool_result', tool: 'readPage', content, message: 'Browser assertions ' + assertion.status,
+        success: assertion.passed, browserAssertion: assertion };
+    } else yield { type: 'result', result: content };
   } catch (err) {
     yield { type: 'error', error: 'Failed to read page content: ' + err.message };
   }

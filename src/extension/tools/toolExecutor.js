@@ -1,4 +1,7 @@
 import * as limits from './shared/toolArgumentLimits.js';
+import * as ml from '../manager/agent/mutationLedger.js';
+import * as vl from '../manager/agent/verificationLedger.js';
+import * as we from '../manager/agent/workspaceEvidence.js';
 // toolExecutor.js — Tool execution engine and result formatting
 // Responsible for argument parsing, permission verification, generator-based execution,
 // step verification, recovery actions, and trace recording.
@@ -364,12 +367,14 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     args = (parsedArgsWrap && parsedArgsWrap.argsList && parsedArgsWrap.argsList[0]) || {};
   }
   var tcId = tc.id || 'call_' + iteration + '_' + index;
+  var initialRevision = vl.currentRevision(sessionCtx || {});
 
   args = (args && typeof args === 'object') ? args : {};
 
   if (args._jsonParseError) {
     var jsonErrText = 'Error: Malformed JSON arguments for tool "' + toolName + '": ' + args._jsonParseError + '. Please provide valid JSON parameters.';
     var malformed = { success: false, outcomeStatus: 'failed', error: jsonErrText, message: jsonErrText };
+    ml.observe(sessionCtx, toolName, args, malformed, tcId, isMutationTool(toolName), false, initialRevision);
     if (sessionCtx?.journal) {
       if (sessionCtx.agentIdentity?.agentType === 'subagent') {
         executionTrace.recordToolCall(sessionId, iteration, {
@@ -473,6 +478,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       args: args,
       approved: false
     });
+    ml.observe(sessionCtx, toolName, args, deniedResult, tcId, isMutationTool(toolName), false, initialRevision);
     if (sessionCtx?.journal) {
       if (sessionCtx.agentIdentity?.agentType === 'subagent') {
         executionTrace.recordToolCall(sessionId, iteration, {
@@ -587,6 +593,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       var stepArgs = { action: toolName, target: args.file_path || args.folder_path || args.command || args.pattern || args.query || args.url || args.name || args.package_name || args.server_id || '', description: '' };
       var initialOutcome = co.classifyToolOutcome(toolName, lastResult, lastResult);
       var stepResult = {
+        exitCode: lastResult.exit_code ?? lastResult.exitCode,
         order: iteration,
         action: toolName,
         status: initialOutcome === 'succeeded' ? 'completed' : initialOutcome,
@@ -601,7 +608,8 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       var obs = observationEngine.generateObservation(toolName, args, lastResult, Date.now() - startTime, sessionId);
       executionTrace.recordObservation(sessionId, obs);
 
-      if (!verification.verified && !reviewHook && !lastResult?.hookBlocked && !lastResult?.rejected && !stopped()) {
+      if (!verification.verified && !reviewHook && !lastResult?.isMcpTool && !lastResult?.unknownOutcome && !lastResult?.browserAssertion &&
+          !lastResult?.serverReadiness && !lastResult?.hookBlocked && !lastResult?.rejected && !stopped()) {
         var actualErrorMsg = (lastResult && lastResult.success === false && (lastResult.error || lastResult.message))
           || (verification.issues && verification.issues.length ? verification.issues.join('; ') : '')
           || verification.summary
@@ -707,6 +715,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
 
             // Rerun step verification and observation on retry result
             var retryStepResult = {
+              exitCode: lastResult?.exit_code ?? lastResult?.exitCode,
               order: iteration,
               action: toolName,
               status: lastResult && lastResult.success !== false ? 'completed' : 'failed',
@@ -714,7 +723,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
               output: lastResult ? (lastResult.content || lastResult.message || '') : '',
               error: lastResult && lastResult.success === false ? (lastResult.message || lastResult.error || 'failed') : null
             };
-            await verificationManager.verifyStep(retryStepResult, stepArgs, workspace);
+            verification = await verificationManager.verifyStep(retryStepResult, stepArgs, workspace);
             var retryObs = observationEngine.generateObservation(toolName, args, lastResult, Date.now() - startTime, sessionId);
             executionTrace.recordObservation(sessionId, retryObs);
           } catch (retryErr) {
@@ -845,14 +854,15 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     // Intentionally ignored to allow safe execution fallback
   }
 
-  if (sessionCtx && lastResult && lastResult.success === false && isMutationTool(toolName)) {
-    if (!sessionCtx.failedMutations) sessionCtx.failedMutations = [];
-    sessionCtx.failedMutations.push({
-      tool: toolName,
-      filePath: args.file_path || args.folder_path || '',
-      message: lastResult.message || lastResult.error || 'Mutation failed'
-    });
+  // Save the observed version in the journal before a crash can separate it from the result.
+  var canonical = toolRegistry.resolveAlias(toolName) || toolName;
+  if (sessionCtx?.executionBudget?.fileStamps && lastResult.success === true && !signal?.stopped && !signal?.aborted &&
+      /^(write_file|edit_file|patch_file|delete_file|create_folder|delete_folder|rename_file|move_file)$/.test(canonical)) {
+    var observed = args.file_path || args.folder_path || args.path;
+    await we.capture(sessionCtx, workspace, observed);
+    lastResult.workspaceStamp = sessionCtx.executionBudget.fileStamps.get(observed);
   }
+  ml.observe(sessionCtx, toolName, args, lastResult, tcId, isMutationTool(toolName), verification?.verified, initialRevision);
 
   if (lastResult && typeof lastResult === 'object' && !lastResult.args && args && typeof args === 'object') {
     lastResult.args = args;

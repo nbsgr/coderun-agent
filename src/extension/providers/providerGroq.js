@@ -2,7 +2,7 @@ import OpenAI from 'openai';
 import { getProviderTimeout } from './modelClassifier.js';
 import { withStreamTimeout, extractOpenAIStyleChunk, convertOpenAIStyleMessages } from './providerUtils.js';
 
-function createClient(config) {
+function createClient(config, reqOpts) {
   var baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : 'https://api.groq.com/openai/v1';
   if (baseUrl && !baseUrl.startsWith('http://') && !baseUrl.startsWith('https://')) {
     baseUrl = 'https://' + baseUrl;
@@ -12,7 +12,8 @@ function createClient(config) {
     apiKey: config.apiKey || '',
     dangerouslyAllowBrowser: true,
     timeout: getProviderTimeout(config),
-    maxRetries: 2,
+    maxRetries: reqOpts?.managedRetries ? 0 : 2,
+    fetch: reqOpts?.generationFetch,
     defaultHeaders: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     }
@@ -20,7 +21,7 @@ function createClient(config) {
 }
 
 export async function* chat(config, messages, tools, reqOpts) {
-  var client = createClient(config);
+  var client = createClient(config, reqOpts);
   var body = {
     model: config.model,
     messages: convertMessages(messages),

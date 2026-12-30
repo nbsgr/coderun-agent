@@ -1,4 +1,5 @@
 import * as limits from '../../tools/shared/toolArgumentLimits.js';
+import * as mp from '../../agents/prompt/modelProfile.js';
 // executeToolBatch.js
 // Executes planned tool call batches (parallel read-only or sequential), tracks verification, and checks loop hygiene.
 // Pure functions, traditional function declarations only.
@@ -9,7 +10,7 @@ import * as agentState from '../../agents/state/agentState.js';
 import * as executionTrace from '../../execution/executionTrace.js';
 import * as delegationEngine from '../../agents/subagents/delegationEngine.js';
 import * as shu from '../../agents/subagents/subagentHistoryUpdater.js';
-import { executeSingleToolCall } from '../../tools/toolExecutor.js';
+import { executeSingleToolCall } from './guardedToolCall.js';
 import * as tc from '../../agents/prompt/toolContextBuilder.js';
 import * as pb from './partitionToolBatch.js';
 import * as pp from './planProgressSync.js';
@@ -132,7 +133,7 @@ export async function runToolCallBatch(batchCtx) {
   events.emit('state_changed', { state: 'executing', sessionId: sessionId });
   sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'executing_tools', count: completedToolCalls.length });
 
-  var toolPartitions = pb.partitionToolCallBatch(completedToolCalls);
+  var toolPartitions = pb.partitionToolCallBatch(completedToolCalls, sessionCtx?.config?.resolvedProfile === 'lightweight');
 
   // Persist initial pending assistant(tool_calls) + placeholder tool entries for ALL tool batches
   var pendingStartIndex = -1;
@@ -211,11 +212,17 @@ export async function runToolCallBatch(batchCtx) {
           parallelExecPromises.push(
             executeSingleToolCall(
               workspace, sessionId, traceStepIndex, sendEvent, askPermission,
-              promptText, history, sessionCtx, pEntry.call, pEntry.index, signal
+              promptText, history, sessionCtx, pEntry.call, pEntry.index, signal, completedToolCalls.length
             )
           );
         }
-        var parallelResults = await Promise.all(parallelExecPromises);
+        // Do not close the turn journal while sibling read calls are still recording results.
+        var settled = await Promise.allSettled(parallelExecPromises);
+        var parallelResults = [];
+        for (var outcome of settled) {
+          if (outcome.status === 'rejected') throw outcome.reason;
+          parallelResults.push(outcome.value);
+        }
         for (var prIdx = 0; prIdx < part.items.length; prIdx++) {
           var origIdx = part.items[prIdx].index;
           var parRes = parallelResults[prIdx];
@@ -241,7 +248,7 @@ export async function runToolCallBatch(batchCtx) {
           }
           var singleResult = await executeSingleToolCall(
             workspace, sessionId, traceStepIndex, sendEvent, askPermission,
-            promptText, history, sessionCtx, sEntry.call, sEntry.index, signal
+            promptText, history, sessionCtx, sEntry.call, sEntry.index, signal, completedToolCalls.length
           );
           results[sEntry.index] = singleResult;
           // Persist completed tool result incrementally so subsequent stop/abort never loses it
@@ -282,19 +289,11 @@ export async function runToolCallBatch(batchCtx) {
     var parsedArgs = (tcItem && tcItem.function && tcItem.function.arguments) || {};
     var itemOutcome = co.classifyToolOutcome(rItem.tool_name, rItem.formattedResult, rItem.result);
     var itemSucceeded = itemOutcome === 'succeeded';
+    mp.observe(sessionCtx?.config, itemSucceeded, rItem.formattedResult);
     tua.recordToolInvocation(sessionCtx, rItem.tool_name, itemSucceeded, itemOutcome);
     sel.recordSideEffectMutation(sessionCtx, rItem.tool_name, parsedArgs, rItem.result);
-    if (pp.isVerificationToolOrCommand(rItem.tool_name, parsedArgs)) {
-      sessionCtx.verificationRan = true;
-      sessionCtx.verificationPassed = Boolean(itemSucceeded && (rItem.result.exit_code === undefined || rItem.result.exit_code === 0));
-    }
   }
-
-  try {
-    pp.autoUpdatePlanOnToolSuccess(sessionCtx, sessionId, results, sendEvent);
-  } catch (planErr) {
-    console.debug('[AGENT LOOP] Plan auto-update skipped:', planErr ? planErr.message : planErr);
-  }
+  pp.recordPlanUpdates(sessionCtx, results);
 
   var assistantToolCalls = [];
   for (var atIndex = 0; atIndex < completedToolCalls.length; atIndex++) {

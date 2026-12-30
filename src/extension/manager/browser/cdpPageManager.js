@@ -120,16 +120,22 @@ export async function readPageContent(pageId, includeConsole, maxElements) {
       'var el=nodes[i];' +
       'var refId="elem_"+(elems.length+1);' +
       'el.setAttribute("data-coderun-ref",refId);' +
+      'var rect=el.getBoundingClientRect(),style=getComputedStyle(el);' +
       'elems.push({' +
+        'visible:rect.width>0&&rect.height>0&&style.visibility==="visible"&&Number(style.opacity)>0,' +
+        'enabled:!el.matches(":disabled")&&!el.closest("[aria-disabled=true],[inert]"),' +
+        'value:el.type!=="password"&&el.type!=="hidden"&&typeof el.value==="string"&&el.value.length<=512?el.value:null,' +
         'refId:refId,' +
         'tag:el.tagName.toLowerCase(),' +
         'type:el.getAttribute("type")||"",' +
         'id:el.id||null,' +
-        'text:(el.innerText||el.value||el.getAttribute("aria-label")||el.getAttribute("placeholder")||"").trim().slice(0,120)' +
+        'text:(el.innerText||el.getAttribute("aria-label")||el.getAttribute("placeholder")||"").trim().slice(0,120)' +
       '});' +
     '}' +
-    'var text=(document.body&&document.body.innerText?document.body.innerText:"").trim().slice(0,4000);' +
-    'return JSON.stringify({title:document.title||"",url:window.location.href||"",bodyText:text,elements:elems});' +
+    'var text=(document.body&&document.body.innerText?document.body.innerText:"").trim();' +
+    'return JSON.stringify({title:document.title||"",url:window.location.href||"",bodyText:text.slice(0,4000),elements:elems,' +
+      'viewport:document.documentElement.clientWidth,contentWidth:document.documentElement.scrollWidth,' +
+      'truncated:text.length>4000,moreElements:nodes.length>elems.length});' +
   '})()';
 
   var evalRes = await cp.sendCdpCommand(pageState, 'Runtime.evaluate', {
@@ -146,6 +152,14 @@ export async function readPageContent(pageId, includeConsole, maxElements) {
     url: pageState.url || 'about:blank',
     pageId: pageState.id,
     elements: Array.isArray(parsed.elements) ? parsed.elements : [],
+    observedTitle: parsed.title,
+    observedUrl: parsed.url,
+    truncated: parsed.truncated,
+    moreElements: parsed.moreElements,
+    viewport: parsed.viewport,
+    contentWidth: parsed.contentWidth,
+    errorCount: pageState.errorCount,
+    failedRequests: pageState.networkEnabled ? pageState.failedRequests.slice() : undefined,
     bodyText: parsed.bodyText || '',
     consoleLogs: includeConsole !== false ? pageState.consoleLogs.slice(-20) : []
   };

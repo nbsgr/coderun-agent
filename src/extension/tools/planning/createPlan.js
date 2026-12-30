@@ -2,6 +2,7 @@
 // CREATE PLAN TOOL
 // ==========================================
 
+import * as rc from './reconcileChecklist.js';
 import * as rt from '../../agents/state/runtime.js';
 import * as pe from '../../context/planning/planningEngine.js';
 import * as gt from '../../context/session/goalTracker.js';
@@ -21,6 +22,8 @@ export async function* createPlanTool(args, context) {
   var sessionId = (context && context.sessionId) || 'default';
 
   try {
+    var accepted = rc.reconcile(planText, context);
+    planText = accepted.text;
     var planObj = pe.buildPlanFromChecklist(planText, sessionId);
     if (!planObj) {
       var analysis = pe.analyzeRequest(planText, { workspace: workspace }, workspace);

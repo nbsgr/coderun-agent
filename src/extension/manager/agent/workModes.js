@@ -138,9 +138,9 @@ export function pendingPlan(id) {
   return { revision: current.approvedRevision, text: current.approved };
 }
 
-export function complete(id) {
+export function complete(id, revision) {
   var plan = pendingPlan(id);
-  if (!plan) return;
+  if (!plan || (revision !== undefined && revision !== plan.revision)) return;
   persist(id, { ...state(id), completed: true, completedAt: Date.now() });
   return plan;
 }

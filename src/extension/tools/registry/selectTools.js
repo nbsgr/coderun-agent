@@ -1,4 +1,5 @@
 import * as tr from '../toolRegistry.js';
+import * as rt from './rankToolCandidates.js';
 import * as modes from '../permissionModes.js';
 import * as te from '../../manager/agent/tokenEstimator.js';
 import * as caps from '../../providers/inputCapabilities.js';
@@ -10,29 +11,23 @@ var core = new Set(['create_plan', 'update_plan', 'list_hook_events', 'read_file
 export function select(config, available, query, loaded) {
   if (config.enableTools === false || caps.resolve(config).tools === false) return [];
   var mode = config.toolLoading || 'automatic';
+  if (config.resolvedProfile === 'advanced' && mode === 'automatic' && available.length <= 20) mode = 'full';
   if (mode === 'automatic') {
     var cost = Math.ceil(JSON.stringify(available).length / 3.8);
     var limit = te.resolveUnifiedCompactionBudget(config, { suppressWarning: true,
       workingCeiling: config.workingCeiling, tokenSaver: config.tokenSaver }).availableInputBudget;
     mode = cost > limit * 0.35 ? 'minimal' : cost > limit * 0.2 ? 'balanced' : 'full';
   }
+  if (config.resolvedProfile === 'lightweight' && config.toolLoading !== 'full' && mode === 'full') mode = 'balanced';
   if (mode === 'full') return available;
-  var words = String(query || '').toLowerCase().match(/[a-z0-9]{4,}/g) || [];
   var selected = [];
-  var extras = 0;
+  var optional = [];
   for (var definition of available) {
     var name = definition.function.name;
     if (core.has(name) || loaded?.has(name)) selected.push(definition);
-    else if (mode === 'balanced' && extras < 10) {
-      for (var word of words) {
-        if (name.toLowerCase().includes(word)) {
-          selected.push(definition);
-          extras++;
-          break;
-        }
-      }
-    }
+    else if (mode === 'balanced') optional.push(definition);
   }
+  selected.push(...rt.rank(optional, query, tr.get).slice(0, config.resolvedProfile === 'lightweight' ? 3 : 10));
   return selected;
 }
 
@@ -42,9 +37,8 @@ export async function* discover(args, context) {
   }));
   var query = String(args.query || '').toLowerCase().trim();
   var matches = [];
-  for (var tool of available) {
+  for (var tool of rt.rank(available, query, tr.get)) {
     var fn = tool.function;
-    if (!query || !(fn.name + ' ' + fn.description).toLowerCase().includes(query)) continue;
     if (core.has(fn.name) || context.loadedTools?.has(fn.name)) continue;
     if (context.loadedTools?.size >= 20) context.loadedTools.delete(context.loadedTools.values().next().value);
     context.loadedTools?.add(fn.name);

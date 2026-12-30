@@ -62,7 +62,7 @@ export async function* chat(config, messages, tools, reqOpts) {
   var fetchComposite = createCompositeTimeoutSignal(reqOpts && reqOpts.signal, timeoutMs);
   var response;
   try {
-    response = await fetch(url, {
+    response = await (reqOpts?.generationFetch || fetch)(url, {
       redirect: config.provider === 'bedrock' ? 'error' : 'follow',
       method: 'POST',
       headers: headers,
@@ -283,22 +283,25 @@ export function convertMessages(messages) {
 
 function parseChunk(data, toolState) {
   var result = {};
-  if (data.type === 'message_start' && data.message && data.message.usage) {
-    var antCached = Number(data.message.usage.cache_read_input_tokens || 0) + Number(data.message.usage.cache_creation_input_tokens || 0);
-    var antPromptTokens = Number(data.message.usage.input_tokens || 0) + antCached;
-    var antOutputTokens = Number(data.message.usage.output_tokens || 0);
+  var usage = data.type === 'message_start' ? data.message?.usage : data.type === 'message_delta' ? data.usage : null;
+  if (usage) {
+    // Anthropic counts uncached input, cache reads and cache creation separately.
+    // Stream updates are cumulative and may supply only the fields that changed.
+    var counts = toolState.counts ||= {};
+    for (var field of ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens']) {
+      if (Number.isSafeInteger(usage[field]) && usage[field] >= 0) counts[field] = usage[field];
+    }
     result.usage = {};
-    if (Number.isFinite(data.message.usage.input_tokens)) result.usage.prompt_tokens = antPromptTokens;
-    var cacheRead = data.message.usage.cache_read_input_tokens;
-    if (Number.isFinite(cacheRead) && cacheRead >= 0) result.usage.cached_input_tokens = cacheRead;
+    if (counts.input_tokens !== undefined) {
+      result.usage.prompt_tokens = counts.input_tokens + (counts.cache_read_input_tokens || 0) + (counts.cache_creation_input_tokens || 0);
+    }
+    if (counts.cache_read_input_tokens !== undefined) result.usage.cached_input_tokens = counts.cache_read_input_tokens;
+    var antOutputTokens = counts.output_tokens;
     if (antOutputTokens > 0) {
       result.usage.completion_tokens = antOutputTokens;
-      if (result.usage.prompt_tokens !== undefined) result.usage.total_tokens = antPromptTokens + antOutputTokens;
-    }
-  } else if (data.type === 'message_delta' && data.usage) {
-    result.usage = {};
-    if (typeof data.usage.output_tokens === 'number' && Number.isFinite(data.usage.output_tokens)) {
-      result.usage.completion_tokens = data.usage.output_tokens;
+      if (result.usage.prompt_tokens !== undefined) result.usage.total_tokens = result.usage.prompt_tokens + antOutputTokens;
+    } else if (data.type === 'message_delta' && usage.output_tokens === 0) {
+      result.usage.completion_tokens = 0;
     }
   }
   if (data.type === 'content_block_delta' && data.delta) {
@@ -315,9 +318,9 @@ function parseChunk(data, toolState) {
     }
     if (data.delta.text && data.delta.type !== 'thinking_delta') result.content = data.delta.text;
     if (data.delta.type === 'input_json_delta' && data.delta.partial_json) {
-      var mappedIdx = (toolState && typeof data.index === 'number' && toolState.toolIndexByBlockIndex[data.index] !== undefined)
-        ? toolState.toolIndexByBlockIndex[data.index]
-        : 0;
+      var mappedIdx = toolState.toolIndexByBlockIndex[data.index];
+      if (mappedIdx === undefined) throw new Error('Anthropic tool arguments arrived without a matching tool start');
+      if (toolState.initialInputs?.has(mappedIdx)) throw new Error('Anthropic tool supplied both complete and streamed arguments');
       result.tool_calls = [{
         index: mappedIdx,
         function: {
@@ -327,16 +330,25 @@ function parseChunk(data, toolState) {
     }
   }
   if (data.type === 'content_block_start' && data.content_block && data.content_block.type === 'tool_use') {
+    if (!Number.isSafeInteger(data.index) || data.index < 0 || toolState.toolIndexByBlockIndex[data.index] !== undefined) {
+      throw new Error('Invalid or repeated Anthropic tool block index');
+    }
     var denseIdx = toolState ? toolState.nextToolIndex++ : 0;
     if (toolState && typeof data.index === 'number') {
       toolState.toolIndexByBlockIndex[data.index] = denseIdx;
+    }
+    var input = data.content_block.input;
+    var initial = input && Object.keys(input).length ? JSON.stringify(input) : '';
+    if (initial) {
+      toolState.initialInputs ||= new Set();
+      toolState.initialInputs.add(denseIdx);
     }
     result.tool_calls = [{
       index: denseIdx,
       id: data.content_block.id,
       function: {
         name: data.content_block.name,
-        arguments: ''
+        arguments: initial
       }
     }];
   }

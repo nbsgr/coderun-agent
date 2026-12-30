@@ -170,7 +170,7 @@ export function trackProviderUsageAndTruncation(sessionCtx, config, rawEstimateT
   var outcome = dst.evaluateUsageAndTruncation(st, {
     rawEstimateTokens: rawEstimateTokens,
     reportedPromptTokens: usageObj && usageObj.prompt_tokens,
-    cachedTokens: usageObj && (usageObj.cached_input_tokens || usageObj.cached_tokens),
+    cachedTokens: usageObj && usageObj.cache_reported !== false ? (usageObj.cached_input_tokens ?? usageObj.cached_tokens) : undefined,
     wireSharesPrevPrefix: sharesPrefix,
     providerCaps: caps
   });

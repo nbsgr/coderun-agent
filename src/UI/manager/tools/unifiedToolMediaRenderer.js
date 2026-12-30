@@ -74,6 +74,16 @@ export function renderToolResultContent(resultContainer, toolName, status, resul
   if (!resultContainer) return false;
   var hasVisualMedia = false;
 
+  if ((toolName === 'create_plan' || toolName === 'update_plan') && result?.success && result.plan && status !== 'error') {
+    var notice = result.pending_evidence?.length ? result.message || 'Pending evidence for ' + result.pending_evidence.join(', ') : '';
+    resultContainer.style.display = 'block';
+    resultContainer.innerHTML =
+      '<div class="cr-tool-card-block-label">Applied plan</div>' +
+      (notice ? '<div>' + cx.esc(notice) + '</div>' : '') +
+      '<pre class="cr-tool-card-result-pre">' + cx.esc(resText) + '</pre>';
+    return false;
+  }
+
   if (status === 'error') {
     resultContainer.style.display = 'block';
     var errorMsg = tor.getToolErrorText(result, resText);

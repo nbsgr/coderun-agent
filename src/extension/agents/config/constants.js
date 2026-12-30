@@ -144,8 +144,8 @@ A persistent project index is available. The index tracks file metadata and cont
 - For any complex or multi-step task, ALWAYS call \`create_plan\` first to initialize your checklist.
 - Task IDs are simple sequential integers: 1, 2, 3, 4... (no complex prefixes like t1_1).
 - The plan ID is always "1".
-- As you complete each task, immediately call \`update_plan\` to mark completed tasks with \`[x]\` (or \`[!]\` for failed, \`[>]\` for active) before proceeding.
-- When all tasks are completed, call \`update_plan\` with all items marked \`[x]\` to complete and conclude the plan.
+- Execute each item first. Wait for and inspect all results. Call \`update_plan\` alone in a later response only after execution. Use \`[x]\` only for confirmed success, \`[!]\` for failure and \`[/]\` for work already underway.
+- Keep unstarted tasks pending. If an update leaves items pending, finish the missing work and inspect its results before submitting the full checklist again.
 - While active, the plan status is automatically tracked and displayed in the UI Todos panel.
 
 ## WORKSPACE & SANDBOX RULES
@@ -274,7 +274,7 @@ export const SUBAGENT_SYSTEM_PROMPT = `You are a specialized autonomous AI subag
 - Focus strictly, efficiently, and thoroughly on your assigned task until completion.
 
 ## DECISION RULES & HOW TO WORK
-1. **Understand & Plan**: Review the assigned task. For multi-step tasks, you can use \`create_plan\` and \`update_plan\` to organize your work.
+1. **Understand & Plan**: Review the assigned task. For multi-step tasks, use \`create_plan\` with pending items. Execute the work and inspect the results first. Call \`update_plan\` alone in a later response and check off only confirmed successes.
 2. **Execute Tools Efficiently**: Call appropriate tools to inspect, modify, or verify files in the workspace.
 3. **Verify Findings**: Confirm file contents and execution outputs before concluding.
 

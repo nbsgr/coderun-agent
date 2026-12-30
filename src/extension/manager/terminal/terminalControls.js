@@ -3,6 +3,7 @@
 // Pure functions, traditional function declarations only.
 
 import * as ss from './sessionStore.js';
+import * as pt from './processTerminal.js';
 import * as sd from './shellDetector.js';
 import * as id from './interactiveDetector.js';
 
@@ -48,6 +49,11 @@ export async function sendTerminalInput(text, sessionId, addNewLine, useBackgrou
     };
   }
 
+  var child = targetBg ? sess.backgroundTasks[sess.activeBackgroundExecId]?.childProcess : sess.activeChildProcess;
+  if (child) {
+    return { success: false, status: 'unavailable', stdout: '', output: '', interactive: false,
+      message: 'This command runs in a separate process. Use an interactive terminal for input.' };
+  }
   var term = targetBg ? sd.getBackgroundTerminal(sessionId) : sd.getTerminal(sessionId);
   if (!term) {
     return {
@@ -181,13 +187,17 @@ function buildBackgroundTerminalState(sess, sessionId) {
     }
   }
 
+  if (runningBgTask) {
+    if (runningBgTask.terminalName) bgTermName = runningBgTask.terminalName;
+    if (runningBgTask.id !== lastBgExec?.taskId) lastBgExec = runningBgTask;
+  }
   var bgStatus = runningBgTask ? 'running' : (lastBgExec ? lastBgExec.status : 'idle');
   var bgExitCode = runningBgTask ? null : (lastBgExec ? lastBgExec.exitCode : null);
   var bgExitCodeZero = bgExitCode === 0;
-  var bgStdout = (lastBgExec && lastBgExec.stdout) || sess.lastBackgroundOutput || '';
+  var bgStdout = runningBgTask?.stdout ?? lastBgExec?.stdout ?? sess.lastBackgroundOutput ?? '';
   var bgStderr = (lastBgExec && lastBgExec.stderr) || '';
   var bgCommand = (lastBgExec && lastBgExec.command) || (runningBgTask && runningBgTask.command) || '';
-  var bgCwd = sess.backgroundCwd || (lastBgExec && lastBgExec.cwd) || '';
+  var bgCwd = runningBgTask?.cwd || lastBgExec?.cwd || sess.backgroundCwd || '';
 
   var crossReferencedFromMain = false;
   if (!bgCommand && !lastBgExec && !runningBgTask && (sess.lastMainExecution || sess.lastSessionOutput)) {
@@ -222,6 +232,7 @@ function buildBackgroundTerminalState(sess, sessionId) {
 
   return {
     terminal: 'background',
+    taskId: runningBgTask?.id || lastBgExec?.taskId,
     terminalName: bgTermName,
     has_executed_command: !!((lastBgExec && lastBgExec.command) || (runningBgTask && runningBgTask.command)),
     cross_referenced: crossReferencedFromMain,
@@ -353,8 +364,16 @@ export async function stopTerminal(sessionId, target) {
   var stopBg = normTarget === 'all' || normTarget === 'background' || normTarget === 'bg';
   var hadMainProcess = false;
   var hadBgProcess = false;
+  if (stopMain) ss.cancelLaunches(sess, false);
+  if (stopBg) ss.cancelLaunches(sess, true);
+  for (var launch of sess.launches || []) {
+    if (launch.background && stopBg) hadBgProcess = true;
+    if (!launch.background && stopMain) hadMainProcess = true;
+  }
   var prevMainExecId = sess.activeExecId || '';
   var prevBgExecId = sess.activeBackgroundExecId || '';
+  var mainChild = !!sess.activeChildProcess;
+  var backgroundChild = !!sess.backgroundTasks[prevBgExecId]?.childProcess;
 
   if (stopMain && sess.activeChildProcess) {
     console.log('[TERMINAL] Stopping active child process for session', sess.id);
@@ -397,9 +416,9 @@ export async function stopTerminal(sessionId, target) {
     }
   }
 
-  if (stopBg && sess.backgroundTerminal && (sess.lastBackgroundActive || sess.activeBackgroundExecId || hadBgProcess)) {
+  if (stopBg && (sess.backgroundTerminal || backgroundChild) && (sess.lastBackgroundActive || sess.activeBackgroundExecId || hadBgProcess)) {
     try {
-      sess.backgroundTerminal.sendText('\u0003', false);
+      if (!backgroundChild && sess.backgroundTasks[prevBgExecId]?.terminal) sess.backgroundTerminal.sendText('\u0003', false);
     } catch (catchErr) {
       console.debug('[TERMINAL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
     }
@@ -420,11 +439,13 @@ export async function stopTerminal(sessionId, target) {
     }
   }
 
-  if (stopMain && sess.terminal && (sess.lastSessionActive || sess.activeExecId || hadMainProcess)) {
+  if (stopMain && (sess.terminal || mainChild) && (sess.lastSessionActive || sess.activeExecId || hadMainProcess)) {
     hadMainProcess = true;
     try {
-      sess.terminal.show(true);
-      sess.terminal.sendText('\u0003', false);
+      if (!mainChild && (sess.lastSessionActive || prevMainExecId)) {
+        sess.terminal.show(true);
+        sess.terminal.sendText('\u0003', false);
+      }
     } catch (catchErr) {
       console.debug('[TERMINAL] Non-fatal fallback:', catchErr ? catchErr.message : catchErr);
     }
@@ -498,6 +519,8 @@ export async function stopTerminal(sessionId, target) {
 
 export function resetTerminal(sessionId) {
   var sess = ss.getSession(sessionId);
+  ss.cancelLaunches(sess);
+  pt.dispose(sess);
   if (sess.activeChildProcess) {
     ss.killChildProcess(sess.activeChildProcess);
     sess.activeChildProcess = null;
@@ -548,6 +571,7 @@ export async function stopBackgroundTask(taskId, sessionId) {
   if (!task) {
     return { success: false, message: 'Background task not found: ' + taskId };
   }
+  if (task.endedAt) return { success: false, message: 'Background task already ended: ' + taskId };
   if (sess.activeBackgroundExecId === taskId) {
     sess.activeBackgroundExecId = null;
     sess.lastBackgroundActive = false;

@@ -76,6 +76,19 @@ export function getVscodeBrowserToolDefinitions() {
         maxElements: {
           type: 'number',
           description: 'Maximum number of interactive elements to extract. Defaults to 50.'
+        },
+        assertions: {
+          type: 'array',
+          description: 'Check up to 12 expectations after interacting. text searches the current snapshot. url and title match exactly. CDP supports visible/enabled/value by element ID or ref, noOverflow, noErrors and noFailedRequests.',
+          items: {
+            type: 'object',
+            properties: {
+              kind: { type: 'string', enum: ['text', 'title', 'url', 'visible', 'enabled', 'value', 'noOverflow', 'noErrors', 'noFailedRequests'] },
+              element: { type: 'string', description: 'Element ID or ref (elem_1) for visible, enabled or value.' },
+              expected: { type: 'string', description: 'Required for text, title, url or value.' }
+            },
+            required: ['kind']
+          }
         }
       },
       required: []

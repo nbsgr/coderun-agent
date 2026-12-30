@@ -2,6 +2,7 @@
 // Parses markdown/numbered checklist plans, migrates legacy flat plans, and formats plan prompt blocks.
 // Pure functions, traditional function declarations only.
 
+import * as ph from '../../tools/shared/planHelpers.js';
 import * as ps from './planStorage.js';
 import * as pb from './phaseBuilder.js';
 import * as pd from './planDag.js';
@@ -119,49 +120,8 @@ ps.registerLegacyMigrator(migrateLegacyPlan);
 export function parseChecklistPlan(planText) {
   if (typeof planText !== 'string') return [];
   var items = [];
-  var rawLines = planText.split('\n');
-  var autoId = 0;
-  var currentItem = null;
-
-  for (var i = 0; i < rawLines.length; i++) {
-    var rawLine = rawLines[i];
-    var trimmed = rawLine.trim();
-    if (!trimmed) continue;
-
-    var match = trimmed.match(/^[-*]\s*\[([ \/xX!→>✓])\]\s*(?:#?([0-9a-zA-Z_.-]+)\s*:?|\b(\d+)[.)]\s*)?\s*(.*)$/);
-    if (match) {
-      if (currentItem) items.push(currentItem);
-      autoId++;
-      var mark = match[1];
-      var rawId = match[2] || match[3] || String(autoId);
-      var id = String(rawId).replace(/[.:)]+$/, '');
-      var desc = match[4] || trimmed;
-      var status = (mark === 'x' || mark === 'X' || mark === '✓') ? 'completed' : (mark === '!' ? 'failed' : ((mark === '→' || mark === '>' || mark === '/') ? 'active' : 'pending'));
-      currentItem = { id: id, description: desc, status: status, mark: mark };
-    } else if (currentItem && (rawLine.startsWith('  ') || rawLine.startsWith('\t'))) {
-      currentItem.description += ' ' + trimmed;
-    }
-  }
-  if (currentItem) items.push(currentItem);
-
-  if (items.length === 0) {
-    var numAutoId = 0;
-    var numCurrent = null;
-    for (var j = 0; j < rawLines.length; j++) {
-      var nLine = rawLines[j];
-      var nTrimmed = nLine.trim();
-      if (!nTrimmed) continue;
-      var numMatch = nTrimmed.match(/^(?:#?(\d+)[.):]\s+|\b(\d+)[.)]\s+)(.*)$/);
-      if (numMatch) {
-        if (numCurrent) items.push(numCurrent);
-        numAutoId++;
-        var numRawId = numMatch[1] || numMatch[2] || String(numAutoId);
-        numCurrent = { id: String(numRawId).replace(/[.:)]+$/, ''), description: numMatch[3] || nTrimmed, status: 'pending', mark: ' ' };
-      } else if (numCurrent && (nLine.startsWith('  ') || nLine.startsWith('\t'))) {
-        numCurrent.description += ' ' + nTrimmed;
-      }
-    }
-    if (numCurrent) items.push(numCurrent);
+  for (var item of ph.extractChecklistItems(planText)) {
+    items.push({ id: item.explicitId || String(items.length + 1), description: item.description, status: item.status, mark: item.mark });
   }
   return items;
 }
@@ -217,7 +177,7 @@ export function buildPlanFromChecklist(planText, sessionId) {
     sessionId: sessionId,
     goal: firstTask ? firstTask.description : 'Execution Plan',
     summary: '',
-    status: allDone ? 'completed' : 'active',
+    status: allDone ? 'completed' : 'in_progress',
     estimatedIterations: tasks.length * 2,
     createdAt: Date.now(),
     updatedAt: Date.now(),

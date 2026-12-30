@@ -6,6 +6,7 @@ import * as ss from './sessionStore.js';
 import * as sd from './shellDetector.js';
 import * as id from './interactiveDetector.js';
 import * as ob from './outputBuffer.js';
+import * as pt from './processTerminal.js';
 import * as tc from './terminalControls.js';
 
 // ==========================================
@@ -414,11 +415,16 @@ export async function runChildProcessFallback(params) {
   var sendEvent = params.sendEvent;
 
   var fallbackExecId = ss.nextExecutionId('term_fallback_');
+  function interrupt() {
+    if (sess.activeExecId === fallbackExecId) tc.stopTerminal(sess.id, 'foreground');
+  }
+  var view = pt.start(sess, false, fallbackExecId, command, cwd, interrupt);
   sess.activeExecId = fallbackExecId;
   if (sendEvent) {
     sendEvent({
       type: 'terminal_start',
       terminalId: fallbackExecId,
+      terminalName: view?.name,
       command: command,
       shell: shellName,
       platform: platformName,
@@ -433,8 +439,9 @@ export async function runChildProcessFallback(params) {
     function onFallbackChunk(chunk) {
       if (!chunk) return;
       var clean = ob.stripAnsi(chunk);
+      view?.write(clean);
+      if (clean) chunksSent++;
       if (clean && sendEvent) {
-        chunksSent++;
         sendEvent({ type: 'terminal_output', terminalId: fallbackExecId, chunk: clean });
       }
     }
@@ -443,6 +450,16 @@ export async function runChildProcessFallback(params) {
     var fbStdout = ob.stripAnsi(cpResult.stdout || '');
     var fbStderr = ob.stripAnsi(cpResult.stderr || '');
     var fbExitCode = cpResult.exitCode;
+    if (sess.activeExecId !== fallbackExecId) {
+      view?.finish(130);
+      return { taskId: fallbackExecId, command, stdout: fbStdout, stderr: fbStderr, exitCode: 130,
+        success: false, stopped: true, status: 'stopped', durationMs: Date.now() - startedAt };
+    }
+    if (!chunksSent) {
+      view?.write(fbStdout);
+      view?.write(fbStderr);
+    }
+    view?.finish(fbExitCode);
     var fbDurationMs = Date.now() - startedAt;
 
     sess.lastSessionOutput = ob.appendCappedOutput(sess.lastSessionOutput, fbStdout);
@@ -498,6 +515,8 @@ export async function runChildProcessFallback(params) {
     };
     return fbResult;
   } catch (cpErr) {
+    view?.write(cpErr.message);
+    view?.finish(-1);
     sess.activeExecId = null;
     var errDuration = Date.now() - startedAt;
     if (sendEvent) {

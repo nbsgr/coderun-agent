@@ -23,14 +23,13 @@ var TERM_STATUS_META = {
   stopped: { norm: 'stopped', label: 'Stopped', active: false },
   cancelled: { norm: 'cancelled', label: 'Cancelled', active: false },
   interrupted: { norm: 'interrupted', label: 'Interrupted', active: false },
-  unknown: { norm: 'unknown', label: 'Finished', active: false },
   error: { norm: 'error', label: 'Failed', active: false },
   failed: { norm: 'error', label: 'Failed', active: false }
 };
 
 function resolveTerminalStatusMeta(statusVal) {
   var key = String(statusVal || '').toLowerCase();
-  return TERM_STATUS_META[key] || { norm: 'success', label: 'Completed', active: false };
+  return TERM_STATUS_META[key] || TERM_STATUS_META.unknown;
 }
 
 export function appendTerminalCard(S, msgList, body, cardKey, toolName, args, status, result) {
@@ -142,8 +141,9 @@ export function reuseOrCreateTerminalCard(S, msgList, toolName, toolArgs, toolId
     return card;
   }
 
-  var existingCard = tx.findPendingCardByToolName(S, toolName, toolId);
+  var existingCard = tx.findPendingCardByToolName(S, toolName, toolId, indexKey);
   if (existingCard) {
+    existingCard.dataset.streamSlot = indexKey;
     S._seenToolIds[indexKey] = true;
     if (idKey) {
       S._seenToolIds[idKey] = true;
@@ -165,6 +165,7 @@ export function reuseOrCreateTerminalCard(S, msgList, toolName, toolArgs, toolId
 
   var targetMsgList = msgList || (window._activeChatCtx && window._activeChatCtx.msgList) || null;
   var cardElement = appendTerminalCard(S, targetMsgList, S.botBody, cardKey, toolName, toolArgs, 'pending', null);
+  cardElement.dataset.streamSlot = indexKey;
   if (toolId) cardElement.dataset.toolCallId = toolId;
   cardElement.dataset.terminalId = '';
   S.toolCards[cardKey] = cardElement;

@@ -107,11 +107,17 @@ function formatCheckTerminalCompact(ctx) {
 }
 
 function formatCreatePlanCompact(ctx) {
+  if (ctx.result?.pending_evidence?.length) return pendingPlanSummary(ctx);
   return ctx.icon + (ctx.success ? ' Created plan successfully' : ' Failed to create plan');
 }
 
 function formatUpdatePlanCompact(ctx) {
+  if (ctx.result?.pending_evidence?.length) return pendingPlanSummary(ctx);
   return ctx.icon + (ctx.success ? ' Updated plan successfully' : ' Failed to update plan');
+}
+
+function pendingPlanSummary(ctx) {
+  return ctx.icon + ' Still pending: ' + ctx.result.pending_evidence.join(', ') + '. Execute missing steps and inspect results before calling update_plan again.';
 }
 
 function formatDateTimeCompact(ctx) {
