@@ -1,3 +1,5 @@
+import * as inputStore from '../../providers/inputCapabilityStore.js';
+
 // config.js — Reads VS Code settings and merges with defaults
 // All provider config (URL, model name) is read from VS Code settings and globalState.
 // API keys are stored exclusively in VS Code encrypted secrets store.
@@ -9,6 +11,12 @@ import * as sk from '../../repository/settings/secretKeyStore.js';
 import * as pp from '../../repository/settings/providerProfileStore.js';
 
 var _cached = null;
+
+export async function loadInputs(config, strict) {
+  var key = config.provider + '/' + config.model;
+  config.inputOverrides = cs.getCoderunWorkspaceConfig()?.get('inputCapabilities', {})?.[key];
+  return inputStore.load(config, strict);
+}
 
 // Get the full configuration from VS Code settings.
 export function getConfig() {
@@ -63,7 +71,6 @@ export function getConfig() {
     project: cfg.get('project', null),
     enableTools: cfg.get('enableTools', true),
     toolLoading: cfg.get('toolLoading', 'automatic'),
-    inputCapabilities: cfg.get('inputCapabilities', {}),
     workingCeiling: cfg.get('compaction.workingCeiling', 1000000),
     tokenSaver: cfg.get('compaction.tokenSaver', false),
     dictationEngine: cfg.get('dictationEngine', 'tinyasr'),
@@ -214,7 +221,7 @@ export async function getProviderApiKey(context, provider) {
 }
 
 // Build a full provider config for API calls by merging saved config with secrets.
-export async function getProviderConfigByName(context, providerName) {
+export async function getProviderConfigByName(context, providerName, options) {
   var cfg = getConfig();
   var saved = getSavedProviderConfig(context, providerName) || {};
   var isCompatible = providerName.startsWith('compatible');
@@ -225,7 +232,7 @@ export async function getProviderConfigByName(context, providerName) {
   if (providerName === 'bedrock') apiType = saved.apiType || 'openai';
   var apiKey = '';
   // Never send an unassigned legacy secret to another provider's endpoint.
-  if (needsApiKey(providerName, apiType)) {
+  if (!options?.metadataOnly && needsApiKey(providerName, apiType)) {
     apiKey = await getApiKey(context, providerName) || '';
   }
 

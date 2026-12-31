@@ -71,7 +71,7 @@ export async function compactConversation(message, webview, extensionContext) {
     cfg.toolLoading = settings.toolLoading;
     cfg.workingCeiling = settings.workingCeiling;
     cfg.tokenSaver = settings.tokenSaver;
-    cfg.inputOverrides = settings.inputCapabilities?.[provider + '/' + cfg.model];
+    await cf.loadInputs(cfg);
     var manualBudget = te.resolveUnifiedCompactionBudget(cfg, {
       workingCeiling: cfg.workingCeiling, tokenSaver: cfg.tokenSaver
     }).budget;

@@ -1,3 +1,4 @@
+import * as intelligence from '../models/intelligencePage.js';
 import * as hd from '../hooks/hookDashboard.js';
 // shellLayout.js
 // Builds the main VS Code sidebar/panel shell, initializes DOM listeners, and routes views.
@@ -81,6 +82,7 @@ function buildShell() {
           '<button id="rail-toggle" class="cr-rail-btn" title="Toggle chats">☰</button>' +
           '<button id="rail-chat" class="cr-rail-btn active" title="Chat">💬</button>' +
           '<button id="rail-settings" class="cr-rail-btn" title="Settings">⚙</button>' +
+          '<button id="rail-intelligence" class="cr-rail-btn" title="Model Intelligence" aria-label="Model Intelligence"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 9h6v6H9z"/></svg></button>' +
           '<button id="rail-rules" class="cr-rail-btn" title="Rules">📋</button>' +
           '<button id="rail-mcp" class="cr-rail-btn" title="Model Context Protocol (MCP)">' +
             '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>' +
@@ -128,6 +130,7 @@ function buildShell() {
               '</section>' +
             '</div>' +
           '</section>' +
+          '<section id="panel-intelligence" class="cr-panel"><div class="cr-settings cr-intelligence"></div></section>' +
           '<section id="panel-settings" class="cr-panel">' +
             '<div class="cr-settings">' +
               '<div class="cr-input-group"><label>Provider</label><select id="cfgProvider"><option value="ollama">Ollama</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="openrouter">OpenRouter</option><option value="bedrock">AWS Bedrock</option><option value="xai">xAI (Grok)</option><option value="groq">Groq</option><option value="compatible">OpenAI Compatible</option></select></div>' +
@@ -607,6 +610,8 @@ function initUI() {
   }
   document.getElementById("rail-chat").onclick = handleRailChatClick;
   document.getElementById("rail-settings").onclick = handleRailSettingsClick;
+  var intelligenceButton = document.getElementById('rail-intelligence');
+  if (intelligenceButton) intelligenceButton.onclick = openIntelligence;
   var railRulesBtn = document.getElementById("rail-rules");
   if (railRulesBtn) railRulesBtn.onclick = handleRailRulesClick;
   var saveGlobalBtn = document.getElementById("saveGlobalRulesBtn");
@@ -840,6 +845,11 @@ function handleRailChatClick() {
   switchPanel("panel-chat", this);
 }
 
+function openIntelligence() {
+  switchPanel('panel-intelligence', this);
+  intelligence.open(document.querySelector('.cr-intelligence'));
+}
+
 function handleRailSettingsClick() {
   switchPanel("panel-settings", this);
   ps.updateSettingsUI();
@@ -893,6 +903,7 @@ function handleDocumentKeyDown(event) {
 }
 
 export function switchPanel(panelId, button) {
+  if (panelId !== 'panel-intelligence') intelligence.close();
   if (panelId !== "panel-shortcuts" && window.CODERUN_SHORTCUTS && window.CODERUN_SHORTCUTS.panel && typeof window.CODERUN_SHORTCUTS.panel.stopRecording === "function") {
     window.CODERUN_SHORTCUTS.panel.stopRecording();
   }

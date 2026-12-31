@@ -188,9 +188,10 @@ export async function executeStreamingModelTurn(turnCtx) {
     var attemptGroup = crypto.randomUUID();
     var measured;
     var projected;
+    var rejectedHistory;
     var receivedOutput = false;
     function projectHistory() {
-      var history = attachments.projectHistory(messages, config, sessionCtx);
+      var history = attachments.projectHistory(messages, config, sessionCtx, rejectedHistory);
       var reminder = tr.reminder(sessionCtx);
       if (reminder && history[0]?.role === 'system' && typeof history[0].content === 'string') {
         history = history.slice();
@@ -258,18 +259,27 @@ export async function executeStreamingModelTurn(turnCtx) {
         });
       } catch (failure) {
         if (receivedOutput || chatSignal?.aborted || signal?.stopped) throw failure;
-        var kind = publishSupport(failure);
+        var kind = await publishSupport(wire, failure);
         if (kind) throw capabilities.attachmentError(config, kind);
         generationFailure = pf.classify(failure, transport);
         throw failure;
       }
-      if (iterationContent || iterationThinking || streamBuffer || toolCalls.length) publishSupport();
+      if (!chatSignal?.aborted && !signal?.stopped && (iterationContent || iterationThinking || streamBuffer || toolCalls.length)) await publishSupport(wire);
       sessionCtx?.recalled?.clear();
     }
-    function publishSupport(error) {
-      var result = capabilities.observe(config, recall.append(projected, sessionCtx, config), error);
-      if (result?.info) sendEvent({ type: 'inputSupport', provider: config.provider, model: config.model,
-        apiType: config.apiType, info: result.info, learnedInputs: result.learnedInputs });
+    async function publishSupport(wire, error) {
+      var result = capabilities.observe(config, wire, error);
+      if (!result) return;
+      if (result.saved) {
+        try {
+          await result.saved;
+        } catch {
+          console.warn('[INPUTS] Successful request could not be recorded');
+          return;
+        }
+      }
+      sendEvent({ type: 'inputSupport', provider: config.provider, model: config.model,
+        apiType: config.apiType, failed: result.failed });
       return result?.failed;
     }
     var stream = requestStream();
@@ -358,6 +368,7 @@ export async function executeStreamingModelTurn(turnCtx) {
         if (!streamErr.rejectedKind || chatSignal?.aborted || signal?.stopped || iterationContent || iterationThinking ||
             streamBuffer || bufferedBytes || toolCalls.length ||
             attachments.projectHistory(projected, config, sessionCtx, streamErr.rejectedKind) === projected) throw streamErr;
+        rejectedHistory = streamErr.rejectedKind;
         sendEvent({ type: 'status', message: 'This model rejected earlier attachments. Retrying without unsupported inputs. The original chat is preserved.' });
         stream = requestStream();
         await consumeProviderStream(stream);

@@ -1,3 +1,4 @@
+import * as intelligence from './intelligencePage.js';
 import * as bu from '../chats/baseUsage.js';
 import * as ca from '../chats/composerAttachments.js';
 import * as ru from '../chats/requestUsage.js';
@@ -12,6 +13,7 @@ function openModelList(event) {
 
 // Keep selection feedback outside the transcript so a history refresh cannot erase it.
 export function syncChatModel(chat, model, provider, attempted) {
+  intelligence.sync();
   ca.refreshAttachments(chat, model, provider);
   var modality = ds.blockedChatModality(model, provider);
   var planning = chat?.workPicker?.value === 'plan';

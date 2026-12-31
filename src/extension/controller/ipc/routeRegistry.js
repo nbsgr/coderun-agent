@@ -1,3 +1,4 @@
+import * as intelligence from '../../manager/models/intelligence.js';
 import * as hk from '../hooks/hooksController.js';
 // routeRegistry.js
 // Open/Closed IPC message route registry dispatching webview messages to feature controllers.
@@ -427,6 +428,7 @@ var IPC_ROUTE_TABLE = {
   startDictation: routeStartDictation,
   stopDictation: routeStopDictation,
   getBaseUsage: baseUsage.handleBaseUsage,
+  modelIntelligence: intelligence.handle,
   convertAttachment: conversion.convert,
   transcribeAttachment: speech.handleTranscription,
   getSttState: routeGetSttState,

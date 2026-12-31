@@ -240,7 +240,7 @@ export async function startChatSession(message, webview, extensionContext) {
     }
 
     var modality = classifier.extractModelModality(providerConfig.model);
-    providerConfig.inputOverrides = cf.getConfig().inputCapabilities?.[providerConfig.provider + '/' + providerConfig.model];
+    await cf.loadInputs(providerConfig);
     try {
       attachmentsPolicy.validate(providerConfig, attachments, userImage ? [userImage] : images);
     } catch (invalid) {

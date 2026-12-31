@@ -184,14 +184,8 @@ ts.test('Responses partial usage preserves estimates and distinguishes count and
 
 async function switchedModel() {
   var original = globalThis.fetch;
-  var data;
-  function get() {
-    return data && JSON.parse(data);
-  }
-  async function update(key, value) {
-    data = JSON.stringify(value);
-  }
-  var context = { globalState: { get, update } };
+  var directory = await fs.mkdtemp(path.join(os.tmpdir(), 'input-test-'));
+  var context = { globalStorageUri: { fsPath: directory } };
   var history = [{ role: 'user', content: 'Inspect earlier', images: [png] },
     { role: 'assistant', content: 'Earlier answer' }, { role: 'user', content: 'Continue task' }];
   var requests = [];
@@ -208,7 +202,7 @@ async function switchedModel() {
     return sse({ choices: [{ delta: { content: 'done' } }] });
   }
   globalThis.fetch = respond;
-  store.initialize(context);
+  await store.initialize(context);
   try {
     for (var apiType of ['openai', 'openai-responses', 'anthropic', 'gemini', 'gemini-chat']) {
       for (var provider of ['compatible:fixture', apiType.split('-')[0]]) {
@@ -226,14 +220,20 @@ async function switchedModel() {
         at.doesNotMatch(requests[1], /iVBORw0KGgo/);
         at.deepEqual(history[0].images, [png]);
         await store.flush();
+        var data = await fs.readFile(store.address(vision).file, 'utf8');
         at.doesNotMatch(data, /private-route|fake-credential|iVBORw0KGgo|Inspect earlier/);
-        store.initialize(context);
-        at.equal(inputs.resolve(config).image, false);
+        await store.initialize(context);
+        await store.load(config);
+        await store.load(vision);
+        at.equal(inputs.resolve(config).image, undefined);
         at.equal(inputs.resolve(vision).image, true);
         at.equal(inputs.resolve({ ...config, baseUrl: 'https://different.invalid' }).image, undefined);
         var models = [{ id: 'fixture', supports_image: true }];
-        inputs.registerModels(config, models);
-        at.equal(models[0].learnedInputs.image.supported, false);
+        await inputs.registerModels(config, models);
+        at.equal(models[0].learnedInputs, undefined);
+        await store.edit(config, 'confirm', { image: false });
+        await store.load(config);
+        at.equal(inputs.resolve(config).image, false);
         await run(config, [], history);
         at.equal(requests.length, 3);
         at.doesNotMatch(requests[2], /iVBORw0KGgo/);
@@ -246,7 +246,8 @@ async function switchedModel() {
   } finally {
     globalThis.fetch = original;
     await store.flush();
-    store.initialize();
+    await store.initialize();
+    await fs.rm(directory, { recursive: true, force: true });
   }
 }
 
@@ -271,7 +272,7 @@ async function safeInputFailure() {
     await at.rejects(run(config, [], [prior, fresh]), /rejected images/);
     at.equal(calls, 1);
     at.deepEqual(fresh.images, [png]);
-    at.equal(inputs.resolve(config).image, false);
+    at.equal(inputs.resolve(config).image, undefined);
     at.equal(inputs.resolve({ ...config, inputOverrides: { image: true } }).image, true);
   } finally {
     globalThis.fetch = original;

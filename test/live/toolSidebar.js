@@ -19,6 +19,53 @@ export async function exerciseTools(engine, history, tx, paging) {
   }
   function click(node) { node.querySelector('summary').click(); }
   function event(type, fields) { engine.handleEvent(chat, { type, ...fields }, state); }
+  async function checkAttachments(target) {
+    var tray = target.container.querySelector('.cr-attachment-list');
+    var transfer = new DataTransfer();
+    var canvas = document.createElement('canvas');
+    function encode(resolve) { canvas.toBlob(resolve); }
+    var bytes = await new Promise(encode);
+    for (var i = 0; i < 8; i++) transfer.items.add(new File([bytes], 'paste.png', { type: 'image/png' }));
+    target.input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, cancelable: true }));
+    function attached() { return target.files?.length === 8; }
+    await until(attached, 'Eight pasted images missing');
+    check(tray.querySelectorAll('.cr-file-chip').length === 4 && tray.textContent.includes('+4'), 'Overflow missing');
+    check(tray.offsetHeight > 0 && tray.offsetHeight <= 50 && !tray.querySelector('select'), 'Expanded attachment row');
+    var clickFailure = '';
+    function problem(event) { clickFailure = event.message; }
+    window.addEventListener('error', problem);
+    tray.querySelector('button').click();
+    window.removeEventListener('error', problem);
+    var dialog = target.container.querySelector('dialog[open]');
+    check(dialog?.querySelector('.cr-file-preview') && dialog.querySelectorAll('.cr-file-chip').length === 8, 'Preview missing ' + clickFailure + ' ' + target.container.querySelector('.cr-attachment-options')?.outerHTML.slice(0, 165));
+    dialog.querySelector('[title="Remove all attachments"]').click();
+    check(!target.files.length && !tray.children.length, 'Failed to clear attachments');
+    var rail = document.getElementById('rail-intelligence');
+    rail.click();
+    var panel = document.querySelector('.cr-intelligence');
+    function fields() { return panel.querySelector('[data-key="multiple_images"]'); }
+    function saved() { return panel.querySelector('[role="status"]').textContent.startsWith('Saved for'); }
+    await until(fields, 'No model intelligence form');
+    check(panel.clientHeight > 0 && panel.scrollWidth <= panel.clientWidth + 1, 'Settings exceed sidebar width');
+    fields().value = 'No';
+    fields().dispatchEvent(new Event('change'));
+    panel.querySelector('.cr-intelligence-actions button').click();
+    await until(saved, 'Model inputs did not save');
+    document.getElementById('rail-chat').click();
+    rail.click();
+    await until(fields, 'Model inputs did not reload');
+    check(fields().value === 'No', 'Override lost on reopen');
+    var historyButton = panel.querySelector('.cr-intelligence-actions button:nth-child(2)');
+    historyButton.click();
+    function historyLoaded() { return panel.textContent.includes('Multiple images · No'); }
+    await until(historyLoaded, 'Missing override history');
+    historyButton.click();
+    fields().value = 'Auto';
+    fields().dispatchEvent(new Event('change'));
+    panel.querySelector('.cr-intelligence-actions button').click();
+    await until(saved, 'Could not restore Auto');
+    document.getElementById('rail-chat').click();
+  }
   function start(id, name) {
     event('tool_call', { id, tool: name || 'read_file', args: { file_path: id + '.js', command: 'fixture' } });
   }
@@ -32,6 +79,7 @@ export async function exerciseTools(engine, history, tx, paging) {
     await until(created, 'No chat');
     var chat = window._activeChatCtx;
     if (document.querySelector('#cr-chat-sidebar.open')) document.getElementById('rail-toggle').click();
+    await checkAttachments(chat);
     var state = chat.S;
     var list = chat.msgList;
     list.replaceChildren();

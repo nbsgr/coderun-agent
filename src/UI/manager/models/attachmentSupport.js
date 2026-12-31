@@ -11,6 +11,16 @@ export var types = {
   mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mpeg: 'video/mpeg', avi: 'video/x-msvideo'
 };
 
+export var documents = ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'odp', 'ods'];
+export var inputKeys = ['image', 'multiple_images', 'pdf', 'office', ...documents, 'audio', 'video', 'files_api', 'tools'];
+
+export function format(mime) {
+  for (var key of documents) {
+    if (types[key] === mime) return key;
+  }
+  return kindOf(mime);
+}
+
 export function family(provider, apiType) {
   if (apiType === 'gemini-chat' && (provider === 'gemini' || provider?.startsWith('compatible'))) return 'gemini-chat';
   if (provider === 'gemini' || provider === 'anthropic') return provider;
@@ -46,7 +56,7 @@ export function metadata(item) {
     }
   }
   if (Array.isArray(raw.capabilities) && raw.capabilities.includes('vision')) info.image = true;
-  for (var field of ['vision', 'image', 'audio', 'video', 'pdf', 'office', 'multiple_images', 'files_api', 'tools']) {
+  for (var field of ['vision', ...inputKeys]) {
     var flag = raw['supports_' + field] ?? raw.capabilities?.[field];
     if (typeof flag === 'boolean') info[field === 'vision' ? 'image' : field] = flag;
   }
@@ -55,17 +65,18 @@ export function metadata(item) {
 
 export function support(route, model, kind, mime, metadata) {
   if (kind === 'text') return 'supported';
+  if (kind === 'office' && typeof metadata?.[format(mime)] === 'boolean') {
+    metadata = { ...metadata, office: metadata[format(mime)] };
+  }
   if (metadata?.[kind] === false) return 'unsupported';
   if (['image', 'pdf'].includes(kind)) {
     if (kind === 'pdf' && ['gateway', 'gemini-chat'].includes(route)) return 'unsupported';
     if (metadata?.[kind] === true) return 'supported';
-    if (/^(gpt-3\.5|gpt-4$|o1-mini|o3-mini|gpt-4-turbo-preview|gpt-audio)/i.test(model)) return 'unsupported';
-    if (/^(gpt-4o|gpt-4\.1|gpt-5|claude-|gemini-)/i.test(model)) return 'supported';
     return 'unknown';
   }
   if (kind === 'office') return route === 'responses' && !mime.includes('opendocument')
-    ? (metadata?.office || /^gpt-/i.test(model) ? 'supported' : 'unknown') : 'convert';
-  if (route === 'gemini') return metadata?.[kind] || /^gemini-/i.test(model) ? 'supported' : 'unknown';
+    ? (metadata?.office ? 'supported' : 'unknown') : 'convert';
+  if (route === 'gemini') return metadata?.[kind] ? 'supported' : 'unknown';
   if (route === 'gemini-chat' && kind === 'audio' && mime === types.wav) return 'supported';
   if (kind === 'audio' && route === 'openai' && [types.wav, types.mp3].includes(mime) &&
       (metadata?.audio || /audio/i.test(model))) return 'supported';

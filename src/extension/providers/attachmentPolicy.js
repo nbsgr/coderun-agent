@@ -89,6 +89,7 @@ export function allowChild(parent, child, granted) {
 // and explicit recalls must never silently lose a requested attachment.
 export function projectHistory(messages, config, session, rejected) {
   var info = capabilities.resolve(config);
+  if (rejected) info[rejected] = false;
   if (!Object.values(info).includes(false)) return messages;
   var current = -1;
   var images = session?.images?.length || 0;
@@ -100,7 +101,7 @@ export function projectHistory(messages, config, session, rejected) {
     images = Math.max(images, turn.images?.length || (turn.image ? 1 : 0));
     if ((rejected === 'image' && images) || (rejected === 'multiple_images' && images > 1)) return messages;
     for (var file of turn.attachments || []) {
-      if (rejected && policy.kindOf(policy.fileMime(file)) === rejected) return messages;
+      if (rejected && policy.format(policy.fileMime(file)) === rejected) return messages;
     }
     break;
   }
@@ -116,7 +117,8 @@ export function projectHistory(messages, config, session, rejected) {
     images += kept.length;
     var files = [];
     for (var part of message.attachments || []) {
-      if (info[policy.kindOf(policy.fileMime(part))] !== false) files.push(part);
+      var mime = policy.fileMime(part);
+      if ((info[policy.format(mime)] ?? info[policy.kindOf(mime)]) !== false) files.push(part);
     }
     if (kept.length === original.length && files.length === (message.attachments?.length || 0)) continue;
     if (result === messages) result = messages.slice();

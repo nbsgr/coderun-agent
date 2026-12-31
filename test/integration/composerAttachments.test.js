@@ -20,7 +20,7 @@ async function checkAttachments() {
   at.equal(chat.files.length, 5);
   at.equal(ca.prepareAttachments(chat, 'model', 'ollama'), null);
   at.equal(ca.prepareAttachments(chat, 'model', 'compatible:local').attachments.length, 1);
-  at.equal(ca.prepareAttachments(chat, 'gpt-3.5-turbo', 'openai'), null);
+  at.equal(ca.prepareAttachments(chat, 'gpt-3.5-turbo', 'openai').images.length, 3);
   at.equal(ca.prepareAttachments(chat, 'flux-1', 'cloudflare'), null);
   at.equal(chat.input.value, 'Compare these');
   var payload = ca.prepareAttachments(chat, 'gpt-4o', 'openai');
@@ -54,7 +54,7 @@ async function checkAttachments() {
   await ca.queueFiles(chat, [new File([Buffer.from([0, 1])], 'bad.exe')]);
   at.equal(chat.files.length, 5);
   chat.files.splice(3, 1);
-  ca.recordInputSupport(ds.modelMetadataKey('fixture', 'example'), { input_modalities: ['text'] });
+  ds.state.inputCapabilities = { 'example/fixture': { image: false } };
   at.equal(ca.prepareAttachments(chat, 'fixture', 'example'), null);
   at.equal(ca.prepareAttachments(chat, 'gemini-2.5-pro', 'gemini').images.length, 3);
 }

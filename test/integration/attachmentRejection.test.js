@@ -41,12 +41,12 @@ async function providerRejections() {
         tokenManager: manager, fullThinking: '', fullContent: '', sessionUsage: manager.getSessionUsage()
       }), rejected);
       at.equal(calls, 1);
-      at.equal(caps.resolve(config).pdf, false);
+      at.equal(caps.resolve(config).pdf, undefined);
       at.equal(caps.resolve({ ...config, model: 'other' }).pdf, undefined);
       at.equal(caps.resolve({ ...config, baseUrl: 'https://other.invalid' }).pdf, undefined);
       var projected = [prompt];
       policy.filterHistory(projected, config);
-      at.equal(projected[0].attachments, undefined);
+      at.equal(projected[0].attachments[0], pdf);
       at.equal(prompt.attachments[0], pdf);
       at.equal(manager.getSessionUsage().requests, 1);
       at.ok(events.some(isRejection));
@@ -57,7 +57,7 @@ async function providerRejections() {
 }
 
 function isRejection(event) {
-  return event?.type === 'inputSupport' && event.info.pdf === false;
+  return event?.type === 'inputSupport' && event.failed === 'pdf';
 }
 
 function classification() {
@@ -68,9 +68,9 @@ function classification() {
   at.equal(caps.observe(config, [prompt], { status: 503, message: 'unsupported PDF' }), null);
   var doc = { file_data: 'data:application/msword;base64,AAAA' };
   var office = { ...prompt, attachments: [doc] };
-  at.equal(caps.observe(config, [office], new Error('Unsupported Word document')).failed, 'office');
+  at.equal(caps.observe(config, [office], new Error('Unsupported Word document')).failed, 'doc');
   at.equal(caps.resolve(config).pdf, undefined);
-  at.equal(caps.observe(config, [office], new Error('This endpoint only accepts PDF')).failed, 'office');
+  at.equal(caps.observe(config, [office], new Error('This endpoint only accepts PDF')).failed, 'doc');
   var mixed = { ...prompt, attachments: [doc, pdf] };
   at.equal(caps.observe(config, [mixed], new Error('File type not supported')).info, null);
   at.equal(caps.resolve(config).pdf, undefined);
@@ -83,17 +83,11 @@ function draft() {
   ca.restoreRejectedFiles(chat, true);
   at.equal(chat.input.value, 'original');
   at.equal(chat.files[0].data, pdf.file_data);
-  var key = ds.modelMetadataKey('example', 'gemini');
-  ca.recordInputSupport(key, { inputSupport: { pdf: true } });
-  ca.recordInputSupport(key, { info: { pdf: false }, expires: Date.now() + 10000 });
-  ca.recordInputSupport(key, { inputSupport: { pdf: true } });
+  ds.state.inputCapabilities = { 'gemini/example': { pdf: false } };
   at.equal(ca.prepareAttachments(chat, 'example', 'gemini'), null);
-  ca.recordInputSupport(key, { info: { pdf: false }, expires: Date.now() - 1 });
+  at.equal(ca.prepareAttachments(chat, 'other', 'gemini').attachments.length, 1);
+  ds.state.inputCapabilities = { 'gemini/example': { pdf: true } };
   at.equal(ca.prepareAttachments(chat, 'example', 'gemini').attachments.length, 1);
-  var until = Date.now() + 20000;
-  ca.recordInputSupport(key, { info: { pdf: false }, learnedInputs: { pdf: { supported: false, until } } });
-  ca.recordInputSupport(key, { inputSupport: { pdf: true }, learnedInputs: { pdf: { supported: true, until: until - 1000 } } });
-  at.equal(ca.prepareAttachments(chat, 'example', 'gemini'), null);
   chat.files = [{ kind: 'image', name: 'sample.jpg', converted: 'Analysis only', data: 'private bytes' }];
   var payload = ca.prepareAttachments(chat, 'example', 'gemini');
   at.deepEqual(payload.images, []);

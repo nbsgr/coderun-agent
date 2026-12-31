@@ -9,37 +9,8 @@ var maxFiles = 8;
 var maxBytes = 12 * 1024 * 1024;
 var textFile = /\.(txt|md|csv|tsv|json|jsonl|ya?ml|xml|html?|css|scss|jsx?|tsx?|mjs|cjs|py|rs|go|java|c|cpp|h|cs|php|rb|sql|sh|ps1|toml|ini|log|diff|patch)$/i;
 
-export function recordInputSupport(key, item) {
-  ds.state.visionInputs ||= new Map();
-  var provider = JSON.parse(key)[0];
-  var endpoint = ds.state.savedProviderConfigs?.[provider]?.baseUrl;
-  var route = item.apiType ? policy.family(provider, item.apiType) : selectedRoute(provider);
-  var previous = ds.state.visionInputs.get(key);
-  var record = previous?.endpoint === endpoint && previous?.route === route ? previous : { endpoint, route };
-  // A cached model list can arrive after a live provider rejection.
-  for (var kind of Object.keys(item.learnedInputs || {})) {
-    var next = item.learnedInputs[kind];
-    record.learnedInputs ||= {};
-    if (!record.learnedInputs[kind] || next.until >= record.learnedInputs[kind].until) record.learnedInputs[kind] = next;
-  }
-  if (item.expires) {
-    record.observed = item.info || item.inputSupport;
-    record.expires = item.expires;
-  } else if (!item.info) record.declared = item.inputSupport || policy.metadata(item);
-  ds.state.visionInputs.set(key, record);
-}
-
 function inputInfo(model, provider) {
-  var record = ds.state.visionInputs?.get(ds.modelMetadataKey(model, provider));
-  var overrides = ds.state.inputCapabilities?.[provider + '/' + model];
-  if (!record || record.endpoint !== ds.state.savedProviderConfigs?.[provider]?.baseUrl ||
-      record.route !== selectedRoute(provider)) return overrides;
-  var learned = {};
-  for (var kind of Object.keys(record.learnedInputs || {})) {
-    var decision = record.learnedInputs[kind];
-    if (decision.until > Date.now()) learned[kind] = decision.supported;
-  }
-  return { ...record.declared, ...learned, ...(record.expires > Date.now() ? record.observed : null), ...overrides };
+  return ds.state.inputCapabilities?.[provider + '/' + model];
 }
 
 function selectedRoute(provider) {
@@ -71,11 +42,6 @@ export function refreshAttachments(chat, model, provider) {
   if (!chat?.files?.length) return;
   message(chat, attachmentIssue(chat.files, model, provider));
   var info = inputInfo(model, provider);
-  var unknown = false;
-  for (var input of chat.files) {
-    if (!input.frames && !input.converted && policy.support(selectedRoute(provider), model, input.kind, input.mime, info) === 'unknown') unknown = true;
-  }
-  if (unknown && !attachmentIssue(chat.files, model, provider)) message(chat, 'Input support is unverified. Send to try or choose another model.');
   var upload = chat.container?.querySelector?.('.cr-upload-files');
   if (!upload) return;
   upload.disabled = true;
@@ -84,6 +50,7 @@ export function refreshAttachments(chat, model, provider) {
   }
   if (info?.files_api === false) upload.disabled = true;
   if (upload.disabled) upload.checked = false;
+  if (upload.parentElement) upload.parentElement.hidden = upload.disabled;
 }
 
 function message(chat, text) {
@@ -96,45 +63,93 @@ function render(chat) {
   if (!tray) return;
   tray.replaceChildren();
   var options = chat.container.querySelector('.cr-attachment-options');
-  if (options) {
-    options.hidden = !chat.files?.length;
-    if (options.hidden) {
-      for (var box of options.querySelectorAll('input')) box.checked = false;
-    }
+  options?.close?.();
+  options?.querySelector('.cr-file-detail')?.replaceChildren();
+  var files = chat.files || [];
+  if (!files.length && options) {
+    for (var box of options.querySelectorAll('input')) box.checked = false;
   }
-  for (var item of chat.files || []) {
-    tray.appendChild(chip(chat, item));
-    if (item.source) {
-      var menu = conversionMenu(chat, item);
-      if (menu.options.length > 1) tray.appendChild(menu);
-    }
+  if (files.length) {
+    var strip = document.createElement('div');
+    strip.className = 'cr-file-strip';
+    for (var item of files.slice(0, 4)) strip.appendChild(chip(chat, item));
+    tray.appendChild(strip);
+    if (files.length > 4) tray.appendChild(action('+' + (files.length - 4), 'Show all attachments', showAll));
+    tray.appendChild(action('⚙ ' + files.length + '/8', 'Attachment options', showAll));
+  }
+  function showAll() {
+    details(chat, files[0]);
   }
   refreshAttachments(chat, ds.getDashboardModel(), ds.getDashboardProvider());
   if (chat.sendBtn) chat.sendBtn.classList.toggle('cr-send-btn--active', Boolean(chat.input.value.trim() || chat.files?.length));
 }
 
-function chip(chat, item) {
+function action(text, label, click) {
   var button = document.createElement('button');
   button.type = 'button';
-  button.title = 'Remove ' + item.name;
-  button.setAttribute('aria-label', button.title);
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.textContent = text;
+  button.addEventListener('click', click);
+  return button;
+}
+
+function details(chat, item) {
+  var dialog = chat.container.querySelector('.cr-attachment-options');
+  var body = dialog.querySelector('.cr-file-detail');
+  var list = document.createElement('div');
+  list.className = 'cr-file-strip';
+  for (var file of chat.files) list.appendChild(chip(chat, file));
+  var title = document.createElement('strong');
+  title.textContent = item.name;
+  body.replaceChildren(action('Done', 'Close attachment options', close), list, title);
+  if (item.kind === 'image') {
+    var preview = document.createElement('img');
+    preview.src = item.data;
+    preview.alt = item.name;
+    preview.className = 'cr-file-preview';
+    body.appendChild(preview);
+  }
+  if (item.source) {
+    var menu = conversionMenu(chat, item);
+    if (menu.options.length > 1) body.appendChild(menu);
+  }
+  body.appendChild(action('Remove all', 'Remove all attachments', clear));
+  if (!dialog.open) dialog.showModal();
+  function clear() {
+    chat.files = [];
+    message(chat, '');
+    render(chat);
+  }
+  function close() {
+    dialog.close();
+    body.replaceChildren();
+  }
+}
+
+function chip(chat, item) {
+  var holder = document.createElement('div');
+  holder.className = 'cr-file-chip';
+  var label = item.name.split('.').pop().slice(0, 4).toUpperCase();
+  var preview = action(label, 'Preview ' + item.name, open);
   if (item.kind === 'image') {
     var image = document.createElement('img');
     image.alt = '';
     image.src = item.data;
-    button.appendChild(image);
+    preview.replaceChildren(image);
   }
-  var label = document.createElement('span');
-  label.textContent = item.name + (item.converted ? ' · text' : item.frames ? ' · frames' : '');
-  button.append(label, ' ×');
+  if (item.converted || item.frames) preview.textContent = item.frames ? '4 IMG' : 'TXT';
+  holder.append(preview, action('×', 'Remove ' + item.name, remove));
+  return holder;
+  function open() {
+    details(chat, item);
+  }
   function remove() {
     var index = chat.files.indexOf(item);
     if (index >= 0) chat.files.splice(index, 1);
     message(chat, '');
     render(chat);
   }
-  button.addEventListener('click', remove);
-  return button;
 }
 
 function processFile(payload, chat) {
@@ -270,7 +285,6 @@ async function loadFiles(chat, files) {
     for (var input of files) additions.push(await readAttachment(input));
     chat.files = (chat.files || []).concat(additions);
     render(chat);
-    refreshAttachments(chat, ds.getDashboardModel(), ds.getDashboardProvider());
   } catch (error) {
     message(chat, 'Selection not added. ' + error.message);
   } finally {
@@ -344,5 +358,5 @@ export function restoreRejectedFiles(chat, rejected) {
   if (!chat.input.value) chat.input.value = chat.sentDraft || '';
   chat.sentFiles = null;
   render(chat);
-  message(chat, rejected ? 'Draft restored. Switch models or remove the unsupported file.' : 'Request failed. Attachments restored. Check model compatibility before retrying.');
+  message(chat, rejected ? 'Draft restored. Review the provider response before retrying.' : 'Request failed. Attachments restored. Check model compatibility before retrying.');
 }

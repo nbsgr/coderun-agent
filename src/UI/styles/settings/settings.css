@@ -301,3 +301,106 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* Model Intelligence */
+.cr-settings.cr-intelligence {
+  min-width: 0;
+  min-height: 0;
+  max-width: 620px;
+  padding: 0;
+  margin: 0 auto;
+  overflow: hidden;
+  gap: 0;
+  font-size: 12px;
+  container-type: inline-size;
+}
+.cr-mi-scroll { flex: 1; overflow-y: auto; padding: 12px; }
+.cr-intelligence header, .cr-mi-row, .cr-intelligence section > label,
+.cr-intelligence section > div > label, .cr-intelligence-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cr-intelligence h2 { font-size: 14px; margin: 0; font-weight: 600; }
+.cr-intelligence h3 { font-size: 12px; margin: 0; font-weight: 600; }
+.cr-mi-scroll > div > header, .cr-mi-scroll > div > h3 { margin: 16px 0 6px; }
+.cr-intelligence small, .cr-intelligence p, .cr-intelligence [role=status] {
+  display: block;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--vscode-descriptionForeground, #a0a0a0);
+  overflow-wrap: anywhere;
+}
+.cr-intelligence p { margin: 5px 0 9px; }
+.cr-intelligence section {
+  border-radius: 8px;
+  border: 1px solid var(--cr-card-border);
+  background-color: var(--cr-card-bg);
+  overflow: hidden;
+}
+.cr-mi-scroll > section { padding: 10px; margin-top: 8px; }
+.cr-mi-scroll > section > div:not(:empty) { margin-top: 8px; }
+.cr-intelligence select {
+  width: 68%;
+  min-width: 0;
+  padding: 4px 8px;
+  height: 28px;
+  border-radius: 5px;
+  background-color: var(--vscode-dropdown-background, #242424);
+  border: 1px solid var(--vscode-dropdown-border, #8885);
+  color: var(--vscode-dropdown-foreground, inherit);
+  text-overflow: ellipsis;
+}
+.cr-mi-row, .cr-intelligence summary { padding: 8px 10px; }
+.cr-mi-row + *, .cr-intelligence details + *, .cr-intelligence details .cr-mi-row {
+  border-top: 1px solid var(--cr-card-border);
+}
+.cr-intelligence summary { cursor: pointer; }
+.cr-intelligence summary:hover { background: var(--cr-card-head-hover); }
+.cr-mi-row small { margin-top: 2px; }
+.cr-mi-row select { width: 84px; flex: none; }
+.cr-mi-row > div { min-width: 0; overflow-wrap: anywhere; }
+.cr-mi-row button { flex: none; }
+.cr-intelligence select:focus-visible, .cr-intelligence button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #38bdf8);
+  outline-offset: 2px;
+}
+.cr-intelligence select:hover { border-color: var(--vscode-focusBorder, #38bdf8); }
+.cr-intelligence select option { background-color: var(--vscode-dropdown-background, #242424); }
+.cr-intelligence section + button { margin-top: 8px; }
+.cr-intelligence footer {
+  flex: none;
+  padding: 9px 12px 12px;
+  border-top: 1px solid var(--cr-card-border);
+  background: var(--vscode-sideBar-background, #191919);
+}
+.cr-intelligence [role=status] { margin-bottom: 7px; max-height: 5em; overflow: auto; }
+.cr-intelligence [data-state=success] { color: var(--vscode-testing-iconPassed, #73c991); font-weight: 600; }
+.cr-intelligence [data-state=success]::before { content: '✓  '; }
+.cr-intelligence [data-state=pending] { color: var(--vscode-textLink-foreground, #55baff); }
+.cr-intelligence [data-state=error] { color: var(--vscode-errorForeground, #f48771); }
+.cr-intelligence-actions { flex-wrap: wrap; }
+.cr-intelligence button:not(.cr-save-btn) {
+  border: 1px solid var(--cr-card-border);
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  font-size: 12px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+.cr-intelligence header button:not(.cr-save-btn) { font-size: 16px; line-height: 16px; }
+.cr-intelligence button:not(.cr-save-btn):hover { background: var(--cr-card-head-hover); }
+.cr-intelligence button:disabled { opacity: .55; cursor: default; box-shadow: none; }
+.cr-intelligence-actions button { flex: 1 0 auto; height: 32px; }
+.cr-intelligence-actions button[hidden] { display: none; }
+.cr-intelligence-actions button:last-child { color: var(--vscode-descriptionForeground, #aaa); }
+@container (max-width: 365px) {
+  .cr-intelligence-actions .cr-save-btn { flex-basis: 100%; }
+}
+@container (max-width: 265px) {
+  .cr-mi-row { flex-wrap: wrap; gap: 4px; }
+  .cr-mi-scroll { padding: 8px; }
+  .cr-intelligence .cr-save-btn { padding: 0 9px; }
+}

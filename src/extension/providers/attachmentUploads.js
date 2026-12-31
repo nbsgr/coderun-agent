@@ -105,7 +105,9 @@ export async function prepareMessages(config, messages, session, signal, countOp
         if (countOperation) countOperation('upload');
         pool.cache.set(key, await uploadFile(config, route, file, pool, signal));
       }
-      parts.push(pool.cache.get(key));
+      var reference = pool.cache.get(key);
+      capabilities.rememberUpload(reference, policy.fileMime(file));
+      parts.push(reference);
     }
     wire[i] = { ...message, attachments: parts };
     break;

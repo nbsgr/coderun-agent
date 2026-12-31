@@ -1090,25 +1090,34 @@
   box-shadow: none;
   padding: 4px 6px 8px;
 }
-.cr-attachment-list { display: flex; flex-wrap: wrap; gap: 5px; }
-.cr-attachment-options:not([hidden]) { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 5px 0; font-size: 12px; }
-.cr-attachment-options label { display: inline-flex; align-items: center; gap: 3px; }
-.cr-attachment-list select { width: min(148px, 100%);
-  color: var(--vscode-dropdown-foreground);
-  background: var(--vscode-dropdown-background);
-  border: 1px solid var(--vscode-dropdown-border);
-  border-radius: 4px;
-  font-size: 12px;
-  max-width: 100%;
+.cr-attachment-list, .cr-file-strip {
+  display: flex; align-items: center; gap: 5px; min-width: 0;
 }
-.cr-attachment-list button {
-  display: flex; align-items: center; gap: 6px; max-width: 100%;
-  border-radius: 7px; border: 1px solid var(--vscode-widget-border, #8886);
-  padding: 4px 7px; color: inherit; background: var(--vscode-toolbar-hoverBackground, #8882);
-  cursor: pointer;
+.cr-attachment-list:empty { display: none; }
+.cr-attachment-list { height: 48px; }
+.cr-file-strip { overflow-x: auto; padding: 3px; scrollbar-width: thin; }
+.cr-attachment-list button, .cr-attachment-options button {
+  flex: none; background: var(--vscode-toolbar-hoverBackground, #8882); color: inherit;
+  border: 1px solid var(--vscode-widget-border, #8886); border-radius: 6px;
+  padding: 5px; cursor: pointer; font-size: 12px;
 }
-.cr-attachment-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
-.cr-attachment-list img { width: 32px; height: 32px; object-fit: cover; border-radius: 4px; }
+.cr-file-chip { position: relative; flex: none; }
+.cr-file-chip button:first-child { display: grid; width: 40px; height: 40px; padding: 0; place-items: center; font-size: 10px; }
+.cr-file-chip img { width: 38px; height: 38px; border-radius: 5px; object-fit: cover; }
+.cr-file-chip button:last-child {
+  position: absolute; top: -3px; right: -3px; width: 18px; height: 18px; padding: 0;
+  background: var(--vscode-editor-background); border-radius: 50%; line-height: 14px;
+}
+.cr-attachment-options {
+  width: min(390px, 82vw); max-height: 76vh; overflow: auto; color: var(--vscode-foreground);
+  background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-focusBorder); border-radius: 10px;
+}
+.cr-attachment-options::backdrop { background: #0006; }
+.cr-attachment-options label:not([hidden]) { display: flex; gap: 6px; margin-top: 10px; }
+.cr-file-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; overflow-wrap: anywhere; }
+.cr-file-detail button:first-child { justify-self: end; }
+.cr-file-detail select { max-width: 100%; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); }
+.cr-file-preview { width: 100%; max-height: 38vh; object-fit: contain; }
 .cr-attachment-notice:not(:empty) { padding: 6px; font-size: 12px; overflow-wrap: anywhere; }
 .cr-composer-actions, .cr-mode summary {
   display: flex;

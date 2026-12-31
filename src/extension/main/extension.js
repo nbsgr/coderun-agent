@@ -1,3 +1,4 @@
+import * as intelligence from '../manager/models/intelligence.js';
 import * as mb from '../repository/settings/modelBehaviorStore.js';
 import * as wm from '../manager/agent/workModes.js';
 import * as hk from '../repository/hooks/hookStore.js';
@@ -96,7 +97,7 @@ export async function activate(context) {
   mb.initialize(context);
   context.subscriptions.push(vscode.commands.registerCommand('coderun.resetModelBehavior', mb.reset));
   hk.initialize(context);
-  inputStore.initialize(context);
+  await inputStore.initialize(context, intelligence.warn, intelligence.confirmInput);
   function refreshBedrockAccess() {
     invalidateHealthCache('bedrock');
     function failed() {

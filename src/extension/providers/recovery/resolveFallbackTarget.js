@@ -21,7 +21,7 @@ export async function resolve(context, target, source) {
   if (!saved || saved.model !== target.model) return;
   var config = await cf.getProviderConfigByName(context, target.provider);
   if (identity(config) !== identity(target) || (config.needsKey && !config.apiKey)) return;
-  config.inputOverrides = cf.getConfig().inputCapabilities?.[config.provider + '/' + config.model];
+  await cf.loadInputs(config);
   if (source.enableTools !== false && ic.resolve(config).tools === false) return;
   for (var key of ['sessionId', 'conversationId', 'chatId', 'countRequests', 'enableTools', 'toolLoading',
     'workingCeiling', 'tokenSaver', 'agentProfile', 'maxIterations', 'requestBudget', 'tokenBudget', 'providerConcurrency']) {

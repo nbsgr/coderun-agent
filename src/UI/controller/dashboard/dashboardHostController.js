@@ -1,3 +1,4 @@
+import * as intelligence from '../../manager/models/intelligencePage.js';
 import * as mn from '../../manager/models/chatModelNotice.js';
 import * as wp from '../../manager/permissions/workPicker.js';
 import * as hd from '../../manager/hooks/hookDashboard.js';
@@ -5,7 +6,6 @@ import * as hd from '../../manager/hooks/hookDashboard.js';
 // Subscribes to extension host IPC messages and dispatches dashboard updates to managers.
 // Pure functions, traditional function declarations only.
 
-import * as ca from '../../manager/chats/composerAttachments.js';
 import * as bu from '../../manager/chats/baseUsage.js';
 import * as cpick from '../../manager/permissions/composerPermissions.js';
 import * as ar from '../../manager/permissions/applyPermissionReceipt.js';
@@ -53,10 +53,10 @@ function scheduleHealthUiFlush() {
 
 export function handleWindowMessage(event) {
   var message = event.data || {};
-  if (message.event?.type === 'inputSupport') {
-    var capability = message.event;
-    ca.recordInputSupport(ds.modelMetadataKey(capability.model, capability.provider), capability);
-    ca.refreshAttachments(window._activeChatCtx, ds.getDashboardModel(), ds.getDashboardProvider());
+  if (message.type === 'intelligenceResult') return intelligence.receive(message);
+  if (message.type === 'modelInputsChanged' || message.event?.type === 'inputSupport') {
+    var input = message.event || message;
+    if (input.model === ds.getDashboardModel() && input.provider === ds.getDashboardProvider()) intelligence.sync(true);
     return;
   }
   if (message.type === 'hookDashboardState') return hd.render(message);
@@ -197,7 +197,6 @@ export function handleWindowMessage(event) {
       }
       ms.renderModelOptions();
     }
-    ds.state.inputCapabilities = message.settings?.inputCapabilities || {};
     window.applyVscodeSettings(message.settings);
     if (message.settings && message.settings.provider && (!ds.state.selectedProvider || !ds.state.modelSelectionDirty)) {
       ds.state.selectedProvider = message.settings.provider;
@@ -205,6 +204,7 @@ export function handleWindowMessage(event) {
     ps.renderSavedProviders();
     ms.renderModelOptions();
     ps.updateSettingsUI();
+    intelligence.sync(true);
   }
   if (message.type === "healthStatus") {
     if (!ds.state.providerErrors) ds.state.providerErrors = {};
@@ -242,13 +242,11 @@ export function handleWindowMessage(event) {
               else modVal = 'chat';
             }
             var modelKey = ds.modelMetadataKey(mId, currentProv);
-            ca.recordInputSupport(modelKey, item);
             ds.state.modelModalities[modelKey] = reportedModalities.get(modelKey) || modVal;
           }
         } else if (item) {
           var itemStr = String(item);
           parsedModels.push(itemStr);
-          ca.recordInputSupport(ds.modelMetadataKey(itemStr, currentProv), {});
           var modVal2 = 'chat';
           if (/(?:^|[-_])video(?:[-_]|$)|sora|kling|runway|cogvideo|luma|pika/i.test(itemStr)) modVal2 = 'video';
           else if (/(?:^|[-_])image(?:[-_]|$)|dall-?e|imagen|flux|stable-diffusion|sdxl/i.test(itemStr)) modVal2 = 'image';
@@ -279,6 +277,7 @@ export function handleWindowMessage(event) {
       ds.state.isLoadingModels = false;
     }
     ms.updateModelStatus();
+    if (currentProv === ds.getDashboardProvider()) intelligence.sync(true);
     scheduleHealthUiFlush();
   }
   if (message.type === "modelsRefreshComplete") {

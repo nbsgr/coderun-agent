@@ -55,8 +55,8 @@ export async function estimateBase(sessionId, options) {
     }
     var provider = options.host.message.provider || settings.provider;
     var model = options.host.message.model || settings.model;
-    settings = { ...settings, ...config, provider, model,
-      inputOverrides: settings.inputCapabilities?.[provider + '/' + model] };
+    settings = { ...settings, ...config, provider, model };
+    await cf.loadInputs(settings);
   }
   var tools = selection.select(settings, modes.visibleTools(sessionId, definitions), '');
   var mcp = 0;

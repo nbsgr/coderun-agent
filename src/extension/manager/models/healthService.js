@@ -58,7 +58,7 @@ async function executeHealthCheck(cfg, force) {
     for (var i = 0; i < models.length; i++) {
       if (typeof models[i] === 'string') models[i] = { id: models[i] };
     }
-    inputs.registerModels(cfg, models);
+    await inputs.registerModels(cfg, models);
     var onlineResult = {
       statusBar: {
         text: '$(comment-discussion) CodeRun (Online)',

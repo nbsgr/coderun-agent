@@ -15,7 +15,7 @@ async function analyze(ctx, result) {
   var config = await cf.getProviderConfigByName(ctx.context, provider);
   config.model = data.model;
   config.maxTokens = 2048;
-  config.inputOverrides = cf.getConfig().inputCapabilities?.[provider + '/' + data.model];
+  await cf.loadInputs(config);
   var image = data.data.startsWith('data:image/');
   var images = image ? [data.data] : [];
   var attachments = image ? [] : [{ filename: data.filename, file_data: data.data }];
@@ -41,6 +41,7 @@ async function analyze(ctx, result) {
     throw error;
   }
   if (!text.trim()) throw new Error('No findings returned.');
+  capabilities.observe(config, messages);
   result.usage = usage.endRequest(te.estimatePromptTokens(messages, []), Math.ceil(text.length / 4)).sessionUsage;
   result.text = '[Analysis by ' + data.model + ' of ' + data.filename + ']\n' + text;
 }

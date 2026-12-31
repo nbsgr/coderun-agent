@@ -92,7 +92,6 @@ export async function sendCurrentSettings(webview, extensionContext) {
       model: cfg.model,
       apiType: cfg.apiType || 'openai',
       reasoningEffort: cfg.reasoningEffort || '',
-      inputCapabilities: globalCfg.inputCapabilities || {},
       maxIterations: cfg.maxIterations,
       streaming: cfg.streaming,
       showThinking: cfg.showThinking,

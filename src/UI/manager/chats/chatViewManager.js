@@ -58,7 +58,7 @@ function buildShell() {
         wp.card() +
         '<div class="cr-composer-row">' +
           '<div class="cr-attachment-list"></div>' +
-          '<div class="cr-attachment-options" hidden><label><input type="checkbox" class="cr-upload-files"> Use Files API for this run</label> <label><input type="checkbox" class="cr-share-files"> Share originals with same-model subagents</label></div>' +
+          '<dialog class="cr-attachment-options" aria-label="Attachment options"><div class="cr-file-detail"></div><label><input type="checkbox" class="cr-upload-files"> Use Files API for this run</label> <label><input type="checkbox" class="cr-share-files"> Share originals with same-model subagents</label></dialog>' +
           '<div class="cr-attachment-notice" role="status"></div>' +
           '<div class="cr-input-wrap">' +
             '<textarea class="cr-textarea" rows="1" aria-label="Message CodeRun" title="Shift+Enter for a new line" placeholder="Ask anything..."></textarea>' +

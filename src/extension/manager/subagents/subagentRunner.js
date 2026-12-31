@@ -217,7 +217,7 @@ export function spawnSubagent(options, parentContext) {
           childConfig.baseUrl !== parentCtx.config?.baseUrl || childConfig.apiType !== parentCtx.config?.apiType) {
         delete childConfig.contextLength;
         delete childConfig.ollamaNumCtx;
-        childConfig.inputOverrides = cf.getConfig().inputCapabilities?.[childConfig.provider + '/' + childConfig.model];
+        await cf.loadInputs(childConfig);
       }
       record.provider = childConfig.provider;
       record.model = childConfig.model;
