@@ -1,6 +1,7 @@
 // ==========================================
 // COORDINATE MUTATIONS ACROSS THE TASK TREE
 // ==========================================
+import * as inbox from '../chats/inbox.js';
 import * as pt from 'node:path';
 import * as te from '../../tools/toolExecutor.js';
 import * as pg from './progressSignature.js';
@@ -43,6 +44,7 @@ export async function executeSingleToolCall(...params) {
   if (!call?.function?.name) return te.executeSingleToolCall(...params);
   var name = tr.resolveAlias(call.function.name) || call.function.name;
   var args = call.function.arguments;
+  if (inbox.pending(context.instructionOwner || session, context.childInstructions)) return refuse(params, 'Skipped before dispatch because a correction is pending.', false);
   var key = pg.operation(name, args);
   if (context.executionBudget && !args?._jsonParseError && !tr.get(name) && !tr.getAmbiguousAliasCandidates(name).length) {
     return refuse(params, 'Unknown tool. Use discover_tools with a short description, then call a permitted tool by its exact name.', false);
@@ -53,7 +55,9 @@ export async function executeSingleToolCall(...params) {
     return refuse(params, 'Plan unchanged. Inspect the tool results first, then call update_plan alone in a later response. Check off only confirmed successes.', false);
   }
   var target = targetPath(workspace, args);
-  var write = /^(write_file|edit_file|patch_file|delete_file|create_folder|delete_folder|rename_file|move_file|run_terminal)$/.test(name);
+  var multi = ['rename_symbol', 'format_document', 'organize_imports', 'apply_code_action'].includes(name);
+  if (multi) target = '';
+  var write = multi || /^(write_file|edit_file|patch_file|delete_file|create_folder|delete_folder|rename_file|move_file|run_terminal)$/.test(name);
   var external = name.startsWith('mcp__');
   if (budget?.unknown?.has(key)) return refuse(params, 'This operation has an unknown external outcome. Inspect the external state before resuming.', true);
   if (context.suppressionRevision !== budget?.workspaceRevision) {
@@ -81,9 +85,15 @@ export async function executeSingleToolCall(...params) {
     budget.writes.set(target, session);
   }
   try {
-    if (vc.classify(name, args?.command) || args?.assertions) await we.refresh(context, workspace);
+    if (name === 'check_responsive_layout' || vc.classify(name, args?.command) || args?.assertions) await we.refresh(context, workspace);
     var before = budget?.workspaceRevision;
     var output = await te.executeSingleToolCall(...params);
+    if (multi && budget && output.result?.applied?.length) {
+      for (var change of output.result.applied) {
+        budget.workspaceRevision++;
+        budget.owners.set(targetPath(workspace, { file_path: change.file }), { session, revision: budget.workspaceRevision });
+      }
+    }
     if (external && output.result?.unknownOutcome && budget) budget.unknown.add(key);
     if (budget && output.result?.success === true && !signal?.stopped && !signal?.aborted) {
       context.stallCount = 0;

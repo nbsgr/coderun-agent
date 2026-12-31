@@ -17,6 +17,32 @@ function label(value) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+export function markdown(evidence) {
+  var lines = ['# Walkthrough · ' + label(evidence.taskStatus), ''];
+  function plain(value) { return String(value || '').replace(/[\r\n]+/g, ' ').replace(/[<>\[\]*_`\\]/g, '\\// Map checklist'); }
+  for (var item of evidence.items || []) lines.push('- [' + (item.status === 'completed' ? 'x' : ' ') + '] ' + plain(item.description) + ' · ' + label(item.status));
+  if (evidence.modifiedFiles?.length) {
+    lines.push('', '## Changed files');
+    for (var file of evidence.modifiedFiles) lines.push('- ' + plain(file));
+  }
+  if (evidence.launch) lines.push('', '## Observed launch', plain(evidence.launch.command), plain(evidence.launch.url) + ' · HTTP ' + evidence.launch.httpStatus);
+  lines.push('', '## Verification');
+  for (var check of evidence.verification?.checks || []) {
+    lines.push('- ' + label(check.kind) + ' · ' + label(check.status) + (check.exitCode != null ? ' · exit ' + check.exitCode : ''));
+    for (var earlier of check.earlier || []) {
+      for (var shot of earlier.shots || []) lines.push('  - Earlier attempt ' + earlier.attempt + ' · ' + shot.width + ' × ' + shot.height + ' · ' + plain(shot.image));
+    }
+    for (var size of check.viewports || []) {
+      lines.push('  - ' + size.width + ' × ' + size.height + ' · ' + (check.stale ? 'stale' : size.status));
+      if (size.newConsoleErrors || size.failedRequests?.length) lines.push('    - New console errors ' + size.newConsoleErrors + ' · failed requests ' + size.failedRequests.length);
+      for (var risk of size.risks || []) lines.push('    - ' + plain(risk.tag) + ' ' + plain(risk.reason));
+      if (size.image) lines.push('    - Screenshot ' + plain(size.image));
+    }
+  }
+  if (!evidence.verification?.checks?.length) lines.push('No checks recorded.');
+  return lines.join('\n');
+}
+
 // Map checklist item statuses to report visual tones.
 function tone(status) {
   if (['failed', 'blocked', 'exhausted'].includes(status)) return 'error';
@@ -127,6 +153,16 @@ export function clearPreparation(body) {
 }
 
 // Render the execution report for every agent loop without overall verification failure badges.
+function screenshot(parent, viewport) {
+  if (!viewport.preview || viewport.preview === viewport.image) return;
+  var shot = add(parent, 'img', 'screenshot');
+  shot.alt = 'Screenshot ' + viewport.width + ' × ' + viewport.height;
+  function unavailable() { shot.replaceWith(document.createTextNode('Screenshot unavailable')); }
+  shot.onerror = unavailable;
+  shot.loading = 'lazy';
+  shot.src = viewport.preview;
+}
+
 export function render(body, evidence, responses, options) {
   var elapsed = clearPreparation(body);
   if (!body || !evidence || body.querySelector('.cr-execution-report')) return;
@@ -150,8 +186,52 @@ export function render(body, evidence, responses, options) {
   if (evidence.limitReason) {
     add(details, 'div', 'issue', evidence.limitReason);
   }
+  for (var finding of evidence.reviewFindings || []) add(details, 'div', 'issue', String(finding));
+  for (var missing of evidence.missing || []) add(details, 'div', 'issue', String(missing));
+  for (var failure of evidence.unresolved || []) {
+    var reason = failure.unknownOutcome ? 'Outcome unknown' : failure.denied ? 'Denied' : 'Unresolved';
+    add(details, 'div', 'issue', reason + ' · ' + failure.tool + (failure.filePath ? ' · ' + failure.filePath : ''));
+  }
   renderToolsSection(details, toolCalls);
   renderChecklistSection(details, evidence.items);
   renderUsageSection(details, evidence);
+  if (evidence.learn) {
+    var help = add(details, 'details', 'guide');
+    add(help, 'summary', 'heading', 'Explain this report');
+    add(help, 'div', 'issue', 'Passed means the recorded check succeeded. Stale means a later change needs a fresh check. Unavailable means the check could not run. Review failed checks before relying on the result.');
+  }
+  if (evidence.verification?.checks?.length || evidence.modifiedFiles?.length || evidence.launch) {
+    var walkthrough = add(details, 'details', 'cr-walkthrough', '');
+    add(walkthrough, 'summary', 'heading', 'Walkthrough · ' + label(evidence.taskStatus || 'unknown'));
+    if (evidence.launch) add(walkthrough, 'div', 'issue', 'Observed launch · ' + (evidence.launch.command || '') + ' ' + evidence.launch.url + ' · HTTP ' + evidence.launch.httpStatus);
+    for (var path of evidence.modifiedFiles || []) add(walkthrough, 'div', 'issue', path);
+    if (!evidence.verification?.checks?.length) add(walkthrough, 'div', 'issue', 'No checks recorded.');
+    for (var check of evidence.verification?.checks || []) {
+      add(walkthrough, 'div', 'issue', label(check.kind) + ' · ' + label(check.status) + (check.exitCode != null ? ' · exit ' + check.exitCode : ''));
+      for (var prior of check.earlier || []) {
+        add(walkthrough, 'div', 'issue', 'Earlier attempt ' + prior.attempt + ' · historical');
+        for (var image of prior.shots || []) screenshot(walkthrough, image);
+      }
+      for (var viewport of check.viewports || []) {
+        add(walkthrough, 'div', 'issue', viewport.width + ' × ' + viewport.height + ' · ' + (check.stale ? 'stale' : viewport.status) +
+          ' · ' + (viewport.risks || []).length + ' potential layout issues');
+        if (viewport.newConsoleErrors || viewport.failedRequests?.length) add(walkthrough, 'div', 'issue', 'New console errors ' + viewport.newConsoleErrors + ' · failed requests ' + viewport.failedRequests.length);
+        for (var risk of viewport.risks || []) add(walkthrough, 'div', 'issue', risk.tag + ' · ' + risk.reason);
+        if (viewport.image) add(walkthrough, 'div', 'issue', viewport.image);
+        screenshot(walkthrough, viewport);
+      }
+    }
+    async function copyReport() {
+      try {
+        await navigator.clipboard.writeText(markdown(evidence));
+        copy.textContent = 'Copied Markdown';
+      } catch {
+        add(walkthrough, 'pre', 'issue', markdown(evidence));
+        copy.remove();
+      }
+    }
+    var copy = add(walkthrough, 'button', 'cr-btn', 'Copy walkthrough');
+    copy.onclick = copyReport;
+  }
   body.appendChild(details);
 }

@@ -75,7 +75,8 @@ function serve(request, response) {
       var second = payload.messages.some(isTool);
       var usage = { prompt_tokens: 20000, completion_tokens: 12, prompt_tokens_details: { cached_tokens: second ? 15000 : 5000 } };
       var call = { index: 0, type: 'function', id: 'tool_clock_first', function: { name: 'get_current_datetime', arguments: '{}' } };
-      var content = second ? { content: 'Cache check complete.' } : { tool_calls: [call, { ...call, index: 1, id: 'tool_clock_second' }] };
+      var content = second ? { content: 'Cache check complete.' } : { tool_calls: [call, { ...call, index: 1, id: 'tool_clock_second' },
+        { index: 2, type: 'function', id: 'tool_listing', function: { name: 'list_directory', arguments: '{"folder_path":"."}' } }] };
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       function sendUsage() {
         response.write('data: ' + JSON.stringify({ choices: [], usage }) + '\n\n');
@@ -304,6 +305,25 @@ async function exercisePanel(bubbles) {
       }
     }
     var chat = window._activeChatCtx;
+    if (!chat.syncActions || !chat.expandCommand) throw new Error('Missing CodeRun composer actions');
+    if (chat.container.querySelector('.cr-inbox-row button')) throw new Error('Unexpected permanent composer actions');
+    chat.input.focus();
+    chat.input.value = '/';
+    chat.input.dispatchEvent(new Event('input'));
+    var commands = await waitFor('.cr-command-menu:not([hidden])');
+    var popup = commands.getBoundingClientRect();
+    if (!popup.width || popup.top < 0 || popup.bottom > chat.input.getBoundingClientRect().top ||
+        !commands.textContent.includes('/branch') || !commands.textContent.includes('Explain code')) throw new Error('Command menu missing or out of bounds ' + JSON.stringify(popup));
+    chat.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', cancelable: true }));
+    chat.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    if (chat.input.value !== '/review ' || !commands.hidden) throw new Error('Slash keyboard selection failed');
+    chat.input.value = '/explain example';
+    chat.sendBtn.click();
+    await waitFor('.cr-inbox-row button[title="Remove attached context"]');
+    if (!chat.input.value.includes('example') || !chat.input.value.includes('Explain') || chat.S.isStreaming) throw new Error('Command preview missing');
+    chat.input.value = '';
+    chat.clearContext();
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'Command expansion and context controls verified' });
     var retryBars = [];
     var timeline = [];
     function watchRetry(event) {
@@ -348,8 +368,8 @@ async function exercisePanel(bubbles) {
     chat = window._activeChatCtx;
     picker = await waitFor('.cr-mode');
     picker.querySelector('summary').click();
-    picker.querySelector('[data-mode="autoRead"]').click();
-    await waitFor('.cr-mode[data-current="autoRead"]');
+    picker.querySelector('[data-mode="askFirst"]').click();
+    await waitFor('.cr-mode[data-current="askFirst"] [data-mode="askFirst"]:enabled');
     monitor.observe(chat.msgList, { subtree: true, childList: true });
     var cache = chat.container.querySelector('.cr-cache-hit');
     var labels = new Set();
@@ -359,8 +379,24 @@ async function exercisePanel(bubbles) {
     for (var index = 0; index < 120; index++) {
       await new Promise(pause);
       if (chat.S.isStreaming) labels.add(cache.textContent);
-      else if (index > 5) break;
+      var allow = chat.msgList.querySelector('.cr-permission-actions [data-action="allow"]');
+      if (allow && !inspected) {
+        var inspected = allow.closest('.cr-tool-card');
+        var approvingGroup = inspected?.closest('.cr-tool-group');
+        if (!approvingGroup?.open || !inspected.open || inspected.dataset.toolCallId !== 'tool_listing') throw new Error('Misplaced permission control');
+        approvingGroup.querySelector('summary').click();
+        await new Promise(pause);
+        approvingGroup.querySelector('summary').click();
+        await new Promise(pause);
+        if (!allow.isConnected || !allow.getBoundingClientRect().width || !inspected.open) throw new Error('Lost pending controls on collapse');
+        allow.click();
+      }
+      if (!chat.S.isStreaming && index > 5) break;
     }
+    if (!inspected) throw new Error('No approval request ' + chat.msgList.innerText.slice(-400));
+    picker.querySelector('summary').click();
+    picker.querySelector('[data-mode="autoRead"]').click();
+    await waitFor('.cr-mode[data-current="autoRead"]');
     var summary = Array.from(labels).join(' / ');
     window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'cache ' + summary });
     if (!labels.has('Cache-hit: 25%') || !labels.has('Cache-hit: 75%') || !labels.has('Cache-hit: 25% (last)')) throw new Error('Live cache ' + summary + ' final ' + cache.textContent + ' ' + document.body.innerText.slice(-230));
@@ -380,6 +416,12 @@ async function exercisePanel(bubbles) {
       if (!ids.delete(clock.dataset.toolCallId) || !['success', 'completed'].includes(clock.dataset.status)) throw new Error('Unexpected clock card ' + JSON.stringify(clock.dataset));
     }
     if (ids.size) throw new Error('Missing clock cards ' + Array.from(ids).join(','));
+    var listing = chat.msgList.querySelector('[data-tool-call-id="tool_listing"]');
+    listing.querySelector('summary').click();
+    await waitFor('[data-tool-call-id="tool_listing"] .cr-permission-section .allowed');
+    if (chat.msgList.querySelector('.cr-permission-card')) throw new Error('Standalone permission card');
+    listing.querySelector('summary').click();
+    await new Promise(pause);
     var firstClock = clocks[0];
     firstClock.querySelector('summary').click();
     await waitFor('.cr-tool-card-body');
@@ -403,6 +445,15 @@ async function exercisePanel(bubbles) {
         send('cancel-this-plan');
         await waitFor('.cr-work-mode:disabled');
         for (var tick = 0; tick < 7; tick++) await new Promise(pause);
+        if (chat.input.disabled || chat.stopBtn.style.display === 'none') throw new Error('Missing active Stop button');
+        chat.input.value = 'x';
+        chat.input.dispatchEvent(new Event('input'));
+        if (chat.sendBtn.disabled || chat.sendBtn.style.display === 'none' || chat.stopBtn.style.display !== 'none') throw new Error('One letter should enable Send');
+        chat.sendBtn.click();
+        await waitFor('.cr-inbox-list .cr-inbox-row');
+        if (chat.input.value || chat.stopBtn.style.display === 'none' || !chat.S.isStreaming) throw new Error('Queue acknowledgement did not restore Stop');
+        chat.container.querySelector('.cr-inbox-list .cr-inbox-row button:last-child').click();
+        window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'Slash popup, keyboard navigation and live queue verified' });
         var planningId = chat.convId;
         create.click();
         await waitFor('.cr-work-mode[data-mode="act"]:enabled');
@@ -597,12 +648,18 @@ async function reopenPanel(id, expected) {
     for (var saved of chat.conversation.messages) if (saved.toolProjection) projectedCount++;
     if (!projectedCount) throw new Error('Expected lightweight history');
     var restoredTool = null;
+    var restoredListing = null;
     for (var toolGroup of chat.msgList.querySelectorAll('.cr-tool-group')) {
       toolGroup.querySelector('summary').click();
       await new Promise(pause);
-      restoredTool = toolGroup.querySelector('[data-tool-call-id="tool_clock_first"]');
-      if (restoredTool) break;
+      restoredTool ||= toolGroup.querySelector('[data-tool-call-id="tool_clock_first"]');
+      restoredListing ||= toolGroup.querySelector('[data-tool-call-id="tool_listing"]');
+      if (restoredTool && restoredListing) break;
     }
+    if (!restoredListing) throw new Error('Missing restored listing');
+    restoredListing.querySelector('summary').click();
+    for (var attempt = 0; attempt < 30 && !restoredListing.querySelector('.cr-permission-section .allowed'); attempt++) await new Promise(pause);
+    if (restoredListing.querySelectorAll('.cr-permission-section .allowed').length !== 1) throw new Error('Missing restored decision');
     if (!restoredTool) throw new Error('No restored clock');
     restoredTool.querySelector('summary').click();
     for (var poll = 0; poll < 30 && !restoredTool.querySelector('.cr-tool-card-result'); poll++) await new Promise(pause);
@@ -754,6 +811,85 @@ async function run() {
     await vs.workspace.getConfiguration('coderun').update('model', 'fixture', vs.ConfigurationTarget.Global);
     await extension.activate();
     record('VS Code ' + vs.version + ' extension ' + extension.packageJSON.version);
+    var registry = await import('../../src/extension/tools/toolRegistry.js');
+    var providers = vs.languages.registerHoverProvider({ scheme: 'file', language: 'plaintext' }, { provideHover: hover });
+    function hover() { return new vs.Hover('Local hover fixture'); }
+    try {
+      var response;
+      for await (var item of registry.execute('get_hover_info', { file_path: 'fixture.txt', line: 1, character: 1 }, { workspace: root })) response = item;
+      at.match(response.content, /Local hover fixture/);
+      record('PASS language provider routing');
+      var composer = await import('../../src/extension/manager/chats/composerContext.js');
+      var preview = await composer.choose(root, { token: '/explain', direct: true, args: 'sample' }, {});
+      at.ok(preview.estimatedTokens > 0);
+      var chatRunner = await import('../../src/extension/manager/chats/chatAgentRunner.js');
+      at.ok(chatRunner.isOpenProject(root, chatRunner.resolveTrustedWorkspace(root)));
+      at.equal(chatRunner.isOpenProject(pa.dirname(root), root), false);
+      var suggestions = await import('../../src/extension/manager/models/editorSuggestions.js');
+      var document = await vs.workspace.openTextDocument(vs.Uri.file(pa.join(root, 'fixture.txt')));
+      var parts = {};
+      var input = suggestions.prompt(document, new vs.Position(0, 1), { contextLength: 8192 }, 'completion', parts);
+      at.ok(input.length);
+      at.equal(parts.before + parts.after, document.getText());
+      record('PASS composer token estimate, bounded editor context and open workspace validation');
+      var semantic = await import('../../src/extension/manager/models/relatedEdits.js');
+      var language = { scheme: 'file', language: 'plaintext' };
+      function provideDocumentSymbols(doc) {
+        return [new vs.DocumentSymbol('fixture', '', vs.SymbolKind.Function, doc.lineAt(0).range, new vs.Range(0, 0, 0, 0))];
+      }
+      function provideReferences(doc, position) {
+        return position.character ? [] : [new vs.Location(doc.uri, new vs.Range(0, 0, 0, 0))];
+      }
+      function provideCodeActions(doc, range) {
+        var action = new vs.CodeAction('Fixture correction', vs.CodeActionKind.QuickFix);
+        action.edit = new vs.WorkspaceEdit();
+        action.edit.replace(doc.uri, range, 'replacement');
+        return [action];
+      }
+      var symbols = vs.languages.registerDocumentSymbolProvider(language, { provideDocumentSymbols });
+      var references = vs.languages.registerReferenceProvider(language, { provideReferences });
+      var actions = vs.languages.registerCodeActionsProvider(language, { provideCodeActions });
+      try {
+        var resultSet = await semantic.related({ uri: document.uri, position: new vs.Position(0, 1) });
+        at.equal(resultSet.owner, 'fixture');
+        at.ok(resultSet.locations.length > 0);
+        var fixes = await semantic.quickFixes(document, new vs.Range(0, 0, 0, 1));
+        at.equal(fixes[0].replacement, 'replacement');
+        at.equal(parts.before + parts.after, document.getText());
+        record('PASS semantic symbol location and read-only quick fix preview');
+      } finally {
+        actions.dispose();
+        references.dispose();
+        symbols.dispose();
+      }
+      var files = [pa.join(root, 'rename-a.txt'), pa.join(root, 'rename-b.txt')];
+      function provideRenameEdits(document, position, name) {
+        var edit = new vs.WorkspaceEdit();
+        for (var file of files) edit.replace(vs.Uri.file(file), new vs.Range(0, 0, 0, 3), name);
+        return edit;
+      }
+      var rename = vs.languages.registerRenameProvider({ scheme: 'file', language: 'plaintext' }, { provideRenameEdits });
+      try {
+        for (var file of files) fs.writeFileSync(file, 'old', { flag: 'wx' });
+        for (var allow of [false, true]) {
+          var reviews = 0;
+          var args = { file_path: 'rename-a.txt', new_name: 'updated' };
+          for await (var result of registry.execute('rename_symbol', args, { sessionId: 'rename-test', workspace: root })) {
+            if (result.type === 'request_diff') result.deferred.resolve({ accepted: ++reviews === 1 || allow });
+            if (result.type === 'tool_result') response = result;
+          }
+          at.equal(reviews, 2, response.message);
+          at.equal(response.success, allow, response.message);
+          at.equal(response.applied.length, allow ? 2 : 0);
+          for (var applied of response.applied) at.ok(applied.checkpoint);
+          for (var output of files) at.equal(fs.readFileSync(output, 'utf8'), allow ? 'updated' : 'old');
+        }
+        record('PASS multi-file rename approval, rejection and checkpoints');
+      } finally {
+        rename.dispose();
+        for (var temporary of files) fs.rmSync(temporary, { force: true });
+      }
+    } finally { providers.dispose(); }
     await sidebar();
     await vs.commands.executeCommand('workbench.action.closeSidebar');
     await vs.commands.executeCommand('coderun.openPanel');

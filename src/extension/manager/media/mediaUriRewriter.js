@@ -54,9 +54,27 @@ export function rewriteMarkdownMediaPaths(webview, text) {
   return text.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, onMarkdownMediaMatch);
 }
 
+export function renderEvidence(webview, evidence) {
+  if (!evidence?.verification?.checks?.length) return evidence;
+  var copy = structuredClone(evidence);
+  for (var check of copy.verification.checks) {
+    for (var earlier of check.earlier || []) {
+      for (var shot of earlier.shots || []) if (shot.image) shot.preview = convertPathToWebviewUri(webview, shot.image);
+    }
+    for (var viewport of check.viewports || []) {
+      if (viewport.image) viewport.preview = convertPathToWebviewUri(webview, viewport.image);
+    }
+  }
+  return copy;
+}
+
 export function convertMediaPathsToWebviewUris(webview, obj) {
   if (!obj || typeof obj !== 'object') return obj;
   try {
+    if (obj.completionEvidence) obj.completionEvidence = renderEvidence(webview, obj.completionEvidence);
+    for (var message of Array.isArray(obj.messages) ? obj.messages : []) {
+      if (message.completionEvidence) message.completionEvidence = renderEvidence(webview, message.completionEvidence);
+    }
     var mediaObj = obj.media || (obj.message && obj.message.media) || obj;
     if (mediaObj && mediaObj.filePath && typeof mediaObj.filePath === 'string') {
       mediaObj.webviewUri = convertPathToWebviewUri(webview, mediaObj.filePath);
@@ -100,7 +118,7 @@ export function convertMediaPathsToWebviewUris(webview, obj) {
 export function convertStoredConversationsToWebviewUris(webview, storedRaw) {
   if (!storedRaw || !webview || !webview.asWebviewUri) return storedRaw;
   var wasString = typeof storedRaw === 'string';
-  if (wasString && storedRaw.indexOf('"filePath"') === -1 && storedRaw.indexOf('![') === -1) {
+  if (wasString && storedRaw.indexOf('"viewports"') === -1 && storedRaw.indexOf('"filePath"') === -1 && storedRaw.indexOf('![') === -1) {
     return storedRaw;
   }
   try {

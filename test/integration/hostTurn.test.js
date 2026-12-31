@@ -17,7 +17,7 @@ import * as cs from '../../src/extension/manager/chats/conversationsService.js';
 tl.registerAllTools();
 
 // Supply deterministic provider chunks and capture only outbound IPC events.
-async function runOfflineTurn(suffix, echo, failureModel, retry) {
+async function runOfflineTurn(suffix, echo, failureModel, missingCheck) {
   var root = await fs.mkdtemp(pa.join(os.tmpdir(), 'coderun-offline-'));
   var previous = globalThis.fetch;
   var values = {};
@@ -47,7 +47,6 @@ async function runOfflineTurn(suffix, echo, failureModel, retry) {
     var body = '';
     var chunks = [{ reasoning_content: 'first ' }, { reasoning_content: 'second' }, { content: 'answer' }];
     if (suffix) chunks.push({ reasoning_content: suffix, content: suffix });
-    if (retry && calls === 2) chunks = [{ content: 'The requested check is blocked.' }];
     if (!calls++) {
       chunks = [{ reasoning_content: 'read' }, { tool_calls: [{ index: 0, id: 'read1', type: 'function',
         thoughtSignature: 'original', function: { name: 'read_file', arguments: rawArgs } }] }];
@@ -70,7 +69,7 @@ async function runOfflineTurn(suffix, echo, failureModel, retry) {
   globalThis.fetch = provider;
   try {
     await ar.startChatSession({ conversationId: 'offline', promptId: 'prompt-1', provider: 'ollama',
-      workspaceFolder: root, model: failureModel || 'fixture', contextWindow: 32768, history: [], message: retry ? 'Run unit tests.' : '  hi\n' }, { postMessage }, context);
+      workspaceFolder: root, model: failureModel || 'fixture', contextWindow: 32768, history: [], message: missingCheck ? 'Run unit tests.' : '  hi\n' }, { postMessage }, context);
     var end = events.at(-1);
     if (failureModel) {
       var expected = failureModel === 'opaque-vector' || failureModel === 'alibaba/qwen3-embedding-0.6b' ? 'embedding' : 'decision';
@@ -112,12 +111,14 @@ async function runOfflineTurn(suffix, echo, failureModel, retry) {
       var journals = await fs.readdir(pa.join(root, 'chats', 'journal'));
       at.ok(journals.some(function committed(name) { return name.endsWith('.events'); }));
     }
-    if (retry) {
-      at.equal(calls, 3);
+    if (missingCheck) {
+      at.equal(calls, 2);
+      at.equal(records.length, 4);
       at.equal(records[3].iteration, 2);
       at.equal(records[3].content, 'answer');
-      at.equal(records[4].iteration, 3);
-      at.equal(records[4].content, 'The requested check is blocked.');
+      at.equal(records[3].completionEvidence.taskStatus, 'partial');
+      at.ok(records[3].completionEvidence.missing.length);
+      at.equal(records[3].completionEvidence.verified, false);
       await cs.deleteConversationOnHost(context, 'offline');
       return;
     }
@@ -162,10 +163,10 @@ async function checkLargeTurn() {
 }
 
 ts.test('extension manager commits provider text with no UI echo', checkNormalTurn);
-async function checkCorrectionTurn() {
+async function checkMissingVerification() {
   await runOfflineTurn('', false, null, true);
 }
-ts.test('verification retry commits both assistant iterations', checkCorrectionTurn);
+ts.test('missing verification is saved without generating another assistant response', checkMissingVerification);
 ts.test('compaction cannot replace the saved answer with a shortened wire message', checkLargeTurn);
 
 async function checkLateSnapshot() {

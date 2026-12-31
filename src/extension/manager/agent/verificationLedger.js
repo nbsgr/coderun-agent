@@ -31,7 +31,7 @@ function statusOf(result, outcome, browser, terminal) {
 
 export function record(ctx, name, args, result, outcome, callId, initialRevision) {
   var command = result.command || args.command || args.cmd || '';
-  var browser = name === 'readPage' && result.browserAssertion;
+  var browser = (name === 'readPage' || name === 'check_responsive_layout') && result.browserAssertion;
   var kind = browser ? 'browser' : vc.classify(name, command);
   if (!kind) return false;
   var terminal = vc.isTerminal(name);
@@ -53,6 +53,18 @@ export function record(ctx, name, args, result, outcome, callId, initialRevision
     entry.assertions = [];
     entry.unavailable = [];
     entry.backend = browser.backend;
+    if (browser.discovery) entry.discovery = browser.discovery;
+    if (browser.viewports) {
+      entry.viewports = browser.viewports;
+      var keep = ctx.config?.walkthroughHistory ?? 1;
+      if (prior?.viewports && Number.isSafeInteger(keep) && keep > 0) {
+        var shots = [];
+        for (var view of prior.viewports) if (view.image) shots.push({ width: view.width, height: view.height, image: view.image });
+        var earlier = prior.earlier || [];
+        if (shots.length) earlier = [...earlier, { attempt: prior.attempt, shots }];
+        entry.earlier = earlier.slice(-keep);
+      }
+    }
     entry.mutationCount = ctx.mutations?.length || 0;
     for (var assertion of browser.checks || []) {
       if (assertion.status === 'passed') entry.assertions.push(assertion.kind);
@@ -81,15 +93,20 @@ function cleanedDemo(ctx, entry) {
   var removed = ctx.mutations.length - entry.mutationCount;
   if (removed <= 0 || entry.revision !== (budget.workspaceRevision - removed) + ':' + (ctx.localRevision - removed)) return false;
   var roots = new Set();
+  var empty = new Set();
   for (var prior of ctx.mutations.slice(0, entry.mutationCount)) {
-    if (prior.createdFolder && prior.filePath && budget.fileStamps.get(prior.filePath) === 'missing') {
+    if (!prior.createdFolder || !prior.filePath) continue;
+    if (ctx.emptySandboxDirectories?.has(prior.filePath)) empty.add(prior.filePath);
+    if (budget.fileStamps.get(prior.filePath) === 'missing' || empty.has(prior.filePath)) {
       var directory = pt.normalize(prior.filePath);
       if (directory.endsWith(pt.sep)) directory = directory.slice(0, -1);
       if (directory) roots.add(directory);
     }
   }
   if (!roots.size) return false;
-  for (var stamp of budget.fileStamps.values()) if (stamp !== 'missing') return false;
+  for (var [target, stamp] of budget.fileStamps) {
+    if (stamp !== 'missing' && !(stamp === 'directory' && empty.has(target))) return false;
+  }
   for (var op of ctx.mutations.slice(entry.mutationCount)) {
     if (!op.confirmedMissing || !['delete_file', 'delete_folder'].includes(op.tool) ||
         budget.fileStamps.get(op.filePath) !== 'missing') return false;
@@ -109,7 +126,7 @@ export function summarize(ctx) {
   var passed = true;
   var revision = currentRevision(ctx);
   for (var entry of ctx.checks?.values() || []) {
-    var beforeCleanup = entry.revision !== revision && cleanedDemo(ctx, entry);
+    var beforeCleanup = entry.revision === revision ? entry.beforeCleanup === true : cleanedDemo(ctx, entry);
     var stale = entry.revision !== revision && !beforeCleanup;
     var status = stale && entry.status === 'passed' ? 'stale' : entry.status;
     if (status === 'failed') failed = true;
@@ -123,6 +140,8 @@ export function restore(ctx, evidence) {
   ctx.checks = new Map();
   if (!Array.isArray(evidence?.verification?.checks)) return;
   for (var check of evidence.verification.checks) {
-    if (/^[a-f0-9]{64}$/.test(check?.key)) ctx.checks.set(check.key, { ...check, revision: 'restored' });
+    if (!/^[a-f0-9]{64}$/.test(check?.key)) continue;
+    var historical = check.kind === 'browser' && check.beforeCleanup === true && check.status === 'passed' && !check.stale;
+    ctx.checks.set(check.key, { ...check, revision: historical ? currentRevision(ctx) : 'restored', beforeCleanup: historical });
   }
 }

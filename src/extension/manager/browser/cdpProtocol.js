@@ -145,6 +145,7 @@ export async function attachTarget(targetInfo) {
           pageState.consoleLogs.shift();
         }
       } else if (msg.method === 'Page.frameNavigated' && msg.params && msg.params.frame && !msg.params.frame.parentId) {
+        pageState.navigation = (pageState.navigation || 0) + 1;
         pageState.errorCount = 0;
         pageState.consoleLogs = [];
         var currentFailures = [];

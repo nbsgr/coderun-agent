@@ -13,5 +13,5 @@ export function reconcile(text, context) {
     if (ids.has(id)) throw new Error('Duplicate checklist ID ' + id + '. Give each task a unique ID.');
     ids.add(id);
   }
-  return { text, items, outstanding: progress?.outstanding };
+  return { text, items, outstanding: progress?.outstanding, omitted: progress?.items?.length > items.length };
 }

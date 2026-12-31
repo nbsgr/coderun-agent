@@ -17,7 +17,9 @@ export function applyPermissionReceipt(message, registry) {
       var always = item.submitted?.startsWith('always-');
       var label = message.approved ? (always ? '✓ Always Allowed' : '✓ Allowed')
         : (item.submitted === 'always-deny' ? '✗ Always Denied' : '✗ Denied or cancelled');
-      pr.settlePendingPermissionById(chat, item.requestId, label);
+      var decision = message.approved ? (always ? 'always-allow' : 'allow')
+        : (item.submitted === 'always-deny' ? 'always-deny' : 'deny');
+      pr.settlePendingPermissionById(chat, item.requestId, label, item.ownerSessionId, decision);
       return;
     }
   }

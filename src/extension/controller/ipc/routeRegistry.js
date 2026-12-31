@@ -359,6 +359,9 @@ function routeClearMcpMemory(ctx) {
 }
 
 var IPC_ROUTE_TABLE = {
+  branchConversation: branching.branch,
+  inbox: inbox.route,
+  composerAction: routeComposerAction,
   webviewReady: routeWebviewReady,
   getSettings: routeGetSettings,
   loadSettings: routeGetSettings,
@@ -444,6 +447,23 @@ var IPC_ROUTE_TABLE = {
   resetKeybindings: routeResetKeybindings,
   clearMcpMemory: routeClearMcpMemory
 };
+
+import * as branching from '../../manager/chats/branching.js';
+import * as inbox from '../../manager/chats/inbox.js';
+import * as composer from '../../manager/chats/composerContext.js';
+import * as composerRunner from '../../manager/chats/chatAgentRunner.js';
+
+async function routeComposerAction(ctx) {
+  var message = ctx.message;
+  var reply = { type: 'composerReply', conversationId: message.conversationId, request: message.request };
+  try {
+    var root = composerRunner.resolveTrustedWorkspace();
+    if (root) root = composerRunner.resolveTrustedWorkspace(message.workspace);
+    if (message.menu) reply.menu = await composer.menu(root);
+    else reply.item = await composer.choose(root, message, ctx.context);
+  } catch (error) { reply.error = error.message; }
+  ctx.webview.postMessage(reply);
+}
 
 export function getRegisteredRoutes() {
   return IPC_ROUTE_TABLE;

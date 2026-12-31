@@ -8,26 +8,41 @@ var core = new Set(['create_plan', 'update_plan', 'list_hook_events', 'read_file
   'search_files', 'find_in_files', 'run_terminal', 'ask_question', 'recall_tool_result', 'discover_tools',
   'list_attachments', 'recall_attachment', 'wait_for_subagent', 'subagent_response', 'stop_subagent']);
 
-export function select(config, available, query, loaded) {
+export function select(config, available, query, loaded, messages, actual, raw) {
   if (config.enableTools === false || caps.resolve(config).tools === false) return [];
   var mode = config.toolLoading || 'automatic';
-  if (config.resolvedProfile === 'advanced' && mode === 'automatic' && available.length <= 20) mode = 'full';
-  if (mode === 'automatic') {
-    var cost = Math.ceil(JSON.stringify(available).length / 3.8);
-    var limit = te.resolveUnifiedCompactionBudget(config, { suppressWarning: true,
-      workingCeiling: config.workingCeiling, tokenSaver: config.tokenSaver }).availableInputBudget;
-    mode = cost > limit * 0.35 ? 'minimal' : cost > limit * 0.2 ? 'balanced' : 'full';
-  }
-  if (config.resolvedProfile === 'lightweight' && config.toolLoading !== 'full' && mode === 'full') mode = 'balanced';
   if (mode === 'full') return available;
+  var limit = te.resolveUnifiedCompactionBudget(config, { suppressWarning: true }).availableInputBudget;
+  var base = te.estimatePromptTokens(messages || []);
+  function fits(length) {
+    return te.calibratePromptEstimate(base + te.schemaTokens(length), actual, raw) <= limit;
+  }
+  if (mode === 'automatic' && config.resolvedProfile !== 'lightweight' && fits(JSON.stringify(available).length)) return available;
   var selected = [];
+  var essentials = [];
+  var discovery = [];
+  var named = [];
+  var tokens = new Set(String(query || '').toLowerCase().split(/[^a-z0-9_]+/));
+  var requested = [];
   var optional = [];
   for (var definition of available) {
     var name = definition.function.name;
-    if (core.has(name) || loaded?.has(name)) selected.push(definition);
-    else if (mode === 'balanced') optional.push(definition);
+    if (name === 'discover_tools') discovery.push(definition);
+    else if (tokens.has(name.toLowerCase())) named.push(definition);
+    else if (core.has(name)) essentials.push(definition);
+    else if (loaded?.has(name)) requested.push(definition);
+    else if (mode !== 'minimal') optional.push(definition);
   }
-  selected.push(...rt.rank(optional, query, tr.get).slice(0, config.resolvedProfile === 'lightweight' ? 3 : 10));
+  // The wire builder compacts history around the selected schemas. Charging the
+  // entire pre-compaction history against core tools can leave Act unable to edit.
+  selected.push(...discovery, ...named, ...essentials);
+  var length = JSON.stringify(selected).length;
+  for (var item of [...requested, ...rt.rank(optional, query, tr.get)]) {
+    var combined = length + JSON.stringify(item).length + (selected.length ? 1 : 0);
+    if (!fits(combined)) continue;
+    selected.push(item);
+    length = combined;
+  }
   return selected;
 }
 
@@ -40,11 +55,10 @@ export async function* discover(args, context) {
   for (var tool of rt.rank(available, query, tr.get)) {
     var fn = tool.function;
     if (core.has(fn.name) || context.loadedTools?.has(fn.name)) continue;
-    if (context.loadedTools?.size >= 20) context.loadedTools.delete(context.loadedTools.values().next().value);
     context.loadedTools?.add(fn.name);
     matches.push(fn.name + ' — ' + String(fn.description || '').slice(0, 160));
-    if (matches.length === 5) break;
+    // Discovery is bounded by the set of permitted descriptors.
   }
   yield { type: 'tool_result', tool: 'discover_tools', success: true,
-    content: matches.length ? 'Available next request:\n' + matches.join('\n') : 'No matching permitted tools available.' };
+    content: matches.length ? 'Requested for next turn (subject to context capacity):\n' + matches.join('\n') : 'No matching permitted tools available.' };
 }

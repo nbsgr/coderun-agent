@@ -18,7 +18,6 @@
 import * as vscode from 'vscode';
 import * as projectKnowledge from '../knowledge/projectKnowledge.js';
 import * as searchManager from '../knowledge/searchManager.js';
-import * as planningManager from '../planning/planningManager.js';
 import * as learningManager from '../workspace/learningManager.js';
 import * as timelineManager from '../../execution/timelineManager.js';
 import * as checkpointManager from '../../tools/checkpointManager.js';
@@ -444,16 +443,6 @@ function buildKnowledge(project, editor, relevantFiles, intent, sessionId) {
       toolLines.push('- ' + suggestedToolsList[t]);
     }
     knowledge.suggestedTools = toolLines.join('\n');
-  }
-
-  // Active plans context (from Planning Engine)
-  try {
-    var planContext = planningManager.getActivePlansContext(sessionId);
-    if (planContext) {
-      knowledge.activePlans = planContext;
-    }
-  } catch (planErr) {
-    console.debug('[CONTEXT] Active plans lookup skipped:', planErr ? planErr.message : planErr);
   }
 
   // Active browser tab / stack context

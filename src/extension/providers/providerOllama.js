@@ -1,3 +1,4 @@
+import * as capacity from '../manager/subagents/providerCapacity.js';
 import * as mf from './modelDiscoveryFailure.js';
 import OpenAI from 'openai';
 import { handleApiResponseError, safeReadJson } from '../agents/config/utils.js';
@@ -14,6 +15,22 @@ function getCleanOllamaBaseUrl(baseUrl) {
     clean = clean.substring(0, clean.length - 3);
   }
   return clean;
+}
+
+export async function* completeSuffix(config, before, after, signal) {
+  var endpoint = new URL(getCleanOllamaBaseUrl(config.baseUrl) + '/api/generate');
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname) || endpoint.username || endpoint.password) {
+    throw new Error('Native suffix completion requires a local Ollama endpoint.');
+  }
+  var response = await fetch(endpoint, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(getProviderTimeout(config))]),
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: config.model, prompt: before, suffix: after, stream: false, options: { num_predict: config.maxTokens } })
+  });
+  if (!response.ok) throw new Error('Ollama suffix request failed with HTTP ' + response.status);
+  var data = await response.json();
+  if (typeof data.response !== 'string') throw new Error('Ollama returned no insertion.');
+  yield { content: data.response, usage: { total_tokens: (data.prompt_eval_count || 0) + (data.eval_count || 0) } };
 }
 
 function getV1OllamaBaseUrl(baseUrl) {
@@ -72,6 +89,7 @@ export async function fetchRunningPsContextLength(baseUrl, modelName) {
     var res = await fetch(cleanBase + '/api/ps', { signal: AbortSignal.timeout(2500) });
     if (!res.ok) return 0;
     var psData = await res.json();
+    capacity.observe({ baseUrl: cleanBase }, psData.models);
     return rocl.extractContextFromPsPayload(psData, modelName);
   } catch (psErr) {
     console.debug('[OLLAMA] /api/ps inspection skipped:', mf.modelDiscoveryFailure(psErr));

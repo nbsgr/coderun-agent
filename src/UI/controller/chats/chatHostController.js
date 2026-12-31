@@ -60,7 +60,7 @@ export function handleWindowMessage(event) {
   }
 
   if (message.type === 'diffResult' && message.diffId) {
-    var diffStat = message.result && message.result.success ? 'accepted' : 'rejected';
+    var diffStat = message.result?.success && message.result.status !== 'rejected' ? (message.result.partial ? 'partial' : 'accepted') : 'rejected';
     var allDiffCards = document.querySelectorAll('.cr-diff-card[data-diff-id="' + cx.escapeAttrVal(message.diffId) + '"]');
     for (var dci = 0; dci < allDiffCards.length; dci++) {
       if (typeof window.setDiffCardStatus === 'function') {

@@ -81,10 +81,13 @@ export function estimatePromptTokens(messages, toolDefinitions) {
     sanitizedMessages.push(wireMsg);
   }
   var msgsChars = JSON.stringify(sanitizedMessages).length;
-  var toolsList = Array.isArray(toolDefinitions) ? toolDefinitions : [];
-  var toolsChars = toolsList.length > 0 ? JSON.stringify(toolsList).length : 0;
+  var toolsChars = Array.isArray(toolDefinitions) && toolDefinitions.length ? JSON.stringify(toolDefinitions).length : 0;
   // Use 3.8 chars/token for repetitive JSON tool schemas and conservative 2.6 chars/token for wire messages.
-  return Math.ceil(msgsChars / 2.6) + Math.ceil(toolsChars / 3.8) + imageTokenEstimate;
+  return Math.ceil(msgsChars / 2.6) + schemaTokens(toolsChars) + imageTokenEstimate;
+}
+
+export function schemaTokens(length) {
+  return Math.ceil(length / 3.8);
 }
 
 export function calibratePromptEstimate(rawEstimate, lastActualPromptTokens, lastRawEstimate) {

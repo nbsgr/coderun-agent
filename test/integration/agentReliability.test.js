@@ -85,13 +85,37 @@ function outcomes() {
   ml.observe(ctx, 'write_file', args, { success: true }, 'c', true, true);
   at.equal(ml.unresolved(ctx).length, 0);
   var failure = { passed: false, issues: ['a.js bad', 'a.js bad', 'a.js broken'] };
-  at.equal(eo.evaluateReview(ctx, failure).repair.length, 2);
-  eo.evaluateReview(ctx, failure);
+  at.deepEqual(eo.evaluateReview(ctx, failure).issues, ['a.js bad', 'a.js broken']);
   var final = eo.evaluateReview(ctx, failure);
-  at.equal(final.status, 'exhausted');
+  at.equal(final.status, 'failed');
+  at.deepEqual(eo.resolve(ctx, 'parent', final, 1, false).reviewFindings, final.issues);
   at.equal(eo.resolve(ctx, 'parent', final, 1, false).reviewPassed, false);
   at.equal(eo.resolve(ctx, 'parent', eo.evaluateReview(ctx), 1, false).verified, false);
 }
+
+function patchCorrection() {
+  var edits = [{ find: 'before', replace: 'after' }];
+  var args = { file_path: 'demo.txt', patches: [...edits, { find: '\n', replace: 'extra' }] };
+  var ctx = {};
+  var receipt = { success: true, workspaceStamp: '1.2.3.4.5' };
+  ml.observe(ctx, 'patch_file', args, { success: false }, 'failed', true, false);
+  var saved = ml.unresolved(ctx);
+  at.equal(saved.length, 1);
+  ctx = { failedMutations: structuredClone(saved) };
+  ml.observe(ctx, 'patch_file', { ...args, patches: [{ find: 'before', replace: 'different' }] }, receipt, 'other', true, true);
+  ml.observe(ctx, 'patch_file', { file_path: 'other.txt', patches: edits }, receipt, 'other-file', true, true);
+  ml.observe(ctx, 'patch_file', { ...args, patches: edits }, { ...receipt, partial: true }, 'partial', true, true);
+  at.equal(ml.unresolved(ctx).length, 1);
+  ml.observe(ctx, 'patch_file', { ...args, patches: edits }, receipt, 'fixed', true, true);
+  at.equal(ml.unresolved(ctx).length, 0);
+  for (var refusal of [{ denied: true }, { rejected: true }, { unknownOutcome: true }]) {
+    ml.observe(ctx, 'patch_file', args, { success: false, ...refusal }, 'blocked', true, false);
+  }
+  ml.observe(ctx, 'patch_file', { ...args, patches: edits }, receipt, 'retry', true, true);
+  at.equal(ml.unresolved(ctx).length, 3);
+}
+
+ts.test('a verified corrected patch resolves only the same applicable edits', patchCorrection);
 
 function loops() {
   var ctx = {};
@@ -246,7 +270,7 @@ ts.test('benchmark summaries separate models and reject duplicate outcomes', sco
 ts.test('CR04 recognize only supported check invocations', classify);
 ts.test('CR05 CR06 independent verification and stale evidence', checks);
 ts.test('CR01 CR02 only explicit updates advance the checklist independently of checks', plan);
-ts.test('CR03 CR07 CR08 parent failure, review exhaustion and unavailable review', outcomes);
+ts.test('CR03 CR07 CR08 parent failure, review diagnostics and unavailable review', outcomes);
 ts.test('CR09 CR13 productive alternation and repeated observations', loops);
 ts.test('CR10 lost MCP mutation response stays uncertain', external);
 ts.test('CR11 CR12 rank short and multiword tool queries', discovery);

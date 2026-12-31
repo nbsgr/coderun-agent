@@ -3,7 +3,6 @@
 // ==========================================
 
 import * as mm from '../../context/session/memoryManager.js';
-import * as pm from '../../context/planning/planningManager.js';
 import * as tua from './toolUsageAudit.js';
 import * as sel from './sideEffectLedger.js';
 
@@ -84,8 +83,7 @@ function computeVerifiedCounts(sessionId, sessionCtx, steps) {
 
 // Build authoritative execution report payload passed to formatExecutionReport and completionEvidence
 export function buildVerifiedExecutionReport(sessionId, sessionCtx, trace, activeToolDefinitions) {
-  var plans = pm.getSessionPlans(sessionId) || [];
-  var activePlan = (sessionCtx && sessionCtx.plan) || (plans.length ? plans[plans.length - 1] : null);
+  var activePlan = sessionCtx?.plan;
   var steps = collectTraceSteps(trace);
   var totalDuration = 0;
   for (var i = 0; i < steps.length; i++) {

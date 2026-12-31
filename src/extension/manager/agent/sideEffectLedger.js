@@ -33,6 +33,11 @@ export function recordSideEffectMutation(sessionCtx, toolName, args, result) {
     var removedPath = parsedArgs.file_path || parsedArgs.folder_path;
     delete ledger.filesCreated[removedPath];
     delete ledger.mediaFiles[removedPath];
+    if (toolName === 'delete_folder') {
+      for (var file of Object.keys(ledger.filesCreated)) {
+        if (sessionCtx.executionBudget?.fileStamps?.get(file) === 'missing') delete ledger.filesCreated[file];
+      }
+    }
   } else if (toolName.indexOf('mcp__memory__create_entities') === 0 || toolName === 'create_entities') {
     var createdList = Array.isArray(parsedArgs.entities) ? parsedArgs.entities : [];
     for (var ci = 0; ci < createdList.length; ci++) {

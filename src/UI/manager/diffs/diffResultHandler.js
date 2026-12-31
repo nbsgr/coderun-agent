@@ -28,7 +28,8 @@ export function handleDiffResult(message) {
     var actionDiv = card.querySelector('.cr-diff-actions');
     if (actionDiv) {
       if (message.result && message.result.success) {
-        actionDiv.innerHTML = '<span class="cr-diff-status accepted">✓ Changes Applied</span>';
+        actionDiv.innerHTML = message.result.status === 'rejected' ? '<span class="cr-diff-status rejected">✗ Rejected</span>' :
+          '<span class="cr-diff-status accepted">✓ ' + (message.result.partial ? 'Selected changes approved' : message.result.status === 'approved' ? 'Approved' : 'Changes Applied') + '</span>';
       } else {
         var errText = (message.result && (message.result.error || message.result.message)) || 'Failed';
         actionDiv.innerHTML = '<span class="cr-diff-status error">✗ ' + ws.sharedEsc(errText) + '</span>';

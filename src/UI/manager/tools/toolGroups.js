@@ -20,9 +20,13 @@ function paint(group) {
   group.icon.innerHTML = meta.status === 'running' ? cx.I.spin : tx.getToolIcon('tool');
 }
 
-export function approval(entry, pending) {
+export function approval(entry, pending, decision) {
   if (!entry) return;
   entry.approval = pending;
+  if (decision && entry.data && !entry.data.result?.permissionRecord) {
+    entry.data.result ||= {};
+    entry.data.result.permissionRecord = { id: entry.card?.dataset.toolCallId, tool: entry.name, target: entry.subtitle, decision };
+  }
   paint(entry.group);
 }
 
@@ -39,7 +43,7 @@ function onCardToggle(event) {
   if (!entry || card !== entry.card) return;
   terminalDelivery(entry, card.open && entry.group.el.open);
   if (card.open && entry.group.el.open) bodies.load(entry);
-  else bodies.release(card);
+  else if (!entry.approval) bodies.release(card);
 }
 
 function attach(entry, card) {
@@ -58,6 +62,21 @@ function showHeaders(group) {
       bodies.load(entry);
     }
   }
+}
+
+// Pending decisions must remain reachable even when the user collapses the group.
+export function revealPermission(card) {
+  var entry = card?._toolEntry;
+  if (entry) {
+    delete entry.group.el.dataset.userClosed;
+    delete card.dataset.userClosed;
+    entry.group.el.open = true;
+    showHeaders(entry.group);
+  }
+  card.open = true;
+  if (entry) bodies.load(entry);
+  card.dataset.hasPermission = '1';
+  return card.querySelector('.cr-tool-card-body') || card.querySelector('.cr-terminal-container');
 }
 
 function releaseFinishedHeader(entry) {
@@ -94,6 +113,10 @@ function hideHeaders(group) {
   for (var entry of group.entries) {
     var card = entry.card;
     if (!card) continue;
+    if (entry.approval) {
+      terminalDelivery(entry, false);
+      continue;
+    }
     card.open = false;
     delete card.dataset.userOpened;
     terminalDelivery(entry, false);

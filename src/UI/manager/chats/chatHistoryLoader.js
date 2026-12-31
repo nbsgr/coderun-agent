@@ -248,6 +248,14 @@ function renderBotMessagesSliceIntoBody(chatCtx, body, targetListContainer, botM
           var toolId = tc.id || '';
 
           var matchingResultMsg = findMatchingToolResponse(botMessages, toolId, mi, tci, turnToolRespMap);
+          // A pending request is mounted by the live renderer when rebinding this chat.
+          if (!matchingResultMsg || matchingResultMsg.result?.status === 'pending') {
+            var pendingApproval = false;
+            for (var request of chatCtx.permissionQueue || []) {
+              if (!request.isSubagentTool && request.toolCallId === toolId) pendingApproval = true;
+            }
+            if (pendingApproval) continue;
+          }
           var status = 'success';
           var resultObj = null;
           if (matchingResultMsg) {

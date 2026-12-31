@@ -392,6 +392,9 @@ export function getLastPendingCard(S) {
 }
 
 export function findPendingCardByToolName(S, toolName, toolId, indexKey) {
+  var exact = toolId && S.toolCards[toolId];
+  if (exact?.dataset?.toolName === toolName && !cx.isTerminalCardStatus(exact.dataset.status) &&
+      (!indexKey || !exact.dataset.streamSlot || exact.dataset.streamSlot === indexKey)) return exact;
   for (var cardKey in S.toolCards) {
     var card = S.toolCards[cardKey];
     if (card && card.dataset && card.dataset.toolName === toolName &&

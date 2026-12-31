@@ -1,3 +1,4 @@
+import * as doctor from '../../environment/doctor.js';
 import * as limits from '../../tools/shared/toolArgumentLimits.js';
 import * as mp from '../../agents/prompt/modelProfile.js';
 // executeToolBatch.js
@@ -283,16 +284,19 @@ export async function runToolCallBatch(batchCtx) {
     sendEvent({ type: 'checkpoints_created', checkpoints: allCheckpoints });
   }
 
+  var batchEvidence = results.length > 1 ? {} : null;
   for (var vrIdx = 0; vrIdx < results.length; vrIdx++) {
     var rItem = results[vrIdx];
     var tcItem = completedToolCalls[vrIdx];
     var parsedArgs = (tcItem && tcItem.function && tcItem.function.arguments) || {};
     var itemOutcome = co.classifyToolOutcome(rItem.tool_name, rItem.formattedResult, rItem.result);
     var itemSucceeded = itemOutcome === 'succeeded';
-    mp.observe(sessionCtx?.config, itemSucceeded, rItem.formattedResult);
+    if (rItem.tool_name === 'run_terminal' && itemSucceeded) doctor.observe(sessionCtx, rItem.result);
+    mp.observe(sessionCtx?.config, itemSucceeded, rItem.formattedResult, rItem.tool_name, rItem.result, batchEvidence);
     tua.recordToolInvocation(sessionCtx, rItem.tool_name, itemSucceeded, itemOutcome);
     sel.recordSideEffectMutation(sessionCtx, rItem.tool_name, parsedArgs, rItem.result);
   }
+  mp.finishBatch(sessionCtx?.config, batchEvidence);
   pp.recordPlanUpdates(sessionCtx, results);
 
   var assistantToolCalls = [];

@@ -142,7 +142,7 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
   if (sessionCtx && Array.isArray(sessionCtx.immutableUiMessages)) {
     var sysMsg = (list[0] && list[0].role === 'system') ? list[0] : (sessionCtx.systemPromptMessage || { role: 'system', content: '' });
     var toolsTax = Array.isArray(activeToolDefinitions) && activeToolDefinitions.length > 0
-      ? Math.ceil(JSON.stringify(activeToolDefinitions).length / 3.8)
+      ? te.estimatePromptTokens([], activeToolDefinitions) - te.estimatePromptTokens([], [])
       : 0;
     var sysTax = Math.ceil((String(sysMsg.content || '').length + 12) / 2.6);
     var cfg = sessionCtx.config || {};

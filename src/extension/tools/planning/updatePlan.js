@@ -29,6 +29,7 @@ export async function* updatePlanTool(args, context) {
     var accepted = rc.reconcile(planText, context);
     planText = accepted.text;
     var parsedItems = accepted.items;
+    if (accepted.omitted) throw new Error('The update omitted existing checklist items. Include the complete checklist.');
     var usedTaskIds = {};
     var totalTasks = parsedItems.length;
     var completedTasks = 0;

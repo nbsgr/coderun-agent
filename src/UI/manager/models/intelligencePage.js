@@ -263,6 +263,13 @@ function showSettings(data) {
   var expanded = body.querySelector('details')?.open;
   body.replaceChildren();
   page.identity = data.identity;
+  if (data.behavior?.length) {
+    var stats = node('details', '', body);
+    node('summary', 'Local tool behavior', stats);
+    for (var observation of data.behavior) node('p', observation.capability + ' · ' + observation.failures + ' failures in ' + observation.attempts + ' attempts · ' + observation.unresolved + ' consecutive failures', stats);
+    function clearBehavior() { submit('resetBehavior', {}); }
+    node('button', 'Reset tool behavior', stats).onclick = clearBehavior;
+  }
   page.seq = data.seq;
   page.cursor = undefined;
   page.reset.textContent = 'Reset model';

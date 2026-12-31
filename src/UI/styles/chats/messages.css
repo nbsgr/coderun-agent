@@ -1403,6 +1403,32 @@
   box-shadow: none;
 }
 
+.cr-inbox-row { display:flex; gap:5px; align-items:center; flex-wrap:wrap; font-size:12px; padding:3px 6px; }
+.cr-inbox-row button { font:inherit; border:0; background:transparent; color:var(--vscode-textLink-foreground); cursor:pointer; }
+.cr-inbox-row button:hover { background:var(--vscode-toolbar-hoverBackground); }
+.cr-inbox-row span { flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.cr-inbox-row textarea { flex:1; color:var(--vscode-input-foreground); background:var(--vscode-input-background); }
+.cr-inbox-list { max-height:25vh; overflow:auto; }
+.cr-composer .cr-textarea--generating:enabled { cursor:text; }
+.cr-inbox-row:has(> span:empty):not(:has(button, span:not(:empty))), .cr-inbox-list:empty, .cr-command-menu[hidden] { display:none; }
+.cr-command-menu {
+  position:absolute; bottom:calc(100% + 7px); left:0; right:0; z-index:40;
+  max-height:min(40vh, 22rem); overflow-y:auto; overscroll-behavior:contain;
+  padding:4px; box-sizing:border-box; border:1px solid var(--vscode-widget-border, var(--vscode-input-border, #555));
+  border-radius:12px; background:var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  box-shadow:0 5px 16px var(--vscode-widget-shadow, #0003); color:var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+}
+.cr-command-menu button {
+  display:grid; width:100%; grid-template-columns:minmax(0, 32%) minmax(0, 1fr); align-items:baseline; gap:8px;
+  text-align:left; border:0; border-radius:7px; background:transparent; color:inherit;
+  padding:8px 10px; font:inherit; cursor:pointer; overflow-wrap:anywhere;
+}
+.cr-command-menu strong { color:var(--vscode-textLink-foreground); font-weight:500; }
+.cr-command-menu span { color:var(--vscode-descriptionForeground); font-size:0.95em; }
+.cr-command-menu button:hover { background:var(--vscode-list-hoverBackground); }
+.cr-command-menu button[aria-selected="true"] { background:var(--vscode-list-activeSelectionBackground); color:var(--vscode-list-activeSelectionForeground); }
+.cr-command-menu button[aria-selected="true"] > * { color:inherit; }
+.cr-report-screenshot { width:100%; object-fit:contain; max-height:40vh; }
 @keyframes crCopilotBorderFlow {
   0% {
     background-position: 0% 0%, 0% 0%;

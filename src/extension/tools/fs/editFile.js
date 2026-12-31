@@ -66,7 +66,7 @@ export async function* editFileTool(args, context) {
       sessionId: sessionId,
       agentId: context && context.agentId,
       originalHash: originalHash,
-      newContent: replaced.content,
+      newContent: diffOutcome.approvedContent ?? replaced.content,
       allowCreate: false,
       existed: true,
       checkpointLabel: 'Edited: ' + filePath
@@ -91,7 +91,8 @@ export async function* editFileTool(args, context) {
       tool: 'edit_file',
       success: true,
       file_path: filePath,
-      message: 'File edited: ' + filePath,
+      message: 'File edited: ' + filePath + (diffOutcome.partial ? ' (partial approval, respect rejected edits and recheck diagnostics)' : ''),
+      partial: diffOutcome.partial,
       checkpoint_id: editResult.checkpointId,
       diffSnapshot: diffOutcome.diffSnapshot
     };

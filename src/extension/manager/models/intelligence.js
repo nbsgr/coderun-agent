@@ -1,3 +1,4 @@
+import * as behavior from '../../repository/settings/modelBehaviorStore.js';
 import * as vs from 'vscode';
 import * as cf from '../../agents/config/config.js';
 import * as caps from '../../providers/inputCapabilities.js';
@@ -45,6 +46,8 @@ export async function handle(ctx) {
     config.model = model;
     var file = store.address(config).file;
     result.identity = journal.digest(file);
+    if (action === 'resetBehavior' && model && result.identity === identity) await behavior.resetModel(config);
+    result.behavior = behavior.history(config);
     if (action === 'catalog') {
       result.models = [...(await store.catalog(config)).keys()];
     } else if (model) {

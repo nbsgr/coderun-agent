@@ -51,7 +51,7 @@ function restoreExtras(entry, card, body, data) {
   var result = data.result || {};
   var ctx = entry.group.ctx;
   if (result.permissionRecord) {
-    up.renderUnifiedPermissionCard(ctx, body, result.permissionRecord, { isEmbedded: true });
+    up.renderUnifiedPermissionCard(ctx, body, { ...result.permissionRecord, args: data.args }, { isEmbedded: true });
   }
   if (result.diffSnapshot && !entry.approval) {
     var input = body.querySelector('.cr-tool-card-input-block');

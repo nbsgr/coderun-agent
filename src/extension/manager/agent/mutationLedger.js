@@ -11,16 +11,31 @@ function keyFor(name, args) {
   return vl.identity([name, entries]);
 }
 
+// Invalid empty search blocks cannot be applied. Match the remaining ordered
+// edits, so a different successful patch to the same file cannot hide a failure.
+function patchIntent(args) {
+  if (!args.file_path || !Array.isArray(args.patches)) return;
+  var edits = [];
+  for (var patch of args.patches) {
+    if (typeof patch?.find !== 'string') return;
+    if (patch.find.trim()) edits.push([patch.find, String(patch.replace ?? '')]);
+  }
+  if (edits.length) return vl.identity([args.file_path, edits]);
+}
+
 function recordMutation(ctx, name, args, result, callId, succeeded) {
   var path = args.file_path || args.folder_path || '';
   var key = keyFor(name, args);
+  var intent = name === 'patch_file' ? patchIntent(args) : undefined;
   var unresolved = [];
   for (var previous of ctx.failedMutations || []) {
-    if (previous.key === key && succeeded && !previous.unknownOutcome) {
+    var corrected = intent && previous.patchIntent === intent && /^\d+\./.test(result.workspaceStamp);
+    if ((previous.key === key || corrected) && succeeded && !result.partial && !previous.unknownOutcome && !previous.denied) {
       previous.resolvedBy = callId;
     } else unresolved.push(previous);
   }
-  var operation = { key, tool: name, filePath: path, callId, succeeded, denied: !!(result.denied || result.cancelled || result.stopped), unknownOutcome: result.unknownOutcome === true };
+  var operation = { key, tool: name, filePath: path, callId, succeeded, denied: !!(result.denied || result.rejected || result.cancelled || result.stopped), unknownOutcome: result.unknownOutcome === true };
+  if (intent) operation.patchIntent = intent;
   ctx.mutations ||= [];
   if (succeeded && name === 'create_folder' && result.existed === false) operation.createdFolder = true;
   if (succeeded && result.workspaceStamp === 'missing') operation.confirmedMissing = true;
@@ -53,7 +68,12 @@ export function observe(ctx, name, args, result, callId, mutation, verified, ini
   }
   var outcome = co.classifyToolOutcome(name, result, result);
   var succeeded = outcome === 'succeeded' && result.success !== false && !result.unknownOutcome;
-  if (mutation || result.unknownOutcome) recordMutation(ctx, name, args, result, callId, succeeded && verified !== false);
+  if (mutation && Array.isArray(result.applied) && result.applied.length) {
+    for (var change of result.applied) {
+      recordMutation(ctx, name, { ...args, file_path: change.file }, result, callId, true);
+    }
+    if (!succeeded) recordMutation(ctx, name, args, result, callId, false);
+  } else if (mutation || result.unknownOutcome) recordMutation(ctx, name, args, result, callId, succeeded && verified !== false);
   var check = vl.record(ctx, name, args, result, outcome, callId, initialRevision);
   if (!check && vc.isTerminal(name) && name !== 'check_terminal_state' && !result.denied &&
       !/^\s*(?:pwd|ls|dir|cat|type|Get-Content|Get-ChildItem|git\s+(?:status|diff|log))\b[^;&|><\r\n]*$/i.test(args.command || '')) {
@@ -97,7 +117,7 @@ export function acceptDelivery(ctx, childId, evidence, execution) {
 export function unresolved(ctx) {
   var records = [];
   for (var op of ctx.failedMutations || []) {
-    records.push({ key: op.key, tool: op.tool, filePath: op.filePath, callId: op.callId, denied: op.denied, unknownOutcome: op.unknownOutcome });
+    records.push({ key: op.key, patchIntent: op.patchIntent, tool: op.tool, filePath: op.filePath, callId: op.callId, denied: op.denied, unknownOutcome: op.unknownOutcome });
   }
   return records;
 }

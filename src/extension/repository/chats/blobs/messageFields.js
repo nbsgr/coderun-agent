@@ -17,10 +17,13 @@ export async function externalizeFields(dir, message, write) {
         Buffer.byteLength(JSON.stringify(Object.assign({}, value, { content: '' }))) < 65536))) continue;
     var body = JSON.stringify(value);
     if (!body || Buffer.byteLength(body) < 65536) continue;
+    // Give each branch its own content address while retaining normal blob GC.
+    var owned = message.attachmentOwner && ['image', 'images', 'attachments'].includes(field);
+    if (owned) body = JSON.stringify({ owner: message.attachmentOwner, field, value });
     var saved = await write(dir, body);
     if (!saved.ok) throw new Error('Could not persist message field ' + field);
     if (result === message) result = Object.assign({}, message, { fieldRefs: Object.assign({}, message.fieldRefs) });
-    result.fieldRefs[field] = { hash: saved.hash, byteLength: saved.byteLength, encoding: 'json' };
+    result.fieldRefs[field] = { hash: saved.hash, byteLength: saved.byteLength, encoding: owned ? 'branch-json' : 'json' };
     delete result[field];
   }
   return result;
@@ -35,7 +38,12 @@ export async function hydrateFields(dir, message, read) {
     var ref = message.fieldRefs[field];
     var loaded = await read(dir, ref.hash);
     if (!loaded.ok || Buffer.byteLength(loaded.content) !== ref.byteLength) throw new Error('Invalid archived field ' + field);
-    result[field] = JSON.parse(loaded.content);
+    var decoded = JSON.parse(loaded.content);
+    if (ref.encoding === 'branch-json') {
+      if (!message.attachmentOwner || decoded.owner !== message.attachmentOwner || decoded.field !== field) throw new Error('Invalid branch attachment owner');
+      decoded = decoded.value;
+    }
+    result[field] = decoded;
   }
   delete result.fieldRefs;
   return result;

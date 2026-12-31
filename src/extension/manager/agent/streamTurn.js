@@ -100,7 +100,7 @@ export async function executeStreamingModelTurn(turnCtx) {
     requestUsageFinalized = true;
     sessionUsage = completed.sessionUsage;
     sessionUsage.context_limit = modelInputLimit;
-    release?.(completed.currentUsage.context_tokens || currentPromptEstimate + outputEstimate);
+    release?.(completed.currentUsage.context_tokens || currentPromptEstimate + outputEstimate, status === 'completed');
     release = null;
     sendEvent({ type: 'usage', provider: config.provider, model: config.model, requestId, status, requestComplete: true, usage: completed.currentUsage, totalUsage: sessionUsage });
   }
@@ -192,6 +192,7 @@ export async function executeStreamingModelTurn(turnCtx) {
     var receivedOutput = false;
     function projectHistory() {
       var history = attachments.projectHistory(messages, config, sessionCtx, rejectedHistory);
+      history = tr.projectHistory(history, sessionCtx);
       var reminder = tr.reminder(sessionCtx);
       if (reminder && history[0]?.role === 'system' && typeof history[0].content === 'string') {
         history = history.slice();
@@ -450,6 +451,7 @@ export async function executeStreamingModelTurn(turnCtx) {
     }
     throw err;
   } finally {
+    release?.(undefined, false);
     // Clear active runtime notices once this turn exits (after any internal overflow/vision retry completes or fails)
     if (!switchProvider && sessionCtx && Array.isArray(sessionCtx.activeRuntimeNotices) && sessionCtx.activeRuntimeNotices.length > 0) {
       sessionCtx.activeRuntimeNotices = [];

@@ -14,7 +14,7 @@ import * as rdm from './merge/resolveDeltaMessageMatch.js';
 // HOST-AUTHORITATIVE DELTA SYNC ENGINE
 // ==========================================
 
-var METADATA_KEYS = ['title', 'updatedAt', 'createdAt', 'model', 'provider', 'plan', 'usage', 'compactCheckpoint', 'v2CompactionCheckpoint'];
+var METADATA_KEYS = ['branchOrigin', 'title', 'updatedAt', 'createdAt', 'model', 'provider', 'plan', 'usage', 'compactCheckpoint', 'v2CompactionCheckpoint'];
 
 // Filter synthetic runtime notices and inline checkpoint placeholders out of persisted deltas
 function isSyntheticTransientMessage(msg) {

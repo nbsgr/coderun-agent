@@ -17,12 +17,27 @@ async function stamp(workspace, path) {
   }
 }
 
-export async function capture(ctx, workspace, target) {
+// A successful folder removal also accounts for observed children that are now absent.
+async function captureRemovedChildren(records, workspace, target) {
+  var parent = ps.resolveSafePath(target, workspace);
+  if (!parent.safe) return;
+  for (var [path, previous] of records) {
+    if (path === target || previous === 'missing') continue;
+    var child = ps.resolveSafePath(path, workspace);
+    if (!child.safe || !ps.compareCanonicalPaths(child.canonicalPath, parent.canonicalPath)) continue;
+    if (await stamp(workspace, path) === 'missing' && records.get(path) === previous) records.set(path, 'missing');
+  }
+}
+
+export async function capture(ctx, workspace, target, tool) {
   if (!workspace || !target || typeof target !== 'string') return;
   var records = ctx.executionBudget?.fileStamps;
   if (records) {
     records.set(target, await stamp(workspace, target));
     ctx.executionBudget.invalidated?.delete(target);
+    if (tool === 'delete_folder' && records.get(target) === 'missing') {
+      await captureRemovedChildren(records, workspace, target);
+    }
   }
 }
 
@@ -48,8 +63,21 @@ export async function restore(ctx, workspace) {
 export async function refresh(ctx, workspace) {
   var budget = ctx.executionBudget;
   if (!budget?.fileStamps?.size || !workspace) return;
+  ctx.emptySandboxDirectories = new Set();
   for (var [target, previous] of budget.fileStamps) {
     var current = await stamp(workspace, target);
+    // A scoped sandbox clean removes contents but retains the selected directory.
+    if (current === 'directory' && previous === current) {
+      var resolved = ps.resolveSafePath(target, workspace);
+      var root = ps.getCanonicalSandboxRoot();
+      if (resolved.safe && ps.compareCanonicalPaths(resolved.canonicalPath, root) && !ps.compareCanonicalPaths(root, resolved.canonicalPath)) {
+        try {
+          if (!(await fs.readdir(resolved.canonicalPath)).length) ctx.emptySandboxDirectories.add(target);
+        } catch {
+          // An unreadable directory cannot prove cleanup.
+        }
+      }
+    }
     if (current === previous) continue;
     budget.fileStamps.delete(target);
     budget.invalidated ||= new Set();

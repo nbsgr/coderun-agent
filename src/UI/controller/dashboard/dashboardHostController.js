@@ -445,6 +445,14 @@ export function handleWindowMessage(event) {
     var wsEl = document.getElementById("rulesWorkspaceTextarea");
     var wsPathEl = document.getElementById("rulesWorkspacePath");
     var globalPathEl = document.getElementById("rulesGlobalPath");
+    var sources = document.getElementById('rulesWorkspacePath');
+    if (sources?.parentElement) {
+      var note = document.getElementById('cr-active-instructions') || document.createElement('div');
+      note.id = 'cr-active-instructions';
+      note.textContent = message.instructionSources?.length ? 'Active project guidance · ' + message.instructionSources.join(' · ') : '';
+      note.title = note.textContent;
+      sources.parentElement.after(note);
+    }
     if (globalEl) {
       globalEl.value = message.globalRules || '';
       rp.updateRulesGutter("rulesGlobalTextarea", "rulesGlobalGutter");

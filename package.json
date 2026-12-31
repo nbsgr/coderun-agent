@@ -48,12 +48,16 @@
     "test": "node test/runAllTests.js",
     "test:integration": "node --test --test-concurrency=1 test/integration/*.test.js",
     "verify:vsix": "node scripts/verifyVsix.js",
+    "test:responsive": "node test/live/responsive.js",
     "test:live": "powershell.exe -NoProfile -File test/live/runWorkflows.ps1",
     "test:all": "npm run lint && npm test && npm run test:integration"
   },
   "main": "./src/extension/main/extension.js",
   "contributes": {
     "commands": [
+      { "command": "coderun.assignModelRole", "title": "CodeRun: Assign Model Role" },
+      { "command": "coderun.suggestInline", "title": "CodeRun: Suggest Inline Completion" },
+      { "command": "coderun.nextEdit", "title": "CodeRun: Find Next Related Edit" },
       {
         "command": "coderun.resetModelBehavior",
         "title": "CodeRun: Reset Learned Model Behavior"
@@ -328,6 +332,42 @@
           "default": "http://localhost:11434/v1",
           "description": "Provider base URL (Ollama, OpenAI-compatible, LM Studio, etc.)"
         },
+        "coderun.disabledSkills": {
+          "type": "array", "scope": "application", "items": { "type": "string" }, "default": [],
+          "description": "Skill names to exclude from discovery and invocation across trusted workspaces."
+        },
+        "coderun.modelRoles": {
+          "type": "object", "scope": "application", "default": {},
+          "description": "Explicit destinations by role. Use CodeRun: Assign Model Role. A configured destination can receive conversation and workspace data and may charge for usage."
+        },
+        "coderun.learningDetail": {
+          "type": "string", "scope": "application", "enum": ["changes", "errors", "detailed"], "default": "changes",
+          "description": "Explanation detail when Learn is active in a chat. Use /explain for a single request."
+        },
+        "coderun.inlineCompletion": {
+          "type": "string", "scope": "application", "enum": ["disabled","manual","automatic"], "default": "disabled",
+          "description": "Requires an assigned completion role. Automatic suggestions issue requests while typing."
+        },
+        "coderun.inlineOllamaSuffix": {
+          "type": "boolean", "scope": "application", "default": false,
+          "description": "Use native prefix and suffix generation for a local Ollama completion model that supports fill-in-the-middle."
+        },
+        "coderun.inlineExcludedFiles": {
+          "type": "array", "scope": "application", "items": { "type": "string" }, "default": [],
+          "description": "Additional workspace-relative glob patterns excluded from inline and related edit requests."
+        },
+        "coderun.inlineLanguages": {
+          "type": "array", "scope": "application", "items": { "type": "string" }, "default": [],
+          "description": "Language IDs eligible for inline suggestions. Empty allows all languages."
+        },
+        "coderun.inlineDelayMs": {
+          "type": "integer", "minimum": 0, "scope": "application", "default": 500,
+          "description": "Idle time before automatic suggestions, in milliseconds."
+        },
+        "coderun.inlineOutputTokens": {
+          "type": "integer", "minimum": 1, "scope": "application", "default": 128,
+          "description": "Generation limit for optional editor suggestions."
+        },
         "coderun.model": {
           "type": "string",
           "default": "",
@@ -365,6 +405,10 @@
         "coderun.tokenBudget": {
           "type": "integer", "minimum": 0, "default": 0,
           "description": "Shared token budget for chat generation. Input is estimated before dispatch and usage reconciled after generation. Zero disables this limit."
+        },
+        "coderun.autoResources": {
+          "type": "boolean", "scope": "application", "default": true,
+          "description": "Coordinate local model loads and slow concurrent requests after provider rate limits across chats and editor suggestions. Explicit per-run limits remain in effect."
         },
         "coderun.providerConcurrency": {
           "type": "integer", "minimum": 0, "default": 0,
@@ -522,6 +566,10 @@
           ],
           "description": "Browser automation backend. 'vscodeLm' uses VS Code's integrated browser tools and shared tabs; 'cdp' uses a separate CodeRun Chromium session."
         },
+        "coderun.walkthroughHistory": {
+          "type": "integer", "minimum": 0, "default": 1, "scope": "application",
+          "description": "Earlier screenshot comparisons retained per responsive check in the report. Zero keeps only the latest result. Existing media files are preserved."
+        },
         "coderun.browserHeadless": {
           "type": "boolean",
           "default": true,
@@ -627,6 +675,7 @@
     "foundry-local-sdk": "2.2.1",
     "minimatch": "^10.2.5",
     "openai": "^7.4.0",
+    "semver": "^7.8.5",
     "sql.js": "^1.14.1",
     "stream-json": "^3.9.0"
   },

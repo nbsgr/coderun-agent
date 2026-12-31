@@ -27,11 +27,9 @@
   min-height: 0;
 }
 
-.cr-permission-section .cr-permission-actions button,
-.cr-permission-section .cr-permission-actions .cr-permission-divider,
-.cr-tool-card .cr-permission-actions button,
-.cr-tool-card .cr-permission-actions .cr-permission-divider {
-  display: none !important;
+.cr-permission-section .cr-permission-actions button {
+  max-width: 100%;
+  white-space: normal;
 }
 
 .cr-permission-prompt-box {
@@ -43,6 +41,8 @@
 
 .cr-permission-prompt-header {
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 6px;
 }

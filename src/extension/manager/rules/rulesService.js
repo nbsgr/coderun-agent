@@ -2,6 +2,8 @@
 // Loads and saves global and workspace agent rules files.
 // Pure functions, traditional function declarations only.
 
+import * as vs from 'vscode';
+import * as pi from '../../context/workspace/projectInstructions.js';
 import * as wc from '../../context/workspace/workspaceContext.js';
 import * as rl from '../../context/workspace/rulesLoader.js';
 
@@ -17,6 +19,7 @@ export async function loadAllRulesPayload() {
     var workspaceRules = wsPath ? await rl.readRulesFile(paths.workspacePath) : '';
     return {
       type: 'rulesLoaded',
+      instructionSources: await pi.sources(wsPath, vs.window?.activeTextEditor?.document?.uri?.fsPath),
       globalRules: globalRules,
       workspaceRules: workspaceRules,
       globalPath: paths.globalPath,

@@ -13,14 +13,15 @@ import * as ap from './approvalSystem.js';
 
 var modes = new Map();
 var names = ['readOnly', 'askFirst', 'autoRead', 'autoEdit', 'fullAccess'];
-var edits = new Set(['write_file', 'edit_file', 'patch_file', 'create_folder']);
-var reads = new Set(['read_file', 'read_file_lines', 'list_directory', 'get_file_info', 'search_files',
+var edits = new Set(['rename_symbol', 'format_document', 'organize_imports', 'apply_code_action', 'write_file', 'edit_file', 'patch_file', 'create_folder']);
+var reads = new Set(['get_implementations', 'get_type_definition', 'get_hover_info', 'get_call_hierarchy', 'get_diagnostics', 'get_code_actions',
+  'inspect_environment', 'read_file', 'read_file_lines', 'list_directory', 'get_file_info', 'search_files',
   'find_in_files', 'list_symbols', 'get_definition', 'find_references', 'document_symbols']);
 // These built-ins only interact with the user or the current agent session.
 // MCP read-only hints and aliases must never grant an external tool this exemption.
 var sessionTools = new Set(['list_hook_events', 'speak', 'ask_question', 'get_current_datetime', 'create_plan', 'update_plan',
   'discover_tools', 'subagent_status', 'subagents_list', 'wait_for_subagent']);
-var inspection = new Set(['query_project_db', 'spawn_subagent', 'pause_subagent', 'resume_subagent',
+var inspection = new Set(['load_skill', 'query_project_db', 'spawn_subagent', 'pause_subagent', 'resume_subagent',
   'stop_subagent', 'list_attachments', 'recall_attachment', 'recall_tool_result', 'list_mcp_servers', 'check_terminal_state']);
 
 function isSessionTool(name) {
@@ -164,7 +165,7 @@ export function toolPolicy(id, name, args, workspace, config) {
   if (mode === 'readOnly' && inspection.has(tool)) return 'allow';
   var restricted = mode === 'readOnly' ? 'deny' : 'ask';
   if (!reads.has(tool) && !edits.has(tool)) return restricted;
-  var directory = ['create_folder', 'list_directory', 'search_files', 'find_in_files'].includes(tool);
+  var directory = ['inspect_environment', 'create_folder', 'list_directory', 'search_files', 'find_in_files'].includes(tool);
   var target = directory ? args.folder_path || '.' : args.file_path;
   if (!ordinaryPath(workspace, target, edits.has(tool))) return restricted;
   if (reads.has(tool)) return 'allow';

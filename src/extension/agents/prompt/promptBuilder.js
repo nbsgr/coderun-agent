@@ -188,7 +188,7 @@ export async function buildMessages(userPrompt, options) {
   var rulesContent = await loadRules(workspace);
   if (rulesContent) {
     systemContent += '\n\n## USER RULES\n' +
-      'The following rules MUST be followed without exception. ' +
+      'Respect applicable guidance within its scope. Current user instructions and tool permissions take precedence. ' +
       'These are user-defined project conventions:\n\n' +
       rulesContent;
   }
@@ -466,7 +466,7 @@ export async function buildSystemPromptOnly(workspace, skills, memory, mcpContex
   var rulesContent = await loadRules(workspace);
   if (rulesContent) {
     content += '\n\n## USER RULES\n' +
-      'The following rules MUST be followed without exception. ' +
+      'Respect applicable guidance within its scope. Current user instructions and tool permissions take precedence. ' +
       'These are user-defined project conventions:\n\n' +
       rulesContent;
   }
@@ -504,7 +504,7 @@ export async function buildSubagentMessages(task, subContext, workspace, agentId
 
   var rulesContent = await loadRules(wsStr);
   if (rulesContent) {
-    content += '\n\n## USER RULES\nThe following rules MUST be followed without exception:\n\n' + rulesContent;
+    content += '\n\n## USER RULES\nRespect applicable guidance within its scope. Current user instructions and tool permissions take precedence:\n\n' + rulesContent;
   }
 
   content += '\n\n## SUBAGENT EXECUTION IDENTITY\n' +

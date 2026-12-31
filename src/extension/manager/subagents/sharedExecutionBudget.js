@@ -1,6 +1,7 @@
 // ==========================================
 // RESERVE MODEL CAPACITY ACROSS ONE TASK TREE
 // ==========================================
+import * as capacity from './providerCapacity.js';
 import * as tm from 'node:timers/promises';
 
 function limit(message) {
@@ -9,7 +10,6 @@ function limit(message) {
 
 export function create(config) {
   var active = new Map();
-  var throttled = new Map();
   var deadline = config.taskTimeLimitSeconds > 0 ? Date.now() + config.taskTimeLimitSeconds * 1000 : Infinity;
   var childLimit = { economy: 1, balanced: 3 }[config.resourcePreset] || Infinity;
 
@@ -18,7 +18,7 @@ export function create(config) {
   }
 
   function throttle(provider, delay) {
-    throttled.set(provider.baseUrl || provider.provider, Date.now() + Math.max(30000, delay || 0));
+    capacity.throttle(provider, delay);
   }
 
   async function acquire(provider, estimate, child, signal) {
@@ -26,8 +26,8 @@ export function create(config) {
     while (true) {
       if (expired()) throw limit('Shared task time limit reached.');
       if (signal?.aborted || signal?.stopped || signal?.signal?.aborted) throw new Error('Request stopped');
-      var cap = throttled.get(key) > Date.now() ? 1 : config.providerConcurrency;
-      if (!(cap > 0) || (active.get(key) || 0) < cap) return reserve(provider, estimate, child);
+      var cap = config.providerConcurrency;
+      if ((!(cap > 0) || (active.get(key) || 0) < cap) && !capacity.reason(provider)) return reserve(provider, estimate, child);
       await tm.setTimeout(50);
     }
   }
@@ -43,13 +43,15 @@ export function create(config) {
     if (allowance > 0 && budget.requests + (child ? 1 : 0) >= allowance) throw limit('Shared request budget reached. Resume with a larger allowance.');
     if (tokenLimit > 0 && budget.tokens + budget.reserved + cost > tokenLimit * (child ? 0.85 : 1)) throw limit('Shared token budget reached. Reduce context or increase the allowance.');
     if (config.providerConcurrency > 0 && count >= config.providerConcurrency) throw new Error('Provider concurrency limit reached. Wait for active agents.');
+    var complete = capacity.start(provider);
     active.set(key, count + 1);
     budget.requests++;
     budget.reserved += cost;
     var settled = false;
-    function release(actual) {
+    function release(actual, success = true) {
       if (settled) return;
       settled = true;
+      complete(success);
       active.set(key, active.get(key) - 1);
       budget.reserved -= cost;
       budget.tokens += Number(actual) > 0 ? Number(actual) : cost;

@@ -8,7 +8,8 @@ var pendingRemoval = new Set();
 var research = new Map();
 var key = 'coderun.workflow.v1';
 var allowed = new Set([
-  'read_file', 'read_file_lines', 'list_directory', 'get_file_info', 'search_files', 'find_in_files',
+  'get_implementations', 'get_type_definition', 'get_hover_info', 'get_call_hierarchy', 'get_diagnostics', 'get_code_actions',
+  'load_skill', 'inspect_environment', 'read_file', 'read_file_lines', 'list_directory', 'get_file_info', 'search_files', 'find_in_files',
   'list_symbols', 'get_definition', 'find_references', 'document_symbols', 'create_plan', 'update_plan',
   'ask_question', 'speak', 'get_current_datetime', 'discover_tools', 'recall_tool_result',
   'list_attachments', 'recall_attachment', 'spawn_subagent', 'subagent_status', 'subagents_list',

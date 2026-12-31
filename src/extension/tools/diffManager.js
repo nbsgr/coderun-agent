@@ -31,7 +31,7 @@ var DIFF_TIMEOUT_MS = 300000; // 5 minutes bounded approval lifetime
  * Store a pending patch and return it.
  * Called from extension.js when a request_diff event arrives.
  */
-export function storePatch(event) {
+export function storePatch(event, workspace) {
   var diffId = event.id;
   var existing = _pendingPatches[diffId];
   if (existing) {
@@ -65,6 +65,7 @@ export function storePatch(event) {
 
   var patch = {
     id: diffId,
+    workspace,
     filePath: event.file_path || '',
     originalText: originalText,
     originalHash: originalHash,
@@ -91,7 +92,7 @@ export function storePatch(event) {
 /**
  * Apply a pending patch — verifies optimistic concurrency hash, marks approved, and resolves promise.
  */
-export async function applyPatch(diffId, workspace, sessionId) {
+export async function applyPatch(diffId, workspace, sessionId, selected) {
   var patch = _pendingPatches[diffId];
   if (!patch) {
     return { success: false, message: 'Patch not found: ' + diffId };
@@ -100,10 +101,6 @@ export async function applyPatch(diffId, workspace, sessionId) {
     return { success: false, message: 'Patch already ' + patch.status };
   }
 
-  if (patch.timer) {
-    clearTimeout(patch.timer);
-    patch.timer = null;
-  }
 
   // Session ownership check: allow exact match or parent/root session
   if (sessionId && patch.sessionId && patch.sessionId !== 'default' && patch.sessionId !== sessionId) {
@@ -112,8 +109,12 @@ export async function applyPatch(diffId, workspace, sessionId) {
     }
   }
 
+  if (patch.timer) {
+    clearTimeout(patch.timer);
+    patch.timer = null;
+  }
   // Canonical workspace safety validation
-  var safeCheck = pathSecurity.resolveSafePath(patch.filePath, workspace);
+  var safeCheck = pathSecurity.resolveSafePath(patch.filePath, patch.workspace || workspace);
   if (!safeCheck.safe) {
     patch.status = 'rejected';
     if (patch.deferred && patch.deferred.resolve) {
@@ -134,8 +135,11 @@ export async function applyPatch(diffId, workspace, sessionId) {
         var limit = patch.tool === 'write_file' ? th.MAX_REPLACE_BYTES : th.MAX_MUTABLE_TEXT_BYTES;
         currentDiskContent = await th.readBoundedUtf8File(targetPath, limit, 'diffManager');
       } catch (err) {
-        patch.status = 'pending';
-        return { success: false, message: 'Failed to read current file: ' + err.message };
+        var message = 'Failed to read current file: ' + err.message;
+        patch.status = 'rejected';
+        patch.deferred?.resolve?.({ accepted: false, message });
+        delete _pendingPatches[diffId];
+        return { success: false, message };
       }
     } else if (!patch.isNewFile) {
       patch.status = 'conflict';
@@ -160,12 +164,13 @@ export async function applyPatch(diffId, workspace, sessionId) {
       };
     }
 
+    if (_pendingPatches[diffId] !== patch || patch.status !== 'applying') return { success: false, message: 'Review no longer active.' };
     patch.status = 'approved';
     if (patch.deferred && patch.deferred.resolve) {
-      patch.deferred.resolve({ accepted: true, originalHash: patch.originalHash, expectedContent: patch.originalText });
+      patch.deferred.resolve({ accepted: true, approvedContent: selected ?? patch.modifiedText, originalHash: patch.originalHash, expectedContent: patch.originalText });
     }
     delete _pendingPatches[diffId];
-    return { success: true, status: 'approved', message: 'Approved: ' + patch.filePath };
+    return { success: true, status: 'approved', partial: selected != null && selected !== patch.modifiedText, message: 'Approved: ' + patch.filePath };
   }
 
   return await fileLockManager.withFileLock(targetPath, applyUnderLock);
@@ -176,14 +181,14 @@ export function rejectPatch(diffId, sessionId) {
   if (!patch) {
     return { success: false, message: 'Patch not found: ' + diffId };
   }
-  if (patch.timer) {
-    clearTimeout(patch.timer);
-    patch.timer = null;
-  }
   if (sessionId && patch.sessionId && patch.sessionId !== 'default' && patch.sessionId !== sessionId) {
     if (patch.parentSessionId !== sessionId && patch.rootSessionId !== sessionId) {
       return { success: false, message: 'Unauthorized: patch belongs to another session (' + patch.sessionId + ')' };
     }
+  }
+  if (patch.timer) {
+    clearTimeout(patch.timer);
+    patch.timer = null;
   }
   patch.status = 'rejected';
   if (patch.deferred && patch.deferred.resolve) {

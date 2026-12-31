@@ -337,6 +337,10 @@ async function verifyReloadParityAndPersistence(ctx) {
     };
     drh.handleDiffResult({ diffId: 'diff_sel_106', result: { success: true } });
     assert.ok(fakeActions.innerHTML.indexOf('Changes Applied') !== -1, 'diffResultHandler updates card via [data-diff-id] fallback');
+    drh.handleDiffResult({ diffId: 'diff_sel_106', result: { success: true, status: 'rejected' } });
+    assert.match(fakeActions.innerHTML, /Rejected/);
+    drh.handleDiffResult({ diffId: 'diff_sel_106', result: { success: true, status: 'approved', partial: true } });
+    assert.match(fakeActions.innerHTML, /Selected changes approved/);
   } finally {
     globalThis.window = origWin;
     globalThis.document = origDoc;

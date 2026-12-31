@@ -2,6 +2,7 @@
 // Coordinates patch approval/rejection and VS Code diff editor preview actions.
 // Pure functions, traditional function declarations only.
 
+import * as sections from './sections.js';
 import * as wc from '../../context/workspace/workspaceContext.js';
 import * as dm from '../../tools/diffManager.js';
 import * as sb from '../../agents/subagents/subagentManager.js';
@@ -16,7 +17,14 @@ export async function acceptDiff(message, webview) {
   try {
     var wsPath = wc.getWorkspaceFolder();
     var diffSessionId = message.sessionId || message.conversationId;
-    var result = await dm.applyPatch(message.diffId, wsPath, diffSessionId);
+    var selected;
+    if (message.sections) {
+      var patch = dm.getPatch(message.diffId, diffSessionId);
+      if (!diffSessionId || !patch) return;
+      selected = await sections.choose(patch);
+      if (selected === undefined || dm.getPatch(message.diffId, diffSessionId) !== patch) return;
+    }
+    var result = await dm.applyPatch(message.diffId, wsPath, diffSessionId, selected);
     if (sb && typeof sb.updateSubagentDiffStatus === 'function') {
       sb.updateSubagentDiffStatus(message.diffId, result && result.success ? 'approved' : 'rejected');
     }

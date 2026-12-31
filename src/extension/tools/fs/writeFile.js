@@ -52,7 +52,7 @@ export async function* writeFileTool(args, context) {
       sessionId: sessionId,
       agentId: context && context.agentId,
       originalHash: originalHash,
-      newContent: content,
+      newContent: diffOutcome.approvedContent ?? content,
       allowCreate: true,
       existed: existed,
       checkpointLabel: (existed ? 'Edited: ' : 'Created: ') + filePath
@@ -77,7 +77,8 @@ export async function* writeFileTool(args, context) {
       tool: 'write_file',
       success: true,
       file_path: filePath,
-      message: 'File written: ' + filePath,
+      message: 'File written: ' + filePath + (diffOutcome.partial ? ' (partial approval, respect rejected edits and recheck diagnostics)' : ''),
+      partial: diffOutcome.partial,
       checkpoint_id: writeResult.checkpointId,
       diffSnapshot: diffOutcome.diffSnapshot
     };

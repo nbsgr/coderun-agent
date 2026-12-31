@@ -125,6 +125,7 @@ export function appendDiffCard(chatCtx, body, ev) {
       onReject: function onLiveReject(id, cardEl) { handleDiffRejectClick(id, cardEl, chatCtx.controlsPanel, chatCtx.msgList, ev.sessionId || chatCtx.convId); },
       onFull: function onLiveFull(id) { handleDiffFullClick(id, ev.sessionId || chatCtx.convId); }
     });
+    addSelection(liveDiff, liveDiff?.dataset?.diffId, ev.sessionId || chatCtx.convId);
     if (liveDiff && pendingCard?._toolEntry) {
       liveDiff._approvalEntry = pendingCard._toolEntry;
       groups.approval(liveDiff._approvalEntry, true);
@@ -225,11 +226,23 @@ export function appendSubagentDiffPermissionCard(chatCtx, body, ev) {
   var fullBtn = card.querySelector('.cr-diff-full-btn');
   if (fullBtn) fullBtn.onclick = onDiffFull;
 
+  addSelection(card, diffId, ev.sessionId || chatCtx.convId);
   effectiveBody.appendChild(card);
   cx.scrollBottom(chatCtx.msgList);
   cx.hooks.updateAgentControlsPanel(chatCtx);
   cx.syncShortcutHints(card);
   return card;
+}
+
+function addSelection(card, diffId, sessionId) {
+  var accept = card?.querySelector?.('.cr-diff-accept');
+  if (!accept?.parentNode || !diffId) return;
+  var button = document.createElement('button');
+  button.textContent = 'Select changes';
+  button.className = 'cr-btn cr-diff-select';
+  function choose() { window.VSCODE_API.postMessage({ type: 'acceptDiff', diffId, sessionId, sections: true }); }
+  button.onclick = choose;
+  accept.parentNode.appendChild(button);
 }
 
 function handleDiffAcceptClick(diffId, card, controlsPanel, msgList, sessionId) {
@@ -287,6 +300,7 @@ export function setDiffCardStatus(card, status) {
   var fullBtn = card.querySelector('.cr-diff-full-btn');
   var divider = card.querySelector('.cr-permission-divider');
   var statusEl = card.querySelector('.cr-diff-status');
+  card.querySelector('.cr-diff-select')?.remove?.();
   var actionsContainer = card.querySelector('.cr-diff-actions');
   if (acceptBtn) {
     if (typeof acceptBtn.remove === 'function') acceptBtn.remove();
@@ -307,14 +321,14 @@ export function setDiffCardStatus(card, status) {
   if (actionsContainer && actionsContainer.classList && typeof actionsContainer.classList.remove === 'function') {
     actionsContainer.classList.remove('cr-permission-actions');
   }
-  var isOk = (status === 'accepted' || status === 'approved' || status === 'applied');
+  var isOk = (status === 'partial' || status === 'accepted' || status === 'approved' || status === 'applied');
   if (!statusEl && actionsContainer) {
     statusEl = document.createElement('span');
     actionsContainer.appendChild(statusEl);
   }
   if (statusEl) {
     statusEl.style.display = 'inline-block';
-    statusEl.textContent = isOk ? (status === 'applied' ? '✓ Applied' : '✓ Approved') : '✗ Rejected';
+    statusEl.textContent = status === 'partial' ? '✓ Selected changes approved' : isOk ? (status === 'applied' ? '✓ Applied' : '✓ Approved') : '✗ Rejected';
     statusEl.className = 'cr-diff-status cr-permission-status ' + (isOk ? 'allowed cr-diff-status--approved' : 'denied cr-diff-status--rejected');
   }
   var diffDet = card.querySelector('.cr-diff-details');

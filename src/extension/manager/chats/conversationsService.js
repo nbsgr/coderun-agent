@@ -1,3 +1,4 @@
+import * as inbox from './inbox.js';
 import * as wm from '../agent/workModes.js';
 import * as pm from '../../tools/permissionModes.js';
 // conversationsService.js
@@ -917,7 +918,7 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
 }
 
 // Load one legacy or inline conversation cleanly for directional range slicing
-async function loadCanonicalConversationForRange(extensionContext, convId) {
+export async function loadCanonicalConversationForRange(extensionContext, convId) {
   var idxState = extensionContext.globalState && typeof extensionContext.globalState.get === 'function'
     ? extensionContext.globalState.get('coderun_conversations_storage_index', null)
     : null;
@@ -1223,6 +1224,7 @@ export async function deleteConversationOnHost(extensionContext, conversationId)
     if (result.ok) {
       stripPendingConversationQueue();
       wm.forget(conversationId, pm.isModeLocked);
+      await inbox.clear(extensionContext, conversationId);
     }
     return result;
   } catch (delErr) {
@@ -1249,6 +1251,7 @@ export async function clearAllConversationsOnHost(extensionContext) {
   }
   if (result.ok) {
     wm.forget(null, pm.isModeLocked);
+    await inbox.clear(extensionContext);
     pendingReceipts.clear();
     _dirtyConversationIds = {};
     _pendingPartialsById = {};

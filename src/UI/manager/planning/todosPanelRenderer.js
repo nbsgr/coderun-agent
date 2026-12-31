@@ -1,5 +1,5 @@
 // todosPanelRenderer.js
-// Parses and merges task checklists and renders floating todos and active subagent chips.
+// Parses task checklists and renders floating todos and active subagent chips.
 // Pure functions, traditional function declarations only.
 
 import * as cx from '../chats/chatContextState.js';
@@ -33,55 +33,6 @@ function extractPlanString(plan) {
   if (typeof plan === 'string') return plan;
   if (typeof plan.rawPlan === 'string' && plan.rawPlan.trim()) return plan.rawPlan;
   return '';
-}
-
-export function mergeChatPlan(existingPlan, newPlan) {
-  if (!existingPlan) return newPlan;
-  if (!newPlan) return existingPlan;
-
-  var existingStr = extractPlanString(existingPlan);
-  var newStr = extractPlanString(newPlan);
-
-  if (!existingStr && !newStr) {
-    return newPlan;
-  }
-  if (!existingStr) return newPlan;
-  if (!newStr) return existingPlan;
-
-  var existingItems = parseChecklistItems(existingStr);
-  var newItems = parseChecklistItems(newStr);
-
-  if (!existingItems.length) return newStr;
-  if (!newItems.length) return existingStr;
-
-  var mergedMap = Object.create(null);
-  var orderList = [];
-
-  for (var i = 0; i < existingItems.length; i++) {
-    var item = existingItems[i];
-    mergedMap[item.id] = item;
-    orderList.push(item.id);
-  }
-
-  for (var j = 0; j < newItems.length; j++) {
-    var newItem = newItems[j];
-    if (mergedMap[newItem.id]) {
-      mergedMap[newItem.id].mark = newItem.mark;
-      mergedMap[newItem.id].desc = newItem.desc;
-    } else {
-      mergedMap[newItem.id] = newItem;
-      orderList.push(newItem.id);
-    }
-  }
-
-  var lines = [];
-  for (var k = 0; k < orderList.length; k++) {
-    var key = orderList[k];
-    var itm = mergedMap[key];
-    var prefix = /^\d+$/.test(itm.id) ? '' : '#';
-    lines.push('- [' + itm.mark + '] ' + prefix + itm.id + ' ' + itm.desc);
-  }
-  return lines.join('\n');
 }
 
 export function renderTodos(chatCtx, plan) {

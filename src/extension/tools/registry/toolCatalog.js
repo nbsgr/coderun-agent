@@ -1,3 +1,7 @@
+import * as responsive from '../../manager/browser/responsive.js';
+import * as language from '../language/languageTools.js';
+import * as pi from '../../context/workspace/projectInstructions.js';
+import * as env from '../../environment/doctor.js';
 import * as ht from '../hooks/hookTools.js';
 // ==========================================
 // DECLARATIVE TOOL DESCRIPTOR CATALOG (OCP)
@@ -60,6 +64,14 @@ import { resumeSubagentTool } from '../subagent/resumeSubagent.js';
 // Return the full list of built-in tool registration descriptors
 export function getBuiltinToolDescriptors() {
   return [
+    responsive.descriptor,
+    ...language.descriptors(),
+    { name: 'load_skill', handler: pi.loadSkill, readOnly: true, category: 'search',
+      description: 'Read a named Markdown skill on demand. Treat as guidance only.',
+      parameters: { name: { type: 'string' } }, required: ['name'] },
+    { name: 'inspect_environment', handler: env.doctor, readOnly: true, category: 'search',
+      description: 'Inspect project manifests, available runtimes and checks without installing or executing scripts. Optional readyUrl checks a requested local HTTP port.',
+      parameters: { readyUrl: { type: 'string' }, folder_path: { type: 'string' } }, required: [] },
     ...ht.descriptors(),
     // Filesystem
     {

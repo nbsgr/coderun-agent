@@ -11,6 +11,14 @@ export function build(base, request, options) {
     if (light && !browser && section.startsWith('## INTEGRATED BROWSER')) continue;
     parts.push(section);
   }
+  if (options.providerConfig?.learn) {
+    var detail = options.providerConfig.learningDetail;
+    var focus = detail === 'errors' ? 'Explain only encountered errors and how to diagnose them' :
+      detail === 'detailed' && !light ? 'Walk through the reasoning, important changes and verification with a short example' :
+      'Briefly explain significant changes, commands and errors';
+    parts.push(focus + ' for a beginner. Ground explanations in observed results, stay within the output budget and respect the current work mode.');
+  }
+  if (options.providerConfig?.behaviorReasons?.includes('patch matching')) parts.push('Refresh file content before editing and use small unique contextual matches.');
   if (light) parts.push('Choose one concrete action at a time. Use discover_tools for missing tools. Check required arguments. Prefer text observations. Avoid optional delegation.');
   if (options.providerConfig?.resolvedProfile === 'advanced') parts.push('Group independent reads. Delegate distinct work only where it saves time. Check child deliverables against each requested behavior.');
   if (browser) parts.push('For requested UI verification, use readPage assertions after interactions. Check errors and mobile overflow if applicable. HTTP readiness alone cannot confirm rendered behavior.');

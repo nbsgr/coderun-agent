@@ -54,9 +54,18 @@ async function repair() {
     tl.registerAllTools();
     globalThis.fetch = respond;
     pm.setPermissionMode(sessionId, 'autoEdit');
-    var result = await ar.runAgent('Create attendance.cjs and run tests.', {
+    var config = {
       provider: 'ollama', model: 'fixture-repair', contextWindow: 32768, enableTools: true, baseUrl: 'http://offline.invalid/v1'
-    }, { sessionId, workspace: root, sendEvent: receive, askPermission: allow, signal: new AbortController(), journal: { record, flush } });
+    };
+    var options = { sessionId, workspace: root, sendEvent: receive, askPermission: allow, signal: new AbortController(), journal: { record, flush } };
+    var objective = 'Create attendance.cjs and run tests.';
+    var failed = await ar.runAgent(objective, config, options);
+    at.equal(calls, 3);
+    at.equal(failed.taskStatus, 'verification_failed');
+    at.equal(failed.done, false);
+    at.equal(receipts.length, 1);
+    var history = [{ role: 'user', content: objective }, { role: 'assistant', content: failed.content, completionEvidence: failed.completionEvidence }];
+    var result = await ar.runAgent(null, config, { ...options, history, isContinuation: true });
     var evidence = result.completionEvidence;
     at.equal(calls, 6, JSON.stringify(evidence));
     at.equal(await fs.readFile(pt.join(root, 'attendance.cjs'), 'utf8'), source);
@@ -95,4 +104,4 @@ async function beforeRequest() {
 
 ts.test('budget exhaustion before any request persists the reason without offering an iteration retry', beforeRequest);
 
-ts.test('real failing attendance test prevents completion until repair and rerun', repair);
+ts.test('failed attendance check ends the turn and only explicit Continue runs the repair', repair);

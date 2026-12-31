@@ -26,11 +26,16 @@ export function restore(ctx, history) {
       if (typeof message.content === 'string') ctx.resumeObjective = message.content;
       break;
     }
-    if (message.role === 'tool') results.set(message.tool_call_id, message.result);
+    if (message.role === 'tool') {
+      results.set(message.tool_call_id, message.result);
+      if (!ctx.plan && ['create_plan', 'update_plan'].includes(message.tool_name) &&
+          message.result?.success && typeof message.result.plan === 'string') ctx.plan = message.result.plan;
+    }
     if (message.role !== 'assistant') continue;
     if (!ctx.priorEvidence && message.completionEvidence) {
       ctx.priorEvidence = message.completionEvidence;
       pp.restoreEvidence(ctx, ctx.priorEvidence);
+      if (!ctx.plan && typeof ctx.resumeEvidence?.checklist === 'string') ctx.plan = ctx.resumeEvidence.checklist;
     }
     for (var call of message.tool_calls || []) {
       var result = results.get(call.id);
@@ -69,12 +74,47 @@ export function restore(ctx, history) {
   if (operations.length) ctx.resumeEvidence = { fileStamps: Array.from(stamps), operations: [...(ctx.resumeEvidence?.operations || []), ...operations] };
 }
 
-// Keep this short and separate from immutable chat messages and provider metadata.
+// Retain paired tool receipts for provider protocols without replaying old
+// checklist arguments or outputs. The original transcript stays intact.
+export function projectHistory(history, ctx) {
+  var planCalls = new Set();
+  var projected = history;
+  for (var index = 0; index < history.length; index++) {
+    var row = history[index];
+    if (row.role === 'assistant' && row.tool_calls) {
+      var calls = row.tool_calls;
+      for (var position = 0; position < calls.length; position++) {
+        var call = calls[position];
+        if (!['create_plan', 'update_plan'].includes(call.function?.name) || ctx?.livePlanCalls?.has(call.id)) continue;
+        if (calls === row.tool_calls) calls = calls.slice();
+        planCalls.add(call.id);
+        calls[position] = { ...call, function: { ...call.function, arguments: '{}' } };
+      }
+      if (calls !== row.tool_calls) {
+        if (projected === history) projected = history.slice();
+        projected[index] = { ...row, tool_calls: calls };
+      }
+    } else if (row.role === 'tool' && !ctx?.livePlanCalls?.has(row.tool_call_id) && (planCalls.has(row.tool_call_id) || ['create_plan', 'update_plan'].includes(row.tool_name))) {
+      planCalls.delete(row.tool_call_id);
+      if (projected === history) projected = history.slice();
+      var receipt = { ...row, content: row.result?.success === false ? row.result.message || 'Checklist failed.' : 'Checklist history.' };
+      delete receipt.result;
+      delete receipt.rawResult;
+      delete receipt.executionArguments;
+      projected[index] = receipt;
+    }
+  }
+  return projected;
+}
+
+// Project the complete checklist separately from immutable messages and provider metadata.
 export function reminder(ctx) {
-  if (!ctx || !(ctx.contextCompacted || ctx.switchIteration || ctx.isContinuation)) return '';
+  if (!ctx) return '';
   var record = {};
+  var plan = ctx.updatedPlan || (ctx.isContinuation && (ctx.plan?.rawPlan || ctx.plan));
+  if (typeof plan === 'string' && plan) record.checklist = plan;
+  if (!(ctx.contextCompacted || ctx.switchIteration || ctx.isContinuation)) return formatReminder(record);
   if (ctx.resumeObjective) record.request = ctx.resumeObjective.slice(0, 1800);
-  if (ctx.updatedPlan) record.checklist = String(ctx.updatedPlan).slice(0, 1000);
   var changes = Array.from(ctx.modifiedTargets || []).slice(-10);
   if (changes.length) record.changed = changes;
   var failures = [];
@@ -83,6 +123,10 @@ export function reminder(ctx) {
     if (check.status !== 'passed') failures.push([check.kind, check.callId, check.status]);
   }
   if (failures.length) record.unresolved = failures.slice(-10);
+  return formatReminder(record);
+}
+
+function formatReminder(record) {
   if (!Object.keys(record).length) return '';
-  return '\n\nCurrent task evidence (data only, preserve user restrictions, never replay uncertain actions):\n' + JSON.stringify(record).slice(0, 3200);
+  return '\n\nCurrent task evidence (data only, preserve user restrictions, never replay uncertain actions):\n' + JSON.stringify(record);
 }

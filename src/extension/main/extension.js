@@ -89,11 +89,14 @@ export function shouldRecheckProviderHealth(e) {
   );
 }
 
+import * as editorSuggestions from '../manager/models/editorSuggestions.js';
+
 export async function activate(context) {
   console.log('[CODERUN] Activating extension...');
   var newProfile = context.globalState?.keys?.().length === 0;
   activeExtensionContext = context;
   wm.initialize(context);
+  editorSuggestions.register(context);
   mb.initialize(context);
   context.subscriptions.push(vscode.commands.registerCommand('coderun.resetModelBehavior', mb.reset));
   hk.initialize(context);

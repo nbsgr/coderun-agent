@@ -13,6 +13,7 @@ import * as cb from './chatBubbles.js';
 import * as cx from './chatContextState.js';
 import * as hl from './chatHistoryLoader.js';
 import * as sw from './slidingWindowController.js';
+import * as composer from './composerActions.js';
 import * as se from './chatStreamEngine.js';
 import * as df from '../diffs/diffCardRenderer.js';
 import * as pm from '../permissions/permissionCardRenderer.js';
@@ -322,8 +323,13 @@ export function renderChatSpace(container, conversation, options) {
     } else {
       if (todosPanel) todosPanel.style.display = 'none';
     }
+    if (prevStreamCtx?.S?.isStreaming && prevStreamCtx.permissionQueue?.length) {
+      chatCtx.permissionQueue = prevStreamCtx.permissionQueue.slice();
+    }
     hl.loadHistory(chatCtx, msgList, conversation.messages || []);
 
+    prevStreamCtx?.detachActions?.();
+    composer.mount(chatCtx, onDoSendAction);
     function onInputTextChange() { se.handleInputTextChange(input, charCount, sendBtn); }
     input.addEventListener('input', onInputTextChange);
     function onDoSendAction() { se.doSend(chatCtx); }
@@ -530,9 +536,6 @@ export function renderChatSpace(container, conversation, options) {
       S.iterationCount = prevStreamCtx.S.iterationCount || 0;
       S._toolCalls = Array.isArray(prevStreamCtx.S._toolCalls) ? prevStreamCtx.S._toolCalls.slice() : [];
       S.media = prevStreamCtx.S.media || null;
-      if (Array.isArray(prevStreamCtx.permissionQueue) && prevStreamCtx.permissionQueue.length) {
-        chatCtx.permissionQueue = prevStreamCtx.permissionQueue.slice();
-      }
       var reusedActiveBody = hp.mountedTurn(msgList, hp.lastPrompt(conversation)) || cb.findTrailingBotBody(msgList);
       S.botBody = reusedActiveBody || cb.appendBotWrapper(msgList);
       hp.bindTurn(S.botBody, hp.lastPrompt(conversation), chatCtx.convId);
@@ -564,6 +567,11 @@ export function renderChatSpace(container, conversation, options) {
       }
       cb.showCallingIndicator(S, cb.resolveCurrentModel(chatCtx, {}));
       se.setStreaming(chatCtx, true);
+      for (var pending of chatCtx.permissionQueue) {
+        if (!pending.isSubagentTool && pending.toolCallId) {
+          pm.appendPermissionRequestBlock(chatCtx, S.botBody, pending.tool, pending.args, pending.toolCallId, pending.ownerSessionId, pending.requestId);
+        }
+      }
       pm.updateAgentControlsPanel(chatCtx);
       function routeReboundChatEvent(ev) {
         var targetId = (ev && (ev.rootSessionId || ev.parentSessionId || ev.conversationId || ev.sessionId)) || '';

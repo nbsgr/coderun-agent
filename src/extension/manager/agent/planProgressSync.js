@@ -8,7 +8,6 @@ export function restoreEvidence(ctx, previous) {
   if (!previous || previous.version !== 1 || previous.approvedRevision !== ctx.approvedRevision) return;
   vl.restore(ctx, previous);
   ctx.resumeEvidence = previous;
-  if (Array.isArray(previous.reviewAttempts)) ctx.reviewAttempts = new Map(previous.reviewAttempts);
   ctx.failedMutations = Array.isArray(previous.unresolved) ? previous.unresolved.slice() : [];
   for (var operation of ctx.failedMutations) {
     if (operation.unknownOutcome) ctx.executionBudget?.unknown.add(operation.key);
@@ -34,9 +33,16 @@ function checklist(text) {
 export function recordPlanUpdates(ctx, results) {
   if (!ctx) return;
   for (var entry of results) {
-    if (!['update_plan', 'create_plan'].includes(entry.tool_name) || !entry.result?.success || !entry.result.plan) continue;
+    if (!['update_plan', 'create_plan'].includes(entry.tool_name)) continue;
+    if (entry.tool_call_id) {
+      ctx.livePlanCalls ||= new Set();
+      ctx.livePlanCalls.add(entry.tool_call_id);
+    }
+    if (!entry.result?.success || !entry.result.plan) continue;
     ctx.updatedPlan = entry.result.plan;
-    if (!ctx.originalItems?.length) ctx.originalItems = checklist(ctx.updatedPlan);
+    if (entry.tool_name === 'create_plan') ctx.restoredItems = [];
+    // Each accepted update contains the whole list, including newly added items.
+    ctx.originalItems = checklist(ctx.updatedPlan);
   }
 }
 

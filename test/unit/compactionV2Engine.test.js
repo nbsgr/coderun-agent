@@ -836,7 +836,7 @@ async function verifyReleaseReadinessAndEdgeGaps() {
   var idxLatest = unrelSys.indexOf('ACTIVE INSTRUCTION (LATEST TURN): Unrelated task: inspect package.json scripts');
   var idxChecklist = unrelSys.indexOf('## GOAL PROGRESS REPORT');
   assert.ok(idxLatest !== -1, 'Latest unrelated instruction highlighted explicitly in ACTIVE EXECUTION CONTEXT');
-  assert.ok(idxChecklist !== -1 && idxLatest < idxChecklist, 'Active unrelated instruction appears before stale Turn 1 checklist');
+  assert.strictEqual(idxChecklist, -1, 'Unrelated turns must not inherit the previous plan from the goal tracker');
 
   // 5. executeStreamingModelTurn preserves notice across overflow retry AND clears in finally on error exit
   var retryHist = buildSyntheticTurnWithExchanges(8, 1200, false);

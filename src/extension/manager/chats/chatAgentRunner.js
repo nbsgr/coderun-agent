@@ -1,3 +1,5 @@
+import * as roles from '../models/roles.js';
+import * as inbox from './inbox.js';
 import * as hr from './hookHistory.js';
 import * as wm from '../agent/workModes.js';
 // chatAgentRunner.js
@@ -70,10 +72,18 @@ export function isSessionRunning(convSessionId) {
   return Boolean(convSessionId && activeRunPromises[convSessionId]);
 }
 
-function resolveTrustedWorkspace(requestedWorkspace) {
+export function isOpenProject(root, resolved) {
+  for (var folder of vs.workspace?.workspaceFolders || []) if (folder.uri.fsPath === root && resolved === root) return true;
+  return false;
+}
+
+export function resolveTrustedWorkspace(requestedWorkspace) {
   var trustedWs = wc.getWorkspaceFolder() || '';
   if (!requestedWorkspace || typeof requestedWorkspace !== 'string') {
     return trustedWs;
+  }
+  for (var folder of vs.workspace?.workspaceFolders || []) {
+    if (folder.uri.fsPath === requestedWorkspace) return requestedWorkspace;
   }
   if (!trustedWs) {
     return requestedWorkspace;
@@ -147,6 +157,7 @@ export async function startChatSession(message, webview, extensionContext) {
   var sequence = 0;
   var journal;
   var committed = false;
+  var completedNormally = false;
   var savingTurn = false;
   var terminalError;
   var capture;
@@ -177,7 +188,9 @@ export async function startChatSession(message, webview, extensionContext) {
     convSessionId = message.conversationId || message.sessionId || (history && history.length > 0 ? String(history[0].session_id || '') : '') || ('session_' + Date.now());
 
     // Reserve before the first await. Replacement requests form an ordered chain.
+    if (message.projectRoot && !isOpenProject(message.projectRoot, workspaceFolder)) throw new Error('The selected workspace folder is no longer open. Choose @workspace again.');
     var previous = activeRunPromises[convSessionId];
+    if (previous && message.queuedId) return;
     var mode = modes.ensurePermissionMode(convSessionId);
     if ((message.permissionMode && message.permissionMode !== mode) ||
         (message.workMode && message.workMode !== wm.state(convSessionId).workMode)) {
@@ -202,6 +215,7 @@ export async function startChatSession(message, webview, extensionContext) {
       throw new Error('The approved plan changed. Review the current revision before starting Act.');
     }
     modes.publishMode(convSessionId, webview);
+    inbox.open(convSessionId, runId, extensionContext, webview, message.queuedId, userPrompt);
 
     wr.postWebviewMessage(webview, { type: 'agentEvent', event: {
       type: 'run_started', runId, sessionId: convSessionId, sequence: 0
@@ -223,7 +237,10 @@ export async function startChatSession(message, webview, extensionContext) {
     if (frontendModel && frontendModel.trim()) {
       providerConfig.model = frontendModel.trim();
     }
-    var modelContextWindow = Number(message.contextWindow);
+    var role = (userImage || images.length) && roles.configured('vision') ? 'vision' : wm.planning(convSessionId) ? 'planning' :
+      ['review','summarization'].includes(message.modelRole) ? message.modelRole : null;
+    if (role) providerConfig = await roles.resolve(extensionContext, role, providerConfig);
+    var modelContextWindow = providerConfig.modelRole ? 0 : Number(message.contextWindow);
     if (Number.isFinite(modelContextWindow) && modelContextWindow > 0) {
       providerConfig.contextLength = Math.floor(modelContextWindow);
     }
@@ -278,7 +295,7 @@ export async function startChatSession(message, webview, extensionContext) {
     capture = { id: convSessionId, journal, messages: new Map(), hooks: new Map(), promptId: message.promptId };
     if (journal && !message.isContinuation) {
       var prompt = { role: 'user', kind: 'user', msgId: message.promptId || runId + '-prompt', content: userPrompt ?? '',
-        model: message.model, provider: message.provider, runId, timestamp: Date.now() };
+        model: providerConfig.model, provider: providerConfig.provider, runId, timestamp: Date.now() };
       if (userImage) prompt.image = userImage;
       if (images.length) {
         prompt.images = images;
@@ -302,6 +319,12 @@ export async function startChatSession(message, webview, extensionContext) {
     tm.setSendEventCallback(onSendTerminalEvent, convSessionId);
 
     function onAgentEvent(ev) {
+      if (ev.type === 'steering_received' && journal && (!ev.sessionId || ev.sessionId === convSessionId)) {
+        var change = { ...ev.correction, runId, timestamp: Date.now() };
+        capture.messages.set(change.msgId, change);
+        journal.record('history', [change]);
+        ev = { type: 'chat_history_update', messages: [change], hostDelta: true, sessionId: convSessionId };
+      }
       ev.runId = runId;
       ev.sequence = ++sequence;
       ev.eventId = runId + '-' + sequence;
@@ -311,7 +334,7 @@ export async function startChatSession(message, webview, extensionContext) {
       }
       ev.conversationId = convSessionId;
       if (!ev.sessionId) ev.sessionId = convSessionId;
-      if (journal && ev.type === 'chat_history_update' && ev.sessionId === convSessionId) {
+      if (journal && ev.type === 'chat_history_update' && !ev.hostDelta && ev.sessionId === convSessionId) {
         ev = Object.assign({}, ev);
         th.trackTurnHistory(capture, ev);
       }
@@ -325,6 +348,9 @@ export async function startChatSession(message, webview, extensionContext) {
       return pc.handleAskPermission(webview, tool, args, tcId, sId || convSessionId, pId || convSessionId);
     }
 
+    if (providerConfig.modelRole) wr.postWebviewMessage(webview, { type: 'inboxState', conversationId: convSessionId,
+      roleInfo: role + ' · ' + providerConfig.provider + ' / ' + providerConfig.model }, '[CHAT]');
+    providerConfig.learn = message.learn === true;
     providerConfig.countRequests = true;
     providerConfig.sessionId = convSessionId;
     providerConfig.conversationId = convSessionId;
@@ -420,6 +446,8 @@ export async function startChatSession(message, webview, extensionContext) {
 
     // Read external compaction checkpoint, budget ceiling, and per-model Ollama num_ctx
     var vsCfg = vs.workspace && typeof vs.workspace.getConfiguration === 'function' ? vs.workspace.getConfiguration('coderun') : null;
+    providerConfig.learningDetail = vsCfg?.get?.('learningDetail', 'changes');
+    providerConfig.walkthroughHistory = vsCfg?.get?.('walkthroughHistory', 1) ?? 1;
     var compactionEngineSetting = 'unified';
     var workingCeilingSetting = (vsCfg && typeof vsCfg.get === 'function' && vsCfg.get('compaction.workingCeiling')) || 1000000;
     var tokenSaverSetting = Boolean(vsCfg && typeof vsCfg.get === 'function' && vsCfg.get('compaction.tokenSaver'));
@@ -513,6 +541,7 @@ export async function startChatSession(message, webview, extensionContext) {
         journal.record('committed', { status: outcome.taskStatus || 'completed' });
         await journal.flush();
         committed = true;
+        completedNormally = Boolean(outcome?.done);
         if (outcome.done && outcome.planDraft) wm.draft(convSessionId, outcome.planDraft);
         if (completedPlan) wm.complete(convSessionId, completedPlan.revision);
       }
@@ -520,7 +549,8 @@ export async function startChatSession(message, webview, extensionContext) {
     wr.postWebviewMessage(webview, {
       type: 'agentEvent',
       event: {
-        type: 'stream_end', sessionId: convSessionId, runId, committed, completedPlan, completionEvidence,
+        type: 'stream_end', sessionId: convSessionId, runId, committed, completedPlan,
+        completionEvidence: mu.renderEvidence(webview, completionEvidence),
         stopped: abortCtrl.stopped
       }
     }, '[CHAT]');
@@ -590,6 +620,8 @@ export async function startChatSession(message, webview, extensionContext) {
       delete activeRunPromises[convSessionId];
     }
     releaseMode?.();
+    try { await inbox.close(convSessionId, runId, committed && !terminalError && !abortCtrl?.stopped && completedNormally, message.queuedId); }
+    catch (error) { console.warn('[CHAT] Queue persistence failed', error.message); }
     if (typeof resolveRunDone === 'function') {
       resolveRunDone();
     }
@@ -597,7 +629,7 @@ export async function startChatSession(message, webview, extensionContext) {
 }
 
 function isProviderMessage(message) {
-  return !message?.turnError;
+  return !message?.turnError && !(message?.isSystemFeedback && message.feedbackType === 'verification_review');
 }
 
 export function stopChatSession(message) {

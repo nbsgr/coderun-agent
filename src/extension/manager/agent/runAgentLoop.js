@@ -12,6 +12,7 @@ import * as progress from './compactionProgress.js';
 // Orchestrates startup context, direct media generation, stop/pause checks, and main Think-Plan-Act-Verify loop.
 // Pure functions, traditional function declarations only.
 
+import * as inbox from '../chats/inbox.js';
 import * as selection from '../../tools/registry/selectTools.js';
 import * as uploads from '../../providers/attachmentUploads.js';
 import { MAX_ITERATIONS, EVENT_TYPES } from '../../agents/config/constants.js';
@@ -156,7 +157,7 @@ function signalStopped(ctx) {
 
 async function runTurn(userPrompt, config, options, hookContext, history) {
   var { workspace, sessionId } = hookContext;
-  var isContinuation = options.isContinuation || !userPrompt || (!options.promptId && userPrompt === 'Continue');
+  var isContinuation = options.isContinuation === true || (!options.promptId && userPrompt === 'Continue');
 
   var effectivePrompt = userPrompt || '';
   if (!effectivePrompt && history && history.length) {
@@ -255,7 +256,7 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
   mp.configure(config);
   initialToolDefinitions = selection.select(config, initialToolDefinitions, userPrompt);
   var initialToolSchemaTokens = initialToolDefinitions.length > 0
-    ? Math.ceil(JSON.stringify(initialToolDefinitions).length / 3.8)
+    ? te.estimatePromptTokens([], initialToolDefinitions) - te.estimatePromptTokens([], [])
     : 0;
 
   var initialV2Record = options.v2CompactionRecord || null;
@@ -314,7 +315,7 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
     approvedRevision: wm.pendingPlan(sessionId)?.revision,
     approvedObjective: wm.pendingPlan(sessionId)?.text,
     executionBudget: options.executionBudget || sb.create(config),
-    plan: startupCtx.currentPlan,
+    plan: null,
     originalGoal: initialOriginalGoal,
     journal: options.journal,
     currentUserPrompt: userPrompt || '',
@@ -370,6 +371,26 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
       images: options.images || [],
       attachments: options.attachments
     });
+  }
+  sessionCtx.instructionOwner = isManagedSubagent ? agentIdentity.rootSessionId || sessionId : sessionId;
+  sessionCtx.childInstructions = isManagedSubagent ? new Set() : null;
+  async function steer() {
+    var additions = await inbox.take(sessionCtx.instructionOwner, sessionCtx.childInstructions);
+    for (var entry of additions) {
+      var correction = { role: 'user', kind: 'user', content: entry.text, msgId: entry.id };
+      if (isManagedSubagent) correction.content = 'Parent correction. Apply only within your assigned task and permissions. ' + entry.text;
+      else sendEvent({ type: 'steering_received', correction });
+      messages.push(correction);
+      uh.ensureTurnUserPromptInMirror(sessionCtx, entry.text, correction);
+      userPrompt = (userPrompt || effectivePrompt) + '\nLatest correction: ' + entry.text;
+      effectivePrompt = userPrompt;
+      sessionCtx.currentUserPrompt = userPrompt;
+      sessionCtx.declinedEdits?.clear();
+      if (sessionCtx.resumeObjective) sessionCtx.resumeObjective = userPrompt;
+      sessionCtx.stallCount = 0;
+    }
+    if (additions.length) sendHistoryUpdate();
+    return additions.length;
   }
   function sendHistoryUpdate() {
     hs.forwardHistoryUpdate(messages, initialLength, sendEvent, sessionCtx, config);
@@ -452,6 +473,7 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
       agentState.transitionWithTrace('thinking', sessionId, executionTrace);
       events.emit('state_changed', { state: 'thinking', sessionId: sessionId });
 
+      await steer();
       await contextEngine.refreshIterationContext(messages, 'thinking', sessionCtx, sessionId, workspace);
       if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
       sendEvent({
@@ -475,7 +497,7 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
         : getDefinitions({ agentType: (agentIdentity ? agentIdentity.agentType : 'root'), modelModality: extractModelModality(config && config.model), enableTts: Boolean(iterEnableTts) });
 
       activeToolDefinitions = modes.visibleTools(sessionId, activeToolDefinitions);
-      activeToolDefinitions = selection.select(config, activeToolDefinitions, userPrompt, sessionCtx.loadedTools);
+      activeToolDefinitions = selection.select(config, activeToolDefinitions, userPrompt, sessionCtx.loadedTools, messages, lastActualPromptTokens, lastRawPromptEstimate);
       var turnOutcome = await st.executeStreamingModelTurn({
         provider: provider,
         config: config,
@@ -550,6 +572,15 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
         }
 
         if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
+        if (inbox.pending(sessionCtx.instructionOwner, sessionCtx.childInstructions)) {
+          messages.push({ role: 'assistant', iteration, content: turnOutcome.iterationContent || '',
+            thinking: turnOutcome.iterationThinking, thinkingKey: turnOutcome.iterationThinkingKey, signatures: sessionCtx.signatures });
+          sendHistoryUpdate();
+          await steer();
+          fullContent = '';
+          fullThinking = '';
+          continue;
+        }
         var conclusionOutcome = await rc.concludeTurnOrRequestRefinement({
           provider: provider,
           config: config,
@@ -578,6 +609,10 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
           return handleStopRequest(sessionId, sendEvent, conclusionOutcome.result.content, conclusionOutcome.result.thinking);
         }
         if (conclusionOutcome.continueLoop) {
+          if (conclusionOutcome.redirected) {
+            fullContent = '';
+            fullThinking = '';
+          }
           continue;
         }
         loopExitReason = agentState.getState(sessionId);

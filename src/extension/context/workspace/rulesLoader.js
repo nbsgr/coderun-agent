@@ -1,6 +1,7 @@
 // rulesLoader.js — Loads .coderunrules files from global and workspace locations
 // Returns concatenated rules string for injection into the system prompt.
 
+import * as instructions from './projectInstructions.js';
 import * as rf from '../../repository/rules/rulesFileRepo.js';
 
 var _cache = { workspace: '', content: '', timestamp: 0 };
@@ -14,7 +15,7 @@ export async function loadRules(workspace) {
   var ws = typeof workspace === 'string' ? workspace : (workspace && (workspace.fsPath || workspace.workspace || workspace.path || '')) || '';
   var now = Date.now();
   if (_cache.workspace === ws && (now - _cache.timestamp) < CACHE_TTL) {
-    return _cache.content;
+    return [_cache.content, await instructions.describe(ws)].filter(Boolean).join('\n\n');
   }
 
   var sections = [];
@@ -36,7 +37,7 @@ export async function loadRules(workspace) {
 
   var result = sections.length ? sections.join('\n\n') : '';
   _cache = { workspace: ws, content: result, timestamp: now };
-  return result;
+  return [result, await instructions.describe(ws)].filter(Boolean).join('\n\n');
 }
 
 export async function readRulesFile(filePath) {

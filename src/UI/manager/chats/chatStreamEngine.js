@@ -52,7 +52,7 @@ export function setStreaming(chatCtx, on) {
   var stopBtn = chatCtx.stopBtn;
   if (sendBtn) sendBtn.disabled = on;
   if (input) {
-    input.disabled = on;
+    input.disabled = on && !chatCtx.syncActions;
     input.classList.toggle('cr-textarea--generating', on);
     if (input.parentNode && input.parentNode.classList && input.parentNode.classList.contains('cr-input-wrap')) {
       input.parentNode.classList.toggle('cr-input-wrap--generating', on);
@@ -69,6 +69,7 @@ export function setStreaming(chatCtx, on) {
       sendBtn.classList.toggle('cr-send-btn--active', Boolean(hasText));
     }
   }
+  chatCtx.syncActions?.(on);
 }
 
 function clearStreamTurn(chatCtx) {
@@ -642,11 +643,13 @@ export function doSend(chatCtx, runRevision) {
 
   try {
     var text = input.value;
-    if ((!text.trim() && !chatCtx.pendingImage && !chatCtx.files?.length) || S.isStreaming) return;
+    if (!text.trim() && !chatCtx.pendingImage && !chatCtx.files?.length) return;
+    if (!chatCtx.queuedId && chatCtx.expandCommand?.()) return;
+    if (S.isStreaming) return chatCtx.queueDraft?.();
 
     var currentModel = (window.getDashboardModel ? window.getDashboardModel() : '') || model;
     var currentProvider = (window.getDashboardProvider ? window.getDashboardProvider() : '') || '';
-    var currentWorkspace = (window.getDashboardWorkspace ? window.getDashboardWorkspace() : '') || workspace;
+    var currentWorkspace = chatCtx.projectRoot || (window.getDashboardWorkspace ? window.getDashboardWorkspace() : '') || workspace;
     var currentBaseUrl = (window.getDashboardBaseUrl ? window.getDashboardBaseUrl() : '') || baseUrl;
 
     if (mn.syncChatModel(chatCtx, currentModel, currentProvider, true)) return;
@@ -679,6 +682,9 @@ export function doSend(chatCtx, runRevision) {
     if (!payload) return;
     vm.stopDictationOnSend();
     text = payload.text;
+    var modelRole = chatCtx.roleCommand && text.includes(chatCtx.roleCommand.fragment.trim()) ? chatCtx.roleCommand.role : undefined;
+    chatCtx.roleCommand = null;
+    chatCtx.clearContext?.();
     var imageNames = payload.imageNames.length ? payload.imageNames : undefined;
     var images = payload.images.length ? payload.images : undefined;
     var attachments = payload.attachments.length ? payload.attachments : undefined;
@@ -774,6 +780,9 @@ export function doSend(chatCtx, runRevision) {
       var startPayload = {
         type: "startChat",
         runRevision,
+        queuedId: chatCtx.queuedId,
+        modelRole: chatCtx.queuedRole || modelRole,
+        learn: chatCtx.learn,
         workMode: chatCtx.workPicker?.value,
         permissionMode: chatCtx.modePicker?.dataset.current,
         conversationId: chatCtx.convId,
@@ -789,7 +798,7 @@ export function doSend(chatCtx, runRevision) {
         history: history,
         historyMode: useHostAuthoritative ? 'host_authoritative' : 'inline',
         compactCheckpoint: (conversation.messages && conversation.messages.length > 0) ? (conversation.compactCheckpoint || null) : null,
-        plan: conversation.plan || null,
+        projectRoot: chatCtx.projectRoot,
         workspaceFolder: currentWorkspace
       };
 
@@ -843,7 +852,7 @@ export function doContinue(chatCtx) {
 
     var currentModel = (window.getDashboardModel ? window.getDashboardModel() : '') || model;
     var currentProvider = (window.getDashboardProvider ? window.getDashboardProvider() : '') || '';
-    var currentWorkspace = (window.getDashboardWorkspace ? window.getDashboardWorkspace() : '') || workspace;
+    var currentWorkspace = chatCtx.projectRoot || (window.getDashboardWorkspace ? window.getDashboardWorkspace() : '') || workspace;
     var currentBaseUrl = (window.getDashboardBaseUrl ? window.getDashboardBaseUrl() : '') || baseUrl;
 
     if (mn.syncChatModel(chatCtx, currentModel, currentProvider, true)) return;
@@ -946,6 +955,7 @@ export function doContinue(chatCtx) {
       window.activeChatStreamCallback = routeActiveChatEvent;
 
       var continuePayload = {
+        learn: chatCtx.learn,
         promptId: continuedPrompt?.msgId,
         type: "startChat",
         workMode: chatCtx.workPicker?.value,
@@ -961,7 +971,7 @@ export function doContinue(chatCtx) {
         history: history,
         historyMode: useHostAuthoritative ? 'host_authoritative' : 'inline',
         compactCheckpoint: conversation.compactCheckpoint || null,
-        plan: conversation.plan || null,
+        projectRoot: chatCtx.projectRoot,
         workspaceFolder: currentWorkspace
       };
 
@@ -1136,7 +1146,8 @@ export function handleEvent(chatCtx, ev, S) {
       }
       case 'plan_created':
       case 'plan_updated': {
-          chatCtx.conversation.plan = td.mergeChatPlan(chatCtx.conversation.plan, ev.plan);
+          // The host sends the complete accepted checklist, including replacement plans.
+          chatCtx.conversation.plan = ev.plan;
           td.renderTodos(chatCtx, chatCtx.conversation.plan);
           if (!ev.runId && window.saveConversationMessageBatch) {
             window.saveConversationMessageBatch(chatCtx.convId, null, chatCtx.conversation.plan);
@@ -1210,12 +1221,9 @@ export function handleEvent(chatCtx, ev, S) {
         if (ev.autoResolved) {
           var autoArgs = ev.arguments || {};
           var autoCard = (ev.id && S.toolCards[ev.id]) || tx.findPendingCardByToolName(S, ev.tool, ev.id);
-          var autoBody = (autoCard && (autoCard.querySelector('.cr-tool-card-body') || autoCard.querySelector('.cr-terminal-container'))) || S.botBody;
-          if (autoCard) {
-            autoCard.dataset.hasPermission = '1';
-            if (!autoCard._toolEntry || !autoCard.dataset.userClosed) autoCard.open = true;
-          }
-          up.renderUnifiedPermissionCard(chatCtx, autoBody, {
+          groups.approval(autoCard?._toolEntry, false, ev.decision === 'allow' ? 'auto-allow' : 'auto-deny');
+          var autoBody = autoCard?.querySelector('.cr-tool-card-body') || autoCard?.querySelector('.cr-terminal-container');
+          if (autoBody && !autoBody.querySelector('.cr-permission-section')) up.renderUnifiedPermissionCard(chatCtx, autoBody, {
             id: ev.id,
             tool: ev.tool,
             target: tx.getToolSubtitle(ev.tool, autoArgs),
@@ -1225,7 +1233,7 @@ export function handleEvent(chatCtx, ev, S) {
             subagentName: ev.subagentName || null,
             subagentRole: ev.subagentRole || null
           }, {
-            isEmbedded: Boolean(autoCard && autoBody !== S.botBody)
+            isEmbedded: true
           });
         } else {
           var permArgs = ev.arguments || {};
@@ -1336,7 +1344,7 @@ export function handleEvent(chatCtx, ev, S) {
           var permSettlement = resStatus === 'denied'
             ? '✗ Denied'
             : (resSuccess ? '✓ Allowed' : '✗ Timed out / Denied');
-          pm.settlePendingPermissionById(chatCtx, ev.toolCallId, permSettlement, ev.sessionId || chatCtx.convId);
+          pm.settlePendingPermissionById(chatCtx, ev.toolCallId, permSettlement, ev.sessionId || chatCtx.convId, ev.permissionRecord?.decision);
         }
         
         if (resTool === 'run_terminal') {

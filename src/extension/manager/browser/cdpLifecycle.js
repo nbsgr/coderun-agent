@@ -36,10 +36,10 @@ function findFreePort() {
 async function isPortResponsive(port) {
   if (!port) return false;
   try {
-    var res = await fetch('http://127.0.0.1:' + port + '/json/version');
+    var res = await fetch('http://127.0.0.1:' + port + '/json/version', { signal: AbortSignal.timeout(1500) });
     return Boolean(res && res.ok);
   } catch (err) {
-    console.debug('[CDP BROWSER] Port check failed:', err ? err.message : err);
+    console.debug('[CDP BROWSER] Port check failed:', err.cause?.message || err.message);
     return false;
   }
 }
@@ -78,7 +78,11 @@ export async function ensureBrowserRunning(headless) {
   }
   args.push('about:blank');
 
-  var proc = spawn(browserPath, args, { stdio: 'ignore' });
+  var proc = spawn(browserPath, args, { stdio: 'ignore', windowsHide: headless !== false });
+  var launchError;
+  function failed(error) { launchError = error; }
+  proc.once('error', failed);
+  state.headless = headless !== false;
   state.browserProc = proc;
   state.browserPort = port;
 
@@ -100,8 +104,10 @@ export async function ensureBrowserRunning(headless) {
   });
 
   var ready = false;
-  for (var i = 0; i < 30; i++) {
-    if (!state.browserProc) break;
+  // Allow a cold browser profile to initialize within the browser tool timeout.
+  var deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    if (launchError || state.browserProc !== proc) break;
     await cs.sleep(200);
     if (await isPortResponsive(port)) {
       ready = true;
@@ -111,7 +117,8 @@ export async function ensureBrowserRunning(headless) {
 
   if (!ready) {
     await disposeBrowser();
-    throw new Error('Failed to start Chromium CDP browser session on port ' + port);
+    if (launchError) throw launchError;
+    throw new Error('Failed to start Chromium CDP browser session on port ' + port + (proc.exitCode === null ? ' before timeout' : ' (exit ' + proc.exitCode + ')'));
   }
 
   return port;

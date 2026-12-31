@@ -13,7 +13,14 @@ import * as cs from '../../src/extension/agents/config/constants.js';
 import * as ft from '../../src/extension/providers/recovery/resolveFallbackTarget.js';
 import * as pr from '../../src/extension/providers/recovery/projectContinuation.js';
 import * as tr from '../../src/extension/manager/agent/taskRecord.js';
+import * as we from '../../src/extension/manager/agent/workspaceEvidence.js';
+import * as ps from '../../src/extension/tools/pathSecurity.js';
+import * as ml from '../../src/extension/manager/agent/mutationLedger.js';
+import * as pp from '../../src/extension/manager/agent/planProgressSync.js';
+import * as eo from '../../src/extension/manager/agent/executionOutcome.js';
 import * as sb from '../../src/extension/manager/subagents/sharedExecutionBudget.js';
+
+tl.registerAllTools();
 
 var destination = { provider: 'ollama', apiType: 'openai', baseUrl: 'http://localhost:11434/v1', model: 'fixture-target' };
 
@@ -61,7 +68,6 @@ async function workflow() {
     await fs.writeFile(pt.join(folder, 'fixture.txt'), 'unique-content-21');
     vs.workspace.getConfiguration = settings;
     globalThis.fetch = respond;
-    tl.registerAllTools();
     var source = { provider: 'ollama', model: 'fixture-source', baseUrl: 'https://offline.invalid/v1', apiType: 'openai',
       enableTools: true, contextWindow: 32768, requestBudget: 3 };
     at.equal(await ft.resolve(context, { ...destination, baseUrl: 'https://elsewhere.invalid' }, source), undefined);
@@ -79,6 +85,107 @@ async function workflow() {
     await fs.rm(folder, { recursive: true, force: true });
   }
 }
+
+async function cleanup() {
+  var workspace = await fs.mkdtemp(pt.join(os.tmpdir(), 'cleanup-'));
+  var sandbox = pt.join(workspace, 'scratch');
+  var target = '~/.coderun/sandbox/demo';
+  var ctx = { executionBudget: sb.create({}) };
+  var review = { status: 'passed', issues: [] };
+  async function mutate(name, path) {
+    await we.capture(ctx, workspace, path, name);
+    var result = { success: true, existed: false, workspaceStamp: ctx.executionBudget.fileStamps.get(path) };
+    ml.observe(ctx, name, { file_path: path }, result, name, true, true);
+    ctx.executionBudget.workspaceRevision++;
+  }
+  try {
+    ps.setCustomSandboxRoot(sandbox);
+    await fs.mkdir(pt.join(sandbox, 'demo'), { recursive: true });
+    await fs.mkdir(pt.join(workspace, 'demo'));
+    await mutate('create_folder', target);
+    await mutate('create_folder', 'demo');
+    await fs.writeFile(pt.join(workspace, 'demo', 'page.html'), 'Submitted');
+    await mutate('write_file', 'demo/page.html');
+    var browserAssertion = { id: 'page', backend: 'vscodeLm', passed: true, checks: [{ kind: 'text', status: 'passed' }] };
+    ml.observe(ctx, 'readPage', {}, { success: true, browserAssertion }, 'original', false, true);
+    await fs.unlink(pt.join(workspace, 'demo', 'page.html'));
+    await fs.rmdir(pt.join(workspace, 'demo'));
+    await mutate('delete_folder', 'demo');
+    await we.refresh(ctx, workspace);
+    var result = eo.resolve(ctx, 'tour', review, 3, false);
+    at.equal(result.verification.checks[0].beforeCleanup, true);
+    at.equal(ctx.executionBudget.fileStamps.get('demo/page.html'), 'missing');
+    at.equal(result.taskStatus, 'completed');
+    var resumed = { executionBudget: sb.create({}) };
+    pp.restoreEvidence(resumed, result);
+    at.equal(eo.resolve(resumed, 'tour', review, 0, false).verification.passed, true);
+    await fs.writeFile(pt.join(sandbox, 'demo', 'leftover'), 'unexpected');
+    await we.refresh(ctx, workspace);
+    var stale = eo.resolve(ctx, 'tour', review, 3, false);
+    at.equal(stale.verification.checks[0].status, 'stale');
+    at.equal(stale.verified, false);
+  } finally {
+    ps.setCustomSandboxRoot(null);
+    await fs.rm(workspace, { recursive: true, force: true });
+  }
+}
+
+ts.test('recursive cleanup preserves verified browser results across Continue', cleanup);
+
+async function checklistRequests() {
+  var previous = globalThis.fetch;
+  var requests = [];
+  var payloads = [];
+  var initial = '- [ ] Inspect the clock';
+  var final = '- [x] Inspect the clock';
+  var calls = [['create_plan', { plan: initial }], ['get_current_datetime', {}], ['update_plan', { plan: final }]];
+  async function respond(url, options) {
+    if (!options?.body || !String(url).includes('chat/completions')) return new Response('{}');
+    var call = calls[requests.length];
+    payloads.push(options.body);
+    requests.push(JSON.parse(options.body).messages[0].content);
+    var delta = { content: 'Done.' };
+    if (call) delta = { tool_calls: [{ id: 'step' + requests.length, index: 0, type: 'function',
+      function: { name: call[0], arguments: JSON.stringify(call[1]) } }] };
+    var chunk = { choices: [{ index: 0, delta, finish_reason: call ? 'tool_calls' : 'stop' }] };
+    return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+  }
+  try {
+    globalThis.fetch = respond;
+    await ar.runAgent('Inspect the clock', { ...destination, enableTools: true, contextWindow: 32768, requestBudget: 4 },
+      { workspace: '', sessionId: 'checklist-wire', signal: new AbortController() });
+    at.equal(requests.length, 4);
+    for (var index of [1, 2, 3]) at.ok(requests[index].includes(index === 3 ? final : initial));
+    at.ok(!requests[3].includes(initial));
+    var history = [
+      { role: 'user', content: 'Inspect the clock' },
+      { role: 'assistant', tool_calls: [{ id: 'step3', type: 'function', function: {
+        name: 'update_plan', arguments: JSON.stringify({ plan: final }) } }] },
+      { role: 'tool', tool_call_id: 'step3', tool_name: 'update_plan', content: final, result: { success: true, plan: final } },
+      { role: 'assistant', content: 'Done.' }
+    ];
+    var options = { workspace: '', sessionId: 'checklist-wire', history, signal: new AbortController() };
+    var config = { ...destination, enableTools: true, contextWindow: 32768 };
+    await ar.runAgent('Explain the answer.', config, options);
+    at.equal(requests.length, 5);
+    at.ok(!payloads[4].includes(final));
+    at.ok(!requests[4].includes('previousChecklist'));
+    at.equal(history[2].result.plan, final);
+    await ar.runAgent(null, config, { ...options, isContinuation: true });
+    at.ok(requests[5].includes(final));
+    history.push({ role: 'user', content: 'Another task' }, { role: 'assistant', content: 'Acknowledged.' });
+    await ar.runAgent(null, config, { ...options, isContinuation: true });
+    at.ok(!payloads[6].includes(final));
+    var saved = final + '\n' + 'details'.repeat(600);
+    var ctx = { isContinuation: true, executionBudget: sb.create({}) };
+    tr.restore(ctx, [{ role: 'tool', tool_name: 'update_plan', result: { success: true, plan: saved } }]);
+    at.equal(JSON.parse(tr.reminder(ctx).split('\n').at(-1)).checklist, saved);
+  } finally {
+    globalThis.fetch = previous;
+  }
+}
+
+ts.test('provider receives the current checklist through completion and resume', checklistRequests);
 
 function recovery() {
   var ctx = { isContinuation: true, failedMutations: [], executionBudget: sb.create({}) };

@@ -2,6 +2,7 @@
 // SHARED DIFF REQUEST & SNAPSHOT HELPER
 // ==========================================
 
+import * as inbox from '../../manager/chats/inbox.js';
 import * as modes from '../permissionModes.js';
 import * as th from './toolHelpers.js';
 import * as vs from 'vscode';
@@ -121,6 +122,12 @@ export async function* requestAndAwaitDiffApproval(opts) {
   function editPolicy() {
     return modes.toolPolicy(sessionId, opts.tool, { file_path: opts.filePath }, ctx.workspace, ctx.config);
   }
+  var owner = ctx.instructionSession;
+  var target = owner ? th.resolveToolPath(th.extractWorkspace(ctx), opts.filePath) : opts.filePath;
+  var proposal = th.computeSha256(opts.newContent);
+  if (owner?.declinedEdits?.get(target)?.has(proposal)) {
+    return { accepted: false, message: 'This proposal contains previously declined changes. Wait for new user instructions.' };
+  }
   var decision = modes.getPermissionMode(sessionId) ? editPolicy() : 'ask';
   if (decision !== 'ask') {
     var auto = { accepted: decision === 'allow' };
@@ -143,12 +150,21 @@ export async function* requestAndAwaitDiffApproval(opts) {
   };
 
   var diffResult = await deferred.promise;
+  if (inbox.pending(ctx.instructionSession?.instructionOwner || sessionId, ctx.instructionSession?.childInstructions)) diffResult = { accepted: false, message: 'Edit superseded by a user correction.' };
   if (modes.getPermissionMode(sessionId) && editPolicy() === 'deny') diffResult = { accepted: false, message: 'Blocked by chat permissions.' };
   var accepted = Boolean(diffResult && diffResult.accepted);
-  var snapshot = buildPersistedDiffSnapshot(opts, diffId, diffResult);
+  var approvedContent = diffResult?.approvedContent ?? opts.newContent;
+  var partial = accepted && approvedContent !== opts.newContent;
+  var snapshot = buildPersistedDiffSnapshot({ ...opts, newContent: approvedContent }, diffId, diffResult);
+  snapshot.partial = partial;
+  if (owner && (partial || !accepted && !diffResult?.conflict)) {
+    owner.declinedEdits ||= new Map();
+    if (!owner.declinedEdits.has(target)) owner.declinedEdits.set(target, new Set());
+    owner.declinedEdits.get(target).add(proposal);
+  }
 
   return {
-    accepted: accepted,
+    accepted: accepted, approvedContent, partial,
     diffId: diffId,
     message: diffResult && diffResult.message ? diffResult.message : '',
     diffSnapshot: snapshot

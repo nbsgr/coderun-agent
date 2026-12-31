@@ -5,7 +5,6 @@
 
 import * as contextManager from '../../context/session/contextManager.js';
 import * as projectKnowledge from '../../context/knowledge/projectKnowledge.js';
-import * as planningManager from '../../context/planning/planningManager.js';
 import * as goalTracker from '../../context/session/goalTracker.js';
 import * as memoryManager from '../../context/session/memoryManager.js';
 import * as timelineManager from '../../execution/timelineManager.js';
@@ -23,7 +22,7 @@ import * as lel from '../../manager/agent/liveExecutionLedger.js';
  * active plans, MCP context, trace initialisation, goals, and memory.
  *
  * Returns an object with:
- *   { knowledge, currentPlan, mcpCtx, activeTrace }
+ *   { knowledge, mcpCtx, activeTrace }
  *
  * All internal failures are swallowed — partial context is better than none.
  */
@@ -207,10 +206,10 @@ export async function gatherStartupContext(
     var historyPrompts = extractUserPromptsFromMessages(priorHistory);
     var firstGoal = (historyPrompts.length > 0 ? historyPrompts[0] : '') || userPrompt || effectivePrompt;
 
-    if (!isContinuation && !hasPriorHistory) {
-      goalTracker.initGoals(userPrompt || effectivePrompt, sessionId);
-      memoryManager.clear(sessionId);
-      memoryManager.setCurrentGoal(userPrompt || effectivePrompt, sessionId);
+    if (!isContinuation) {
+      if (!hasPriorHistory) memoryManager.clear(sessionId);
+      // Retain the original user constraints, but reset the previous run's subgoals.
+      goalTracker.initGoals(firstGoal, sessionId);
     } else {
       if (!goalTracker.hasGoals(sessionId) && !goalTracker.getActiveTask(sessionId)) {
         goalTracker.initGoals(firstGoal, sessionId);
@@ -223,32 +222,16 @@ export async function gatherStartupContext(
     console.error('[CONTEXT ENGINE] Failed to initialize trace/goals:', e);
   }
 
-  // 5. Active plan retrieval
-  var currentPlan = null;
-  try {
-    var sessionPlans = planningManager.getSessionPlans(sessionId);
-    if (sessionPlans && sessionPlans.length) {
-      currentPlan = sessionPlans[sessionPlans.length - 1];
-      if (currentPlan) runtime.setCurrentPlan(currentPlan, sessionId);
-      if (currentPlan && !knowledge.activePlans) {
-        try {
-          knowledge.activePlans = planningManager.getActivePlansContext(sessionId);
-        } catch (_) {
-          // Intentionally ignored to allow safe execution fallback
-        }
-      }
-    }
-  } catch (_) {
-    // Intentionally ignored to allow safe execution fallback
-  }
+  // A chat may contain many independent runs. Only the resumed turn can restore its checklist.
+  runtime.setCurrentPlan(null, sessionId);
 
-  // 6. MCP context string for system prompt
+  // 5. MCP context string for system prompt
   var mcpCtx = '';
   try {
     mcpCtx = mcpManager.getMcpPromptContext();
   } catch (catchErr) { console.debug('[CONTEXT] Non-fatal fallback:', catchErr ? catchErr.message : catchErr); }
 
-  return { knowledge: knowledge, currentPlan: currentPlan, mcpCtx: mcpCtx, activeTrace: activeTrace };
+  return { knowledge, mcpCtx, activeTrace };
 }
 
 // Remove stale startup browser sections so live iteration state owns ACTIVE BROWSER CONTEXT
@@ -285,8 +268,6 @@ export async function refreshIterationContext(messages, targetState, sessionCtx,
     var rolePrompt = multiAgentRuntime.getRolePrompt(roleName);
     var gitPrompt = await gitIntelligence.getGitPromptFragment(workspace);
     var memPrompt = memoryManager.getPromptFragment(sessionId);
-    var goalPrompt = goalTracker.getStatusReport(sessionId);
-    var activePlanCtx = planningManager.getActivePlansContext(sessionId);
     var browserPrompt = bc.getBrowserContextSummary();
 
     if (messages && messages.length > 0 && messages[0].role === 'system') {
@@ -297,9 +278,7 @@ export async function refreshIterationContext(messages, targetState, sessionCtx,
         '\n\n## ACTIVE EXECUTION CONTEXT\n' +
         rolePrompt + '\n\n' +
         (pinnedGoalPrompt ? pinnedGoalPrompt + '\n\n' : '') +
-        (activePlanCtx ? activePlanCtx + '\n\n' : '') +
         (browserPrompt ? browserPrompt + '\n\n' : '') +
-        goalPrompt + '\n\n' +
         gitPrompt + '\n\n' +
         memPrompt +
         (ledgerPrompt ? ('\n\n' + ledgerPrompt) : '');

@@ -65,6 +65,10 @@ async function executionOrder() {
   at.match(container.innerHTML, /Applied plan/);
   at.match(container.innerHTML, /\[x\] 1 Inspect/);
   at.match(ti.inputMarkup('update_plan', requested), /Requested plan/);
+  var incomplete = await run('update_plan', '- [x] 1 Inspect', 1);
+  at.equal(incomplete.success, false);
+  at.match(incomplete.message, /omitted/);
+  at.equal(rt.getCurrentPlan(id).rawPlan, requested);
   var next = requested.replace('[/] 2', '[x] 2').replace('[ ] 3', '[x] 3');
   ml.observe(ctx, 'mcp__lab__exercise', {}, { success: true }, 'exercise', false, true);
   at.equal((await run('update_plan', next, 1)).plan, next);
@@ -78,6 +82,12 @@ async function executionOrder() {
   ctx.approvedRevision = 99;
   at.equal((await run('update_plan', initial, 1)).success, false);
   at.equal(rt.getCurrentPlan(id).rawPlan, final);
+  ctx.approvedRevision = undefined;
+  await run('create_plan', '- [ ] 1 Check cleanup', 1);
+  var replacement = await run('update_plan', '- [x] 1 Check cleanup', 1);
+  at.equal(replacement.all_tasks_completed, true);
+  at.equal(pp.evaluate(ctx, id).items.length, 1);
+  at.equal(pp.evaluate(ctx, id).outstanding, 0);
 }
 
 function dynamicWork() {
@@ -87,7 +97,7 @@ function dynamicWork() {
   var report = eo.resolve(ctx, 'dynamic', review, 0, false);
   at.equal(report.outstanding, 0);
   at.equal(report.verification.executed, false);
-  at.equal(eo.correction(ctx, report), '');
+  at.equal(report.taskStatus, 'completed');
   ml.observe(ctx, 'run_terminal', { command: 'npm test' }, { success: false, exit_code: 1 }, 'failed-test', false, false);
   report = eo.resolve(ctx, 'dynamic', review, 0, false);
   at.equal(report.outstanding, 0);

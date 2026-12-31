@@ -10,6 +10,8 @@ import { EVENT_TYPES } from '../agents/config/constants.js';
 import * as toolRegistry from './toolRegistry.js';
 import { formatResult as formatToolResult } from './toolRegistry.js';
 import { buildToolContext, isMutationTool } from '../agents/prompt/toolContextBuilder.js';
+import * as inbox from '../manager/chats/inbox.js';
+import * as instructions from '../context/workspace/projectInstructions.js';
 import * as sc from './permissionScope.js';
 import * as modes from './permissionModes.js';
 import * as memoryManager from '../context/session/memoryManager.js';
@@ -264,7 +266,7 @@ async function consumeToolGenerator(generator, opts) {
         if (!event.subagentName && toolContext && toolContext.agentName && toolContext.agentType === 'subagent') {
           event.subagentName = toolContext.agentName;
         }
-        diffManager.storePatch(event);
+        diffManager.storePatch(event, toolContext?.workspace);
         if (createdDiffIds) createdDiffIds.push(event.id);
       }
 
@@ -278,6 +280,17 @@ async function consumeToolGenerator(generator, opts) {
         }
         if (!event.subagentName && toolContext && toolContext.agentName && toolContext.agentType === 'subagent') {
           event.subagentName = toolContext.agentName;
+        }
+      }
+
+      if (trackCheckpoints && event.type === 'tool_result' && Array.isArray(event.applied) && checkpointsCreated && isMutationTool(toolName)) {
+        for (var change of event.applied) {
+          if (!change?.checkpoint || !change.file) continue;
+          var checkpoint = { id: change.checkpoint, filePath: change.file, toolCallId: tcId, label: 'Refactor ' + change.file,
+            agentId: toolContext?.agentId || 'root', parentAgentId: toolContext?.parentAgentId || null,
+            parentSessionId: toolContext?.parentSessionId || null, isDir: false };
+          checkpointsCreated.push(checkpoint);
+          sendEvent({ type: 'checkpoints_created', checkpoints: [checkpoint] });
         }
       }
 
@@ -358,7 +371,14 @@ async function consumeToolGenerator(generator, opts) {
 /**
  * Executes a single tool call with permission gating, event streaming, verification, recovery, and tracing.
  */
-export async function executeSingleToolCall(workspace, sessionId, iteration, sendEvent, askPermission, userPrompt, history, sessionCtx, tc, index, signal) {
+export async function executeSingleToolCall(workspace, sessionId, iteration, dispatch, askPermission, userPrompt, history, sessionCtx, tc, index, signal) {
+  var decisionResult = {};
+  function sendEvent(event) {
+    if (event.type === EVENT_TYPES.TOOL_RESULT && event.toolCallId === tcId && decisionResult.permissionRecord) {
+      event.permissionRecord = decisionResult.permissionRecord;
+    }
+    return dispatch(event);
+  }
   var toolName = tc.function && tc.function.name;
   var rawArgs = tc.function ? tc.function.arguments : {};
   var args = rawArgs;
@@ -420,12 +440,10 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
   var originalTool = toolRegistry.get(toolName);
   var decision = policy(toolName, args);
   var approved = decision === 'allow';
-  var permissionPrompted = false;
   // Review the normalized hook once, after resolving the stored definition and arguments.
   var reviewHook = originalTool?.metadata?.category === 'hooks' && originalTool.metadata.rootOnly &&
     !(toolName === 'test_hook' && args.dryRun !== false) && decision !== 'deny';
   async function promptUser(input) {
-    permissionPrompted = true;
     try {
       if (agentState.getState(sessionId) !== 'waiting') {
         agentState.transitionWithTrace('waiting', sessionId, executionTrace);
@@ -436,6 +454,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     }
 
     approved = await requestApproval(toolName, input, tcId);
+    pr.attachPermissionRecord(decisionResult, { sessionId, toolCallId: tcId, toolName, args, approved });
     if (sessionCtx?.journal) {
       sessionCtx.journal.record('permission', { sessionId, tcId, toolName, approved });
       await sessionCtx.journal.flush();
@@ -471,7 +490,8 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       message: denial,
       error: denial
     };
-    pr.attachPermissionRecord(deniedResult, {
+    if (decisionResult.permissionRecord) deniedResult.permissionRecord = decisionResult.permissionRecord;
+    else pr.attachPermissionRecord(deniedResult, {
       sessionId: sessionId,
       toolCallId: tcId,
       toolName: toolName,
@@ -520,6 +540,10 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     dbg('[AGENT LOOP] Calling toolRegistry.execute for', toolName);
     var toolContext = buildToolContext(workspace, sessionId, signal, sessionCtx, sendEvent, askPermission);
     if (reviewHook) toolContext.reviewHook = reviewAutomation;
+    var guidance = toolRegistry.isMutation(toolName) && args.file_path ? await instructions.beforeChange(workspace, args.file_path, sessionCtx) : '';
+    if (guidance) throw new Error(guidance);
+    if (inbox.pending(sessionCtx?.instructionOwner || sessionId, sessionCtx?.childInstructions)) throw new Error('Action superseded by a user correction.');
+    toolContext.instructionSession = sessionCtx;
     var generator = toolRegistry.execute(toolName, args, toolContext);
     dbg('[AGENT LOOP] toolRegistry.execute returned generator');
     lastResult = await consumeToolGenerator(generator, {
@@ -538,6 +562,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
     var errOutcome = (signal && (signal.stopped || signal.aborted)) ? 'stopped' : 'failed';
     sendEvent({ type: EVENT_TYPES.TOOL_RESULT, tool: toolName, tool_name: toolName, args: args, success: false, outcomeStatus: errOutcome, message: err.message, toolCallId: tcId });
     lastResult = { success: false, outcomeStatus: errOutcome, message: err.message };
+    if (guidance || inbox.pending(sessionCtx?.instructionOwner || sessionId, sessionCtx?.childInstructions)) lastResult.rejected = true;
   } finally {
     dbg('[AGENT LOOP] Generator finally block for', toolName, 'lastResult:', lastResult ? (lastResult.success !== false ? 'success' : 'fail') : 'null');
     // Clean up diffs only if the operation was explicitly aborted/stopped
@@ -608,7 +633,7 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
       var obs = observationEngine.generateObservation(toolName, args, lastResult, Date.now() - startTime, sessionId);
       executionTrace.recordObservation(sessionId, obs);
 
-      if (!verification.verified && !reviewHook && !lastResult?.isMcpTool && !lastResult?.unknownOutcome && !lastResult?.browserAssertion &&
+      if (!verification.verified && !reviewHook && !lastResult?.isMcpTool && !lastResult?.unknownOutcome && !lastResult?.browserAssertion && !lastResult?.applied &&
           !lastResult?.serverReadiness && !lastResult?.hookBlocked && !lastResult?.rejected && !stopped()) {
         var actualErrorMsg = (lastResult && lastResult.success === false && (lastResult.error || lastResult.message))
           || (verification.issues && verification.issues.length ? verification.issues.join('; ') : '')
@@ -859,23 +884,18 @@ export async function executeSingleToolCall(workspace, sessionId, iteration, sen
   if (sessionCtx?.executionBudget?.fileStamps && lastResult.success === true && !signal?.stopped && !signal?.aborted &&
       /^(write_file|edit_file|patch_file|delete_file|create_folder|delete_folder|rename_file|move_file)$/.test(canonical)) {
     var observed = args.file_path || args.folder_path || args.path;
-    await we.capture(sessionCtx, workspace, observed);
+    await we.capture(sessionCtx, workspace, observed, canonical);
     lastResult.workspaceStamp = sessionCtx.executionBudget.fileStamps.get(observed);
+  }
+  if (Array.isArray(lastResult.applied) && isMutationTool(toolName)) {
+    for (var applied of lastResult.applied) await we.capture(sessionCtx, workspace, applied.file);
   }
   ml.observe(sessionCtx, toolName, args, lastResult, tcId, isMutationTool(toolName), verification?.verified, initialRevision);
 
   if (lastResult && typeof lastResult === 'object' && !lastResult.args && args && typeof args === 'object') {
     lastResult.args = args;
   }
-  if (permissionPrompted && lastResult && typeof lastResult === 'object') {
-    pr.attachPermissionRecord(lastResult, {
-      sessionId: sessionId,
-      toolCallId: tcId,
-      toolName: toolName,
-      args: args,
-      approved: approved
-    });
-  }
+  if (decisionResult.permissionRecord) lastResult.permissionRecord = decisionResult.permissionRecord;
 
   if (sessionCtx?.journal) {
     sessionCtx.journal.record('tool_result', { sessionId, iteration, tcId, toolName, args, result: lastResult });
