@@ -25,9 +25,15 @@ export function getCumulativeTranscript(state) {
 }
 
 export function applyTranscriptionResult(state, result) {
+  if (typeof result?.snapshot === 'string') {
+    state.partialText = result.snapshot;
+    return { text: result.snapshot, delta: '', isFinal: result.is_final };
+  }
   var content = result && Array.isArray(result.content) ? result.content[0] : null;
   var text = content ? String(content.text || content.transcript || '') : '';
 
+  // Foundry sometimes embeds a locale marker between English segments.
+  text = text.replace(/<en-US>\s*/gi, '');
   if (result && result.is_final) {
     var finalText = text.trim();
     if (finalText) {

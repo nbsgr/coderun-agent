@@ -338,11 +338,11 @@ async function verifyToolAndAgentRemediation(ctx) {
   ensureToolsRegistered();
 
   // 1. Verify find_in_files searches ~/.coderun/sandbox and fresh workspace files
-  var sandboxDir = ps.getCanonicalSandboxRoot();
+  var sandboxDir = fs.mkdtempSync(path.join(ctx.testDir, 'sandbox-107-'));
   var sandboxProbeFile = path.join(sandboxDir, 'probe_search_107.js');
-  fs.mkdirSync(sandboxDir, { recursive: true });
-  fs.writeFileSync(sandboxProbeFile, 'var uniqueToken107 = "SANDBOX_GREP_OK_107";\n', 'utf8');
+  ps.setCustomSandboxRoot(sandboxDir);
   try {
+    fs.writeFileSync(sandboxProbeFile, 'var uniqueToken107 = "SANDBOX_GREP_OK_107";\n', 'utf8');
     var sbSearchGen = findInFilesTool({ query: 'SANDBOX_GREP_OK_107', folder_path: '~/.coderun/sandbox' }, { workspace: ctx.testDir });
     var sbStep = await sbSearchGen.next();
     var sbResult = null;
@@ -359,6 +359,7 @@ async function verifyToolAndAgentRemediation(ctx) {
     var wsMatches = await sm.searchContent('UNINDEXED_GREP_107', freshWs);
     assert.strictEqual(wsMatches.length, 1, 'searchContent finds unindexed newly written workspace files');
   } finally {
+    ps.setCustomSandboxRoot(null);
     if (fs.existsSync(sandboxProbeFile)) fs.unlinkSync(sandboxProbeFile);
   }
 

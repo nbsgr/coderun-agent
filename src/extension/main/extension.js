@@ -15,7 +15,9 @@ import {
   initializeDictationOnStartup,
   disposeDictationRuntime
 } from '../manager/dictationManager.js';
+import { cancelPendingDictation } from '../manager/dictation/dictationCoordinator.js';
 import {
+  offerVoiceSetup,
   sendSttState,
   unloadSttRuntime
 } from '../manager/dictation/sttControlService.js';
@@ -88,6 +90,7 @@ export function shouldRecheckProviderHealth(e) {
 
 export async function activate(context) {
   console.log('[CODERUN] Activating extension...');
+  var newProfile = context.globalState?.keys?.().length === 0;
   activeExtensionContext = context;
   wm.initialize(context);
   mb.initialize(context);
@@ -274,20 +277,37 @@ export async function activate(context) {
     dictationPreloadTimer = null;
   }
   var startupCfg = config.getConfig();
-  if (startupCfg.enableStt === true && startupCfg.preloadDictationModel === true) {
+  if (newProfile && startupCfg.dictationEngine === 'tinyasr' && !startupCfg.enableStt && vscode.workspace.getConfiguration('coderun').inspect('enableStt')?.globalValue === undefined) {
+    offerVoiceSetup(context).catch(reportSetupFailure);
+  }
+  function onSttUnloaded() {
+    var latest = config.getConfig();
+    if (latest.enableStt && latest.preloadDictationModel && latest.dictationEngine === 'tinyasr') {
+      return initializeDictationOnStartup(context);
+    }
+  }
+  function refreshVoiceState() {
+    sendSttState(null, context);
+  }
+  function reportSetupFailure(error) {
+    vscode.window.showErrorMessage('CodeRun voice setup failed. Retry in Settings. ' + error.message);
+  }
+  if (startupCfg.dictationEngine === 'tinyasr' && startupCfg.enableStt === true && startupCfg.preloadDictationModel === true) {
     dictationPreloadTimer = setTimeout(function startDeferredDictationPreload() {
       dictationPreloadTimer = null;
       initializeDictationOnStartup(context).then(function onDictationPreload(res) {
         if (res && res.loaded) {
           console.log('[CODERUN] Speech recognition model preloaded into RAM (firstInstall=' + Boolean(res.firstInstall) + ').');
           sendSttState(null, context);
+        } else if (res?.reason === 'model_not_cached' && config.getConfig().enableStt && config.getConfig().dictationEngine === 'tinyasr') {
+          offerVoiceSetup(context).catch(reportSetupFailure);
         } else if (res && res.skipped) {
           console.debug('[CODERUN] Speech recognition preload skipped:', res.reason);
         }
       }).catch(function onDictationPreloadErr(dErr) {
         console.warn('[CODERUN] Background speech model setup skipped:', dErr ? dErr.message : dErr);
       });
-    }, 1200);
+    }, 0);
   }
 
   if (wsFolder) {
@@ -311,16 +331,15 @@ export async function activate(context) {
           invalidateHealthCache();
           checkProviderHealth(actWv, null, context, statusBarItem, { force: true });
         }
-        if (e.affectsConfiguration('coderun.enableStt') || e.affectsConfiguration('coderun.dictationModelPath') || e.affectsConfiguration('coderun.preloadDictationModel')) {
+        if (e.affectsConfiguration('coderun.dictationEngine') || e.affectsConfiguration('coderun.enableStt') || e.affectsConfiguration('coderun.dictationModelPath') || e.affectsConfiguration('coderun.preloadDictationModel')) {
           var latestSttCfg = config.getConfig();
-          if (latestSttCfg.enableStt !== true) {
+          if (latestSttCfg.enableStt !== true || e.affectsConfiguration('coderun.dictationEngine')) {
+            cancelPendingDictation();
             if (dictationPreloadTimer) {
               clearTimeout(dictationPreloadTimer);
               dictationPreloadTimer = null;
             }
-            unloadSttRuntime().finally(function onSttUnloaded() {
-              sendSttState(null, context);
-            });
+            unloadSttRuntime().then(onSttUnloaded).then(refreshVoiceState).catch(reportSetupFailure);
           } else {
             sendSttState(null, context);
             if (latestSttCfg.preloadDictationModel === true) {
@@ -359,6 +378,7 @@ export async function activate(context) {
 }
 
 export async function deactivate() {
+  cancelPendingDictation();
   await mb.flush();
   if (dictationPreloadTimer) {
     clearTimeout(dictationPreloadTimer);

@@ -98,6 +98,7 @@ export async function sendCurrentSettings(webview, extensionContext) {
       showThinking: cfg.showThinking,
       confirmDangerous: cfg.confirmDangerous,
       enableTools: cfg.enableTools !== false,
+      dictationEngine: globalCfg.dictationEngine,
       enableStt: globalCfg.enableStt === true,
       preloadDictationModel: globalCfg.preloadDictationModel === true,
       dictationModelPath: globalCfg.dictationModelPath || '',

@@ -24,6 +24,7 @@ import * as hh from '../../src/extension/manager/chats/hydrateChatHistoryFromSto
 import * as pb from '../../src/extension/agents/prompt/promptBuilder.js';
 import * as um from '../../src/UI/manager/tools/unifiedToolMediaRenderer.js';
 import * as mus from '../../src/UI/manager/media/mediaUriSanitizer.js';
+import * as mm from '../../src/extension/media/mediaManager.js';
 import * as mur from '../../src/extension/manager/media/mediaUriRewriter.js';
 import * as mdRenderer from '../../src/UI/manager/chats/markdownRenderer.js';
 import * as dma from '../../src/UI/manager/media/dashboardMediaActions.js';
@@ -426,7 +427,14 @@ export async function runChatDedupeAndHydrationTests(ctx) {
   assert.strictEqual(sanitizedShotConv[0].messages[0].result.media.filePath, 'media/shot_9.jpg');
 
   var mockWvu = { asWebviewUri: function mockAsWvu(u) { return 'https://file%2B.vscode-resource.vscode-cdn.net/' + u.fsPath.replace(/\\/g, '/'); } };
-  var rewrittenShot = mur.convertStoredConversationsToWebviewUris(mockWvu, [Object.assign({}, sanitizedShotConv[0])]);
+  var previousMediaRoot = mm.getDefaultMediaStoragePath();
+  var rewrittenShot;
+  try {
+    mm.setDefaultMediaStoragePath(path.join(os.tmpdir(), 'coderun-test-media'));
+    rewrittenShot = mur.convertStoredConversationsToWebviewUris(mockWvu, [Object.assign({}, sanitizedShotConv[0])]);
+  } finally {
+    mm.setDefaultMediaStoragePath(previousMediaRoot);
+  }
   assert.ok(rewrittenShot[0].messages[0].result.content.indexOf('https://file%2B.vscode-resource.vscode-cdn.net/') !== -1, 'Rewriter restores fresh webviewUri from relative media/<filename>');
 
   // Regression check: capturing error listener triggers CSP-safe requestMediaData fallback

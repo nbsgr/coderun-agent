@@ -3,6 +3,7 @@
 // Pure functions, traditional function declarations only.
 
 import * as path from 'node:path';
+import { selectedEngine } from './speechEngine.js';
 import * as dm from '../dictationManager.js';
 import * as cf from '../../agents/config/config.js';
 import * as sc from './sttControlService.js';
@@ -11,6 +12,12 @@ import * as wr from '../../controller/ipc/webviewResponder.js';
 // ==========================================
 // DICTATION SESSION COORDINATOR
 // ==========================================
+
+var requestVersion = 0;
+
+export function cancelPendingDictation() {
+  requestVersion++;
+}
 
 function isSttEnabledForRequest(options) {
   if (options && options.forceEnableStt === true) return true;
@@ -25,7 +32,9 @@ function isSttEnabledForRequest(options) {
 
 export async function startDictationCoordinator(message, webview, context, options) {
   options = options || {};
-  var langTag = (message && message.langTag) ? String(message.langTag) : 'en-US';
+  var version = ++requestVersion;
+  var engine = selectedEngine(options);
+  var langTag = message?.langTag;
   var startupStartedAt = Date.now();
   var readyLogged = false;
 
@@ -76,6 +85,7 @@ export async function startDictationCoordinator(message, webview, context, optio
       cacheDir: defaultCacheDir,
       loadIfReady: false,
       vscodeApi: options.vscodeApi,
+      engine: engine,
       sdkLoader: options.sdkLoader,
       onStatus: onDictationStatus,
       promptFn: options.promptFn,
@@ -85,6 +95,7 @@ export async function startDictationCoordinator(message, webview, context, optio
       allowDownload: options.allowDownload
     });
 
+    if (version !== requestVersion) return;
     if (!prep || !prep.ready) {
       wr.postWebviewMessage(webview, { type: 'dictationStatus', status: 'stopped' }, '[DICTATION]');
       if (prep && prep.reason !== 'download_declined') {
@@ -101,9 +112,11 @@ export async function startDictationCoordinator(message, webview, context, optio
       }
     }
 
+    if (version !== requestVersion || !isSttEnabledForRequest(options)) return;
     await dm.startDictationSession({
       cacheDir: prep.locations.cacheDir,
       modelPath: prep.locations.modelPath,
+      engine: engine,
       sdkLoader: options.sdkLoader,
       recorderFactory: options.recorderFactory,
       vscodeApi: options.vscodeApi,
@@ -121,6 +134,7 @@ export async function startDictationCoordinator(message, webview, context, optio
 }
 
 export async function stopDictationCoordinator(webview) {
+  cancelPendingDictation();
   if (!dm.isDictationActive()) {
     wr.postWebviewMessage(webview, { type: 'dictationStatus', status: 'stopped' }, '[DICTATION]');
     return;

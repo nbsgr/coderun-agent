@@ -2,6 +2,13 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.1.3] - 2026-12-31
+
+### Voice input and chat
+- Offer TinyASR as the default local speech engine with download progress, startup preloading and voice activity detection. Nemotron remains available on demand.
+- Start microphone dictation in English and remember the selected language. Choose Telugu or Hindi beside the microphone.
+- Keep the Act and Plan icons visible in the composer. Show a spinner while preparing execution reports and animate the dropdown.
+
 ## [2.1.2] - 2026-12-30
 
 ### Plan progress and verification

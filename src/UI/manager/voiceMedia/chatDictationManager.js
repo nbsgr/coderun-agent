@@ -4,6 +4,9 @@
 
 var activeDictationUi = {
   micBtn: null,
+  languagePicker: null,
+  language: 'en',
+  engine: 'tinyasr',
   input: null,
   statusEl: null,
   onTextChanged: null,
@@ -24,11 +27,46 @@ function getVscodeApi() {
   return null;
 }
 
+var languages = { en: 'English', te: 'Telugu', hi: 'Hindi' };
+var languageKey = 'coderun.dictationLanguage';
+
+function savedLanguage() {
+  try {
+    var value = globalThis.localStorage?.getItem?.(languageKey);
+    if (value != null) return Object.hasOwn(languages, value) ? value : 'en';
+  } catch (error) {
+    console.debug('[DICTATION] Language preference unavailable:', error.message);
+  }
+  return activeDictationUi.language;
+}
+
+function changeLanguage() {
+  var picker = activeDictationUi.languagePicker;
+  if (!picker || picker.disabled || !Object.hasOwn(languages, picker.value)) return;
+  activeDictationUi.language = picker.value;
+  try {
+    globalThis.localStorage?.setItem?.(languageKey, picker.value);
+  } catch (error) {
+    console.debug('[DICTATION] Language preference not saved:', error.message);
+  }
+  updateMicButtonState(activeDictationUi.status);
+  activeDictationUi.input?.focus?.();
+}
+
 function updateMicButtonState(status) {
   var btn = activeDictationUi.micBtn;
   var statusEl = activeDictationUi.statusEl;
   var statusText = '';
   var isEnabled = Boolean(activeDictationUi.enabled);
+  var tiny = activeDictationUi.engine === 'tinyasr';
+  var language = tiny ? languages[activeDictationUi.language] : 'English';
+  var picker = activeDictationUi.languagePicker;
+  if (picker) {
+    picker.hidden = !isEnabled || !tiny;
+    picker.disabled = picker.hidden || (status !== 'stopped' && status !== 'error');
+    picker.value = activeDictationUi.language;
+    picker.title = picker.disabled ? 'Stop dictation to change language' : 'Dictation language';
+  }
 
   if (btn) {
     btn.classList.remove(
@@ -52,27 +90,27 @@ function updateMicButtonState(status) {
         btn.setAttribute('aria-label', 'Cancel voice dictation startup');
       } else if (status === 'listening') {
         btn.classList.add('cr-mic-btn--listening');
-        btn.title = 'Listening in English (on-device)... (click to stop)';
-        btn.setAttribute('aria-label', 'Stop English voice dictation');
+        btn.title = 'Listening · ' + language + ' (click to stop)';
+        btn.setAttribute('aria-label', 'Stop dictation · ' + language);
       } else if (status === 'recognizing') {
         btn.classList.add('cr-mic-btn--recognizing');
         btn.title = 'Recognizing speech (on-device)... (click to stop)';
-        btn.setAttribute('aria-label', 'Stop English voice dictation');
+        btn.setAttribute('aria-label', 'Stop dictation · ' + language);
       } else if (status === 'stopping') {
         btn.classList.add('cr-mic-btn--stopping');
         btn.title = 'Stopping dictation...';
         btn.setAttribute('aria-label', 'Dictation is stopping');
       } else {
-        btn.title = 'Voice dictation in English (on-device Nemotron 3.5 ASR — uses RAM & CPU/GPU)';
-        btn.setAttribute('aria-label', 'Start English voice dictation');
+        btn.title = 'Start on-device voice dictation (uses RAM and CPU/GPU)';
+        btn.setAttribute('aria-label', 'Start dictation · ' + language);
       }
     }
   }
 
   if (isEnabled) {
-    if (status === 'loading') statusText = 'Loading Nemotron...';
-    else if (status === 'listening') statusText = 'Listening in English';
-    else if (status === 'recognizing') statusText = 'Recognizing speech...';
+    if (status === 'loading') statusText = 'Preparing voice input...';
+    else if (status === 'listening') statusText = 'Listening · ' + language;
+    else if (status === 'recognizing') statusText = 'Recognizing · ' + language;
     else if (status === 'stopping') statusText = 'Stopping dictation...';
     else if (status === 'error') statusText = 'Dictation error';
   }
@@ -96,7 +134,13 @@ function applyTranscriptText(text) {
   }
 }
 
-export function registerDictationUI(micBtn, input, onTextChanged, statusEl) {
+export function registerDictationUI(micBtn, input, onTextChanged, statusEl, languagePicker) {
+  if (activeDictationUi.languagePicker) activeDictationUi.languagePicker.onchange = null;
+  activeDictationUi.languagePicker = languagePicker || null;
+  if (languagePicker) {
+    activeDictationUi.language = savedLanguage();
+    languagePicker.onchange = changeLanguage;
+  }
   if (activeDictationUi.input !== input) {
     activeDictationUi.prefixText = '';
   }
@@ -107,7 +151,8 @@ export function registerDictationUI(micBtn, input, onTextChanged, statusEl) {
   updateMicButtonState(activeDictationUi.status);
 }
 
-export function setDictationEnabled(enabled) {
+export function setDictationEnabled(enabled, engine) {
+  if (engine) activeDictationUi.engine = engine;
   activeDictationUi.enabled = Boolean(enabled);
   if (!activeDictationUi.enabled) {
     activeDictationUi.status = 'stopped';
@@ -170,7 +215,7 @@ export function toggleDictation() {
   }
   api.postMessage({
     command: 'startDictation',
-    langTag: 'en-US'
+    langTag: activeDictationUi.engine === 'tinyasr' ? activeDictationUi.language : 'en-US'
   });
 }
 
@@ -179,7 +224,7 @@ export function handleDictationMessage(message) {
   var msgType = message.type || message.id;
 
   if (msgType === 'sttState') {
-    setDictationEnabled(message.enabled === true);
+    setDictationEnabled(message.enabled === true, message.engine);
     return;
   }
   if (msgType === 'dictationStatus') {
@@ -199,12 +244,12 @@ export function handleDictationMessage(message) {
     if (activeDictationUi.status === 'stopping' || activeDictationUi.suppressFinalCommit) return;
     applyTranscriptText(message.text || '');
   } else if (msgType === 'dictationFinal') {
-    var shouldCommitFinal = !activeDictationUi.suppressFinalCommit && activeDictationUi.status !== 'stopping';
+    var shouldCommitFinal = !activeDictationUi.suppressFinalCommit && activeDictationUi.enabled;
     activeDictationUi.suppressFinalCommit = false;
-    activeDictationUi.prefixText = '';
     if (shouldCommitFinal && typeof message.text === 'string' && message.text.length > 0) {
       applyTranscriptText(message.text);
     }
+    activeDictationUi.prefixText = '';
     activeDictationUi.status = 'stopped';
     updateMicButtonState('stopped');
     if (activeDictationUi.input) {

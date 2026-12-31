@@ -70,6 +70,51 @@ function reportLayout() {
   }
 }
 
+function liveReport() {
+  var savedDocument = globalThis.document;
+  var savedWindow = globalThis.window;
+  var savedStorage = globalThis.localStorage;
+  function getItem() { return null; }
+  function noop() {}
+  try {
+    globalThis.window = { VSCODE_API: {} };
+    globalThis.localStorage = { getItem };
+    globalThis.document = { createElement: en.createVmMockElement };
+    var body = en.createVmMockElement('div');
+    var chat = { convId: 'report', S: { botBody: body, isStreaming: true, fullThinking: 'complete' }, onStreamEnd: noop };
+    var status = { type: 'agent_status', status: 'preparing_report', sessionId: 'report' };
+    se.handleActiveChatStream(chat, { ...status, sessionId: 'other' });
+    at.equal(body.children.length, 0);
+    se.handleActiveChatStream(chat, status);
+    se.handleActiveChatStream(chat, status);
+    at.equal(body.children.length, 1);
+    at.ok(body.querySelector('.cr-report-loading').querySelector('.cr-report-spinner'));
+    var evidence = { toolCalls: [{ name: 'read_file', status: 'passed' }] };
+    se.handleActiveChatStream(chat, { type: 'stream_end', sessionId: 'report', completionEvidence: evidence });
+    at.equal(body.querySelector('.cr-report-loading'), null);
+    at.ok(body.querySelector('.cr-report-live'));
+    at.equal(body.querySelector('.cr-execution-report').open, false);
+    at.equal(body.children.length, 1);
+    var history = en.createVmMockElement('div');
+    er.render(history, evidence);
+    at.equal(history.querySelector('.cr-report-live'), null);
+    at.equal(history.querySelector('.cr-report-spinner'), null);
+    var interrupted = en.createVmMockElement('div');
+    chat.S.botBody = interrupted;
+    chat.S.isStreaming = true;
+    se.handleActiveChatStream(chat, status);
+    se.setStreaming(chat, false);
+    at.equal(interrupted.children.length, 0);
+    er.prepare(interrupted);
+    er.render(interrupted, null);
+    at.equal(interrupted.children.length, 0);
+  } finally {
+    globalThis.document = savedDocument;
+    globalThis.window = savedWindow;
+    globalThis.localStorage = savedStorage;
+  }
+}
+
 function intermediateErrors() {
   var body = en.createVmMockElement('div');
   var chat = { convId: 'tour', S: { isStreaming: true, runId: 'current', botBody: body } };
@@ -118,6 +163,7 @@ async function verifiedAbsence() {
   }
 }
 
+ts.test('live report replaces a single scoped spinner and skips animation in history', liveReport);
 ts.test('execution report groups blockers, checks, checklist and usage once', reportLayout);
 ts.test('recoverable host errors leave active chat controls alone', intermediateErrors);
 ts.test('trace merge drops host methods without losing data', traceSnapshot);

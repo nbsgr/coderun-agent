@@ -148,8 +148,10 @@ function buildShell() {
               '<div class="cr-input-group"><label>TTS Voice Name (Optional)</label><input type="text" id="cfgTtsVoice" value="" placeholder="System default voice"></div>' +
               '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgEnableStt"> Enable Voice Input (On-Device STT)</label></div>' +
               '<div id="cfgSttDetails" class="cr-stt-config-card">' +
-                '<div class="cr-stt-resource-note">Runs offline on-device using <strong>Nemotron 3.5 ASR</strong> (~600 MB disk download with your consent). Keeping STT active uses local RAM and CPU/GPU resources.</div>' +
-                '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgPreloadStt"> Preload STT model into RAM at startup</label></div>' +
+                '<label for="cfgDictationEngine">Speech recognition engine</label>' +
+                '<select id="cfgDictationEngine"><option value="tinyasr">TinyASR (default)</option><option value="nemotron">Nemotron 3.5 ASR</option></select>' +
+                '<div id="cfgSpeechNote" class="cr-stt-resource-note"></div>' +
+                '<div class="cr-input-group cr-checkbox"><label><input type="checkbox" id="cfgPreloadStt"> Load TinyASR into RAM at startup</label></div>' +
                 '<div class="cr-stt-status-row">' +
                   '<span id="cfgSttStatusText" class="cr-stt-status-text">Disabled (Not in RAM)</span>' +
                   '<button type="button" id="cfgPrepareSttBtn" class="cr-stt-action-btn">Download Speech Model...</button>' +
@@ -658,6 +660,8 @@ function initUI() {
 
   document.getElementById("saveSettingsBtn").onclick = ps.handleSaveSettingsClick;
 
+  var engineEl = document.getElementById("cfgDictationEngine");
+  if (engineEl) engineEl.onchange = ps.handleCfgEnableSttChange;
   var cfgEnableSttEl = document.getElementById("cfgEnableStt");
   if (cfgEnableSttEl) {
     cfgEnableSttEl.onchange = ps.handleCfgEnableSttChange;

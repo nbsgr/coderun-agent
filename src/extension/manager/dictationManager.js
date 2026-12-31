@@ -6,9 +6,10 @@ export {
 
 export {
   DICTATION_INSTALL_INIT_KEY,
-  resolveDictationLocations,
-  isDictationModelLoaded
+  resolveDictationLocations
 } from './dictation/foundryModelManager.js';
+
+export { isDictationModelLoaded } from './dictation/speechEngine.js';
 
 export {
   startDictationSession,

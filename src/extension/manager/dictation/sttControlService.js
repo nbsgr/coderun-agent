@@ -5,6 +5,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { tinyStartupInfo } from './tinyRuntime.js';
+import { tinyCached } from './tinyAssets.js';
 import * as cf from '../../agents/config/config.js';
 import * as av from '../../main/agentview-manager.js';
 import * as dm from '../dictationManager.js';
@@ -36,12 +38,13 @@ function findCachedInferenceManifest(dirPath, depthRemaining) {
 }
 
 // Check on-disk cache existence cleanly without launching Foundry SDK runtime into RAM
-export function isSttModelCachedOnDisk(extensionContext, configuredPath) {
+export function isSttModelCachedOnDisk(extensionContext, configuredPath, engine) {
   try {
     var storagePath = extensionContext && extensionContext.globalStorageUri && extensionContext.globalStorageUri.fsPath
       ? path.join(extensionContext.globalStorageUri.fsPath, 'dictation-models')
       : '';
     var locations = dm.resolveDictationLocations(storagePath, configuredPath !== undefined ? configuredPath : undefined, vscode);
+    if (engine === 'tinyasr') return Boolean(locations.cacheDir && tinyCached(path.join(locations.cacheDir, 'tinyasr')));
     if (locations.modelPath && fs.existsSync(path.join(locations.modelPath, 'inference_model.json'))) {
       return true;
     }
@@ -59,9 +62,12 @@ export function getSttSettingsState(extensionContext) {
   var enabled = cfg.enableStt === true;
   var preload = cfg.preloadDictationModel === true;
   var modelPath = cfg.dictationModelPath || '';
-  var modelLoaded = dm.isDictationModelLoaded();
-  var modelCached = modelLoaded || isSttModelCachedOnDisk(extensionContext, modelPath);
+  var engine = cfg.dictationEngine || 'tinyasr';
+  var modelLoaded = dm.isDictationModelLoaded(engine);
+  var modelCached = modelLoaded || isSttModelCachedOnDisk(extensionContext, modelPath, engine);
   return {
+    engine: engine,
+    languages: engine === 'tinyasr' ? tinyStartupInfo()?.languages : undefined,
     enabled: enabled,
     preload: preload,
     modelPath: modelPath,
@@ -75,6 +81,8 @@ export function sendSttState(webview, extensionContext) {
   var state = getSttSettingsState(extensionContext);
   var payload = {
     type: 'sttState',
+    engine: state.engine,
+    languages: state.languages,
     enabled: state.enabled,
     preload: state.preload,
     modelPath: state.modelPath,
@@ -122,6 +130,30 @@ export async function toggleSttSetting(message, webview, extensionContext) {
   }
 }
 
+// Offer setup once, without starting the recorder or blocking activation.
+export async function offerVoiceSetup(context, options = {}) {
+  var state = context.globalState;
+  var key = 'coderun.voiceSetupOffered';
+  if (!state?.get || !state.update || state.get(key) || !context.globalStorageUri?.fsPath) return;
+  await state.update(key, true);
+  var result = await dm.prepareDictationModelInteractive({
+    ...options,
+    firstUse: true,
+    cacheDir: path.join(context.globalStorageUri.fsPath, 'dictation-models')
+  });
+  if (!result.ready) return result;
+  var api = options.vscodeApi || vscode;
+  try {
+    await api.workspace.getConfiguration('coderun').update('enableStt', true, api.ConfigurationTarget.Global);
+    cf.invalidateCache();
+  } finally {
+    var cfg = api.workspace.getConfiguration('coderun');
+    if (!cfg.get('preloadDictationModel', true) || cfg.get('dictationEngine', 'tinyasr') === 'nemotron' || !cfg.get('enableStt', false)) await unloadSttRuntime();
+    sendSttState(null, context);
+  }
+  return result;
+}
+
 // Explicit user-triggered download & folder consent from Settings UI
 export async function prepareSttModelWithConsent(webview, extensionContext, options) {
   options = options || {};
@@ -131,9 +163,13 @@ export async function prepareSttModelWithConsent(webview, extensionContext, opti
     return { ready: false, reason: 'no_storage_uri' };
   }
   try {
+    if (options.engine === 'tinyasr' || options.engine === 'nemotron') {
+      await cf.updateSettings({ dictationEngine: options.engine, enableStt: true }, vscode.ConfigurationTarget.Global);
+    }
     var defaultCacheDir = path.join(storagePath, 'dictation-models');
     var prep = await dm.prepareDictationModelInteractive({
       cacheDir: defaultCacheDir,
+      engine: options.engine,
       vscodeApi: options.vscodeApi || vscode,
       sdkLoader: options.sdkLoader,
       promptFn: options.promptFn,

@@ -656,6 +656,7 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
     console.debug('[AGENT LOOP] Max iterations trace save skipped:', maxTraceErr ? maxTraceErr.message : maxTraceErr);
   }
 
+  sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'preparing_report', sessionId });
   var exhausted = eo.resolve(sessionCtx, sessionId, eo.evaluateReview(sessionCtx), sessionCtx.modifiedTargets?.size || 0, wm.planning(sessionId));
   exhausted.requests = sessionCtx.executionBudget.requests;
   exhausted.tokens = sessionCtx.executionBudget.tokens;

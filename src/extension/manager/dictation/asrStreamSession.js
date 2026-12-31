@@ -4,6 +4,8 @@
 
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
+import { selectedEngine, loadSpeechModel } from './speechEngine.js';
+import { disposeTinyRuntime } from './tinyRuntime.js';
 import * as ts from './transcriptState.js';
 import * as fm from './foundryModelManager.js';
 
@@ -84,7 +86,13 @@ function handleSessionFailure(state, error) {
 }
 
 function enqueueAudioChunk(state, session, chunk) {
+  state.queuedBytes += chunk.byteLength;
+  if (state.queuedBytes > MAX_PENDING_AUDIO_BYTES) {
+    handleSessionFailure(state, new Error('Speech recognition cannot keep up with microphone input.'));
+    return;
+  }
   var appendPromise = state.appendChain.then(function appendAudioChunk() {
+    state.queuedBytes -= chunk.byteLength;
     if (state.failure || state.session !== session) return;
     return session.append(chunk);
   });
@@ -113,7 +121,7 @@ function handleAudioSamples(state, error, samples) {
 
   try {
     var chunk = copyPcmChunk(samples);
-    if (state.session) {
+    if (state.consumePromise) {
       enqueueAudioChunk(state, state.session, chunk);
       return;
     }
@@ -129,7 +137,7 @@ function handleAudioSamples(state, error, samples) {
 
 function cumulativeTextFromResult(state, result) {
   var update = ts.applyTranscriptionResult(state.transcript, result);
-  if (update.text) {
+  if (update.text || result?.snapshot === '') {
     state.onPartial(update.text, update.delta);
     state.onStatus(update.isFinal ? 'listening' : 'recognizing');
   }
@@ -156,12 +164,13 @@ function appendPendingAudio(state, session) {
 }
 
 async function openTranscriptionSession(state) {
-  var model = await fm.ensureFoundryModel(state.cacheDir, state.modelPath, state.onStatus, {
-    allowDownload: true,
+  var model = await loadSpeechModel(state.cacheDir, state.modelPath, state.onStatus, {
+    allowDownload: false,
+    engine: state.engine,
     sdkLoader: state.sdkLoader
   });
   if (state.failure || (state.captureStopped && state.pendingChunks.length === 0)) return;
-  if (!model) throw new Error('Nemotron speech recognition model could not be loaded.');
+  if (!model) throw new Error('Local speech recognition model could not be loaded.');
 
   var audioClient = model.createAudioClient();
   state.audioClient = audioClient;
@@ -212,6 +221,11 @@ async function finishSession(state) {
   }
 }
 
+function sessionLanguage(options) {
+  if (options.engine === 'nemotron') return 'en-US';
+  return ['te', 'hi', 'en'].includes(options.langTag) ? options.langTag : 'auto';
+}
+
 async function beginDictationSession(options) {
   var recorder = options.recorderFactory
     ? options.recorderFactory()
@@ -224,10 +238,11 @@ async function beginDictationSession(options) {
   }
   var state = {
     recorder: recorder,
+    engine: options.engine,
     cacheDir: effectiveCacheDir,
     modelPath: effectiveModelPath,
     sdkLoader: options.sdkLoader || null,
-    language: String(options.langTag || 'en-US').replace(/^</, '').replace(/>$/, ''),
+    language: sessionLanguage(options),
     onStatus: options.onStatus,
     onPartial: options.onPartial,
     onFinal: options.onFinal,
@@ -235,6 +250,7 @@ async function beginDictationSession(options) {
     transcript: ts.createTranscriptState(),
     pendingChunks: [],
     pendingAudioBytes: 0,
+    queuedBytes: 0,
     appendChain: Promise.resolve(),
     openPromise: null,
     consumePromise: null,
@@ -286,6 +302,7 @@ export async function startDictationSession(options) {
     if (activeSession) await stopDictationSession();
     return await beginDictationSession({
       cacheDir: cacheDir,
+      engine: selectedEngine(options),
       modelPath: options.modelPath,
       sdkLoader: options.sdkLoader,
       recorderFactory: options.recorderFactory,
@@ -338,5 +355,6 @@ export async function disposeDictationRuntime() {
     }
   }
   await stopDictationSession();
+  await disposeTinyRuntime();
   await fm.disposeFoundryRuntime();
 }

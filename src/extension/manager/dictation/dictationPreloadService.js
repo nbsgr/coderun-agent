@@ -5,6 +5,8 @@
 import * as vscode from 'vscode';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { runtimeVersion } from './tinyRuntime.js';
+import * as engine from './speechEngine.js';
 import * as fm from './foundryModelManager.js';
 
 // ==========================================
@@ -14,7 +16,8 @@ import * as fm from './foundryModelManager.js';
 function quietStatusNoop() {}
 
 async function promptDownloadChoice(vscodeApi, options) {
-  var message = 'CodeRun Voice Input (STT) uses the offline on-device Nemotron 3.5 ASR model (~600 MB disk download). Running this model locally uses RAM and CPU/GPU resources while active. Download now?';
+  var message = 'CodeRun Voice Input uses ' + engine.modelDescription(options) + '. Speech stays on-device and uses RAM and CPU/GPU resources. Download now?';
+  if (options?.firstUse) message = 'Enable optional offline voice input in CodeRun? ' + message + ' The microphone starts only when you request dictation.';
   var buttons = ['Download (Default)', 'Choose Folder & Download', 'Not Now'];
   if (options && typeof options.promptFn === 'function') {
     return await options.promptFn(message, buttons);
@@ -31,7 +34,7 @@ async function promptFolderSelection(defaultCacheDir, vscodeApi, options) {
     canSelectFiles: false,
     canSelectMany: false,
     openLabel: 'Select Speech Model Folder',
-    title: 'Choose Folder for Nemotron 3.5 Speech Model'
+    title: 'Choose Folder for Speech Model'
   };
   if (defaultCacheDir && fs.existsSync(defaultCacheDir) && vscodeApi && vscodeApi.Uri && typeof vscodeApi.Uri.file === 'function') {
     dialogOptions.defaultUri = vscodeApi.Uri.file(defaultCacheDir);
@@ -63,7 +66,7 @@ async function persistConfiguredModelPath(folderPath, vscodeApi, options) {
 
 export async function requestDownloadPermissionAndFolder(defaultCacheDir, currentCustomPath, vscodeApi, options) {
   var choice = await promptDownloadChoice(vscodeApi, options);
-  if (!choice || choice === 'Not Now') {
+  if (choice !== 'Download (Default)' && choice !== 'Choose Folder & Download') {
     return {
       approved: false,
       choice: choice || 'Not Now',
@@ -106,7 +109,7 @@ async function runWithDownloadProgress(vscodeApi, options, taskFn) {
     : 15;
   var progressOptions = {
     location: progressLocation,
-    title: 'Downloading Nemotron 3.5 speech recognition model (~600 MB)...',
+    title: 'Downloading ' + engine.modelDescription(options),
     cancellable: false
   };
   if (options && typeof options.progressFn === 'function') {
@@ -118,29 +121,44 @@ async function runWithDownloadProgress(vscodeApi, options, taskFn) {
   return await taskFn();
 }
 
-export async function prepareDictationModelInteractive(options) {
-  options = options || {};
+var preparations = new Map();
+
+export async function prepareDictationModelInteractive(options = {}) {
+  var engineId = engine.selectedEngine(options);
+  var key = JSON.stringify([engineId, options.cacheDir, options.modelPath, options.allowDownload !== false, options.loadIfReady !== false, Boolean(options.firstUse)]);
+  if (preparations.has(key)) return preparations.get(key);
+  var task = prepareModel({ ...options, engine: engineId });
+  preparations.set(key, task);
+  try {
+    return await task;
+  } finally {
+    preparations.delete(key);
+  }
+}
+
+async function prepareModel(options) {
   var vscodeApi = options.vscodeApi || vscode;
   var defaultCacheDir = options.cacheDir ? path.resolve(String(options.cacheDir)) : '';
   if (!defaultCacheDir) throw new Error('Dictation requires the extension global storage directory.');
 
   var onStatus = typeof options.onStatus === 'function' ? options.onStatus : quietStatusNoop;
   var locations = fm.resolveDictationLocations(defaultCacheDir, options.modelPath, vscodeApi);
-  var availability = await fm.checkDictationModelAvailable(locations.cacheDir, locations.modelPath, options);
+  var availability = await engine.checkSpeechModel(locations.cacheDir, locations.modelPath, options);
 
-  if (availability.available) {
+  if (availability.available && !options.firstUse) {
     if (options.loadIfReady === false) {
       return {
         ready: true,
-        loaded: fm.isDictationModelLoaded(),
+        loaded: engine.isDictationModelLoaded(options.engine),
         downloaded: false,
         reason: 'cached_ready',
         locations: locations,
         model: availability.model
       };
     }
-    var existingModel = await fm.ensureFoundryModel(locations.cacheDir, locations.modelPath, onStatus, {
+    var existingModel = await engine.loadSpeechModel(locations.cacheDir, locations.modelPath, onStatus, {
       allowDownload: false,
+      engine: options.engine,
       sdkLoader: options.sdkLoader
     });
     return {
@@ -177,9 +195,12 @@ export async function prepareDictationModelInteractive(options) {
     };
   }
 
-  async function performDownloadTask() {
-    return await fm.ensureFoundryModel(consent.locations.cacheDir, consent.locations.modelPath, onStatus, {
+  async function performDownloadTask(progress) {
+    return await engine.loadSpeechModel(consent.locations.cacheDir, consent.locations.modelPath, onStatus, {
       allowDownload: true,
+      progress: progress,
+      fetchAssetUrl: options.fetchAssetUrl,
+      engine: options.engine,
       sdkLoader: options.sdkLoader
     });
   }
@@ -206,7 +227,7 @@ async function markDictationPromptInitialized(context) {
 }
 
 export async function initializeDictationOnStartup(context, options) {
-  options = options || {};
+  options = { ...options, engine: engine.selectedEngine(options || {}) };
   var vscodeApi = options.vscodeApi || vscode;
   var cfg = (vscodeApi && vscodeApi.workspace && typeof vscodeApi.workspace.getConfiguration === 'function')
     ? vscodeApi.workspace.getConfiguration('coderun')
@@ -219,9 +240,13 @@ export async function initializeDictationOnStartup(context, options) {
     return { loaded: false, skipped: true, reason: 'stt_disabled' };
   }
 
+  if (options.engine === 'nemotron') {
+    return { loaded: false, skipped: true, reason: 'on_demand_only' };
+  }
+
   var preloadEnabled = options.forcePreload === true
     ? true
-    : (cfg && typeof cfg.get === 'function' ? cfg.get('preloadDictationModel', false) === true : false);
+    : (cfg && typeof cfg.get === 'function' ? cfg.get('preloadDictationModel', true) === true : true);
 
   if (!preloadEnabled) {
     return { loaded: false, skipped: true, reason: 'preload_disabled' };
@@ -243,10 +268,13 @@ export async function initializeDictationOnStartup(context, options) {
   var onStatus = typeof options.onStatus === 'function' ? options.onStatus : quietStatusNoop;
   var locations = fm.resolveDictationLocations(defaultCacheDir, options.modelPath, vscodeApi);
 
-  var availability = await fm.checkDictationModelAvailable(locations.cacheDir, locations.modelPath, options);
+  var version = runtimeVersion();
+  var availability = await engine.checkSpeechModel(locations.cacheDir, locations.modelPath, options);
+  if (version !== runtimeVersion()) return { loaded: false, skipped: true, reason: 'settings_changed' };
   if (availability.available) {
-    var cachedModel = await fm.ensureFoundryModel(locations.cacheDir, locations.modelPath, onStatus, {
+    var cachedModel = await engine.loadSpeechModel(locations.cacheDir, locations.modelPath, onStatus, {
       allowDownload: false,
+      engine: options.engine,
       sdkLoader: options.sdkLoader
     });
     if (isFirstInstall && cachedModel) {
@@ -257,7 +285,7 @@ export async function initializeDictationOnStartup(context, options) {
       skipped: !cachedModel,
       firstInstall: isFirstInstall,
       downloaded: false,
-      fromPath: Boolean(locations.modelPath),
+      fromPath: Boolean(locations.customCachePath),
       cacheDir: locations.cacheDir
     };
   }
@@ -284,6 +312,7 @@ export async function initializeDictationOnStartup(context, options) {
     cacheDir: defaultCacheDir,
     modelPath: options.modelPath,
     vscodeApi: vscodeApi,
+    engine: options.engine,
     sdkLoader: options.sdkLoader,
     onStatus: onStatus,
     promptFn: options.promptFn,

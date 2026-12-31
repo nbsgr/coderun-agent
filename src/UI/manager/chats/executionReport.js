@@ -107,8 +107,28 @@ function renderUsageSection(details, evidence) {
   }
 }
 
+// The preparation row belongs to a single live reply. Never persist it.
+export function prepare(body) {
+  if (!body || body.querySelector('.cr-report-loading') || body.querySelector('.cr-execution-report')) return;
+  var row = add(body, 'div', 'loading');
+  row.dataset.started = String(Date.now());
+  row.setAttribute('role', 'status');
+  row.setAttribute('aria-busy', 'true');
+  add(row, 'span', 'spinner').setAttribute('aria-hidden', 'true');
+  add(row, 'span', 'title', 'Preparing execution report…');
+}
+
+export function clearPreparation(body) {
+  var row = body?.querySelector?.('.cr-report-loading');
+  if (!row) return 0;
+  var elapsed = Date.now() - Number(row.dataset.started);
+  row.remove();
+  return elapsed;
+}
+
 // Render the execution report for every agent loop without overall verification failure badges.
 export function render(body, evidence, responses, options) {
+  var elapsed = clearPreparation(body);
   if (!body || !evidence || body.querySelector('.cr-execution-report')) return;
   var toolCalls = resolveToolCalls(evidence, options);
   var details = document.createElement('details');
@@ -117,6 +137,16 @@ export function render(body, evidence, responses, options) {
   add(title, 'span', 'title', 'Execution report');
   var toolCountText = toolCalls.length === 1 ? '1 tool' : count(toolCalls.length) + ' tools';
   add(title, 'span', 'badge cr-report-neutral', toolCountText);
+  if (options?.live) {
+    // Fast commits can finish before the first paint. Complete the spinner
+    // visually without delaying the report, saving, or the next turn.
+    details.className += ' cr-report-live';
+    var remaining = Math.max(0, 360 - elapsed);
+    if (remaining) {
+      details.style.setProperty?.('--cr-report-wait', remaining + 'ms');
+      add(title, 'span', 'spinner').setAttribute('aria-hidden', 'true');
+    }
+  }
   if (evidence.limitReason) {
     add(details, 'div', 'issue', evidence.limitReason);
   }

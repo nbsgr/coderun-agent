@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { selectedEngine, loadSpeechModel, checkSpeechModel } from './speechEngine.js';
 import * as fm from './foundryModelManager.js';
 import * as wr from '../../controller/ipc/webviewResponder.js';
 
@@ -36,7 +37,9 @@ export async function handleTranscription(ctx) {
   try {
     var storage = path.join(ctx.context.globalStorageUri.fsPath, 'dictation-models');
     var locations = fm.resolveDictationLocations(storage);
-    var model = await fm.ensureFoundryModel(locations.cacheDir, locations.modelPath, ignoreStatus, { allowDownload: false });
+    var options = { engine: selectedEngine(), allowDownload: false };
+    var availability = await checkSpeechModel(locations.cacheDir, locations.modelPath, options);
+    var model = availability.available && await loadSpeechModel(locations.cacheDir, locations.modelPath, ignoreStatus, options);
     if (!model) throw new Error('Install the local dictation model first.');
     response.text = await transcribe(model, ctx.message.audio);
   } catch (error) {

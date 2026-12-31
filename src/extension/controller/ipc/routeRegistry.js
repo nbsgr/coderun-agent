@@ -309,7 +309,7 @@ function routeToggleStt(ctx) {
 }
 
 function routePrepareSttModel(ctx) {
-  dt.handlePrepareSttModel(ctx.webview, ctx.context);
+  return dt.handlePrepareSttModel(ctx.webview, ctx.context, { engine: ctx.message.engine });
 }
 
 function routeGetTtsState(ctx) {

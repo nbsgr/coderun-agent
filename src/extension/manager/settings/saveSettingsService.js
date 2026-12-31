@@ -31,6 +31,9 @@ function extractSettingsPatch(incoming) {
       patch[key] = incoming[key];
     }
   }
+  if (incoming.dictationEngine === 'nemotron' || incoming.dictationEngine === 'tinyasr') {
+    patch.dictationEngine = incoming.dictationEngine;
+  }
   return patch;
 }
 
@@ -129,7 +132,7 @@ export async function saveSettings(message, webview, extensionContext, statusBar
       await sc.unloadSttRuntime();
     } else if (settingsToUpdate.enableStt === true && cf.getConfig().preloadDictationModel === true && !dm.isDictationModelLoaded()) {
       // Only preload automatically when user already cached the model locally; never silently download
-      if (sc.isSttModelCachedOnDisk(extensionContext)) {
+      if (cf.getConfig().dictationEngine === 'tinyasr' && sc.isSttModelCachedOnDisk(extensionContext, undefined, 'tinyasr')) {
         dm.initializeDictationOnStartup(extensionContext, { allowDownload: false }).then(function onSavePreloadDone() {
           sc.sendSttState(null, extensionContext);
         }).catch(function onSavePreloadErr(err) {

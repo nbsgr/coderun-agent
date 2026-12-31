@@ -139,7 +139,10 @@ export function handleWindowMessage(event) {
     }
   }
   if (message.type === "sttState") {
+    ds.state.settings.dictationEngine = message.engine || "tinyasr";
     ds.state.sttState = {
+      engine: ds.state.settings.dictationEngine,
+      languages: message.languages,
       enabled: message.enabled === true,
       preload: message.preload === true,
       modelPath: message.modelPath || "",
@@ -151,7 +154,7 @@ export function handleWindowMessage(event) {
     ds.state.settings.preloadDictationModel = message.preload === true;
     ds.state.settings.dictationModelPath = message.modelPath || "";
     if (typeof window.setDictationEnabled === "function") {
-      window.setDictationEnabled(message.enabled === true);
+      window.setDictationEnabled(message.enabled === true, message.engine);
     }
     ps.updateSettingsUI();
   }

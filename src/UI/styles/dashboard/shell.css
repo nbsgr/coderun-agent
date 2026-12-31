@@ -1024,7 +1024,7 @@ body.vscode-light .cr-rules-divider {
 .cr-work-menu [aria-checked=true]::after { content:'✓'; color:var(--vscode-textLink-foreground,#61bbf7); }
 @media (max-width:390px) {
   .cr-composer .cr-work-mode,.cr-composer .cr-mode summary { padding-inline:5px; gap:3px; }
-  .cr-work-mode span svg,.cr-composer .cr-mode summary svg:first-child { display:none; }
+  .cr-composer .cr-mode summary svg:first-child { display:none; }
 }
 .cr-composer .cr-work-mode:disabled, .cr-work-card button:disabled { opacity:.6; cursor:default; }
 .cr-hook-review { min-width:0; width:100%; font-size:12px; }

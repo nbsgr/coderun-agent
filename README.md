@@ -1,10 +1,10 @@
-# CodeRun AI Agent v2.1.2 🚀
+# CodeRun AI Agent v2.1.3 🚀
 
 <p align="center">
   <img src="./icons/logo.png" width="480" alt="CodeRun Logo"/>
 </p>
 
-[![Version](https://img.shields.io/badge/version-v2.1.2-blue.svg)](https://github.com/nbsgr/coderun-agent)
+[![Version](https://img.shields.io/badge/version-v2.1.3-blue.svg)](https://github.com/nbsgr/coderun-agent)
 [![VS Code Marketplace Version](https://img.shields.io/visual-studio-marketplace/v/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code&label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![VS Code Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/Bala-Siva-Ganesh.ai-agent?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=Bala-Siva-Ganesh.ai-agent)
 [![Documentation](https://img.shields.io/badge/Documentation-GitHub%20Pages-blue?logo=github&logoColor=white)](https://nbsgr.github.io/coderun-agent/)
@@ -78,10 +78,15 @@ Check external state before retrying an MCP mutation whose response was lost. A 
 *   **Google Gemini Protobuf & Schema Sanitization:** Automatic schema normalization recursively strips unsupported JSON Schema keywords (`additionalProperties`, `$schema`, `title`, `$defs`, `definitions`) before submitting to Gemini endpoints, preventing HTTP 400 rejection on complex schemas (such as Puppeteer browser tools). Automatically normalizes model names to prevent HTTP 404 lookup failures.
 
 ### 🎙️ Opt-In On-Device Voice Dictation (STT) & OS TTS
-*   **Disabled by Default on Fresh Installs:** Both `coderun.enableStt` and `coderun.preloadDictationModel` default to `false` so new installs never initialize Foundry Local into RAM, never prompt unexpectedly, and keep the chat microphone button (`.cr-mic-btn`) hidden until enabled.
-*   **Explicit Download Consent & Resource Awareness:** Enabling **Enable Voice Input (On-Device STT)** in Settings reveals the microphone button and displays hardware impact (`Nemotron 3.5 ASR 0.6B`, ~600 MB disk download, local RAM and CPU/GPU usage). Downloading the model requires explicit confirmation (**Download (Default)**, **Choose Folder & Download**, or **Not Now**) and never runs silently.
-*   **Local Streaming Runtime & Immediate RAM Unload:** When enabled, audio is captured by the extension host and streamed to Foundry Local without cloud transcription APIs. Disabling `enableStt` immediately stops any active session and calls `disposeDictationRuntime()` to free RAM; enabling `coderun.preloadDictationModel` optionally preloads an already-cached model at startup.
-*   **Storage Isolation & Pre-Downloaded Assets:** Foundry's model cache is isolated under VS Code `globalStorageUri/dictation-models/`, or you can point `coderun.dictationModelPath` at existing pre-downloaded Nemotron assets. (Requires Node.js 20+ extension host runtime.)
+On first activation, CodeRun offers local voice input. **Download (Default)** installs [TinyASR](https://github.com/dkaraush/tinyasr) in the extension’s model cache. **Choose Folder & Download** lets you pick another location. **Not Now** leaves voice input off. You can enable it later in Settings. The microphone starts only when you request dictation.
+
+* **TinyASR** is the default. The download includes three language packs, TinyLID, Silero VAD and the WebAssembly runtime (~106 MiB). VS Code displays download progress. CodeRun verifies each file before caching it and reuses valid files on retries.
+* **Dictation language** defaults to **English**. Choose **Telugu** or **Hindi** beside the microphone before starting. The chat remembers your choice locally. Stop dictation to switch languages. Audio attachments still use automatic detection.
+* **Streaming** keeps the selected language through pauses. Partial text can change as you speak. Short recordings are processed when you stop. Common coding terms are rendered in English. Mixed-language phrases can still be misheard.
+* **Startup** loads all three cached packs in a worker when voice input and TinyASR preloading are enabled. Preloading defaults to on. Disable it to save memory until first use. Disabling voice input stops recording and releases the runtime.
+* **Nemotron 3.5 ASR** remains available for English dictation via Foundry Local (~600 MB). Select it in Settings and save. It loads only on demand. Existing Nemotron files are preserved.
+
+Use `coderun.dictationEngine` (`tinyasr` or `nemotron`), `coderun.enableStt`, `coderun.preloadDictationModel` and `coderun.dictationModelPath` in VS Code settings. TinyASR uses a `tinyasr` subfolder inside the selected cache. Speech processing stays local.
 
 ### 💻 Interactive Terminal Execution & Dual Terminal Architecture
 *   **Dual Dedicated Terminal Sessions per Chat:** Every chat maintains two isolated, visible VS Code terminal sessions:
@@ -514,8 +519,8 @@ Install **"CodeRun AI Agent"** via the Extensions view (`Ctrl+Shift+X`) in VS Co
 code --install-extension Bala-Siva-Ganesh.ai-agent
 # Or install from local VSIX:
 # From the source checkout, verify the locally packaged archive before installing it.
-npm run verify:vsix -- ai-agent-2.1.2.vsix
-code --install-extension ai-agent-2.1.2.vsix
+npm run verify:vsix -- ai-agent-2.1.3.vsix
+code --install-extension ai-agent-2.1.3.vsix
 ```
 
 ### 2. Development Setup (From Source)

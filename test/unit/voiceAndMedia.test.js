@@ -372,6 +372,7 @@ export async function runVoiceAndMediaTests(ctx) {
     forceEnableStt: true,
     forcePreload: true,
     allowDownload: true,
+    engine: 'tinyasr',
     sdkLoader: harnessDecline94.sdkLoader,
     promptFn: async function declinePrompt94(msg) {
       declinePrompts94++;
@@ -391,6 +392,7 @@ export async function runVoiceAndMediaTests(ctx) {
     modelPath: '',
     forceEnableStt: true,
     forcePreload: true,
+    engine: 'tinyasr',
     sdkLoader: harnessDecline94.sdkLoader,
     promptFn: async function countPrompt94() {
       subsequentPrompts94++;
@@ -408,6 +410,7 @@ export async function runVoiceAndMediaTests(ctx) {
   var customLocPrep94 = await prepareDictationModelInteractive({
     cacheDir: path.join(dictStorageDir94, 'dictation-models'),
     modelPath: '',
+    engine: 'nemotron',
     sdkLoader: harnessA94.sdkLoader,
     promptFn: async function chooseFolderPrompt94() { return 'Choose Folder & Download'; },
     folderPickerFn: async function pickFolder94() { return [{ fsPath: chosenCustomDir94 }]; },
@@ -440,13 +443,14 @@ export async function runVoiceAndMediaTests(ctx) {
       }
     }
   };
-  var switchRes94 = await initializeDictationOnStartup(dictCtx94, {
+  var switchRes94 = await prepareDictationModelInteractive({
+    cacheDir: path.join(dictStorageDir94, 'dictation-models'),
     vscodeApi: switchedVscode94,
-    forcePreload: true,
+    engine: 'nemotron',
     sdkLoader: harnessSwitch94.sdkLoader
   });
   assert.strictEqual(switchRes94.loaded, true, 'Switching dictationModelPath cache folder resets manager cleanly without error');
-  assert.strictEqual(switchRes94.cacheDir, path.resolve(switchedDir94), 'Startup preload honors custom dictationModelPath');
+  assert.strictEqual(switchRes94.locations.cacheDir, path.resolve(switchedDir94), 'Explicit Nemotron load honors custom dictationModelPath');
 
   // Also verify manual mic click routes through resolveDictationLocations and persisted custom folder
   var resolvedCustomLoc94 = resolveDictationLocations(path.join(dictStorageDir94, 'dictation-models'), switchedDir94);
@@ -482,24 +486,26 @@ export async function runVoiceAndMediaTests(ctx) {
     };
   }
 
-  var warmupPromise94 = initializeDictationOnStartup(dictCtx94, {
+  var warmupPromise94 = prepareDictationModelInteractive({
+    cacheDir: path.join(dictStorageDir94, 'dictation-models'),
     vscodeApi: switchedVscode94,
-    forcePreload: true,
+    engine: 'nemotron',
     sdkLoader: harnessB94.sdkLoader
   });
   var micPromise94 = handleStartDictation({ langTag: '<en-US>' }, micHandlerWebview94, dictCtx94, {
+    engine: 'nemotron',
     sdkLoader: harnessB94.sdkLoader,
     recorderFactory: mockRecorderFactory94,
     vscodeApi: switchedVscode94
   });
   await micPromise94;
-  assert.strictEqual(recStarts94, 1, 'Mic capture starts immediately while startup warmup finishes');
+  assert.strictEqual(recStarts94, 1, 'Mic capture starts immediately while explicit model load finishes');
   recAudioCb94(null, new Int16Array([100, -100, 200, -200]));
   loadGate94.resolve();
   var warmRes94 = await warmupPromise94;
   assert.strictEqual(warmRes94.loaded, true);
   assert.strictEqual(harnessB94.counters.downloads, 0, 'Existing cached user skips redundant download');
-  assert.strictEqual(harnessB94.counters.loads, 1, 'Concurrent startup warmup + mic click shares single load()');
+  assert.strictEqual(harnessB94.counters.loads, 1, 'Concurrent explicit model load + mic click shares single load()');
   await stopDictationSession();
   assert.strictEqual(recStops94, 1, 'Stopping dictation stops mic capture');
   assert.ok(harnessB94.counters.appendedBytes >= 8, 'Buffered audio flushed into transcription session');
@@ -512,6 +518,7 @@ export async function runVoiceAndMediaTests(ctx) {
   await startDictationSession({
     cacheDir: path.join(dictStorageDir94, 'dictation-models'),
     modelPath: '',
+    engine: 'nemotron',
     sdkLoader: function resetFlagAndReturnSdk94() {
       externalForceUnloaded94 = false;
       return harnessB94.sdkLoader();
@@ -534,7 +541,7 @@ export async function runVoiceAndMediaTests(ctx) {
   assert.strictEqual(dictMgrSrc94.includes('idleUnload'), false, 'No idle unload timer; model stays loaded until VS Code closes');
   var pkgJson93 = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8'));
   assert.strictEqual(pkgJson93.contributes.configuration.properties['coderun.enableStt'].default, false, 'package.json disables enableStt by default for new users');
-  assert.strictEqual(pkgJson93.contributes.configuration.properties['coderun.preloadDictationModel'].default, false, 'package.json disables preloadDictationModel by default');
+  assert.strictEqual(pkgJson93.contributes.configuration.properties['coderun.preloadDictationModel'].default, true, 'TinyASR preloads by default for enabled dictation');
 
   console.log('✓ Vector 94 Passed: Speech download permission prompt, custom folder persistence, startup RAM preload & shutdown offload verified.');
 
@@ -555,6 +562,7 @@ export async function runVoiceAndMediaTests(ctx) {
   var sdkCalls116 = 0;
   var startupDefRes116 = await initializeDictationOnStartup(dictCtx94, {
     vscodeApi: defaultCfgVscode116,
+    engine: 'nemotron',
     sdkLoader: async function countSdkInit116() {
       sdkCalls116++;
       return harnessB94.sdkLoader();
@@ -583,9 +591,10 @@ export async function runVoiceAndMediaTests(ctx) {
   };
   var noPreRes116 = await initializeDictationOnStartup(dictCtx94, {
     vscodeApi: sttNoPreloadVscode116,
+    engine: 'nemotron',
     sdkLoader: harnessB94.sdkLoader
   });
-  assert.strictEqual(noPreRes116.reason, 'preload_disabled', 'Respects preloadDictationModel: false even when enableStt is true');
+  assert.strictEqual(noPreRes116.reason, 'on_demand_only', 'Nemotron never preloads even with STT enabled');
 
   // 3. startDictation blocks when STT disabled, and Settings/UI state hides mic by default & reveals on enable
   var disabledMsgs116 = [];
@@ -613,6 +622,7 @@ export async function runVoiceAndMediaTests(ctx) {
   await prepareDictationModelInteractive({
     cacheDir: path.join(dictStorageDir94, 'dictation-models'),
     modelPath: '',
+    engine: 'nemotron',
     sdkLoader: harnessB94.sdkLoader,
     promptFn: async function approve116() { return 'Download (Default)'; }
   });

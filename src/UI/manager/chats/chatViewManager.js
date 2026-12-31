@@ -67,7 +67,12 @@ function buildShell() {
             '<button type="button" class="cr-attach-btn" title="Attach images, documents, audio, video or text files">' + cx.I.attach + '</button>' +
             wp.picker() + cpick.permissionPicker() +
             '<span class="cr-action-space"></span>' +
-            '<button type="button" class="cr-mic-btn" title="Voice dictation (on-device Nemotron 3.5 ASR — uses RAM &amp; CPU/GPU)" style="display:none" aria-hidden="true">' + cx.I.mic + '</button>' +
+            '<span class="cr-voice-controls">' +
+              '<select class="cr-mic-language" aria-label="Dictation language" title="Dictation language" hidden>' +
+                '<option value="en">English</option><option value="te">Telugu</option>' +
+                '<option value="hi">Hindi</option>' +
+              '</select>' +
+            '<button type="button" class="cr-mic-btn" title="On-device voice dictation" style="display:none" aria-hidden="true">' + cx.I.mic + '</button></span>' +
             '<button type="button" class="cr-send-btn" title="Send">' + cx.I.send + '</button>' +
             '<button type="button" class="cr-stop-btn" title="Stop generation" style="display:none">' + cx.I.stop + '</button>' +
           '</div>' +
@@ -332,7 +337,8 @@ export function renderChatSpace(container, conversation, options) {
           micBtn,
           input,
           onInputTextChange,
-          container.querySelector('.cr-dictation-status')
+          container.querySelector('.cr-dictation-status'),
+          container.querySelector('.cr-mic-language')
         );
       }
       function onMicBtnClick() {

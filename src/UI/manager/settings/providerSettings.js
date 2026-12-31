@@ -43,10 +43,11 @@ export function applyVscodeSettings(vscodeSettings) {
   if (vscodeSettings.showThinking !== undefined) ds.state.settings.showThinking = vscodeSettings.showThinking;
   if (vscodeSettings.confirmDangerous !== undefined) ds.state.settings.confirmDangerous = vscodeSettings.confirmDangerous;
   if (vscodeSettings.enableTools !== undefined) ds.state.settings.enableTools = vscodeSettings.enableTools;
+  if (vscodeSettings.dictationEngine) ds.state.settings.dictationEngine = vscodeSettings.dictationEngine;
   if (vscodeSettings.enableStt !== undefined) {
     ds.state.settings.enableStt = vscodeSettings.enableStt === true;
     if (typeof window.setDictationEnabled === "function") {
-      window.setDictationEnabled(ds.state.settings.enableStt);
+      window.setDictationEnabled(ds.state.settings.enableStt, ds.state.settings.dictationEngine);
     }
   }
   if (vscodeSettings.preloadDictationModel !== undefined) ds.state.settings.preloadDictationModel = vscodeSettings.preloadDictationModel === true;
@@ -212,6 +213,8 @@ export function updateSettingsUI() {
   if (enableTtsEl) enableTtsEl.checked = ds.state.settings.enableTts !== false;
   if (ttsRateEl) ttsRateEl.value = ds.state.settings.ttsRate || 1.0;
   if (ttsVoiceEl) ttsVoiceEl.value = ds.state.settings.ttsVoice || '';
+  var engineEl = document.getElementById("cfgDictationEngine");
+  if (engineEl) engineEl.value = ds.state.settings.dictationEngine || "tinyasr";
   var enableSttEl = document.getElementById("cfgEnableStt");
   var preloadSttEl = document.getElementById("cfgPreloadStt");
   var sttEnabledFlag = ds.state.settings.enableStt === true;
@@ -498,6 +501,7 @@ export function handleSaveSettingsClick() {
   ds.state.settings.maxIterations = newMaxIter;
   ds.state.settings.streaming = newStreaming;
   ds.state.settings.showThinking = newShowThinking;
+  ds.state.settings.dictationEngine = selectedSpeechEngine();
   ds.state.settings.enableStt = newEnableStt;
   ds.state.settings.preloadDictationModel = newPreloadStt;
   ds.state.settings.enableTts = newEnableTts;
@@ -506,7 +510,7 @@ export function handleSaveSettingsClick() {
   ds.state.settings.apiType = customApiType;
   ds.state.settings.reasoningEffort = newReasoningEffort;
   if (typeof window.setDictationEnabled === "function") {
-    window.setDictationEnabled(newEnableStt);
+    window.setDictationEnabled(newEnableStt, ds.state.settings.dictationEngine);
   }
   updateSttDetailsDisplay(newEnableStt);
 
@@ -528,6 +532,7 @@ export function handleSaveSettingsClick() {
         maxIterations: newMaxIter,
         streaming: newStreaming,
         showThinking: newShowThinking,
+        dictationEngine: ds.state.settings.dictationEngine,
         enableStt: newEnableStt,
         preloadDictationModel: newPreloadStt,
         enableTts: newEnableTts,
@@ -576,23 +581,36 @@ export function handleClearAllConvClick() {
   if (confirm("Delete all conversations?")) ds.hooks.performClearAll();
 }
 
+function selectedSpeechEngine() {
+  var element = document.getElementById("cfgDictationEngine");
+  return element && element.value === "nemotron" ? "nemotron" : "tinyasr";
+}
+
 function updateSttDetailsDisplay(isEnabled) {
+  var engine = selectedSpeechEngine();
+  var note = document.getElementById("cfgSpeechNote");
+  if (note) note.textContent = engine === "nemotron"
+    ? "Offline English dictation via Foundry Local (~600 MB). Download requires consent."
+    : "Choose English (default), Telugu or Hindi beside the microphone. Offline with voice activity detection (~106 MiB). Download requires consent.";
   var sttState = ds.state.sttState || {};
+  if (sttState.engine !== engine) sttState = {};
   var preloadEl = document.getElementById("cfgPreloadStt");
   var statusEl = document.getElementById("cfgSttStatusText");
   var prepBtn = document.getElementById("cfgPrepareSttBtn");
   if (preloadEl) {
-    preloadEl.disabled = !isEnabled;
+    preloadEl.disabled = !isEnabled || engine === 'nemotron';
   }
   if (prepBtn) {
     prepBtn.disabled = !isEnabled;
-    prepBtn.textContent = sttState.modelCached ? "Speech Model Ready (Choose Folder...)" : "Download Speech Model...";
+    prepBtn.textContent = sttState.modelCached ? "Load Speech Model" : "Download Speech Model...";
   }
   if (statusEl) {
     if (!isEnabled) {
       statusEl.textContent = "Disabled (Not loaded in RAM)";
     } else if (sttState.modelLoaded) {
-      statusEl.textContent = "Loaded in RAM (Using on-device CPU/GPU)";
+      statusEl.textContent = sttState.languages?.length === 3
+        ? "TinyASR loaded in RAM · English, Hindi, Telugu"
+        : "Loaded in RAM (Using on-device CPU/GPU)";
     } else if (sttState.modelCached) {
       statusEl.textContent = "Cached locally (Not in RAM until used)";
     } else {
@@ -615,9 +633,8 @@ export function handlePrepareSttClick() {
   }
   ds.state.settings.enableStt = true;
   if (typeof window.setDictationEnabled === "function") {
-    window.setDictationEnabled(true);
+    window.setDictationEnabled(true, selectedSpeechEngine());
   }
   updateSttDetailsDisplay(true);
-  window.VSCODE_API.postMessage({ type: "toggleStt", enabled: true });
-  window.VSCODE_API.postMessage({ command: "prepareSttModel" });
+  window.VSCODE_API.postMessage({ command: "prepareSttModel", engine: selectedSpeechEngine() });
 }

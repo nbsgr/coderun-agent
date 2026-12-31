@@ -36,6 +36,7 @@ export function setStreaming(chatCtx, on) {
   S.isStreaming = on;
   cpick.syncPermissionLock(chatCtx);
   if (!on) {
+    er.clearPreparation(S.botBody);
     cb.removeCallingIndicator(S);
   }
   var sendBtn = chatCtx.sendBtn;
@@ -167,6 +168,7 @@ export function handleInputKeyDown(doSendFn, e) {
 
 export function handleStopButtonClick(chatCtx) {
   chatCtx.isUserStopped = true;
+  er.clearPreparation(chatCtx.S?.botBody);
   if (chatCtx.abortCtrl) { chatCtx.abortCtrl.abort(); chatCtx.abortCtrl = null; }
   if (window.VSCODE_API) {
     try {
@@ -472,7 +474,7 @@ export function handleActiveChatStream(chatCtx, ev) {
     var wasStopped = Boolean(ev.stopped || (chatCtx && chatCtx.isUserStopped));
     finishStream(chatCtx, S, wasStopped);
     pl.appendHistory(S.botBody, ev.completedPlan);
-    er.render(S.botBody, ev.completionEvidence);
+    er.render(S.botBody, ev.completionEvidence, null, { live: !wasStopped });
     setStreaming(chatCtx, false);
     if (!wasStopped && ev.completionEvidence?.taskStatus === 'max_iterations') cb.appendContinueButton(chatCtx, S.botBody);
     chatCtx.onStreamEnd();
@@ -1806,6 +1808,14 @@ export function handleEvent(chatCtx, ev, S) {
       case 'agent_status': {
         cb.removeTyping(S.botBody);
         var rawStatus = ev.status || '';
+        if (rawStatus === 'preparing_report') {
+          if (S.isStreaming && !chatCtx.isUserStopped) {
+            cb.removeCallingIndicator(S);
+            cx.clearStatusLines(S);
+            er.prepare(S.botBody);
+          }
+          break;
+        }
         if (rawStatus === 'generating_image') {
           if (S.isStreaming && !chatCtx.isUserStopped && !S.media) cb.showImageIndicator(S);
           break;
@@ -1823,6 +1833,7 @@ export function handleEvent(chatCtx, ev, S) {
         break;
       }
       case 'agent_iteration': {
+        er.clearPreparation(S.botBody);
         S.iterationCount = ev.iteration;
         cb.closeThinkBlock(S);
         S.iterationThinkBlock = null;

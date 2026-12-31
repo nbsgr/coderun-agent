@@ -168,6 +168,7 @@ export async function concludeTurnOrRequestRefinement(ctx) {
     if (signal?.stopped || signal?.aborted) return { result: { stopped: true } };
   }
   var finalStatus = done ? 'completed' : 'failed';
+  sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'preparing_report', sessionId });
   var verifiedReportData = sg.buildVerifiedExecutionReport(sessionId, sessionCtx, activeTrace, activeToolDefinitions);
   verifiedReportData.status = evidence.taskStatus;
   var budget = sessionCtx.executionBudget;

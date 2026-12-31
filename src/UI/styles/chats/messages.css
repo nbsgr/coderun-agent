@@ -896,6 +896,81 @@
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
+.cr-report-loading, .cr-report-heading {
+  display: flex;
+  align-items: center;
+  position: relative;
+  gap: 9px;
+  min-height: 38px;
+  box-sizing: border-box;
+}
+.cr-report-loading {
+  margin: 12px 0 6px;
+  padding: 9px 13px;
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+.cr-report-spinner {
+  box-sizing: border-box;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid color-mix(in srgb, var(--vscode-progressBar-background, #3794ff) 24%, transparent);
+  border-top-color: var(--vscode-progressBar-background, #3794ff);
+  border-radius: 50%;
+  animation: cr-report-spin 720ms linear infinite;
+}
+.cr-report-heading { list-style: none; }
+.cr-report-heading::-webkit-details-marker { display: none; }
+.cr-report-heading::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  margin: 0 4px 0 2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 180ms ease;
+}
+.cr-execution-report[open] > .cr-report-heading::before { transform: rotate(45deg); }
+.cr-report-heading:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -2px; }
+.cr-report-live { --cr-report-wait: 0ms; }
+.cr-report-live > .cr-report-heading > .cr-report-spinner {
+  position: absolute;
+  left: 12px;
+  animation: cr-report-spin 720ms linear, cr-report-hide 100ms ease var(--cr-report-wait) forwards;
+}
+@keyframes cr-report-spin { to { transform: rotate(1turn); } }
+@keyframes cr-report-hide { to { opacity: 0; visibility: hidden; } }
+@keyframes cr-report-slide {
+  from { opacity: 0; transform: translateY(-5px); clip-path: inset(0 0 45% 0 round 9px); }
+  to { opacity: 1; transform: translateY(0); clip-path: inset(0 round 9px); }
+}
+@keyframes cr-report-appear { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  .cr-report-loading { animation: cr-report-appear 120ms ease-out both; }
+  .cr-report-live { animation: cr-report-slide 260ms cubic-bezier(.2,.75,.25,1) both; }
+  .cr-report-live > .cr-report-heading::before,
+  .cr-report-live > .cr-report-heading > .cr-report-badge {
+    animation: cr-report-appear 160ms ease-out var(--cr-report-wait) both;
+  }
+  @supports selector(details::details-content) and (interpolate-size: allow-keywords) {
+    .cr-execution-report::details-content {
+      interpolate-size: allow-keywords;
+      block-size: 0;
+      opacity: 0;
+      overflow: clip;
+      transition: block-size 240ms ease, opacity 180ms ease, content-visibility 240ms allow-discrete;
+    }
+    .cr-execution-report[open]::details-content { block-size: auto; opacity: 1; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cr-report-loading .cr-report-spinner { animation: none; }
+  .cr-report-heading::before { transition: none; }
+  .cr-report-live > .cr-report-heading > .cr-report-spinner { display: none; animation: none; }
+}
 .cr-report-heading, .cr-report-toggle {
   cursor: pointer;
   padding: 9px 12px;
@@ -904,7 +979,7 @@
   background: var(--vscode-list-hoverBackground);
 }
 .cr-report-title, .cr-report-mark { font-weight: 600; }
-.cr-report-heading .cr-report-badge { margin-left: 8px; }
+.cr-report-heading .cr-report-badge { margin-left: auto; }
 .cr-report-section, .cr-report-issue {
   border-top: 1px solid var(--vscode-panel-border, #80808055);
   padding: 9px 12px;
@@ -1184,6 +1259,7 @@
 .cr-request-info { white-space: pre-line; line-height: 1.6; }
 .cr-composer .cr-char-count, .cr-composer .cr-hint { display: none; }
 @media (max-width: 330px) {
+  .cr-composer:has(.cr-mic-language:not([hidden])) { padding-inline: 8px; }
   .cr-composer .cr-composer-actions { gap: 0; }
   .cr-mode summary { padding: 6px 3px; gap: 3px; }
   .cr-mode summary svg:first-child { display: none; }
@@ -1375,6 +1451,46 @@
   flex-shrink: 0;
 }
 
+.cr-voice-controls { display: inline-flex; align-items: center; flex: none; }
+.cr-voice-controls:has(.cr-mic-btn[aria-hidden="true"]) { display: none; }
+.cr-composer-row:has(.cr-mic-language:not([hidden])) { container: voice-input / inline-size; }
+@container voice-input (max-width: 400px) {
+  .cr-composer .cr-composer-actions { gap: 2px; }
+  .cr-composer .cr-composer-actions .cr-work-mode,
+  .cr-composer .cr-composer-actions .cr-mode summary { padding-inline: 5px; gap: 3px; }
+  .cr-composer .cr-composer-actions .cr-mode summary svg:first-child { display: none; }
+}
+@container voice-input (max-width: 345px) {
+  .cr-composer .cr-composer-actions { gap: 0; }
+  .cr-composer-actions .cr-mode-label { display: none; }
+  .cr-composer .cr-composer-actions .cr-mode summary svg:first-child { display: block; }
+}
+@container voice-input (max-width: 280px) {
+  .cr-composer-actions .cr-mode-chevron { display: none; }
+  .cr-composer .cr-composer-actions .cr-work-mode { padding-inline: 3px; gap: 1px; }
+  .cr-composer-actions .cr-work-mode span { gap: 2px; }
+  .cr-composer-actions .cr-attach-btn, .cr-composer-actions .cr-send-btn,
+  .cr-composer-actions .cr-stop-btn, .cr-composer-actions .cr-mic-btn { width: 24px; }
+}
+.cr-composer .cr-mic-language {
+  width: auto;
+  height: 28px;
+  padding: 0 3px;
+  padding-right: 16px !important;
+  font: inherit;
+  font-size: 12px;
+  color: var(--vscode-foreground);
+  background-color: transparent;
+  background-position: right 3px center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.cr-mic-language[hidden] { display: none; }
+.cr-mic-language option { background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); }
+.cr-composer .cr-mic-language:hover { background-color: var(--vscode-toolbar-hoverBackground); }
+.cr-mic-language:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+.cr-mic-language:disabled { opacity: 0.7; cursor: default; }
 .cr-mic-btn {
   position: static;
   width: 30px;
