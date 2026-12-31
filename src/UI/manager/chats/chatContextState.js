@@ -191,7 +191,7 @@ export function closeAllOpenCards(S) {
   }
   for (var key in S.toolCards) {
     var card = S.toolCards[key];
-    if (card && card.open && card.dataset.userOpened !== 'true') {
+    if (card && !card._toolEntry && card.open && card.dataset.userOpened !== 'true') {
       card.open = false;
     }
   }

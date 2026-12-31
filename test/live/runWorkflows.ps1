@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Path $env:CODERUN_TEST_WORKSPACE,$env:USERPROFILE,
 'ok' | Set-Content "$root\workspace\fixture.txt"
 '{"coderun.enableStt":false,"coderun.preloadDictationModel":false,"telemetry.telemetryLevel":"off","update.mode":"none","workbench.startupEditor":"none"}' | Set-Content "$root\profile\User\settings.json"
 $arguments = @(
-    '--new-window', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+    '--new-window', '--enable-precise-memory-info', '--js-flags=--expose-gc', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
     '--disable-extensions', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust', '--disable-updates',
     ('--user-data-dir="' + $root + '\profile"'), ('--extensions-dir="' + $root + '\extensions"'),
     ('--extensionDevelopmentPath="' + $repo + '"'), ('--extensionTestsPath="' + $PSScriptRoot + '\workflows.cjs"'),
@@ -24,7 +24,7 @@ $arguments = @(
 $process = Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput "$root\out.log" -RedirectStandardError "$root\err.log"
 # Retain the native handle so Windows PowerShell can read ExitCode after waiting.
 $null = $process.Handle
-if (!$process.WaitForExit(90000)) { throw "Timed out. Check $root" }
+if (!$process.WaitForExit(140000)) { throw "Timed out. Check $root" }
 if (!(Test-Path $env:CODERUN_TEST_RESULT)) { throw "Host did not run. Check $root" }
 Write-Output "VS Code exit $($process.ExitCode)"
 Get-Content -Encoding UTF8 $env:CODERUN_TEST_RESULT

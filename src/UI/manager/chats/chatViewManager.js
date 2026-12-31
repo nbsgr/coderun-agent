@@ -436,6 +436,8 @@ export function renderChatSpace(container, conversation, options) {
       if (!summary) return;
       var details = summary.closest('details');
       if (!details) return;
+      var group = details.closest('.cr-tool-group');
+      if (group && chatCtx.S.isStreaming) group.dataset.runInspected = '1';
       if (details.open) {
         delete details.dataset.userOpened;
         details.dataset.userClosed = 'true';

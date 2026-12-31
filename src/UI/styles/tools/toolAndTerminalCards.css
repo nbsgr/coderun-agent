@@ -184,6 +184,33 @@
    NEW: Tool Card (Collapsible)
    ════════════════════════════════════════════════════ */
 
+.cr-tool-group {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--cr-card-border, var(--vscode-widget-border, rgba(128,128,128,.2)));
+  border-radius: 10px;
+  margin: 8px 0;
+  overflow: hidden;
+  min-width: 0;
+}
+.cr-tool-group > summary .cr-tool-card-title { letter-spacing: .04em; font-size: 11px; }
+.cr-tool-group > summary .cr-tool-card-status { margin-left: auto; }
+.cr-tool-group > summary:focus-visible, .cr-tool-card > summary:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -2px;
+}
+.cr-tool-count {
+  font-variant-numeric: tabular-nums;
+  background: var(--vscode-badge-background);
+  color: var(--vscode-badge-foreground);
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: 11px;
+}
+.cr-tool-group[open] > summary .cr-tool-card-chevron { transform: rotate(90deg); }
+.cr-tool-group > .cr-tool-card { margin: 6px; width: calc(100% - 12px); box-shadow: none; }
+.cr-tool-group > .cr-tool-undo-bar { margin: 6px; }
+.cr-detail-loading { padding: 8px; font-size: 11px; color: var(--vscode-descriptionForeground); }
 .cr-tool-card {
   width: 100%;
   max-width: 100%;

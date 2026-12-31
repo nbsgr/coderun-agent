@@ -2,6 +2,7 @@
 // Formats tool names/results and builds collapsible tool cards and live progress action lines.
 // Pure functions, traditional function declarations only.
 
+import * as groups from './toolGroups.js';
 import * as cx from '../chats/chatContextState.js';
 import * as um from './unifiedToolMediaRenderer.js';
 import * as ti from './toolInputBlockUpdater.js';
@@ -520,6 +521,10 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
   head.appendChild(chevronSpan);
   card.appendChild(head);
 
+  if (S.headerOnly) {
+    body.appendChild(card);
+    return card;
+  }
   var cardBody = cx.mk('div', 'cr-tool-card-body');
   cardBody.style.display = 'block';
 
@@ -549,7 +554,7 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
   var resText = result ? formatToolResultText(toolName, result) : '';
   var blobRef = (result && typeof result === 'object' && result.blobRef && result.blobRef.hash) ? result.blobRef : null;
   var shouldDeferLargeOutput = Boolean(
-    S && S.isHistoryReplay === true &&
+    S && S.isHistoryReplay === true && !S.detailReplay &&
     !card.open &&
     !isPotentialVisualMediaResult(toolName, result, resText) &&
     ((resText && resText.length > LARGE_TOOL_BODY_DEFER_CHARS) || blobRef)
@@ -575,7 +580,7 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
     var loadingText = (blobRef.preview || resText || '') + '\n\n⏳ Loading full output (' + loadingKB + ' KB)...';
     um.renderToolResultContent(resultContainer, toolName, status, result, loadingText);
     if (typeof window !== 'undefined' && window.VSCODE_API) {
-      var activeConvId = typeof window.getDashboardActiveConversationId === 'function' ? window.getDashboardActiveConversationId() : '';
+      var activeConvId = S.conversationId || (typeof window.getDashboardActiveConversationId === 'function' ? window.getDashboardActiveConversationId() : '');
       window.VSCODE_API.postMessage({
         type: 'requestToolOutputBlob',
         conversationId: activeConvId || '',
@@ -660,6 +665,7 @@ export function appendToolCard(S, msgList, body, cardKey, toolName, args, status
   };
 
   S.toolCards[cardKey] = card;
+  groups.register(S, body, card, args, result);
 
   if (!S || S.isHistoryReplay !== true) {
     cx.scrollBottom(msgList);
@@ -683,7 +689,9 @@ export function reuseOrCreateToolCard(S, msgList, toolName, toolArgs, toolId, to
     : (idKey || ('iter_' + iter + '_' + toolName + '_anon_' + (++S._toolIdCounter)));
 
   var card = (idKey && S.toolCards[idKey]) || S.toolCards[indexKey];
+  if (idKey && card?.dataset.toolCallId && card.dataset.toolCallId !== idKey) card = null;
   if (card) {
+    if (card._toolEntry?.data) card._toolEntry.data.args = toolArgs;
     if (idKey) {
       S._seenToolIds[idKey] = true;
       card.dataset.toolCallId = idKey;
@@ -703,6 +711,7 @@ export function reuseOrCreateToolCard(S, msgList, toolName, toolArgs, toolId, to
       S.toolCards[idKey] = existingCard;
     }
     S.toolCards[indexKey] = existingCard;
+    if (existingCard._toolEntry?.data) existingCard._toolEntry.data.args = toolArgs;
     ti.syncToolCardInputAndSubtitle(existingCard, toolName, toolArgs, sanitizeToolArgs, getToolSubtitle, cx.esc);
     return existingCard;
   }
@@ -773,7 +782,7 @@ export function updateToolCard(chatCtx, card, status, result) {
     }
   }
 
-  if (result) {
+  if (result && (!card._toolEntry || meta.active || card.dataset.userOpened)) {
     var cardBody = card.querySelector('.cr-tool-card-body');
     if (cardBody) {
       var resText = formatToolResultText(toolName, result);
@@ -825,10 +834,16 @@ export function updateToolCard(chatCtx, card, status, result) {
     }
   }
 
+  groups.sync(card, result);
   cx.scrollBottom(chatCtx.msgList);
 }
 
 export function appendToolAction(chatCtx, card, action, message, actionStatus) {
+  if (card?._toolEntry?.data && !card._replaying) {
+    var data = card._toolEntry.data;
+    if (!data.actions) data.actions = [];
+    data.actions.push([action, message, actionStatus]);
+  }
   if (!card) return;
   var cardTool = card.dataset.toolName;
   if (cardTool === 'check_terminal_state' || cardTool === 'get_terminal_state') {
@@ -871,6 +886,9 @@ export function handleToolOutputBlobLoaded(msg) {
   for (var i = 0; i < cards.length; i++) {
     var card = cards[i];
     if (!card || !card._blobMeta) continue;
+    if (msg.cardKey && msg.cardKey !== card.dataset.cardKey) continue;
+    if (card._toolEntry && (!card.open || !card._toolEntry.group.el.open ||
+        (msg.conversationId && msg.conversationId !== card._toolEntry.group.ctx.convId))) continue;
     card.dataset.blobLoaded = '1';
     card.dataset.blobPending = '0';
     var meta = card._blobMeta;

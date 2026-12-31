@@ -10,6 +10,7 @@ import * as vt from './commit/verifyTurn.js';
 import * as cr from 'node:crypto';
 import * as oj from '../../repository/chats/journal/openTurnJournal.js';
 import * as rj from './recoverTurnJournals.js';
+import * as delivery from '../terminal/terminalDelivery.js';
 import * as th from './trackTurnHistory.js';
 import { runAgent } from '../../agents/orchestration/agent.js';
 import * as cf from '../../agents/config/config.js';
@@ -93,6 +94,13 @@ async function syncMcpSnapshotToWebview(webview) {
   } catch (mcpSyncErr) {
     console.warn('[CHAT] Failed to sync MCP snapshot to webview:', mcpSyncErr ? mcpSyncErr.message : mcpSyncErr);
   }
+}
+
+function terminalSender(webview) {
+  function postTerminal(ev) {
+    wr.postWebviewMessage(webview, { type: 'agentEvent', event: ev }, '[CHAT]');
+  }
+  return postTerminal;
 }
 
 export function handleAgentEvent(webview, event, extensionContext) {
@@ -287,9 +295,9 @@ export async function startChatSession(message, webview, extensionContext) {
       await journal.flush();
     }
 
+    var postTerminal = terminalSender(webview);
     function onSendTerminalEvent(ev) {
-      ev = Object.assign({ sessionId: convSessionId, runId }, ev);
-      wr.postWebviewMessage(webview, { type: 'agentEvent', event: ev }, '[CHAT]');
+      delivery.deliver(webview, Object.assign({ sessionId: convSessionId, runId }, ev), postTerminal);
     }
     tm.setSendEventCallback(onSendTerminalEvent, convSessionId);
 

@@ -1,3 +1,5 @@
+import * as requests from '../tools/toolDetailRequests.js';
+import * as groups from '../tools/toolGroups.js';
 import * as hp from '../hooks/hookProgress.js';
 import * as pl from '../permissions/completedPlan.js';
 import * as er from './executionReport.js';
@@ -9,12 +11,8 @@ import * as cb from './chatBubbles.js';
 import * as cx from './chatContextState.js';
 import * as sw from './slidingWindowController.js';
 import * as ck from '../diffs/checkpointRenderer.js';
-import * as ud from '../diffs/unifiedDiffCardRenderer.js';
-import * as up from '../permissions/unifiedPermissionCardRenderer.js';
-import * as tr from '../tools/terminalCardRenderer.js';
 import * as tx from '../tools/toolCardRenderer.js';
 import * as hsr from '../tools/historyStatusReconciler.js';
-import * as tor from '../tools/toolOutputReader.js';
 
 // ==========================================
 // CHAT CONVERSATION HISTORY HYDRATION
@@ -36,7 +34,11 @@ export function findMatchingToolResponse(messages, toolId, assistantMsgIndex, to
   if (!messages) return null;
   if (toolId) {
     if (responseMap && responseMap[toolId]) {
-      return responseMap[toolId];
+      if (messages.indexOf(responseMap[toolId]) > assistantMsgIndex) return responseMap[toolId];
+      for (var ri = assistantMsgIndex + 1; ri < messages.length; ri++) {
+        if (messages[ri]?.role === 'tool' && messages[ri].tool_call_id === toolId) return messages[ri];
+      }
+      return null;
     }
     for (var i = 0; i < messages.length; i++) {
       if (messages[i].role === 'tool' && messages[i].tool_call_id === toolId) {
@@ -62,38 +64,11 @@ export function findMatchingToolResponse(messages, toolId, assistantMsgIndex, to
   return null;
 }
 
-// Build the top/bottom Reels-style height spacers and track consumed spacer heights cleanly
+// Zero-height insertion points keep unloaded history outside the scroll range.
 function createWindowSpacerEl(className, heightPx) {
   var spacer = cx.mk('div', className);
   spacer.style.height = Math.max(0, Number(heightPx) || 0) + 'px';
   return spacer;
-}
-
-function consumeEvictedSpacerHeight(spacerList, messageCountNeeded, fromTailEnd) {
-  if (!Array.isArray(spacerList) || spacerList.length === 0 || messageCountNeeded <= 0) return 0;
-  var consumedHeight = 0;
-  var remainingNeed = messageCountNeeded;
-  while (remainingNeed > 0 && spacerList.length > 0) {
-    var rec = fromTailEnd ? spacerList[spacerList.length - 1] : spacerList[0];
-    if (!rec) break;
-    if (rec.count <= remainingNeed) {
-      consumedHeight += Number(rec.heightPx) || 0;
-      remainingNeed -= rec.count;
-      if (fromTailEnd) {
-        spacerList.pop();
-      } else {
-        spacerList.shift();
-      }
-    } else {
-      var ratio = remainingNeed / Math.max(1, rec.count);
-      var partialHeight = Math.round((Number(rec.heightPx) || 0) * ratio);
-      consumedHeight += partialHeight;
-      rec.heightPx = Math.max(0, (Number(rec.heightPx) || 0) - partialHeight);
-      rec.count -= remainingNeed;
-      remainingNeed = 0;
-    }
-  }
-  return consumedHeight;
 }
 
 function buildWindowChunkElement(chatCtx, chunkDesc, sliceOffsetIdx, cpState) {
@@ -253,6 +228,7 @@ function renderBotMessagesSliceIntoBody(chatCtx, body, targetListContainer, botM
         emptyDiv.innerHTML = '<span class="cr-error-icon">' + cx.I.err + '</span><span class="cr-error-text">(No response recorded or request failed)</span>';
         body.appendChild(emptyDiv);
       }
+      if (thinking?.trim?.() || content?.trim?.()) groups.finishHistoryGroup(turnState);
       if (m.tool_calls && m.tool_calls.length) {
         for (var tci = 0; tci < m.tool_calls.length; tci++) {
           var tc = m.tool_calls[tci];
@@ -288,7 +264,7 @@ function renderBotMessagesSliceIntoBody(chatCtx, body, targetListContainer, botM
             if (matchingResultMsg.result) {
               resultObj = matchingResultMsg.result;
               var resolvedIdx = matchedIdx !== -1 ? matchedIdx : mi;
-              var isActiveChatRun = Boolean(chatCtx && chatCtx.isStreaming);
+              var isActiveChatRun = Boolean(chatCtx?.S?.isStreaming || chatCtx?.isStreaming);
               status = hsr.resolveHistoryToolStatus(botMessages, resolvedIdx, toolName, toolArgs, resultObj, isActiveChatRun);
             } else {
               if (status === 'success') status = 'unknown';
@@ -308,48 +284,7 @@ function renderBotMessagesSliceIntoBody(chatCtx, body, targetListContainer, botM
           var cardKey = 'card_' + toolId + '_' + Date.now();
           if (!Array.isArray(turnState.toolCalls)) turnState.toolCalls = [];
           turnState.toolCalls.push({ name: toolName || 'tool', status: status });
-          if (toolName === 'run_terminal') {
-            var termCard = tr.appendTerminalCard(chatCtx.S, targetListContainer, body, cardKey, toolName, toolArgs, status, resultObj);
-            if (termCard) {
-              var termContainer = termCard.querySelector('.cr-terminal-container');
-              if (termContainer && resultObj && resultObj.permissionRecord) {
-                termCard.dataset.hasPermission = '1';
-                up.renderUnifiedPermissionCard(chatCtx, termContainer, resultObj.permissionRecord, { isEmbedded: true });
-              }
-              termCard.open = status === 'running';
-            }
-          } else {
-            var toolCard = tx.appendToolCard(chatCtx.S, targetListContainer, body, cardKey, toolName, toolArgs, status, resultObj);
-            if (toolCard) {
-              var toolCardBody = toolCard.querySelector('.cr-tool-card-body');
-              var keepToolOpen = status === 'running';
-
-              if (toolCardBody && resultObj && resultObj.permissionRecord) {
-                toolCard.dataset.hasPermission = '1';
-                up.renderUnifiedPermissionCard(chatCtx, toolCardBody, resultObj.permissionRecord, { isEmbedded: true });
-              }
-
-              if (toolCardBody && resultObj && resultObj.diffSnapshot) {
-                toolCard.dataset.hasDiff = '1';
-                var inputBlock = toolCardBody.querySelector('.cr-tool-card-input-block');
-                if (inputBlock) inputBlock.style.display = 'none';
-                var argsBlock = toolCardBody.querySelector('.cr-tool-card-args-block');
-                if (argsBlock) argsBlock.style.display = 'none';
-                var hydratedDiff = Object.assign({}, resultObj.diffSnapshot, {
-                  checkpointId: resultObj.checkpoint_id || null,
-                  sessionId: chatCtx.convId || '',
-                  openDetails: true
-                });
-                ud.renderUnifiedDiffCard(chatCtx, toolCardBody, hydratedDiff, null);
-              } else if (resultObj && resultObj.checkpoint_id) {
-                var reloadFilePath = resultObj.file_path || toolArgs.file_path || toolArgs.folder_path || '';
-                var cpFallbackLabel = resultObj.message || reloadFilePath || tor.getToolOutputText(resultObj, matchingResultMsg && matchingResultMsg.content);
-                ck.appendCheckpointUndoForCard(toolCard, resultObj.checkpoint_id, reloadFilePath, cpFallbackLabel, chatCtx.convId);
-              }
-
-              toolCard.open = keepToolOpen;
-            }
-          }
+          groups.history(chatCtx, turnState, body, cardKey, toolName, toolArgs, status, resultObj, toolId, requests.reference(m, tci, matchingResultMsg));
         }
       }
       pl.appendHistory(body, m.completedPlan);
@@ -365,8 +300,7 @@ function renderBotMessagesSliceIntoBody(chatCtx, body, targetListContainer, botM
         role: standaloneSrRes.role || standaloneSrRes.subagentRole || 'coder'
       };
       var srCardKey = 'card_sr_' + (m.tool_call_id || mi) + '_' + Date.now();
-      var srCard = tx.appendToolCard(chatCtx.S, targetListContainer, body, srCardKey, 'subagent_response', standaloneArgs, standaloneStatus, standaloneSrRes);
-      if (srCard) srCard.open = false;
+      groups.history(chatCtx, turnState, body, srCardKey, 'subagent_response', standaloneArgs, standaloneStatus, standaloneSrRes, m.tool_call_id, requests.reference(null, 0, m));
     }
     if (turnState.hooks?.length && turnState.anchor === m.msgId) {
       hp.render(body, turnState.hooks);
@@ -460,6 +394,7 @@ function renderMessagesSliceIntoContainer(chatCtx, sliceMessages, targetListCont
         matchedToolMsgSet,
         turnState
       );
+      groups.finishHistoryGroup(turnState);
 
       hp.render(body, turnState.hooks);
       var tail = turn.botMessages.at(-1);
@@ -491,13 +426,12 @@ function renderMessagesSliceIntoContainer(chatCtx, sliceMessages, targetListCont
 
 export function loadHistory(chatCtx, msgList, messages) {
   if (!msgList || !messages) return;
-  msgList.innerHTML = '';
-
   var conv = chatCtx && chatCtx.conversation;
   sw.resetSlidingWindowState(chatCtx);
   msgList._hasMoreNewerWindow = Boolean(conv && conv.hasMoreNewer);
 
   if (messages.length === 0 && !(conv && (conv.hasMoreOlder || conv.hasMoreNewer))) {
+    msgList.innerHTML = '';
     cb.renderWelcomeScreen(chatCtx, msgList);
     msgList.scrollTop = 0;
     return;
@@ -512,6 +446,7 @@ export function loadHistory(chatCtx, msgList, messages) {
   var targetListContainer = (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function')
     ? document.createDocumentFragment()
     : msgList;
+  if (targetListContainer === msgList) msgList.innerHTML = '';
 
   if (useWindowSpacers) {
     targetListContainer.appendChild(createWindowSpacerEl('cr-window-top-spacer', 0));
@@ -569,13 +504,22 @@ export function loadHistory(chatCtx, msgList, messages) {
   }
 
   if (targetListContainer !== msgList) {
-    msgList.appendChild(targetListContainer);
+    if (msgList.replaceChildren) msgList.replaceChildren(targetListContainer);
+    else {
+      msgList.innerHTML = '';
+      msgList.appendChild(targetListContainer);
+    }
   }
 
   collapseNonRunningDetails(msgList);
   cb.syncContinuationBotRows(msgList);
   if (!(conv && conv.hasMoreNewer)) {
     cx.scrollBottom(msgList, true);
+    // A page of collapsed groups can be too short to generate a scroll event.
+    if (conv?.hasMoreOlder && msgList.clientHeight > 0 && msgList.scrollHeight <= msgList.clientHeight &&
+        window._activeChatCtx === chatCtx && !chatCtx.S?.isStreaming) {
+      sw.requestOlderWindowSlice(chatCtx);
+    }
   }
 }
 
@@ -587,20 +531,9 @@ export function prependOlderHistoryTurns(conv, uniqueOlder, metaMsg) {
   var msgList = chatCtx.msgList;
   var prevHeight = msgList.scrollHeight || 0;
   var prevTop = msgList.scrollTop || 0;
-  var prevSpacerPx = (ws && ws.topSpacerHeightPx) || 0;
-
   if (!Array.isArray(uniqueOlder) || uniqueOlder.length === 0) {
     if (metaMsg && (!Array.isArray(metaMsg.olderMessages) || metaMsg.olderMessages.length === 0)) {
       conv.hasMoreOlder = false;
-    }
-    if (ws && (!conv.hasMoreOlder || ws.topSpacers.length === 0)) {
-      ws.topSpacers = [];
-      ws.topSpacerHeightPx = 0;
-      var emptyTopSpacer = msgList.querySelector('.cr-window-top-spacer');
-      if (emptyTopSpacer) emptyTopSpacer.style.height = '0px';
-      if (prevSpacerPx > 0 && prevTop > 0) {
-        msgList.scrollTop = Math.max(0, prevTop - prevSpacerPx);
-      }
     }
     return;
   }
@@ -623,20 +556,6 @@ export function prependOlderHistoryTurns(conv, uniqueOlder, metaMsg) {
     loadHistory(chatCtx, msgList, conv.messages || []);
     msgList.scrollTop = Math.max(0, prevTop + ((msgList.scrollHeight || 0) - prevHeight));
     return;
-  }
-
-  if (ws) {
-    if (!conv.hasMoreOlder) {
-      ws.topSpacers = [];
-      ws.topSpacerHeightPx = 0;
-    } else {
-      var reducedTop = consumeEvictedSpacerHeight(ws.topSpacers, uniqueOlder.length, true);
-      ws.topSpacerHeightPx = ws.topSpacers.length === 0 ? 0 : Math.max(0, ws.topSpacerHeightPx - reducedTop);
-    }
-    var topSpacerEl = msgList.querySelector('.cr-window-top-spacer');
-    if (topSpacerEl) {
-      topSpacerEl.style.height = ws.topSpacerHeightPx + 'px';
-    }
   }
 
   var frag = (typeof document !== 'undefined' && typeof document.createDocumentFragment === 'function')
@@ -670,8 +589,7 @@ export function prependOlderHistoryTurns(conv, uniqueOlder, metaMsg) {
   sw.applyDomWindowEvictionIfNeeded(chatCtx, 'bottom');
   msgList._hasMoreNewerWindow = Boolean(conv.hasMoreNewer);
   cx.handleMsgListScroll(msgList);
-  // Continue chaining older slices if viewport is still inside or near the empty top spacer
-  if (conv.hasMoreOlder && ws && (msgList.scrollTop || 0) <= ((ws.topSpacerHeightPx || 0) + sw.SCROLL_SENTINEL_PX)) {
+  if (conv.hasMoreOlder && sw.evaluateSlidingWindowScrollAction(msgList, conv, ws) === 'older') {
     sw.handleSlidingWindowScroll(chatCtx);
   }
 }
@@ -680,7 +598,6 @@ export function prependOlderHistoryTurns(conv, uniqueOlder, metaMsg) {
 export function appendNewerHistoryTurns(conv, uniqueNewer, metaMsg) {
   var chatCtx = (typeof window !== 'undefined' && window._activeChatCtx) ? window._activeChatCtx : null;
   if (!chatCtx || !conv || chatCtx.convId !== conv.id || !chatCtx.msgList) return;
-  var ws = sw.ensureSlidingWindowState(chatCtx);
   var msgList = chatCtx.msgList;
 
   if (metaMsg && metaMsg.jumpToLatest) {
@@ -689,20 +606,6 @@ export function appendNewerHistoryTurns(conv, uniqueNewer, metaMsg) {
     msgList._hasMoreNewerWindow = Boolean(conv.hasMoreNewer);
     cx.scrollBottom(msgList, true);
     return;
-  }
-
-  if (ws) {
-    if (!conv.hasMoreNewer) {
-      ws.bottomSpacers = [];
-      ws.bottomSpacerHeightPx = 0;
-    } else if (Array.isArray(uniqueNewer) && uniqueNewer.length > 0) {
-      var reducedBot = consumeEvictedSpacerHeight(ws.bottomSpacers, uniqueNewer.length, false);
-      ws.bottomSpacerHeightPx = ws.bottomSpacers.length === 0 ? 0 : Math.max(0, ws.bottomSpacerHeightPx - reducedBot);
-    }
-    var botSpacerEl = msgList.querySelector('.cr-window-bottom-spacer');
-    if (botSpacerEl) {
-      botSpacerEl.style.height = ws.bottomSpacerHeightPx + 'px';
-    }
   }
 
   if (!Array.isArray(uniqueNewer) || uniqueNewer.length === 0) {
@@ -745,4 +648,7 @@ export function appendNewerHistoryTurns(conv, uniqueNewer, metaMsg) {
   cb.syncContinuationBotRows(msgList);
   msgList._hasMoreNewerWindow = Boolean(conv.hasMoreNewer);
   cx.handleMsgListScroll(msgList);
+  if (conv.hasMoreNewer && sw.evaluateSlidingWindowScrollAction(msgList, conv, chatCtx._slidingWin) === 'newer') {
+    sw.handleSlidingWindowScroll(chatCtx);
+  }
 }

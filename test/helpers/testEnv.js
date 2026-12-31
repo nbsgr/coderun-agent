@@ -74,6 +74,9 @@ export function ensureToolsRegistered() {
 export function createVmMockElement(tagName, className) {
   var children = [];
   var listeners = {};
+  function dispatchMockEvent(event) {
+    for (var listener of listeners[event.type] || []) listener({ ...event, currentTarget: el });
+  }
   var el = {
     tagName: String(tagName || 'DIV').toUpperCase(),
     className: className || '',
@@ -93,6 +96,7 @@ export function createVmMockElement(tagName, className) {
       remove: function remCls() {},
       toggle: function togCls() {}
     },
+    dispatchEvent: dispatchMockEvent,
     addEventListener: function addEv(type, fn) {
       listeners[type] = listeners[type] || [];
       listeners[type].push(fn);

@@ -20,6 +20,7 @@ import * as rp from '../../manager/rules/rulesPanelManager.js';
 import * as ps from '../../manager/settings/providerSettings.js';
 import * as sv from '../../manager/subagents/dashboardSubagentsView.js';
 import * as cq from '../../manager/subagents/childRequests.js';
+import * as details from '../../manager/tools/toolDetailRequests.js';
 import * as tr from '../../manager/tools/toolCardRenderer.js';
 import * as tz from '../../manager/traces/subagentTracesView.js';
 import * as tv from '../../manager/traces/tracesView.js';
@@ -108,6 +109,7 @@ export function handleWindowMessage(event) {
   if (message.type === "conversationDeltaAck") {
     cv.handleConversationDeltaAck(message);
   }
+  if (message.type === 'toolDetailsLoaded') details.receive(message);
   if (message.type === "toolOutputBlobLoaded") {
     tr.handleToolOutputBlobLoaded(message);
   }

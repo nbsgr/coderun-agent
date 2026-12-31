@@ -1,7 +1,7 @@
 import * as hr from './historyRequests.js';
 import * as pu from '../dashboard/pendingMutations.js';
 // slidingWindowController.js
-// Manages automatic bidirectional Reels-style scroll loading, measured spacers, and far-end chunk eviction.
+// Manages automatic bidirectional Reels-style scroll loading, zero-height boundaries, and far-end chunk eviction.
 // Pure functions, traditional function declarations only.
 
 // ==========================================
@@ -18,6 +18,8 @@ export var SCROLL_SENTINEL_PX = 340;
 function isSafeStepSliceStart(msg, prevMsg, allowAssistantSplit) {
   if (!msg || typeof msg !== 'object') return false;
   if (allowAssistantSplit && msg.role === 'assistant') {
+    if (msg.tool_calls?.length && !msg.content?.trim?.() && !msg.thinking && !msg.reasoning_content &&
+        !msg.reasoning && !msg.thought && !msg.thoughts && !msg.thinking_content && !msg.reasoning_text && !msg.reasoning_summary) return false;
     return !prevMsg || prevMsg.role !== 'user';
   }
   if (msg.role !== 'user') return false;
@@ -124,7 +126,8 @@ export function planWindowEviction(params) {
   while ((endKeepChunkIdx - startKeepChunkIdx + 1) > 2 && (currentCount > targetMessages || currentBytes > targetBytes)) {
     var candIdx = evictFrom === 'bottom' ? endKeepChunkIdx : startKeepChunkIdx;
     var cand = chunkDescriptors[candIdx];
-    if (!cand) break;
+    if (!cand || cand.protected) break;
+    if (isStreaming && cand.el?.querySelector?.('.cr-tool-group[open][data-run-inspected]')) break;
     if (evictFrom === 'bottom' && isStreaming && candIdx === chunkDescriptors.length - 1) {
       break;
     }
@@ -183,20 +186,24 @@ export function getActiveStorageBudget() {
   };
 }
 
+function scrollBuffer(list) {
+  return Math.max(SCROLL_SENTINEL_PX, (Number(list.clientHeight) || 0) * 1.5);
+}
+
 // Inspect scroll position against top/bottom spacer thresholds and return bidirectional fetch direction
 export function evaluateSlidingWindowScrollAction(msgList, conv, winState) {
   if (!msgList || !conv) return null;
-  var topSpacerPx = (winState && winState.topSpacerHeightPx) || 0;
-  var bottomSpacerPx = (winState && winState.bottomSpacerHeightPx) || 0;
+  var buffer = scrollBuffer(msgList);
   var scrollTop = Number(msgList.scrollTop) || 0;
   var clientHeight = Number(msgList.clientHeight) || 0;
   var scrollHeight = Number(msgList.scrollHeight) || 0;
   if (clientHeight <= 0 || scrollHeight <= 0) return null;
 
-  var nearTop = Boolean(conv.hasMoreOlder && scrollTop <= (topSpacerPx + SCROLL_SENTINEL_PX));
+  var nearTop = Boolean(conv.hasMoreOlder && scrollTop <= buffer);
   var distFromBottom = scrollHeight - (scrollTop + clientHeight);
-  var nearBottom = Boolean(conv.hasMoreNewer && distFromBottom <= (bottomSpacerPx + SCROLL_SENTINEL_PX));
+  var nearBottom = Boolean(conv.hasMoreNewer && distFromBottom <= buffer);
 
+  if (nearTop && nearBottom && distFromBottom < scrollTop) nearTop = false;
   if (nearTop && !(winState && winState.pendingOlder)) {
     return 'older';
   }
@@ -293,7 +300,7 @@ export function handleSlidingWindowScroll(chatCtx) {
 
   function runCheck() {
     ws.scrollRAF = null;
-    if (msgList._programmaticScroll) return;
+    if (msgList._programmaticScroll || chatCtx._slidingWin !== ws || chatCtx.conversation !== conv) return;
     var action = evaluateSlidingWindowScrollAction(msgList, conv, ws);
     if (action === 'older') {
       requestOlderWindowSlice(chatCtx);
@@ -310,7 +317,7 @@ export function handleSlidingWindowScroll(chatCtx) {
   }
 }
 
-// Evict opposite-end DOM chunks and update measured spacers whenever window exceeds 8 MB or 60 steps
+// Keep the scrollbar confined to rendered content. The sequence cursors track unloaded history.
 export function applyDomWindowEvictionIfNeeded(chatCtx, evictFrom) {
   var conv = chatCtx && chatCtx.conversation;
   var msgList = chatCtx && chatCtx.msgList;
@@ -334,6 +341,17 @@ export function applyDomWindowEvictionIfNeeded(chatCtx, evictFrom) {
 
   var budget = getActiveStorageBudget();
   if (pu.hasDraft(conv.id)) return 0;
+  // A slow page can arrive after the reader has reversed direction.
+  var viewport = msgList.getBoundingClientRect?.();
+  if (viewport) {
+    var bytes = 0;
+    for (var chunk of chunkDescriptors) bytes += chunk.bytes;
+    var margin = bytes <= budget.activeWindowMaxBytes ? scrollBuffer(msgList) : 0;
+    for (var candidate of chunkDescriptors) {
+      var box = candidate.el.getBoundingClientRect();
+      candidate.protected = box.bottom > viewport.top - margin && box.top < viewport.bottom + margin;
+    }
+  }
   var plan = planWindowEviction({
     messages: conv.messages,
     chunks: chunkDescriptors,
@@ -349,28 +367,14 @@ export function applyDomWindowEvictionIfNeeded(chatCtx, evictFrom) {
 
   var prevScrollHeight = msgList.scrollHeight || 0;
   var prevScrollTop = msgList.scrollTop || 0;
-  var totalHeightPx = 0;
-
   for (var ei = 0; ei < plan.evicted.length; ei++) {
     var evChunk = plan.evicted[ei];
-    var measuredPx = (evChunk.el && evChunk.el.offsetHeight) ? evChunk.el.offsetHeight : (Math.max(1, evChunk.count) * 90);
-    totalHeightPx += measuredPx + 12;
-    if (evictFrom === 'bottom') {
-      ws.bottomSpacers.unshift({ startSeq: evChunk.startSeq, endSeq: evChunk.endSeq, count: evChunk.count, heightPx: measuredPx + 12 });
-    } else {
-      ws.topSpacers.push({ startSeq: evChunk.startSeq, endSeq: evChunk.endSeq, count: evChunk.count, heightPx: measuredPx + 12 });
-    }
     if (evChunk.el && evChunk.el.parentNode) {
       evChunk.el.parentNode.removeChild(evChunk.el);
     }
   }
 
   if (evictFrom === 'bottom') {
-    ws.bottomSpacerHeightPx += totalHeightPx;
-    var botSpacer = msgList.querySelector('.cr-window-bottom-spacer');
-    if (botSpacer) {
-      botSpacer.style.height = ws.bottomSpacerHeightPx + 'px';
-    }
     conv.messages = plan.remainingMessages;
     conv.hasMoreNewer = true;
     conv.isWindowed = true;
@@ -380,11 +384,6 @@ export function applyDomWindowEvictionIfNeeded(chatCtx, evictFrom) {
     var lastKept = conv.messages[conv.messages.length - 1];
     conv.windowEndSeq = (lastKept && typeof lastKept.seq === 'number') ? lastKept.seq : 0;
   } else {
-    ws.topSpacerHeightPx += totalHeightPx;
-    var topSpacer = msgList.querySelector('.cr-window-top-spacer');
-    if (topSpacer) {
-      topSpacer.style.height = ws.topSpacerHeightPx + 'px';
-    }
     conv.messages = plan.remainingMessages;
     conv.hasMoreOlder = true;
     conv.isWindowed = true;

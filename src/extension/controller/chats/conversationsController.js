@@ -39,6 +39,10 @@ export function handleRequestNewerConversationTurns(message, webview, extensionC
   return cs.loadAndSendNewerTurns(message, webview, extensionContext);
 }
 
+export function handleToolDetails(message, webview, context) {
+  return cs.loadToolDetails(message, webview, context);
+}
+
 export function handleRequestToolOutputBlob(message, webview, extensionContext) {
   return cs.loadAndSendToolOutputBlob(message, webview, extensionContext);
 }

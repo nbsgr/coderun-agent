@@ -19,6 +19,7 @@ import * as cm from './conversationSchemaMigrator.js';
 import * as csr from './conversationStatusReconciler.js';
 import * as lsh from './liveStatusHooks.js';
 import * as ps from './preserveStoredConversations.js';
+import * as tp from './toolProjection.js';
 import * as wcm from './windowConversationMessages.js';
 import * as cds from './conversationDeltaSync.js';
 import * as jms from './jsonlMigrationService.js';
@@ -318,6 +319,10 @@ async function saveSnapshot(message, extensionContext, opts) {
       incomingPayload = restoreExistingRecordsOverSummaryStubs(existingList, incomingPayload);
     }
 
+    var storedById = new Map();
+    for (var existing of existingList) storedById.set(existing.id, existing);
+    function restoreRows(conv) { return tp.restore(storedById.get(conv.id), conv); }
+    incomingPayload = parseConversationArraySafe(incomingPayload).map(restoreRows);
     // Rebase before migration assigns sequence numbers to unsaved prompts.
     var reconciled = ps.preserveStoredConversationToolData(existingRaw, incomingPayload);
     var protectedPayload = cm.migrateConversationsPayload(reconciled);
@@ -658,7 +663,8 @@ export function normalizeConversationsListForWebview(webview, extensionContext, 
       }
     }
   }
-  return mu.convertStoredConversationsToWebviewUris(webview, windowedList);
+  var payload = webview && extensionContext?.globalStorageUri ? windowedList.map(tp.conversation) : windowedList;
+  return mu.convertStoredConversationsToWebviewUris(webview, payload);
 }
 
 function sendLoadedConversationsToWebview(webview, extensionContext, storedPayload) {
@@ -777,6 +783,10 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
   async function runLockedDeltaSave() {
     try {
       var deltaObj = Object.assign({ conversationId: convId }, (message && message.delta && typeof message.delta === 'object') ? message.delta : message);
+      if (Array.isArray(deltaObj.upsertMessages)) {
+        function writable(row) { return !row?.toolProjection; }
+        deltaObj.upsertMessages = deltaObj.upsertMessages.filter(writable);
+      }
       async function invalidateRewoundCheckpoint() {
         if (!(deltaObj.truncateFromSeq > 0)) return;
         var existingV2 = ccs.loadCompactionCheckpoint(extensionContext, convId);
@@ -810,6 +820,7 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
             revision: jsonlDeltaRes.head.revision || 0,
             mutationId: deltaObj.mutationId,
             committed: !jsonlDeltaRes.conflicts?.length,
+            toolHeaders: tp.assignedHeaders(deltaObj.upsertMessages, jsonlDeltaRes.seqAssigns),
             seqAssigns: jsonlDeltaRes.seqAssigns,
             conflicts: Array.isArray(jsonlDeltaRes.conflicts) ? jsonlDeltaRes.conflicts : [],
             totalMessageCount: jsonlDeltaRes.totalMessageCount
@@ -881,6 +892,7 @@ export async function saveConversationDeltaOnHost(message, webview, extensionCon
           revision: finalConv.revision,
           mutationId: deltaObj.mutationId,
           committed: true,
+          toolHeaders: tp.assignedHeaders(deltaObj.upsertMessages, deltaResult.seqAssigns),
           seqAssigns: deltaResult.seqAssigns,
           conflicts: Array.isArray(deltaResult.conflicts) ? deltaResult.conflicts : [],
           totalMessageCount: deltaResult.totalMessageCount
@@ -975,7 +987,7 @@ export async function loadAndSendOlderTurns(message, webview, extensionContext) 
       sliceRes.revision = Number(canonicalConv.revision) || 0;
     }
 
-    var olderForWebview = rewriteSliceMediaUris(webview, convId, sliceRes.olderMessages);
+    var olderForWebview = rewriteSliceMediaUris(webview, convId, sliceRes.olderMessages?.map(tp.project));
     wr.postWebviewMessage(webview, {
       type: 'olderTurnsLoaded',
       requestId: message.requestId,
@@ -1031,7 +1043,7 @@ export async function loadAndSendNewerTurns(message, webview, extensionContext) 
       sliceRes.revision = Number(canonicalConv.revision) || 0;
     }
 
-    var newerForWebview = rewriteSliceMediaUris(webview, convId, sliceRes.newerMessages);
+    var newerForWebview = rewriteSliceMediaUris(webview, convId, sliceRes.newerMessages?.map(tp.project));
     var payload = {
       type: 'newerTurnsLoaded',
       requestId: message.requestId,
@@ -1055,6 +1067,48 @@ export async function loadAndSendNewerTurns(message, webview, extensionContext) 
     console.error('[CHAT] Failed loading newer turns for ' + convId + ':', newerErr ? newerErr.message : newerErr);
     return reportRangeFailure(webview, message, convId, 'newer', newerErr);
   }
+}
+
+// Detail responses are scoped to the requesting view and exact immutable row identities.
+export async function loadToolDetails(message, webview, context) {
+  var { conversationId, requestId } = message;
+  var response = { type: 'toolDetailsLoaded', conversationId, requestId };
+  try {
+    if (!conversationId || !requestId || !context.globalStorageUri) throw new Error('Missing request identity');
+    var dir = csa.resolveChatsDir(context.globalStorageUri);
+    var indexed = context.globalState?.get('coderun_conversations_storage_index')?.mode === 'file_offloaded' &&
+      await jcs.hasJsonlConversationFiles(dir, conversationId);
+    var legacy = indexed ? null : await loadCanonicalConversationForRange(context, conversationId);
+    for (var role of ['assistant', 'tool']) {
+      var ref = message[role];
+      if (!ref) continue;
+      if (!ref.msgId || !Number.isSafeInteger(ref.seq) || ref.seq < 1) throw new Error('Invalid reference');
+      var row;
+      if (indexed) {
+        var read = await jcs.readSingleJsonlMessageBySeqOrCallId(dir, conversationId, { seq: ref.seq, assistant: role === 'assistant' });
+        row = read.message;
+      } else {
+        row = null;
+        for (var candidate of legacy?.messages || []) {
+          if (candidate.seq === ref.seq && candidate.msgId === ref.msgId) row = candidate;
+        }
+      }
+      if (!row || row.role !== role || row.msgId !== ref.msgId || row.seq !== ref.seq) throw new Error('Stale reference');
+      if (role === 'assistant') {
+        var call = row.tool_calls?.[ref.index];
+        if (!call || (call.id || '') !== (ref.callId || '')) throw new Error('Changed tool call');
+        response.args = call.function?.arguments ?? call.arguments ?? {};
+      } else {
+        if (row.tool_call_id !== ref.callId) throw new Error('Changed result');
+        response.result = rewriteSliceMediaUris(webview, conversationId, [row])[0].result;
+      }
+    }
+  } catch (error) {
+    delete response.args;
+    delete response.result;
+    response.error = 'Unable to read original tool details.';
+  }
+  wr.postWebviewMessage(webview, response, '[CHAT]');
 }
 
 // Fetch a lazy >64 KB external tool text blob on user card expand or copy

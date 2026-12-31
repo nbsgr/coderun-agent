@@ -49,6 +49,21 @@ import * as convSvc113 from '../../src/extension/manager/chats/conversationsServ
 import * as hh113 from '../../src/extension/manager/chats/hydrateChatHistoryFromStorage.js';
 import { ensureToolsRegistered, createVmMockElement } from '../helpers/testEnv.js';
 
+function openHistoryGroups(list, details) {
+  assert.equal(list.querySelectorAll('.cr-tool-card').length, 0);
+  for (var group of list.querySelectorAll('.cr-tool-group')) {
+    group.open = true;
+    group.dispatchEvent({ type: 'toggle' });
+  }
+  assert.equal(list.querySelectorAll('.cr-tool-card-body').length, 0);
+  for (var card of list.querySelectorAll('.cr-tool-card')) {
+    assert.equal(card.open, false);
+    if (!details) continue;
+    card.open = true;
+    card.dispatchEvent({ type: 'toggle' });
+  }
+}
+
 // Create recursive DOM mock element with classList.contains and deep descendant query helpers
 function createDeepMockElement(tagName, className) {
   var el = createVmMockElement(tagName, className);
@@ -298,6 +313,7 @@ async function verifyReloadParityAndPersistence(ctx) {
 
     hl.loadHistory(reloadCtx, mockMsgList, reloadMsgs);
 
+    openHistoryGroups(mockMsgList, true);
     var diffCards = mockMsgList.querySelectorAll('.cr-diff-card');
     var undoBars = mockMsgList.querySelectorAll('.cr-tool-undo-bar');
     var permSections = mockMsgList.querySelectorAll('.cr-permission-section');
@@ -305,10 +321,9 @@ async function verifyReloadParityAndPersistence(ctx) {
     assert.strictEqual(diffCards.length, 1, 'loadHistory restores diff card for patch_file');
     assert.strictEqual(undoBars.length, 1, 'loadHistory restores checkpoint undo bar below diff card');
     assert.strictEqual(permSections.length, 2, 'loadHistory restores permission decision badges for both tool and terminal cards');
-    assert.strictEqual(toolCards[0].open, false, 'Tool card with restored diff + permission stays collapsed on reload');
-    assert.strictEqual(toolCards[1].open, false, 'Terminal card with restored permission stays collapsed on reload');
+    assert.ok(toolCards[0].open && toolCards[1].open, 'Diff and terminal details load after expanding');
     assert.strictEqual(toolCards[2].dataset.toolName, 'screenshotPage', 'Third card is screenshotPage');
-    assert.strictEqual(toolCards[2].open, false, 'Screenshot tool card stays collapsed on reload');
+    assert.strictEqual(toolCards[2].open, true, 'Screenshot opens on demand');
     assert.strictEqual(toolCards[2].dataset.hasVisualMedia, '1', 'Screenshot tool card marks visual media preserved');
 
     // Verify diffResultHandler handles dataset.diffId selector fallback when #id is unavailable
@@ -543,6 +558,7 @@ async function verifyFullPersistenceAndScreenshotParity(ctx) {
       }
     ]);
 
+    openHistoryGroups(reloadMsgList108, true);
     var reloadedActionLines = reloadMsgList108.querySelectorAll('.cr-tool-card-action-line');
     var reloadedPermSection = reloadMsgList108.querySelector('.cr-permission-section');
     assert.strictEqual(reloadedActionLines.length, 1, 'loadHistory restores actionLog line');
@@ -746,6 +762,7 @@ async function verifyTerminalSubagentAndReloadStatusSettlement() {
       }
     ]);
 
+    openHistoryGroups(reloadMsgList109, false);
     var reloadedCards109 = reloadMsgList109.querySelectorAll('.cr-tool-card');
     assert.strictEqual(reloadedCards109.length, 5, 'All five historical cards render');
     assert.strictEqual(reloadedCards109[0].dataset.status, 'stopped', 'Unreconciled stale background run_terminal renders as stopped on inactive reload');

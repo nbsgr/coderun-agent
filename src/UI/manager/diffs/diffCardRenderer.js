@@ -2,6 +2,7 @@
 // Computes line diffs and renders inline and subagent diff review cards.
 // Pure functions, traditional function declarations only.
 
+import * as groups from '../tools/toolGroups.js';
 import * as cx from '../chats/chatContextState.js';
 import * as ck from './checkpointRenderer.js';
 import * as tx from '../tools/toolCardRenderer.js';
@@ -94,7 +95,11 @@ export function appendDiffCard(chatCtx, body, ev) {
   if (!pendingCard && chatCtx.S) {
     pendingCard = tx.findPendingCardByToolName(chatCtx.S, toolName) || tx.getLastPendingCard(chatCtx.S);
   }
-  if (pendingCard) {
+  if (pendingCard?._toolEntry?.data) {
+    var data = pendingCard._toolEntry.data;
+    data.result = { ...data.result, diffSnapshot: ev };
+  }
+  if (pendingCard && !pendingCard._toolEntry) {
     pendingCard.open = true;
     pendingCard.dataset.hasDiff = '1';
     var cardBody = pendingCard.querySelector('.cr-tool-card-body');
@@ -115,11 +120,15 @@ export function appendDiffCard(chatCtx, body, ev) {
     }
   }
   if (targetParent) {
-    ud.renderUnifiedDiffCard(chatCtx, targetParent, ev, {
+    var liveDiff = ud.renderUnifiedDiffCard(chatCtx, targetParent, ev, {
       onAccept: function onLiveAccept(id, cardEl) { handleDiffAcceptClick(id, cardEl, chatCtx.controlsPanel, chatCtx.msgList, ev.sessionId || chatCtx.convId); },
       onReject: function onLiveReject(id, cardEl) { handleDiffRejectClick(id, cardEl, chatCtx.controlsPanel, chatCtx.msgList, ev.sessionId || chatCtx.convId); },
       onFull: function onLiveFull(id) { handleDiffFullClick(id, ev.sessionId || chatCtx.convId); }
     });
+    if (liveDiff && pendingCard?._toolEntry) {
+      liveDiff._approvalEntry = pendingCard._toolEntry;
+      groups.approval(liveDiff._approvalEntry, true);
+    }
   }
   cx.scrollBottom(chatCtx.msgList);
   cx.hooks.updateAgentControlsPanel(chatCtx);
@@ -265,6 +274,12 @@ function handleDiffFullClick(diffId, sessionId) {
 export function setDiffCardStatus(card, status) {
   if (!card) return;
   card.dataset.diffStatus = status;
+  if (card._approvalEntry) {
+    groups.approval(card._approvalEntry, false);
+    var result = card._approvalEntry.data?.result;
+    if (result?.diffSnapshot) result.diffSnapshot = { ...result.diffSnapshot, status };
+    card._approvalEntry = null;
+  }
   var heading = card.querySelector('.cr-permission-title');
   if (heading) heading.textContent = status === 'pending' ? 'Permission Required' : 'File change';
   var acceptBtn = card.querySelector('.cr-diff-accept');

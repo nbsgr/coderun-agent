@@ -2,6 +2,7 @@
 // Renders 4-action permission cards, global pending controls bar, and batch diff/permission actions.
 // Pure functions, traditional function declarations only.
 
+import * as groups from '../tools/toolGroups.js';
 import * as cx from '../chats/chatContextState.js';
 import * as df from '../diffs/diffCardRenderer.js';
 import * as tr from '../tools/terminalCardRenderer.js';
@@ -37,6 +38,7 @@ export function settlePendingPermissionById(chatCtx, id, statusLabel, owner) {
     chatCtx.permissionQueue = nextQueue;
   }
   var actionsEl = chatCtx.msgList ? chatCtx.msgList.querySelector(cx.escapeIdSelector('actions-', id)) : null;
+  if (actionsEl?._approvalEntry) groups.approval(actionsEl._approvalEntry, false);
   if (actionsEl && actionsEl.querySelector('button[data-action]')) {
     markResolved(actionsEl);
     actionsEl.innerHTML = '<span class="cr-permission-status ' + (statusLabel?.startsWith('✓') ? 'allowed' : 'denied') + '">' + cx.esc(statusLabel || '✗ Denied') + '</span>';
@@ -114,6 +116,7 @@ export function resolvePermissionItem(chatCtx, id, act, toolFallback) {
     : (isAllow ? '✓ Allowed' : '✗ Denied');
 
   if (actionsEl && !awaitingHost) {
+    groups.approval(actionsEl._approvalEntry, false);
     markResolved(actionsEl);
     actionsEl.innerHTML = '<span class="cr-permission-status ' + (isAllow ? 'allowed' : 'denied') + '">' + label + '</span>';
   }
@@ -360,7 +363,8 @@ export function appendPermissionRequestBlock(chatCtx, body, tool, args, toolCall
   var targetParent = effectiveBody;
   var isEmbedded = false;
 
-  if (pendingCard && pendingCard.dataset.toolName === tool) {
+  // Keep actionable controls mounted independently of disposable tool details.
+  if (pendingCard && !pendingCard._toolEntry && pendingCard.dataset.toolName === tool) {
     var cardBody = pendingCard.querySelector('.cr-tool-card-body') || pendingCard.querySelector('.cr-terminal-container');
     if (cardBody) {
       targetParent = cardBody;
@@ -385,6 +389,11 @@ export function appendPermissionRequestBlock(chatCtx, body, tool, args, toolCall
     isEmbedded: isEmbedded,
     onActionClick: onPermActionClick
   });
+  if (pendingCard?._toolEntry) {
+    groups.approval(pendingCard._toolEntry, true);
+    var controls = d?.querySelector('.cr-permission-actions');
+    if (controls) controls._approvalEntry = pendingCard._toolEntry;
+  }
   cx.scrollBottom(chatCtx.msgList);
   updateAgentControlsPanel(chatCtx);
   return d;

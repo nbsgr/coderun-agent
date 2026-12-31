@@ -5,6 +5,7 @@ import * as hk from '../hooks/hooksController.js';
 
 import * as wc from '../chats/webviewReadyController.js';
 import * as cl from '../chats/chatLifecycleController.js';
+import * as delivery from '../../manager/terminal/terminalDelivery.js';
 import * as cc from '../chats/conversationsController.js';
 import * as cd from '../chats/confirmDialogController.js';
 import * as sc from '../settings/settingsController.js';
@@ -107,6 +108,14 @@ function routeRequestOlderConversationTurns(ctx) {
 
 function routeRequestNewerConversationTurns(ctx) {
   cc.handleRequestNewerConversationTurns(ctx.message, ctx.webview, ctx.context);
+}
+
+function routeTerminalDelivery(ctx) {
+  delivery.setDelivery(ctx.webview, ctx.message);
+}
+
+function routeToolDetails(ctx) {
+  return cc.handleToolDetails(ctx.message, ctx.webview, ctx.context);
 }
 
 function routeRequestToolOutputBlob(ctx) {
@@ -370,6 +379,8 @@ var IPC_ROUTE_TABLE = {
   requestSingleConversation: routeRequestSingleConversation,
   requestOlderConversationTurns: routeRequestOlderConversationTurns,
   requestNewerConversationTurns: routeRequestNewerConversationTurns,
+  terminalDelivery: routeTerminalDelivery,
+  requestToolDetails: routeToolDetails,
   requestToolOutputBlob: routeRequestToolOutputBlob,
   renameConversation: routeRenameConversation,
   deleteConversation: routeDeleteConversation,

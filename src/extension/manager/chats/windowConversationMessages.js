@@ -2,6 +2,7 @@
 // Slices large conversations at safe user-turn boundaries for lightweight Webview rendering and backward paging.
 // Pure functions, traditional function declarations only.
 
+import * as step from '../../repository/chats/toolOnlyStep.js';
 import * as wa from '../../repository/chats/resolveWindowAnchorIndex.js';
 
 // ==========================================
@@ -37,7 +38,7 @@ function isSafeUserTurnBoundary(msg) {
 // Identify safe slice boundaries (genuine user turn OR assistant step) so tool_calls + tool pairs stay intact
 function isSafeStepBoundary(msg) {
   if (!msg || typeof msg !== 'object') return false;
-  if (msg.role === 'assistant') return true;
+  if (msg.role === 'assistant') return !step.toolOnlyStep(msg);
   return isSafeUserTurnBoundary(msg);
 }
 

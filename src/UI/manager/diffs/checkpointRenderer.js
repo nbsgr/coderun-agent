@@ -14,6 +14,11 @@ export function appendActionsBar(chatCtx, body, checkpoints) {
 }
 
 export function appendCheckpointUndoForCard(card, cpId, filePath, label, sessionId) {
+  if (card?._toolEntry && cpId) {
+    var previous = card._toolEntry.undo;
+    card._toolEntry.undo = { id: cpId, path: filePath, label, session: sessionId };
+    if (previous?.id === cpId) card._toolEntry.undo.status = previous.status;
+  }
   if (!card) return;
   var cardParent = card.parentNode;
   if (!cardParent) return;
@@ -50,6 +55,15 @@ export function appendCheckpointUndoForCard(card, cpId, filePath, label, session
   undoBtn.innerHTML =
     '<span class="cr-action-undo-prefix">↩ Undo</span>' +
     (displayUndoLabel ? '<span class="cr-action-label">' + cx.esc(displayUndoLabel) + '</span>' : '');
+  if (card._toolEntry?.undo) {
+    undoBtn._toolEntry = card._toolEntry;
+    var undoStatus = card._toolEntry.undo.status;
+    if (undoStatus) {
+      undoBtn.disabled = true;
+      undoBtn.textContent = undoStatus === 'pending' ? '↩ Undoing...' : '✓ ' + undoStatus;
+      if (undoStatus !== 'pending') undoBtn.classList.add('cr-action-done');
+    }
+  }
   undoBtn.addEventListener('click', handleUndoBtnClick);
 
   bar.appendChild(undoBtn);
@@ -58,6 +72,10 @@ export function appendCheckpointUndoForCard(card, cpId, filePath, label, session
 
 function handleUndoBtnClick(e) {
   var btn = e.currentTarget;
+  if (btn._toolEntry?.undo) {
+    if (btn._toolEntry.undo.status) return;
+    btn._toolEntry.undo.status = 'pending';
+  }
   btn.disabled = true;
   btn.innerHTML = '↩ Undoing...';
   if (window.VSCODE_API) {
@@ -162,6 +180,15 @@ export function markSubagentCheckpointUndone(filePath, checkpointId) {
 export function updateActionsBarStatus(filePath, statusText, checkpointId) {
   var normTarget = String(filePath || '').replace(/\\/g, '/').toLowerCase();
   var isFailedStatus = statusText === 'Failed';
+  for (var group of document.querySelectorAll('.cr-tool-group')) {
+    for (var entry of group._toolGroup?.entries || []) {
+      if (!entry.undo) continue;
+      var path = String(entry.undo.path || '').replace(/\\/g, '/').toLowerCase();
+      if (checkpointId ? entry.undo.id === checkpointId : normTarget && path === normTarget) {
+        entry.undo.status = isFailedStatus ? '' : statusText;
+      }
+    }
+  }
   var btns = document.querySelectorAll('.cr-action-undo');
   for (var bj = 0; bj < btns.length; bj++) {
     var btn = btns[bj];

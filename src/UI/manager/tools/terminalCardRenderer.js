@@ -2,6 +2,7 @@
 // Renders inline terminal execution cards, streams ANSI-cleaned output lines, and updates exit codes.
 // Pure functions, traditional function declarations only.
 
+import * as groups from './toolGroups.js';
 import * as cx from '../chats/chatContextState.js';
 import * as tx from './toolCardRenderer.js';
 
@@ -80,6 +81,10 @@ export function appendTerminalCard(S, msgList, body, cardKey, toolName, args, st
     '<span class="cr-tool-card-chevron">' + cx.I.chevron + '</span>';
   card.appendChild(head);
 
+  if (S.headerOnly) {
+    body.appendChild(card);
+    return card;
+  }
   var container = cx.mk('div', 'cr-terminal-container cr-terminal-container--' + status);
   
   var command = (args && (args.command || args.cmd || args.commandLine)) || '';
@@ -115,7 +120,8 @@ export function appendTerminalCard(S, msgList, body, cardKey, toolName, args, st
     S._terminalCardOrder.push(termId);
   }
 
-  cx.scrollBottom(msgList);
+  groups.register(S, body, card, args, result);
+  if (!S.isHistoryReplay) cx.scrollBottom(msgList);
   return card;
 }
 
@@ -132,7 +138,9 @@ export function reuseOrCreateTerminalCard(S, msgList, toolName, toolArgs, toolId
     : (idKey || ('iter_' + iter + '_' + toolName + '_anon_' + (++S._toolIdCounter)));
 
   var card = (idKey && S.toolCards[idKey]) || S.toolCards[indexKey];
+  if (idKey && card?.dataset.toolCallId && card.dataset.toolCallId !== idKey) card = null;
   if (card) {
+    if (card._toolEntry?.data) card._toolEntry.data.args = toolArgs;
     if (idKey) {
       S._seenToolIds[idKey] = true;
       card.dataset.toolCallId = idKey;
@@ -177,6 +185,10 @@ export function reuseOrCreateTerminalCard(S, msgList, toolName, toolArgs, toolId
 
 export function appendTerminalCardOutput(msgList, card, cleanChunk) {
   if (!card || !cleanChunk) return;
+  if (card._toolEntry?.data && !card._replaying) {
+    var data = card._toolEntry.data;
+    data.terminal = (data.terminal || '') + cleanChunk;
+  }
   var bodyEl = card.querySelector('.cr-terminal-body');
   if (!bodyEl) return;
 
@@ -242,6 +254,7 @@ export function setTerminalCardStatus(card, execStatus, exitCode, duration, extr
     iconEl.innerHTML = meta.active ? cx.I.spin : tx.getToolIcon('run_terminal');
   }
 
+  groups.sync(card, extra);
   if (!meta.active) {
     if (card.dataset.userOpened !== 'true') {
       card.open = false;

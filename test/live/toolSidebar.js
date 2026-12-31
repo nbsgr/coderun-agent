@@ -1,0 +1,245 @@
+// Executed inside the actual sidebar. Use a disposable chat and no external provider.
+export async function exerciseTools(engine, history, tx, paging) {
+  function pause(resolve) { setTimeout(resolve, 15); }
+  function check(value, reason) {
+    if (!value) throw new Error(reason);
+  }
+  async function until(predicate, reason) {
+    for (var attempt = 0; attempt < 150; attempt++) {
+      if (predicate()) return;
+      await new Promise(pause);
+    }
+    throw new Error(reason);
+  }
+  function ready() { return document.querySelector('#newChatBtn'); }
+  function created() { return window._activeChatCtx?.msgList; }
+  function usage() {
+    if (window.gc) window.gc();
+    return { nodes: list.querySelectorAll('*').length, heap: performance.memory?.usedJSHeapSize };
+  }
+  function click(node) { node.querySelector('summary').click(); }
+  function event(type, fields) { engine.handleEvent(chat, { type, ...fields }, state); }
+  function start(id, name) {
+    event('tool_call', { id, tool: name || 'read_file', args: { file_path: id + '.js', command: 'fixture' } });
+  }
+  function finish(id) {
+    event('tool_result', { tool: 'read_file', toolCallId: id, success: true, content: 'result-' + id });
+  }
+  try {
+    await until(ready, 'No sidebar');
+    for (var settle = 0; settle < 30; settle++) await new Promise(pause);
+    ready().click();
+    await until(created, 'No chat');
+    var chat = window._activeChatCtx;
+    if (document.querySelector('#cr-chat-sidebar.open')) document.getElementById('rail-toggle').click();
+    var state = chat.S;
+    var list = chat.msgList;
+    list.replaceChildren();
+    state.botBody = document.createElement('div');
+    list.appendChild(state.botBody);
+    state.toolCards = {};
+    state._seenToolIds = {};
+    state._toolQueue = [];
+    state._toolIdCounter = 0;
+    state.toolCallBlocks = {};
+    state._toolCalls = [];
+    state.fullResponse = '';
+    state.fullThinking = '';
+    engine.setStreaming(chat, true);
+    start('a');
+    var parent = list.querySelector('.cr-tool-group');
+    var first = state.toolCards.a;
+    check(parent?.open && first.open, 'First tool did not open');
+    start('b');
+    check(first.open && state.toolCards.b.open, 'Lost parallel tool');
+    finish('a');
+    check(!first.open && state.toolCards.b.open, 'Parallel settlement');
+    await new Promise(pause);
+    click(first);
+    await new Promise(pause);
+    function loadedFirst() { return first.textContent.includes('result-a'); }
+    await until(loadedFirst, 'Missing loaded result');
+    finish('b');
+    event('agent_iteration', { iteration: 2 });
+    start('c');
+    finish('c');
+    check(parent.querySelector('.cr-tool-count').textContent === '3', 'Split at iteration');
+    event('thinking', { content: 'Inspect more' });
+    start('d');
+    finish('d');
+    event('content', { content: 'One more' });
+    start('e');
+    click(state.toolCards.e);
+    await new Promise(pause);
+    finish('e');
+    check(first.open && parent.open, 'Manual expansion lost');
+    check(list.querySelectorAll('.cr-tool-group').length === 3, 'Bad grouping');
+    engine.setStreaming(chat, false);
+    await new Promise(pause);
+    check(!list.querySelector('.cr-tool-card, .cr-tool-group[open]'), 'Final cleanup');
+    click(parent);
+    await new Promise(pause);
+    first = parent.querySelector('.cr-tool-card');
+    click(first);
+    function restored() { return first.textContent.includes('result-a'); }
+    await until(restored, 'Archive failed');
+    click(parent);
+    await new Promise(pause);
+    engine.setStreaming(chat, true);
+    start('dedup');
+    finish('dedup');
+    await new Promise(pause);
+    check(!state.toolCards.dedup, 'Completed header kept in registry');
+    finish('dedup');
+    start('next');
+    var consecutive = state.toolCards.next.closest('.cr-tool-group');
+    check(consecutive.querySelectorAll('.cr-tool-card').length === 2, 'Duplicate result or missing first header');
+    check(consecutive.querySelector('.cr-tool-count').textContent === '2', 'Count changed on result replay');
+    click(consecutive);
+    await new Promise(pause);
+    finish('next');
+    start('hidden');
+    await new Promise(pause);
+    check(!consecutive.open && !consecutive.querySelector('.cr-tool-card'), 'Manual parent closure was overridden');
+    finish('hidden');
+    engine.setStreaming(chat, false);
+    state._terminalCards = {};
+    state._terminalCardOrder = [];
+    engine.setStreaming(chat, true);
+    start('shell', 'run_terminal');
+    event('terminal_start', { terminalId: 'terminal-one', toolCallId: 'shell', command: 'fixture' });
+    var terminal = state.toolCards.shell;
+    event('terminal_output', { terminalId: 'terminal-one', chunk: 'first\nsec' });
+    click(terminal);
+    await new Promise(pause);
+    event('terminal_output', { terminalId: 'terminal-one', chunk: 'ond\n' });
+    check(!terminal.querySelector('.cr-terminal-body'), 'Closed terminal retained output');
+    click(terminal);
+    await new Promise(pause);
+    event('terminal_output', { terminalId: 'terminal-one', chunk: 'third\n' });
+    event('terminal_exit', { terminalId: 'terminal-one', exitCode: 0, duration: 3 });
+    check(terminal.open, 'Manually reopened terminal closed');
+    var terminalLines = [];
+    for (var line of terminal.querySelectorAll('.cr-terminal-line')) terminalLines.push(line.textContent);
+    check(terminalLines.join('|') === 'first|second|third', 'Terminal replay ' + terminalLines.join('|'));
+    engine.setStreaming(chat, false);
+    await new Promise(pause);
+    check(!list.querySelector('.cr-terminal-details'), 'Terminal retained after run');
+    engine.setStreaming(chat, true);
+    start('undo');
+    event('tool_result', { tool: 'read_file', toolCallId: 'undo', success: true, checkpoint_id: 'test-undo', file_path: 'undo.js' });
+    engine.setStreaming(chat, false);
+    var undoGroup = list.querySelectorAll('.cr-tool-group')[list.querySelectorAll('.cr-tool-group').length - 1];
+    click(undoGroup);
+    await new Promise(pause);
+    check(undoGroup.querySelector('.cr-action-undo'), 'Missing undo control');
+    click(undoGroup);
+    await new Promise(pause);
+    window.updateActionsBarStatus('undo.js', 'Restored', 'test-undo');
+    click(undoGroup);
+    await new Promise(pause);
+    check(undoGroup.querySelector('.cr-action-undo')?.disabled, 'Restored undo became actionable');
+    click(undoGroup);
+    await new Promise(pause);
+    var metrics = { width: window.innerWidth, gc: Boolean(window.gc) };
+    var rows = [];
+    var large = 'fixture-output-'.repeat(1000);
+    list.replaceChildren();
+    metrics.empty = usage();
+    for (var i = 0; i < 100; i++) {
+      var id = 'profile-' + i;
+      var args = { file_path: 'folder/' + id };
+      var result = { success: true, content: large + i };
+      rows.push({ role: 'assistant', content: i % 10 ? '' : 'Inspect ' + i, tool_calls: [{ id, function: { name: 'read_file', arguments: args } }] });
+      rows.push({ role: 'tool', tool_name: 'read_file', tool_call_id: id, result });
+      tx.appendToolCard({ toolCards: {}, isHistoryReplay: true }, list, list, id, 'read_file', args, 'success', result);
+    }
+    metrics.eager = usage();
+    history.loadHistory(chat, list, rows);
+    await new Promise(pause);
+    metrics.grouped = usage();
+    check(list.querySelectorAll('.cr-tool-group').length === 10, 'History groups');
+    var group = list.querySelector('.cr-tool-group');
+    click(group);
+    await new Promise(pause);
+    var target = group.querySelector('.cr-tool-card');
+    check(group.querySelectorAll('.cr-tool-card').length === 10 && !group.querySelector('.cr-tool-card-body'), 'Header loading');
+    metrics.headers = usage();
+    var groupBox = group.getBoundingClientRect();
+    var headerBox = target.getBoundingClientRect();
+    check(groupBox.width > 0 && headerBox.width > 0 && headerBox.right <= groupBox.right + 1, 'Header overflow');
+    check(group.querySelector('.cr-tool-count').textContent === '10', 'History count');
+    for (var step = 0; step < 100; step++) {
+      click(target);
+      await new Promise(pause);
+      check(target.textContent.includes(large), 'Missing large result ' + step);
+      if (step === 0) metrics.expanded = usage();
+      click(target);
+      await new Promise(pause);
+      check(!target.querySelector('.cr-tool-card-body'), 'Retained body ' + step);
+    }
+    metrics.after100 = usage();
+    click(group);
+    await new Promise(pause);
+    metrics.closed = usage();
+    check(metrics.closed.nodes === metrics.grouped.nodes, 'Group DOM growth');
+    check(metrics.headers.nodes === metrics.after100.nodes, 'Body DOM growth');
+    for (var n = 100; n < 1000; n++) {
+      var key = 'stress-' + n;
+      rows.push({ role: 'assistant', content: n % 10 ? '' : 'Read ' + n, tool_calls: [{ id: key, function: { name: 'read_file', arguments: '{}' } }] });
+      rows.push({ role: 'tool', tool_call_id: key, tool_name: 'read_file', result: { success: true, content: large + n } });
+      if (n === 499 || n === 999) {
+        history.loadHistory(chat, list, rows);
+        await new Promise(pause);
+        metrics['groups' + (n + 1)] = usage();
+        check(list.querySelectorAll('.cr-tool-group').length === (n + 1) / 10, 'Stress grouping');
+        check(!list.querySelector('.cr-tool-card-body'), 'Stress history rendered details');
+      }
+    }
+    var messages = [];
+    for (var index = 0; index < 108; index++) {
+      messages.push({ seq: index + 1, role: index % 2 ? 'assistant' : 'user', content: 'History row ' + index });
+    }
+    var compact = [];
+    for (var j = 0; j < 400; j++) {
+      var item = { ...rows[j], seq: j + 1, msgId: 'item-' + j, toolProjection: true };
+      if (item.role === 'tool') item.result = { success: true };
+      compact.push(item);
+    }
+    var blank = [];
+    for (var transcript of [messages, compact]) {
+      for (var side of ['top', 'bottom']) {
+        var fixture = { ...chat, conversation: { id: 'scroll-test', messages: transcript, isWindowed: true, hasMoreNewer: true } };
+        history.loadHistory(fixture, list, transcript);
+        check(!list.querySelector('.cr-tool-card-body, .cr-tool-card'), 'Collapsed history hydrated tools');
+        list.scrollTop = side === 'top' ? 0 : list.scrollHeight;
+        check(!paging.applyDomWindowEvictionIfNeeded(fixture, side), 'Visible history evicted after scroll reversal');
+        list.scrollTop = side === 'top' ? list.scrollHeight : 0;
+        var rowsBefore = list.querySelectorAll('.cr-row');
+        var anchor = rowsBefore[side === 'top' ? rowsBefore.length - 1 : 0];
+        var anchorY = anchor.getBoundingClientRect().top;
+        check(paging.applyDomWindowEvictionIfNeeded(fixture, side) > 0, 'No history eviction');
+        check(anchor.isConnected && Math.abs(anchor.getBoundingClientRect().top - anchorY) <= 1, 'Reading position jumped');
+        check(getComputedStyle(anchor).opacity === '1', 'History faded in');
+        var bounds = list.getBoundingClientRect();
+        for (var percent = 0; percent <= 100; percent += 5) {
+          list.scrollTop = (list.scrollHeight - list.clientHeight) * percent / 100;
+          var visible = false;
+          for (var row of list.querySelectorAll('.cr-row')) {
+            var box = row.getBoundingClientRect();
+            if (box.bottom > bounds.top && box.top < bounds.bottom) {
+              visible = true;
+              break;
+            }
+          }
+          if (!visible) blank.push(side + percent);
+        }
+      }
+    }
+    metrics.blankPositions = blank.length;
+    check(!blank.length, 'Blank history viewport ' + blank.join(','));
+    window.VSCODE_API.postMessage({ type: 'toolProfile', metrics });
+  } catch (error) {
+    window.VSCODE_API.postMessage({ type: 'toolProfile', error: error.stack });
+  }
+}

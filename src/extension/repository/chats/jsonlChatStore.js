@@ -5,6 +5,7 @@
 import * as sg from '../../manager/chats/merge/verifySnapshot.js';
 import * as ak from './resolveConversationKey.js';
 import * as fk from './conversationFileKey.js';
+import * as step from './toolOnlyStep.js';
 import * as hw from './blobs/hydrateWindowFields.js';
 import * as rv from '../../manager/chats/merge/checkRevision.js';
 import * as rc from './journal/removeConversation.js';
@@ -259,7 +260,12 @@ async function finalizePagedIndexBuilder(builder, stats) {
   );
 }
 
+// Reuse the last verified page only within a single locked window read.
+var windowPages = new WeakMap();
+
 async function readPagedIndexPage(chatsDir, index, pageNumber) {
+  var cached = windowPages.get(index);
+  if (cached && cached.number === pageNumber) return cached.entries;
   var page = index && Array.isArray(index.pages) ? index.pages[pageNumber] : null;
   if (!page || typeof page.file !== 'string' || path.basename(page.file) !== page.file ||
       page.file.indexOf(fk.conversationFileKey(index.convId, chatsDir) + '.idxp.') !== 0) {
@@ -278,6 +284,7 @@ async function readPagedIndexPage(chatsDir, index, pageNumber) {
   if (!Array.isArray(pageEntries) || pageEntries.length !== page.count) {
     throw new Error('JSONL index page length mismatch at page ' + pageNumber);
   }
+  if (windowPages.has(index)) windowPages.set(index, { number: pageNumber, entries: pageEntries });
   return pageEntries;
 }
 
@@ -379,6 +386,7 @@ function buildIndexEntry(msg, byteOffset, byteLength, blobHashes) {
     o: byteOffset,
     l: byteLength,
     u: isUserBoundaryMessage(msg) ? 1 : 0,
+    ...(step.toolOnlyStep(msg) ? { grouped: 1 } : {}),
     b: Array.isArray(blobHashes) ? blobHashes : tb.collectMessageBlobHashes(msg)
   };
 }
@@ -1210,7 +1218,7 @@ async function vacuumJsonlIfNeeded(chatsDir, convId, headObj, idxObj) {
 }
 
 function isSafeStepIndexEntry(entry) {
-  return Boolean(entry && (entry.u === 1 || entry.r === 'assistant' || entry.role === 'user' || entry.role === 'assistant'));
+  return Boolean(entry && !entry.grouped && !step.toolOnlyStep(entry) && (entry.u === 1 || entry.r === 'assistant' || entry.role === 'user' || entry.role === 'assistant'));
 }
 
 async function resolvePagedWindowSlice(chatsDir, index, opts) {
@@ -1260,6 +1268,7 @@ async function resolvePagedWindowSlice(chatsDir, index, opts) {
 
     var steadyCap = (typeof o.steadyWindowMaxBytes === 'number' && o.steadyWindowMaxBytes > 0) ? o.steadyWindowMaxBytes : 6291456;
     if (overDirectBytes && maxDirectBytes > 0 && steadyCap > maxDirectBytes) steadyCap = maxDirectBytes;
+    if (chosenLocal === -1) startIndex = 0;
     var selected = await readPagedIndexRange(chatsDir, index, startIndex, totalCount);
     var selectedBytes = 0;
     for (var bi = 0; bi < selected.length; bi++) selectedBytes += Number(selected[bi].l) || 0;
@@ -1307,6 +1316,7 @@ async function resolvePagedWindowSlice(chatsDir, index, opts) {
 // Read only the trailing window of a jsonl_v1 conversation while caller already holds enqueueJsonlOperation(convId)
 async function readJsonlWindowUnlocked(chatsDir, convId, opts) {
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
+  windowPages.set(state.index, null);
   var totalCount = state.index.entryCount;
   var windowSlice = await resolvePagedWindowSlice(chatsDir, state.index, opts);
   var sliceStartIdx = windowSlice.startIndex;
@@ -1411,6 +1421,7 @@ async function findNextSafeIndex(chatsDir, index, fromIndex) {
 async function extractOlderJsonlWindowUnlocked(chatsDir, convId, opts) {
   var o = opts || {};
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
+  windowPages.set(state.index, null);
   var totalCount = state.index.entryCount;
   if (totalCount === 0) {
     return { revision: Number(state.head.revision) || 0, olderMessages: [], windowStartIndex: 0, windowStartSeq: 0, hasMoreOlder: false, totalMessageCount: 0 };
@@ -1478,6 +1489,7 @@ export async function extractOlderJsonlWindow(chatsDir, convId, opts) {
 async function extractNewerJsonlWindowUnlocked(chatsDir, convId, opts) {
   var o = opts || {};
   var state = await readOrRebuildHeadAndIndex(chatsDir, convId);
+  windowPages.set(state.index, null);
   var totalCount = state.index.entryCount;
   if (totalCount === 0) {
     return {
@@ -1532,7 +1544,7 @@ async function extractNewerJsonlWindowUnlocked(chatsDir, convId, opts) {
   var nextEndExclusive = Math.min(totalCount, anchorEndExclusive + maxSteps);
   if (nextEndExclusive < totalCount) {
     var safeIndex = await findNextSafeIndex(chatsDir, state.index, nextEndExclusive);
-    if (safeIndex < totalCount) nextEndExclusive = safeIndex;
+    nextEndExclusive = safeIndex;
   }
 
   var newerEntries = await readPagedIndexRange(chatsDir, state.index, anchorEndExclusive, nextEndExclusive);
@@ -1675,7 +1687,7 @@ export async function readSingleJsonlMessageBySeqOrCallId(chatsDir, convId, opts
           var seqEntries = await readPagedIndexPage(chatsDir, state.index, seqPage);
           for (var seqItem = 0; seqItem < seqEntries.length; seqItem++) {
             var seqEntry = seqEntries[seqItem];
-            if (seqEntry && seqEntry.s === seqNum && (!seqEntry.r || seqEntry.r === 'tool')) {
+            if (seqEntry && seqEntry.s === seqNum && (!seqEntry.r || seqEntry.r === (o.assistant ? 'assistant' : 'tool'))) {
               picked = seqEntry;
               matchCount = 1;
               break;

@@ -567,6 +567,8 @@ export function handleConversationDeltaAck(msg) {
   }
   var assigns = Array.isArray(msg.seqAssigns) ? msg.seqAssigns : [];
   if (!rejected && assigns.length > 0 && Array.isArray(conv.messages)) {
+    var headers = new Map();
+    for (var header of msg.toolHeaders || []) headers.set(header.msgId, header);
     var assignMap = Object.create(null);
     for (var ai = 0; ai < assigns.length; ai++) {
       var a = assigns[ai];
@@ -578,6 +580,10 @@ export function handleConversationDeltaAck(msg) {
       var m = conv.messages[mi];
       if (m && m.msgId && Object.prototype.hasOwnProperty.call(assignMap, m.msgId)) {
         m.seq = assignMap[m.msgId];
+        var projected = headers.get(m.msgId);
+        if (projected?.toolProjection && projected.seq === m.seq && projected.role === m.role) {
+          conv.messages[mi] = projected;
+        }
       }
     }
   }

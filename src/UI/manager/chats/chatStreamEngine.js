@@ -1,3 +1,4 @@
+import * as groups from '../tools/toolGroups.js';
 import * as pl from '../permissions/completedPlan.js';
 import * as er from './executionReport.js';
 import * as hp from '../hooks/hookProgress.js';
@@ -33,6 +34,13 @@ import * as lm from './logChatEventMeta.js';
 
 export function setStreaming(chatCtx, on) {
   var S = chatCtx.S;
+  if (on && !S.isStreaming) {
+    S.toolContext = chatCtx;
+    S.toolStartSequence = 0;
+    for (var row of chatCtx.conversation?.messages || []) {
+      if (row?.seq > S.toolStartSequence) S.toolStartSequence = row.seq;
+    }
+  } else if (!on && S.isStreaming) groups.finish(chatCtx);
   S.isStreaming = on;
   cpick.syncPermissionLock(chatCtx);
   if (!on) {
@@ -85,7 +93,7 @@ function clearStreamTurn(chatCtx) {
   var liveTerminals = {};
   for (var terminalKey of Object.keys(S._terminalCards || {})) {
     var previousTerminal = S._terminalCards[terminalKey];
-    if (previousTerminal?.isConnected && ['running', 'waiting'].includes(previousTerminal.dataset.status)) {
+    if ((previousTerminal?.isConnected || previousTerminal?._toolEntry?.background) && ['running', 'waiting'].includes(previousTerminal.dataset.status)) {
       liveTerminals[terminalKey] = previousTerminal;
     }
   }
@@ -717,7 +725,7 @@ export function doSend(chatCtx, runRevision) {
       window.VSCODE &&
       window.VSCODE_API &&
       conversation &&
-      (conversation.isWindowed === true || conversation.storageFormat === 'jsonl_v1')
+      (conversation.isWindowed === true || conversation.storageFormat === 'jsonl_v1' || groups.hasProjection(conversation.messages))
     );
     var history = [];
     if (conversation.messages && conversation.messages.length && !useHostAuthoritative) {
@@ -865,7 +873,7 @@ export function doContinue(chatCtx) {
       window.VSCODE &&
       window.VSCODE_API &&
       conversation &&
-      (conversation.isWindowed === true || conversation.storageFormat === 'jsonl_v1')
+      (conversation.isWindowed === true || conversation.storageFormat === 'jsonl_v1' || groups.hasProjection(conversation.messages))
     );
 
     clearStreamTurn(chatCtx);
@@ -1002,7 +1010,7 @@ function mergeStreamingToolCallSnapshots(targetCalls, incomingCalls) {
         typeof candidate.index === 'number' &&
         incoming.index === candidate.index;
       var sameId = incoming.id && candidate.id === incoming.id;
-      if (sameIndex || sameId) {
+      if (sameId || (sameIndex && (!incoming.id || !candidate.id))) {
         match = candidate;
         break;
       }
@@ -1051,6 +1059,7 @@ function mergeStreamingToolCallSnapshots(targetCalls, incomingCalls) {
 export function handleEvent(chatCtx, ev, S) {
   if (!ev) return;
   lm.logChatEventMeta(ev);
+  groups.boundary(S, ev);
 
   if (ev.message && typeof ev.message === 'object' && !Array.isArray(ev.message)) {
     var msg = ev.message;
@@ -1092,7 +1101,7 @@ export function handleEvent(chatCtx, ev, S) {
       for (var tci = 0; tci < msg.tool_calls.length; tci++) {
         var tc = msg.tool_calls[tci];
         var toolName = (tc.function && tc.function.name) || tc.name || '';
-        if (!toolName) continue;
+        if (!toolName || groups.settled(S, tc.id)) continue;
         if (toolName === 'run_terminal') {
           var toolArgs = (tc.function && tc.function.arguments) || tc.arguments || {};
           var toolId = tc.id || '';
@@ -1204,7 +1213,7 @@ export function handleEvent(chatCtx, ev, S) {
           var autoBody = (autoCard && (autoCard.querySelector('.cr-tool-card-body') || autoCard.querySelector('.cr-terminal-container'))) || S.botBody;
           if (autoCard) {
             autoCard.dataset.hasPermission = '1';
-            autoCard.open = true;
+            if (!autoCard._toolEntry || !autoCard.dataset.userClosed) autoCard.open = true;
           }
           up.renderUnifiedPermissionCard(chatCtx, autoBody, {
             id: ev.id,
@@ -1238,6 +1247,7 @@ export function handleEvent(chatCtx, ev, S) {
         var toolName = ev.tool || '';
         var toolArgs = ev.args || {};
         var toolIndex = ev.index;
+        if (groups.settled(S, toolId)) break;
 
         if (toolName === 'run_terminal') {
           S.startingTerminal = tr.reuseOrCreateTerminalCard(S, chatCtx.msgList, toolName, toolArgs, toolId, toolIndex);
@@ -1256,6 +1266,7 @@ export function handleEvent(chatCtx, ev, S) {
       case 'action': {
         cb.removeTyping(S.botBody);
         var action = ev.action;
+        if (groups.settled(S, ev.toolCallId)) break;
         if (action === 'run_terminal') {
           var termCard = tx.findPendingCardByToolName(S, 'run_terminal', ev.toolCallId) || tx.findPendingCardByToolName(S, 'run_terminal');
           if (termCard) {
@@ -1284,7 +1295,10 @@ export function handleEvent(chatCtx, ev, S) {
           var createdCard = S.toolCards[actionKey];
           if (createdCard) {
             tx.appendToolAction(chatCtx, createdCard, action, actionMsg, 'started');
-            if (ev.toolCallId) S.toolCards[ev.toolCallId] = createdCard;
+            if (ev.toolCallId) {
+              createdCard.dataset.toolCallId = ev.toolCallId;
+              S.toolCards[ev.toolCallId] = createdCard;
+            }
           }
         } else {
           tx.appendToolAction(chatCtx, pendingCard, action, actionMsg, 'started');
@@ -1293,6 +1307,13 @@ export function handleEvent(chatCtx, ev, S) {
       }
       case 'tool_result': {
         cb.removeTyping(S.botBody);
+        var settledEntry = groups.settled(S, ev.toolCallId);
+        if (settledEntry) {
+          if (ev.checkpoint_id) {
+            settledEntry.undo = { id: ev.checkpoint_id, path: ev.file_path || ev.folder_path || '', session: chatCtx.convId };
+          }
+          break;
+        }
         var resTool = ev.tool || ev.tool_name || '';
         if (!resTool) {
           if (ev.toolCallId && S.toolCards[ev.toolCallId] && S.toolCards[ev.toolCallId].dataset && S.toolCards[ev.toolCallId].dataset.toolName) {
@@ -1565,7 +1586,14 @@ export function handleEvent(chatCtx, ev, S) {
           td.updateRunningSubagentsPanel(chatCtx);
         }
 
-        var allCards = chatCtx.msgList ? chatCtx.msgList.querySelectorAll('.cr-tool-card') : [];
+        var allCards = Array.from(chatCtx.msgList?.querySelectorAll('.cr-tool-card') || []);
+        var knownCards = new Set(allCards);
+        for (var registered of Object.values(S.toolCards || {})) {
+          if (registered?._toolEntry && !knownCards.has(registered)) {
+            knownCards.add(registered);
+            allCards.push(registered);
+          }
+        }
 
         // Settle all matching spawn_subagent / resume_subagent cards regardless of execution mode
         for (var cIdx2 = allCards.length - 1; cIdx2 >= 0; cIdx2--) {
@@ -1844,12 +1872,12 @@ export function handleEvent(chatCtx, ev, S) {
         var runningCards = S.botBody ? S.botBody.querySelectorAll('.cr-tool-card') : [];
         for (var rci = 0; rci < runningCards.length; rci++) {
           var rCard = runningCards[rci];
-          if (rCard?.classList?.contains('cr-terminal-details')) continue;
+          if (rCard?._toolEntry || rCard?.classList?.contains('cr-terminal-details')) continue;
           if (rCard && rCard.dataset && !cx.isTerminalCardStatus(rCard.dataset.status)) {
             tx.updateToolCard(chatCtx, rCard, 'interrupted', { message: 'No tool result received.' });
           }
         }
-        S.toolCards = {};
+        if (!S.toolContext) S.toolCards = {};
         S._seenToolIds = {};
         S._toolQueue = [];
         S._toolIdCounter = 0;
@@ -2090,6 +2118,12 @@ export function handleEvent(chatCtx, ev, S) {
             }
 
             var targetCard = null;
+            var prior = groups.settled(S, cp.toolCallId);
+            if (prior) {
+              prior.undo = { id: cp.id, path: cp.filePath, label: cp.label || cp.filePath, session: chatCtx.convId };
+              if (prior.card) ck.appendCheckpointUndoForCard(prior.card, cp.id, cp.filePath, cp.label || cp.filePath, chatCtx.convId);
+              continue;
+            }
             if (cp.toolCallId && S.toolCards[cp.toolCallId]) {
               targetCard = S.toolCards[cp.toolCallId];
             }
@@ -2163,7 +2197,7 @@ export function handleEvent(chatCtx, ev, S) {
         var termId = ev.terminalId || 'term_' + Date.now();
         S._activeTerminalId = termId;
 
-        var termCard = S._terminalCards[termId] || S.startingTerminal;
+        var termCard = S._terminalCards[termId] || S.toolCards[ev.toolCallId] || S.startingTerminal;
         S.startingTerminal = null;
 
         if (termCard) {
@@ -2217,6 +2251,7 @@ export function handleEvent(chatCtx, ev, S) {
             }
           }
           tr.setTerminalCardStatus(termCard, 'running');
+          if (!termCard.open) groups.terminalDelivery(termCard._toolEntry, false);
           S._terminalCards[termId] = termCard;
         } else {
           var emergencyKey = 'run_terminal_term_' + (++S._toolIdCounter) + '_' + Date.now();
@@ -2237,7 +2272,7 @@ export function handleEvent(chatCtx, ev, S) {
         }
         for (var tci = 0; tci < S._terminalCardOrder.length - 1; tci++) {
           var oldCard = S._terminalCards[S._terminalCardOrder[tci]];
-          if (oldCard) oldCard.open = false;
+          if (oldCard && !oldCard._toolEntry && !oldCard.dataset.userOpened) oldCard.open = false;
         }
         cx.closeCurrentContentBlock(S);
         break;

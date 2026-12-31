@@ -366,12 +366,30 @@ async function exercisePanel(bubbles) {
     if (!labels.has('Cache-hit: 25%') || !labels.has('Cache-hit: 75%') || !labels.has('Cache-hit: 25% (last)')) throw new Error('Live cache ' + summary + ' final ' + cache.textContent + ' ' + document.body.innerText.slice(-230));
     if (chat.container.querySelector('.cr-usage-text') || !chat.container.querySelector('.cr-usage-val-total')?.textContent.replace(/[^0-9]/g, '').includes('40024')) throw new Error('Session total missing from usage card or still in footer ' + chat.container.querySelector('.cr-usage-val-total')?.textContent);
     if (cache.hidden || !cache.getBoundingClientRect().width) throw new Error('Cache hidden');
+    var groups = chat.msgList.querySelectorAll('.cr-tool-group');
+    if (!groups.length) throw new Error('No tool groups ' + chat.msgList.innerText.slice(-400));
+    for (var group of groups) {
+      if (group.open || group.querySelector('.cr-tool-card')) throw new Error('Completed group retained tool DOM');
+      group.querySelector('summary').click();
+    }
+    await new Promise(pause);
+    if (chat.msgList.querySelector('.cr-tool-card-body')) throw new Error('Loaded unopened details');
     var clocks = chat.msgList.querySelectorAll('.cr-tool-card[data-tool-name="get_current_datetime"]');
     var ids = new Set(['tool_clock_first', 'tool_clock_second']);
     for (var clock of clocks) {
       if (!ids.delete(clock.dataset.toolCallId) || !['success', 'completed'].includes(clock.dataset.status)) throw new Error('Unexpected clock card ' + JSON.stringify(clock.dataset));
     }
     if (ids.size) throw new Error('Missing clock cards ' + Array.from(ids).join(','));
+    var firstClock = clocks[0];
+    firstClock.querySelector('summary').click();
+    await waitFor('.cr-tool-card-body');
+    firstClock.querySelector('summary').click();
+    await new Promise(pause);
+    if (firstClock.querySelector('.cr-tool-card-body')) throw new Error('Body retained on collapse');
+    for (var opened of groups) opened.querySelector('summary').click();
+    await new Promise(pause);
+    if (chat.msgList.querySelector('.cr-tool-card')) throw new Error('Headers retained on collapse');
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'PASS lazy tool groups and clock results' });
     function send(text) {
       chat.input.value = text;
       chat.input.dispatchEvent(new Event('input'));
@@ -575,6 +593,21 @@ async function reopenPanel(id, expected) {
       if (clockCalls !== 1 || clockResults !== 1) throw new Error('Tool pairing after reload ' + clockId + ' ' + clockCalls + '/' + clockResults);
     }
     window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'Cache ratio, cumulative reads and tool pair restored after reload' });
+    var projectedCount = 0;
+    for (var saved of chat.conversation.messages) if (saved.toolProjection) projectedCount++;
+    if (!projectedCount) throw new Error('Expected lightweight history');
+    var restoredTool = null;
+    for (var toolGroup of chat.msgList.querySelectorAll('.cr-tool-group')) {
+      toolGroup.querySelector('summary').click();
+      await new Promise(pause);
+      restoredTool = toolGroup.querySelector('[data-tool-call-id="tool_clock_first"]');
+      if (restoredTool) break;
+    }
+    if (!restoredTool) throw new Error('No restored clock');
+    restoredTool.querySelector('summary').click();
+    for (var poll = 0; poll < 30 && !restoredTool.querySelector('.cr-tool-card-result'); poll++) await new Promise(pause);
+    if (!restoredTool.querySelector('.cr-tool-card-result')?.textContent) throw new Error('Missing restored output ' + restoredTool.textContent);
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'Restored details from ' + projectedCount + ' projected rows' });
     var groups = chat.msgList.querySelectorAll('.cr-bot-body .cr-hook-progress');
     if (groups.length < 4 || groups.length !== document.querySelectorAll('.cr-hook-progress').length) throw new Error('Missing inline hook history ' + groups.length);
     for (var group of groups) {
@@ -623,6 +656,37 @@ async function stressHooks(view, id, promptId) {
   }
   var context = { workspace: root, sessionId: id, sendEvent };
   await Promise.all([hd.dispatch('beforeToolCall', context), hd.dispatch('onToolError', { ...context, sessionId: id + '-child', rootSessionId: id })]);
+}
+
+async function sidebar() {
+  var av = await import('../../src/extension/main/agentview-manager.js');
+  var test = await import('./toolSidebar.js');
+  await vs.commands.executeCommand('coderun.chatView.focus');
+  var view = av.getActiveWebview();
+  function waitSidebar(resolve) { setTimeout(resolve, 75); }
+  for (var index = 0; index < 70 && !view; index++) {
+    await new Promise(waitSidebar);
+    view = av.getActiveWebview();
+  }
+  at.ok(view);
+  function measure(resolve, reject) {
+    function timeout() {
+      handler.dispose();
+      reject(new Error('Sidebar test timeout'));
+    }
+    function receive(message) {
+      if (message.type !== 'toolProfile') return;
+      clearTimeout(timer);
+      handler.dispose();
+      if (message.error) reject(new Error(message.error));
+      else resolve(message.metrics);
+    }
+    var timer = setTimeout(timeout, 20000);
+    var handler = view.onDidReceiveMessage(receive);
+    var imports = '$&\nimport * as engine from "$1manager/chats/chatStreamEngine.js";\nimport * as paging from "$1manager/chats/slidingWindowController.js";\nimport * as historyLoader from "$1manager/chats/chatHistoryLoader.js";\nimport * as cards from "$1manager/tools/toolCardRenderer.js";';
+    view.html = view.html.replace(/import \{ bootstrapWebview \} from "([^"]+)main\.js[^"]*";/, imports).replace('bootstrapWebview();', 'bootstrapWebview();\n' + test.exerciseTools.toString() + '\nexerciseTools(engine, historyLoader, cards, paging);');
+  }
+  record('PASS sidebar profile ' + JSON.stringify(await new Promise(measure)));
 }
 
 async function panel() {
@@ -690,6 +754,8 @@ async function run() {
     await vs.workspace.getConfiguration('coderun').update('model', 'fixture', vs.ConfigurationTarget.Global);
     await extension.activate();
     record('VS Code ' + vs.version + ' extension ' + extension.packageJSON.version);
+    await sidebar();
+    await vs.commands.executeCommand('workbench.action.closeSidebar');
     await vs.commands.executeCommand('coderun.openPanel');
     await verify(root, { provider: 'ollama', model: 'fixture', baseUrl: 'http://127.0.0.1:' + server.address().port, contextWindow: 32768, toolLoading: 'full' });
     await panel();
