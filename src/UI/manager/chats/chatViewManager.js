@@ -323,6 +323,7 @@ export function renderChatSpace(container, conversation, options) {
     } else {
       if (todosPanel) todosPanel.style.display = 'none';
     }
+    if (prevStreamCtx?.S?.isStreaming) chatCtx.pendingDiffs = new Map(prevStreamCtx.pendingDiffs);
     if (prevStreamCtx?.S?.isStreaming && prevStreamCtx.permissionQueue?.length) {
       chatCtx.permissionQueue = prevStreamCtx.permissionQueue.slice();
     }
@@ -567,6 +568,7 @@ export function renderChatSpace(container, conversation, options) {
       }
       cb.showCallingIndicator(S, cb.resolveCurrentModel(chatCtx, {}));
       se.setStreaming(chatCtx, true);
+      for (var diff of chatCtx.pendingDiffs?.values() || []) df.appendDiffCard(chatCtx, S.botBody, diff);
       for (var pending of chatCtx.permissionQueue) {
         if (!pending.isSubagentTool && pending.toolCallId) {
           pm.appendPermissionRequestBlock(chatCtx, S.botBody, pending.tool, pending.args, pending.toolCallId, pending.ownerSessionId, pending.requestId);

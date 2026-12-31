@@ -65,7 +65,7 @@ function showHeaders(group) {
 }
 
 // Pending decisions must remain reachable even when the user collapses the group.
-export function revealPermission(card) {
+export function revealApproval(card, diff) {
   var entry = card?._toolEntry;
   if (entry) {
     delete entry.group.el.dataset.userClosed;
@@ -75,7 +75,8 @@ export function revealPermission(card) {
   }
   card.open = true;
   if (entry) bodies.load(entry);
-  card.dataset.hasPermission = '1';
+  if (diff) card.dataset.hasDiff = '1';
+  else card.dataset.hasPermission = '1';
   return card.querySelector('.cr-tool-card-body') || card.querySelector('.cr-terminal-container');
 }
 
@@ -229,6 +230,10 @@ export function sync(card, result) {
   if (!entry.running && !card.dataset.userOpened) {
     card.open = false;
     bodies.release(card);
+  }
+  if (!entry.running && result?.diffSnapshot && card.open && group.el.open) {
+    bodies.release(card);
+    bodies.load(entry);
   }
   if (!group.el.open || card.dataset.userClosed) card.open = false;
   if (!group.el.dataset.userOpened && !hasOpenChild(group.entries)) group.el.open = false;

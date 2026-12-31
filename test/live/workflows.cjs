@@ -394,8 +394,10 @@ async function exercisePanel(bubbles) {
       if (!chat.S.isStreaming && index > 5) break;
     }
     if (!inspected) throw new Error('No approval request ' + chat.msgList.innerText.slice(-400));
-    picker.querySelector('summary').click();
-    picker.querySelector('[data-mode="autoRead"]').click();
+    // The host releases its permission lock after the last streamed event.
+    var autoRead = await waitFor('.cr-mode[data-current="askFirst"] [data-mode="autoRead"]:enabled');
+    autoRead.closest('.cr-mode').querySelector('summary').click();
+    autoRead.click();
     await waitFor('.cr-mode[data-current="autoRead"]');
     var summary = Array.from(labels).join(' / ');
     window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'cache ' + summary });
@@ -881,6 +883,9 @@ async function run() {
           at.equal(reviews, 2, response.message);
           at.equal(response.success, allow, response.message);
           at.equal(response.applied.length, allow ? 2 : 0);
+          at.equal(response.diffSnapshot.files.length, 2);
+          at.equal(response.diffSnapshot.files[0].status, 'approved');
+          at.equal(response.diffSnapshot.files[1].status, allow ? 'approved' : 'rejected');
           for (var applied of response.applied) at.ok(applied.checkpoint);
           for (var output of files) at.equal(fs.readFileSync(output, 'utf8'), allow ? 'updated' : 'old');
         }

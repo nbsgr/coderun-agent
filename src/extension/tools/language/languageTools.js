@@ -23,9 +23,13 @@ export function descriptors() {
 function descriptor(name) {
   async function* execute(args, ctx) {
     var applied = [];
+    var reviews = [];
+    function snapshot() {
+      if (reviews.length) return { files: reviews };
+    }
     try {
       var value = await run(name, args, ctx, applied);
-      if (value.plans) yield* apply(value.plans, ctx, applied);
+      if (value.plans) yield* apply(value.plans, ctx, applied, reviews);
       var content = JSON.stringify(value.plans ? applied : value);
       if (!content || content === '[]') throw new Error('No applicable provider result. Check language support and position.');
       if (!value.plans && Buffer.byteLength(content) > th.MAX_INSPECT_FILE_BYTES) {
@@ -38,9 +42,9 @@ function descriptor(name) {
         }
         content = JSON.stringify({ results: bounded, omitted: (value.diagnostics || value).length - bounded.length });
       }
-      yield { type: 'tool_result', tool: name, success: true, content, applied, file_path: args.file_path };
+      yield { type: 'tool_result', tool: name, success: true, content, applied, diffSnapshot: snapshot(), file_path: args.file_path };
     } catch (error) {
-      yield { type: 'tool_result', tool: name, success: false, applied, message: error.message + (applied.length ? ' Already applied: ' + JSON.stringify(applied) : '') };
+      yield { type: 'tool_result', tool: name, success: false, applied, diffSnapshot: snapshot(), message: error.message + (applied.length ? ' Already applied: ' + JSON.stringify(applied) : '') };
     }
   }
   var write = writes.has(name);
@@ -135,10 +139,11 @@ async function run(name, args, ctx) {
   return { plans };
 }
 
-async function* apply(plans, ctx, applied) {
+async function* apply(plans, ctx, applied, reviews) {
   if (!plans.length) throw new Error('No text changes proposed.');
   for (var plan of plans) {
     var decision = yield* dr.requestAndAwaitDiffApproval({ ...plan, tool: 'edit_file', sessionId: ctx.sessionId, context: ctx });
+    if (decision.diffSnapshot) reviews.push(decision.diffSnapshot);
     if (!decision.accepted) throw new Error(decision.message || 'Refactoring rejected.');
     plan.newContent = decision.approvedContent ?? plan.newContent;
     if (Buffer.byteLength(plan.newContent) > th.MAX_MUTABLE_TEXT_BYTES) throw new Error('Selected changes exceed the file edit limit.');

@@ -71,7 +71,7 @@ export async function executeSingleToolCall(...params) {
   }
   if (context.suppressedCalls?.has(key) && !pg.polling(name)) {
     context.stallCount = (context.stallCount || 0) + 1;
-    return refuse(params, 'Duplicate suppressed. Use the prior result or perform a different diagnostic step.', false);
+    return refuse(params, 'Duplicate suppressed. The same operation already returned an unchanged result.', false);
   }
   var observation = JSON.stringify([session, target]);
   if (budget && write) {

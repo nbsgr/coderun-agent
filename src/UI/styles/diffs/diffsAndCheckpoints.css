@@ -112,6 +112,7 @@
 }
 
 .cr-diff-actions {
+  flex-wrap: wrap;
   display: flex;
   gap: 6px;
   padding: 8px 10px;

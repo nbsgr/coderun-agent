@@ -52,7 +52,7 @@ export async function concludeTurnOrRequestRefinement(ctx) {
     }
     try {
       var conclusion = await decisionEngine.forceConclusion(
-        provider, config, messages, activeToolDefinitions, signal, sendEvent
+        provider, config, messages, sessionCtx, signal, sendEvent
       );
     } finally {
       release?.(undefined, Boolean(conclusion?.content));

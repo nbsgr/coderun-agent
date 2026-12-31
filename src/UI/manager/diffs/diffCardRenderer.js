@@ -1,10 +1,9 @@
 // diffCardRenderer.js
-// Computes line diffs and renders inline and subagent diff review cards.
+// Mounts file reviews inside the owning tool call for main and child agents.
 // Pure functions, traditional function declarations only.
 
 import * as groups from '../tools/toolGroups.js';
 import * as cx from '../chats/chatContextState.js';
-import * as ck from './checkpointRenderer.js';
 import * as tx from '../tools/toolCardRenderer.js';
 import * as ud from './unifiedDiffCardRenderer.js';
 
@@ -12,226 +11,57 @@ import * as ud from './unifiedDiffCardRenderer.js';
 // CHAT INLINE DIFF & SUBAGENT DIFF CARD RENDERER
 // ==========================================
 
-function buildDiffLines(originalText, modifiedText) {
-  var origLines = String(originalText || '').split('\n');
-  var modLines = String(modifiedText || '').split('\n');
-  var m = origLines.length;
-  var n = modLines.length;
-  var diffLines = [];
-  if (m === 0 && n === 0) return diffLines;
-  if (m * n > 250000) {
-    var prefix = 0;
-    while (prefix < m && prefix < n && origLines[prefix] === modLines[prefix]) {
-      diffLines.push({ type: 'context', oldLine: prefix + 1, newLine: prefix + 1, text: origLines[prefix] });
-      prefix++;
-    }
-    var suffix = 0;
-    while (suffix < (m - prefix) && suffix < (n - prefix) && origLines[m - 1 - suffix] === modLines[n - 1 - suffix]) {
-      suffix++;
-    }
-    for (var oi = prefix; oi < m - suffix; oi++) {
-      diffLines.push({ type: 'del', oldLine: oi + 1, newLine: null, text: origLines[oi] });
-    }
-    for (var mi = prefix; mi < n - suffix; mi++) {
-      diffLines.push({ type: 'add', oldLine: null, newLine: mi + 1, text: modLines[mi] });
-    }
-    for (var si = 0; si < suffix; si++) {
-      var oIdx = m - suffix + si;
-      var mIdx = n - suffix + si;
-      diffLines.push({ type: 'context', oldLine: oIdx + 1, newLine: mIdx + 1, text: origLines[oIdx] });
-    }
-    return diffLines;
-  }
-
-  var dp = [];
-  for (var i = 0; i <= m; i++) {
-    dp[i] = new Array(n + 1).fill(0);
-  }
-  for (var r = m - 1; r >= 0; r--) {
-    for (var c = n - 1; c >= 0; c--) {
-      if (origLines[r] === modLines[c]) {
-        dp[r][c] = dp[r + 1][c + 1] + 1;
-      } else {
-        dp[r][c] = dp[r + 1][c] >= dp[r][c + 1] ? dp[r + 1][c] : dp[r][c + 1];
-      }
-    }
-  }
-
-  var iPos = 0;
-  var jPos = 0;
-  while (iPos < m && jPos < n) {
-    if (origLines[iPos] === modLines[jPos]) {
-      diffLines.push({ type: 'context', oldLine: iPos + 1, newLine: jPos + 1, text: origLines[iPos] });
-      iPos++;
-      jPos++;
-    } else if (dp[iPos + 1][jPos] >= dp[iPos][jPos + 1]) {
-      diffLines.push({ type: 'del', oldLine: iPos + 1, newLine: null, text: origLines[iPos] });
-      iPos++;
-    } else {
-      diffLines.push({ type: 'add', oldLine: null, newLine: jPos + 1, text: modLines[jPos] });
-      jPos++;
-    }
-  }
-  while (iPos < m) {
-    diffLines.push({ type: 'del', oldLine: iPos + 1, newLine: null, text: origLines[iPos] });
-    iPos++;
-  }
-  while (jPos < n) {
-    diffLines.push({ type: 'add', oldLine: null, newLine: jPos + 1, text: modLines[jPos] });
-    jPos++;
-  }
-  return diffLines;
-}
-
 export function appendDiffCard(chatCtx, body, ev) {
-  if (!body && (!chatCtx || !chatCtx.msgList)) return;
+  var state = chatCtx.S;
+  var diffId = ev.diffId || ev.id;
+  if (!state || !diffId || !body) return;
+  chatCtx.pendingDiffs ||= new Map();
   var toolName = ev.tool || 'edit';
-
-  var targetParent = body;
-  var pendingCard = null;
-  if (ev.toolCallId && chatCtx.S && chatCtx.S.toolCards && chatCtx.S.toolCards[ev.toolCallId]) {
-    pendingCard = chatCtx.S.toolCards[ev.toolCallId];
+  var key = ev.toolCallId || diffId;
+  var card = state.toolCards[key];
+  if (!card && !ev.toolCallId) card = tx.findPendingCardByToolName(state, toolName);
+  if (!card) {
+    card = tx.appendToolCard(state, chatCtx.msgList, body, key, toolName, { file_path: ev.file_path }, 'running', null);
+    card.dataset.toolCallId = key;
+    state.toolCards[key] = card;
   }
-  if (!pendingCard && chatCtx.S) {
-    pendingCard = tx.findPendingCardByToolName(chatCtx.S, toolName) || tx.getLastPendingCard(chatCtx.S);
+  var target = groups.revealApproval(card, true);
+  if (!target) return;
+  for (var mounted of target.querySelectorAll('.cr-diff-card')) {
+    if (mounted.dataset.diffId === diffId) return mounted;
   }
-  if (pendingCard?._toolEntry?.data) {
-    var data = pendingCard._toolEntry.data;
-    data.result = { ...data.result, diffSnapshot: ev };
+  for (var block of target.querySelectorAll('.cr-tool-card-args-block, .cr-tool-card-input-block')) block.style.display = 'none';
+  var snapshot = { ...ev, diffId, toolCallId: card.dataset.toolCallId || key };
+  delete snapshot.deferred;
+  chatCtx.pendingDiffs.set(diffId, snapshot);
+  var sessionId = ev.sessionId || chatCtx.convId;
+  function submit(type) {
+    if (!window.VSCODE_API) return;
+    for (var button of liveDiff.querySelectorAll('.cr-diff-actions button')) button.disabled = true;
+    window.VSCODE_API.postMessage({ type, diffId, sessionId });
   }
-  if (pendingCard && !pendingCard._toolEntry) {
-    pendingCard.open = true;
-    pendingCard.dataset.hasDiff = '1';
-    var cardBody = pendingCard.querySelector('.cr-tool-card-body');
-    if (cardBody) {
-      targetParent = cardBody;
-      var argsBlock = cardBody.querySelector('.cr-tool-card-args-block');
-      if (argsBlock) argsBlock.style.display = 'none';
-      var inputBlock = cardBody.querySelector('.cr-tool-card-input-block');
-      if (inputBlock) inputBlock.style.display = 'none';
-    }
+  function accept() { submit('acceptDiff'); }
+  function reject() { submit('rejectDiff'); }
+  function full() { handleDiffFullClick(diffId, sessionId); }
+  var liveDiff = ud.renderUnifiedDiffCard(chatCtx, target, snapshot, { onAccept: accept, onReject: reject, onFull: full });
+  addSelection(liveDiff, diffId, sessionId);
+  liveDiff._diffOwner = chatCtx;
+  liveDiff._approvalEntry = card._toolEntry;
+  if (card._toolEntry) {
+    var data = card._toolEntry.data;
+    data.result = { ...data.result, diffSnapshot: snapshot };
+    groups.approval(card._toolEntry, true);
   }
-  if (!targetParent && chatCtx.msgList) {
-    var botWrappers = chatCtx.msgList.querySelectorAll('.cr-bot-body');
-    if (botWrappers.length > 0) {
-      targetParent = botWrappers[botWrappers.length - 1];
-    } else {
-      targetParent = chatCtx.msgList;
-    }
-  }
-  if (targetParent) {
-    var liveDiff = ud.renderUnifiedDiffCard(chatCtx, targetParent, ev, {
-      onAccept: function onLiveAccept(id, cardEl) { handleDiffAcceptClick(id, cardEl, chatCtx.controlsPanel, chatCtx.msgList, ev.sessionId || chatCtx.convId); },
-      onReject: function onLiveReject(id, cardEl) { handleDiffRejectClick(id, cardEl, chatCtx.controlsPanel, chatCtx.msgList, ev.sessionId || chatCtx.convId); },
-      onFull: function onLiveFull(id) { handleDiffFullClick(id, ev.sessionId || chatCtx.convId); }
-    });
-    addSelection(liveDiff, liveDiff?.dataset?.diffId, ev.sessionId || chatCtx.convId);
-    if (liveDiff && pendingCard?._toolEntry) {
-      liveDiff._approvalEntry = pendingCard._toolEntry;
-      groups.approval(liveDiff._approvalEntry, true);
-    }
-  }
+  if (ev.childReview) liveDiff.classList.add('cr-diff-permission-card');
   cx.scrollBottom(chatCtx.msgList);
   cx.hooks.updateAgentControlsPanel(chatCtx);
+  cx.syncShortcutHints(liveDiff);
+  return liveDiff;
 }
 
 export function appendSubagentDiffPermissionCard(chatCtx, body, ev) {
-  if (!chatCtx || !chatCtx.msgList) return null;
-  var effectiveBody = body || (chatCtx.S && chatCtx.S.botBody);
-  if (!effectiveBody) {
-    var botWrappers = chatCtx.msgList.querySelectorAll('.cr-bot-body');
-    if (botWrappers.length > 0) {
-      effectiveBody = botWrappers[botWrappers.length - 1];
-    } else {
-      effectiveBody = chatCtx.msgList;
-    }
-  }
-  var diffId = ev.id || ('diff_' + Date.now());
-  var filePath = ev.file_path || 'unknown';
-  var toolName = ev.tool || 'write_file';
-  var subName = ev.subagentName || ev.agentName || 'Subagent';
-  var subRole = (ev.subagentRole || ev.role || 'coder').toUpperCase();
-  var displayName = '[' + subRole + ': ' + subName + '] ' + tx.formatToolName(toolName);
-
-  var additions = 0;
-  var deletions = 0;
-  if (ev.original_content != null || ev.new_content != null) {
-    var diffLines = buildDiffLines(ev.original_content || '', ev.new_content || '');
-    for (var dli = 0; dli < diffLines.length; dli++) {
-      if (diffLines[dli].type === 'add') additions++;
-      else if (diffLines[dli].type === 'del') deletions++;
-    }
-  }
-
-  var card = cx.mk('div', 'cr-permission-card cr-diff-card cr-diff-permission-card');
-  card.dataset.diffId = diffId;
-  card.dataset.diffStatus = 'pending';
-  card.dataset.tool = toolName;
-  card.dataset.toolDisplayName = displayName;
-  card.dataset.filePath = filePath;
-  card.dataset.sessionId = ev.sessionId || (chatCtx && chatCtx.convId) || '';
-
-  var shieldSvg = '<svg class="cr-icon" viewBox="0 0 24 24" fill="none" stroke="#eab308" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
-
-  var statsText = '';
-  if (additions > 0 || deletions > 0) {
-    statsText = ' (+' + additions + ' -' + deletions + ')';
-  } else if (ev.is_new_file) {
-    statsText = ' (New File)';
-  }
-
-  card.innerHTML =
-    '<div class="cr-permission-head">' +
-      shieldSvg +
-      '<span class="cr-permission-title">Permission Required</span>' +
-      '<span class="cr-perm-tool-badge">' + cx.esc(displayName) + '</span>' +
-    '</div>' +
-    '<div class="cr-permission-body">' +
-      '<div class="cr-permission-target">File Change: <strong>' + cx.esc(filePath) + '</strong>' + cx.esc(statsText) + '</div>' +
-    '</div>' +
-    '<div class="cr-diff-actions cr-permission-actions" id="actions-' + cx.esc(diffId) + '">' +
-      '<button type="button" class="cr-btn cr-btn-allow cr-diff-accept" data-diff-id="' + cx.esc(diffId) + '" title="Accept this file change">Accept</button>' +
-      '<button type="button" class="cr-btn cr-btn-deny cr-diff-reject" data-diff-id="' + cx.esc(diffId) + '" title="Reject this file change">Reject</button>' +
-      '<span class="cr-permission-divider"></span>' +
-      '<button type="button" class="cr-diff-full-btn" data-diff-id="' + cx.esc(diffId) + '" title="Open in VS Code diff editor">Open Full Diff</button>' +
-      '<span class="cr-diff-status" style="display:none"></span>' +
-    '</div>';
-
-  function onDiffAccept() {
-    handleDiffAcceptClick(diffId, card, chatCtx.controlsPanel, chatCtx.msgList, ev.sessionId || chatCtx.convId);
-    try {
-      var subCard = document.querySelector('#subagents-area-container .cr-diff-card[data-diff-id="' + cx.escapeAttrVal(diffId) + '"]');
-      if (subCard) {
-        setDiffCardStatus(subCard, 'approved');
-      }
-    } catch (_) { console.debug('[CHATSPACE] Non-fatal error:', _); }
-  }
-  function onDiffReject() {
-    handleDiffRejectClick(diffId, card, chatCtx.controlsPanel, chatCtx.msgList, ev.sessionId || chatCtx.convId);
-    try {
-      var subCard = document.querySelector('#subagents-area-container .cr-diff-card[data-diff-id="' + cx.escapeAttrVal(diffId) + '"]');
-      if (subCard) {
-        setDiffCardStatus(subCard, 'rejected');
-      }
-    } catch (_) { console.debug('[CHATSPACE] Non-fatal error:', _); }
-  }
-  function onDiffFull() {
-    handleDiffFullClick(diffId, ev.sessionId || chatCtx.convId);
-  }
-
-  var acceptBtn = card.querySelector('.cr-diff-accept');
-  if (acceptBtn) acceptBtn.onclick = onDiffAccept;
-  var rejectBtn = card.querySelector('.cr-diff-reject');
-  if (rejectBtn) rejectBtn.onclick = onDiffReject;
-  var fullBtn = card.querySelector('.cr-diff-full-btn');
-  if (fullBtn) fullBtn.onclick = onDiffFull;
-
-  addSelection(card, diffId, ev.sessionId || chatCtx.convId);
-  effectiveBody.appendChild(card);
-  cx.scrollBottom(chatCtx.msgList);
-  cx.hooks.updateAgentControlsPanel(chatCtx);
-  cx.syncShortcutHints(card);
-  return card;
+  var key = 'child-review:' + ev.sessionId + ':' + (ev.diffId || ev.id);
+  return appendDiffCard(chatCtx, body, { ...ev, toolCallId: key, childReview: true, subagentName: ev.subagentName || 'Subagent' });
 }
 
 function addSelection(card, diffId, sessionId) {
@@ -245,40 +75,6 @@ function addSelection(card, diffId, sessionId) {
   accept.parentNode.appendChild(button);
 }
 
-function handleDiffAcceptClick(diffId, card, controlsPanel, msgList, sessionId) {
-  if (!window.VSCODE_API) return;
-  window.VSCODE_API.postMessage({ type: 'acceptDiff', diffId: diffId, sessionId: sessionId });
-  setDiffCardStatus(card, 'approved');
-  var activeCtx = window._activeChatCtx || { controlsPanel: controlsPanel, msgList: msgList, convId: sessionId };
-  cx.hooks.updateAgentControlsPanel(activeCtx);
-  if (typeof ck.updateSubagentDiffStatus === 'function') {
-    ck.updateSubagentDiffStatus(sessionId, diffId, 'approved');
-  }
-  try {
-    var allCards = document.querySelectorAll('.cr-diff-card[data-diff-id="' + cx.escapeAttrVal(diffId) + '"]');
-    for (var ci = 0; ci < allCards.length; ci++) {
-      setDiffCardStatus(allCards[ci], 'approved');
-    }
-  } catch (_) { console.debug('[CHATSPACE] Non-fatal error:', _); }
-}
-
-function handleDiffRejectClick(diffId, card, controlsPanel, msgList, sessionId) {
-  if (!window.VSCODE_API) return;
-  window.VSCODE_API.postMessage({ type: 'rejectDiff', diffId: diffId, sessionId: sessionId });
-  setDiffCardStatus(card, 'rejected');
-  var activeCtx = window._activeChatCtx || { controlsPanel: controlsPanel, msgList: msgList, convId: sessionId };
-  cx.hooks.updateAgentControlsPanel(activeCtx);
-  if (typeof ck.updateSubagentDiffStatus === 'function') {
-    ck.updateSubagentDiffStatus(sessionId, diffId, 'rejected');
-  }
-  try {
-    var allCards = document.querySelectorAll('.cr-diff-card[data-diff-id="' + cx.escapeAttrVal(diffId) + '"]');
-    for (var ci = 0; ci < allCards.length; ci++) {
-      setDiffCardStatus(allCards[ci], 'rejected');
-    }
-  } catch (_) { console.debug('[CHATSPACE] Non-fatal error:', _); }
-}
-
 function handleDiffFullClick(diffId, sessionId) {
   if (!window.VSCODE_API) return;
   window.VSCODE_API.postMessage({ type: 'openDiffEditor', diffId: diffId, sessionId: sessionId });
@@ -287,11 +83,19 @@ function handleDiffFullClick(diffId, sessionId) {
 export function setDiffCardStatus(card, status) {
   if (!card) return;
   card.dataset.diffStatus = status;
+  var owner = card._diffOwner;
+  owner?.pendingDiffs?.delete(card.dataset.diffId);
+  card._diffOwner = null;
   if (card._approvalEntry) {
     groups.approval(card._approvalEntry, false);
     var result = card._approvalEntry.data?.result;
     if (result?.diffSnapshot) result.diffSnapshot = { ...result.diffSnapshot, status };
+    var entry = card._approvalEntry;
     card._approvalEntry = null;
+    if (result?.diffSnapshot?.childReview && owner) {
+      var decision = status === 'rejected' ? 'denied' : status === 'interrupted' ? status : 'approved';
+      tx.updateToolCard(owner, entry.card, decision, result);
+    }
   }
   var heading = card.querySelector('.cr-permission-title');
   if (heading) heading.textContent = status === 'pending' ? 'Permission Required' : 'File change';
@@ -328,7 +132,7 @@ export function setDiffCardStatus(card, status) {
   }
   if (statusEl) {
     statusEl.style.display = 'inline-block';
-    statusEl.textContent = status === 'partial' ? '✓ Selected changes approved' : isOk ? (status === 'applied' ? '✓ Applied' : '✓ Approved') : '✗ Rejected';
+    statusEl.textContent = status === 'interrupted' ? 'Interrupted' : status === 'partial' ? '✓ Selected changes approved' : isOk ? (status === 'applied' ? '✓ Applied' : '✓ Approved') : '✗ Rejected';
     statusEl.className = 'cr-diff-status cr-permission-status ' + (isOk ? 'allowed cr-diff-status--approved' : 'denied cr-diff-status--rejected');
   }
   var diffDet = card.querySelector('.cr-diff-details');

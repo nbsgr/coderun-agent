@@ -54,12 +54,13 @@ function restoreExtras(entry, card, body, data) {
     up.renderUnifiedPermissionCard(ctx, body, { ...result.permissionRecord, args: data.args }, { isEmbedded: true });
   }
   if (result.diffSnapshot && !entry.approval) {
-    var input = body.querySelector('.cr-tool-card-input-block');
-    if (input) input.style.display = 'none';
-    var diff = Object.assign({}, result.diffSnapshot, {
-      checkpointId: entry.undo ? null : result.checkpoint_id || null, sessionId: ctx.convId || '', openDetails: true
-    });
-    ud.renderUnifiedDiffCard(ctx, body, diff, null);
+    for (var block of body.querySelectorAll('.cr-tool-card-args-block, .cr-tool-card-input-block')) block.style.display = 'none';
+    for (var snapshot of result.diffSnapshot.files || [result.diffSnapshot]) {
+      var diff = Object.assign({}, snapshot, {
+        checkpointId: entry.undo ? null : result.checkpoint_id || null, sessionId: snapshot.sessionId || ctx.convId || '', openDetails: true
+      });
+      ud.renderUnifiedDiffCard(ctx, body, diff, null);
+    }
   }
   if (data.terminal && !body.querySelector('.cr-terminal-line')) {
     tr.appendTerminalCardOutput(null, card, data.terminal);

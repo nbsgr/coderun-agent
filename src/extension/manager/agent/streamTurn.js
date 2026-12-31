@@ -192,12 +192,7 @@ export async function executeStreamingModelTurn(turnCtx) {
     var receivedOutput = false;
     function projectHistory() {
       var history = attachments.projectHistory(messages, config, sessionCtx, rejectedHistory);
-      history = tr.projectHistory(history, sessionCtx);
-      var reminder = tr.reminder(sessionCtx);
-      if (reminder && history[0]?.role === 'system' && typeof history[0].content === 'string') {
-        history = history.slice();
-        history[0] = { ...history[0], content: history[0].content + reminder };
-      }
+      history = tr.projectRequest(history, sessionCtx);
       return sessionCtx?.switchIteration ? pc.project(history, sessionCtx.switchIteration, sessionCtx.previousProviderMessages) : history;
     }
     async function* requestStream() {

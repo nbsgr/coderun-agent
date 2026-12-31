@@ -812,9 +812,9 @@ async function verifyReleaseReadinessAndEdgeGaps() {
     });
   }
   var pinned50 = ce.formatPinnedGoalBlock(manyPromptsSess, 'sess_50_followups');
-  assert.ok(pinned50.indexOf('ORIGINAL_VERBATIM_CONSTRAINT_999') !== -1, '50-followup pinned block retains ORIGINAL GOAL verbatim');
+  assert.ok(!pinned50.includes('ORIGINAL_VERBATIM_CONSTRAINT_999'), 'Earlier requests stay in history rather than becoming active instructions');
   assert.ok(pinned50.indexOf('FOLLOWUP_50_' + 'F'.repeat(600)) !== -1, '50-followup pinned block retains latest follow-up verbatim');
-  assert.ok(pinned50.indexOf('FOLLOWUP_46_' + 'F'.repeat(600)) !== -1, '50-followup pinned block retains last 5 follow-ups verbatim');
+  assert.ok(!pinned50.includes('FOLLOWUP_46_'), 'No stale tasks in the active request');
   assert.ok(pinned50.length < 12000, '50-followup pinned block stays bounded (len=' + pinned50.length + ')');
 
   // 4. Unrelated second task in same chat when goalTracker holds stale Turn 1 checklist

@@ -30,6 +30,14 @@ function checklist(text) {
   return /^\s*[-*]\s*\[[ /xX!→>✓]\]/m.test(text || '') ? ph.extractChecklistItems(text) : [];
 }
 
+// Preserve the tool's public payload, excluding host routing and UI metadata.
+export function creation(result, args) {
+  if (!result?.success || typeof result.plan !== 'string' || !result.plan) return;
+  var input = { plan: args?.plan ?? result.args?.plan ?? result.plan };
+  var output = { success: true, plan: result.plan, plan_id: result.plan_id, status: result.status, message: result.message };
+  return { input, output };
+}
+
 export function recordPlanUpdates(ctx, results) {
   if (!ctx) return;
   for (var entry of results) {
@@ -40,7 +48,10 @@ export function recordPlanUpdates(ctx, results) {
     }
     if (!entry.result?.success || !entry.result.plan) continue;
     ctx.updatedPlan = entry.result.plan;
-    if (entry.tool_name === 'create_plan') ctx.restoredItems = [];
+    if (entry.tool_name === 'create_plan') {
+      ctx.createPlan = creation(entry.result, entry.args);
+      ctx.restoredItems = [];
+    }
     // Each accepted update contains the whole list, including newly added items.
     ctx.originalItems = checklist(ctx.updatedPlan);
   }

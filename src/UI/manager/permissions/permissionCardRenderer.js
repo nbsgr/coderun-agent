@@ -361,7 +361,7 @@ export function appendPermissionRequestBlock(chatCtx, body, tool, args, toolCall
     }
   }
 
-  var targetParent = groups.revealPermission(pendingCard);
+  var targetParent = groups.revealApproval(pendingCard);
   if (!targetParent) return null;
   var existing = targetParent.querySelector('.cr-permission-section');
   if (existing?.dataset.permissionId === id) return existing;

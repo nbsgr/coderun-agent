@@ -148,18 +148,12 @@ export function normalizeToolOutput(result, formattedResult) {
   return JSON.stringify(out);
 }
 
-/**
- * Detects when the same tool is called 3+ consecutive times with identical
- * args and output — a loop that is not making progress.
- * Returns a warning string to inject into messages, or null if no issue.
- * Mutates sessionCtx.consecutiveToolInvocations.
- */
+// Track duplicate operations for the execution guard without adding model instructions.
 export function checkLoopHygiene(sessionCtx, toolName, args, result, formattedResult) {
   if (!sessionCtx || !toolName) return null;
   sessionCtx.consecutiveToolInvocations = sessionCtx.consecutiveToolInvocations || [];
 
   var cleanArgsObj = cleanToolArgs(args);
-  var serializedArgs = JSON.stringify(cleanArgsObj).slice(0, 160);
   var normalizedOutput = normalizeToolOutput(result, formattedResult);
   if (pg.polling(toolName, result)) {
     sessionCtx.consecutiveToolInvocations = [];
@@ -176,72 +170,5 @@ export function checkLoopHygiene(sessionCtx, toolName, args, result, formattedRe
 
   var list = sessionCtx.consecutiveToolInvocations;
   if (list.length > 12) list.shift();
-  if (list.length >= 3) {
-    var count = 0;
-    for (var i = list.length - 1; i >= 0; i--) {
-      if (list[i].signature === signature) {
-        count++;
-      } else {
-        break;
-      }
-    }
-    if (count >= 3) {
-      return 'already ' + toolName + ' is called with this args(' + serializedArgs + ') with the same output. Please stop repeating this call, analyze why this action is not advancing the task, and choose an alternative strategy.';
-    }
-  }
-
-  if (list.length >= 6) {
-    var len = list.length;
-    var tA = list[len - 1].signature;
-    var tB = list[len - 2].signature;
-    if (tA !== tB) {
-      if (list[len - 3].signature === tA &&
-          list[len - 4].signature === tB &&
-          list[len - 5].signature === tA &&
-          list[len - 6].signature === tB) {
-        return 'Repeated unchanged operations. Use the previous results or change strategy.';
-      }
-    }
-  }
-
-  return null;
-}
-
-/**
- * Detects when the same tool fails 3+ consecutive times with identical args.
- * Returns a warning string or null. Mutates sessionCtx.recentFailures.
- */
-export function checkToolFailureRepetition(sessionCtx, toolName, args, result) {
-  if (!sessionCtx || !toolName) return null;
-  if (!result || result.success !== false) {
-    if (sessionCtx.recentFailuresByTool && sessionCtx.recentFailuresByTool[toolName]) {
-      delete sessionCtx.recentFailuresByTool[toolName];
-    }
-    sessionCtx.recentFailures = [];
-    return null;
-  }
-  sessionCtx.recentFailuresByTool = sessionCtx.recentFailuresByTool || {};
-  sessionCtx.recentFailures = sessionCtx.recentFailures || [];
-  var key = pg.operation(toolName, cleanToolArgs(args));
-  sessionCtx.recentFailures.push(key);
-  if (sessionCtx.recentFailures.length > 12) sessionCtx.recentFailures.shift();
-  var perToolList = sessionCtx.recentFailuresByTool[toolName] || [];
-  perToolList.push(key);
-  if (perToolList.length > 3) perToolList.shift();
-  sessionCtx.recentFailuresByTool[toolName] = perToolList;
-
-  if (perToolList.length >= 3) {
-    var count = 0;
-    for (var i = perToolList.length - 1; i >= 0; i--) {
-      if (perToolList[i] === key) {
-        count++;
-      } else {
-        break;
-      }
-    }
-    if (count >= 3) {
-      return '⚠️ REPETITIVE TOOL FAILURE: You have called "' + toolName + '" 3 times consecutively with the same failing result. Please stop repeating this command, inspect workspace files/directories, and choose an alternative strategy.';
-    }
-  }
   return null;
 }

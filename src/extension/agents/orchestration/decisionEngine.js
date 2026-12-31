@@ -1,3 +1,6 @@
+import * as tr from '../../manager/agent/taskRecord.js';
+import * as pc from '../../providers/recovery/projectContinuation.js';
+
 // decisionEngine.js — Decision engine for LLM conclusions and final outcomes
 // Extracted from agentLoop.js. Handles concluding stream requests when tool execution completes.
 
@@ -7,7 +10,7 @@
  *
  * Returns { content, thinking } — empty strings on failure or if aborted.
  */
-export async function forceConclusion(provider, config, messages, activeToolDefinitions, signal, sendEvent) {
+export async function forceConclusion(provider, config, messages, sessionCtx, signal, sendEvent) {
   if (!messages || messages.length === 0) {
     return { content: '', thinking: '' };
   }
@@ -21,12 +24,10 @@ export async function forceConclusion(provider, config, messages, activeToolDefi
   var concludingContent = '';
 
   try {
-    var concludingMessages = messages.slice();
-    concludingMessages.push({
-      role: 'user',
-      content: 'Summarize only observed results. Explicitly identify unresolved errors, remaining work and checks that were not run.'
-    });
-
+    var concludingMessages = tr.projectRequest(messages, sessionCtx);
+    if (sessionCtx?.switchIteration) {
+      concludingMessages = pc.project(concludingMessages, sessionCtx.switchIteration, sessionCtx.previousProviderMessages);
+    }
     var concludingChatSignal = (signal && signal.signal) ? signal.signal : signal;
     var stream = provider.chat(config, concludingMessages, [], { signal: concludingChatSignal });
 

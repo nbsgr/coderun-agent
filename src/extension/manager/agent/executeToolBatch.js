@@ -356,34 +356,11 @@ export async function runToolCallBatch(batchCtx) {
     cb.recordActiveRuntimeNotice(sessionCtx, visualObsMsg);
   }
 
-  var repeatWarning = null;
   for (var chkIdx = 0; chkIdx < results.length; chkIdx++) {
     var resObj = results[chkIdx];
     var chkItem = completedToolCalls[chkIdx];
     var chkArgs = chkItem && chkItem.function ? chkItem.function.arguments : {};
-    var hygieneMsg = tc.checkLoopHygiene(sessionCtx, resObj.tool_name, chkArgs, resObj.result, resObj.formattedResult);
-    if (hygieneMsg) {
-      repeatWarning = hygieneMsg;
-      break;
-    }
-    var failWarnMsg = tc.checkToolFailureRepetition(sessionCtx, resObj.tool_name, chkArgs, resObj.result);
-    if (failWarnMsg) {
-      repeatWarning = failWarnMsg;
-      break;
-    }
-  }
-
-  if (repeatWarning) {
-    var hygieneNotice = {
-      role: 'user',
-      kind: 'notice',
-      source: 'runtime_feedback',
-      feedbackType: 'loop_hygiene',
-      isSystemFeedback: true,
-      content: '[SYSTEM RUNTIME NOTICE: EXECUTION GUARD]\n' + repeatWarning
-    };
-    messages.push(hygieneNotice);
-    cb.recordActiveRuntimeNotice(sessionCtx, hygieneNotice);
+    tc.checkLoopHygiene(sessionCtx, resObj.tool_name, chkArgs, resObj.result, resObj.formattedResult);
   }
 
   sendHistoryUpdate();

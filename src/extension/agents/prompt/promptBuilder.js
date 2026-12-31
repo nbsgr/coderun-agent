@@ -19,7 +19,6 @@ var SYSTEM_SECTION_CAPS = {
   timeline: 4000,
   editorContext: 4000,
   browserContext: 4000,
-  activePlans: 6000,
   learningContext: 4000,
   workspaceIntelligence: 6000,
   checkpointContext: 3000,
@@ -195,53 +194,19 @@ export async function buildMessages(userPrompt, options) {
 
   systemContent += '\n\n## TERMINAL & DEV SERVER RULES:\n' +
     '- The user sees the live terminal execution output directly in a dedicated console box.\n' +
-    '- DO NOT duplicate, repeat, or list the full command output in your text response. Summarize or explain the outcome briefly if needed.\n' +
-    '- For long-running servers, dev watchers, or persistent daemons (e.g. `npm run dev`, `vite`, `python -m http.server`, `flask run`), ALWAYS pass `background: true` in `run_terminal`. The system routes background commands to a dedicated visible terminal (`CodeRun Background`) in VS Code, detects the listening port/URL, and allows you to proceed immediately without hanging.';
+    '- Summarize terminal output unless the user requests the full output.\n' +
+    '- For long-running servers, dev watchers, or persistent daemons (e.g. `npm run dev`, `vite`, `python -m http.server`, `flask run`), use `background: true` in `run_terminal` unless the user requests an interactive or foreground session. The system routes background commands to a dedicated visible terminal (`CodeRun Background`) in VS Code, detects the listening port/URL, and allows you to proceed immediately without hanging.';
 
   systemContent += '\n\n## CLARIFICATION AND USER QUESTIONS:\n' +
-    'When a user request is underspecified, ambiguous, or involves architectural/framework decisions (e.g. "build a website", "setup auth", "choose a database"), DO NOT guess or hallucinate.\n' +
-    'Call the `ask_question` tool with a concise question and 2-4 concrete options.\n' +
-    'Each option should ideally have a `label` (title) and a brief `description` (details/context) explaining the option, e.g.:\n' +
-    'options: [\n' +
-    '  { "label": "Vanilla HTML/CSS/JS", "description": "No framework dependencies, runs directly in browser" },\n' +
-    '  { "label": "React + Tailwind", "description": "Component-based architecture with utility CSS" }\n' +
-    ']\n' +
-    'The user will be presented with a modern card with selectable choices and descriptions in the UI, and their choice will be returned to you so you can execute accurately.';
+    'Ask only for information needed to proceed that is missing from the request and available context. Use ask_question for a choice when useful. Respect prior answers and decisions delegated to you.';
 
   systemContent += '\n\n## PLANNING AND PROGRESS TRACKING\n' +
     'You may use `create_plan` and `update_plan` when the user request genuinely benefits from structured tracking. ' +
-    'Decide yourself whether planning is useful; do not create plans for simple answers or short single-step tasks.\n' +
-    '\n' +
-    '### Creating a plan:\n' +
-    'Call `create_plan` with a `plan` string containing a bulleted checklist. Each task MUST start with ' +
-    '\'- [ ]\' followed by a unique sequential numeric ID and description.\n' +
-    'Example:\n' +
-    '```\n' +
-    '- [ ] 1 Analyze the project structure\n' +
-    '- [ ] 2 Create the component files\n' +
-    '- [ ] 3 Write unit tests\n' +
-    '- [ ] 4 Update documentation\n' +
-    '```\n' +
-    '\n' +
-    '### Updating a plan:\n' +
-    'Call `update_plan` with the complete updated `plan` string. Change status boxes as you progress:\n' +
-    '- `[ ]` = pending (not started)\n' +
-    '- `[/]` = in progress (currently working on)\n' +
-    '- `[x]` = completed (done)\n' +
-    'You MUST include ALL tasks in the updated plan (not just the changed ones).\n' +
-    'Example after inspecting the project structure and before starting task 2:\n' +
-    '```\n' +
-    '- [x] 1 Analyze the project structure\n' +
-    '- [ ] 2 Create the component files\n' +
-    '- [ ] 3 Write unit tests\n' +
-    '- [ ] 4 Update documentation\n' +
-    '```\n' +
-    '\n' +
-    '### STRICT PLAN UPDATE RULES:\n' +
+    'Follow user requests to create or skip a plan. Use a complete bulleted checklist with stable IDs, [ ] pending, [/] underway and [x] completed.\n' +
     '1. Split independently verifiable actions into separate items. Create the plan with every item pending. Execute the first item before calling `update_plan`.\n' +
-    '2. Wait for tool results and inspect them. Only mark [x] when every part succeeded. Listing tools or checking sandbox status does not create assets. A launch is not a finished job.\n' +
+    '2. Wait for tool results and inspect them. Only mark [x] when every part succeeded.\n' +
     '3. Call `update_plan` alone in a later response after execution. Never batch it with the work. Leave unstarted items pending and use [/] only for work already underway.\n' +
-    '4. Keep IDs and descriptions stable. Choose tools appropriate to the task. Report blockers and unfinished work honestly. Include a requested summary in your visible response before marking its item complete.';
+    '4. Keep IDs and descriptions stable. Choose tools appropriate to the task. Report blockers and unfinished work honestly. Respect requested output formats and limits on execution.';
   if (skills.length) {
     systemContent += '\n\n## SKILLS\n' + capSystemSectionText(skills.join('\n'), SYSTEM_SECTION_CAPS.skills, 'skills');
   }
@@ -283,10 +248,6 @@ export async function buildMessages(userPrompt, options) {
     systemContent += '\n\n' + capSystemSectionText(knowledge.browserContext, SYSTEM_SECTION_CAPS.browserContext, 'browser context');
   }
 
-  // Existing plans (from Planning Engine)
-  if (knowledge.activePlans) {
-    systemContent += '\n\n' + capSystemSectionText(knowledge.activePlans, SYSTEM_SECTION_CAPS.activePlans, 'active plans');
-  }
 
   // Project learning (from Learning Engine)
   if (knowledge.learningContext) {
@@ -331,8 +292,9 @@ export async function buildMessages(userPrompt, options) {
   if (options.previewBaseOnly) return [{ role: 'system', content: systemContent }];
   // Transcript-only details are not model input.
   function modelMessage(message) {
-    if (!message?.completedPlan && !message?.hookRuns && !message?.completionEvidence) return message;
+    if (!message?.isSteering && !message?.completedPlan && !message?.hookRuns && !message?.completionEvidence) return message;
     var copy = { ...message };
+    delete copy.isSteering;
     delete copy.completedPlan;
     delete copy.completionEvidence;
     delete copy.hookRuns;
@@ -510,8 +472,8 @@ export async function buildSubagentMessages(task, subContext, workspace, agentId
   content += '\n\n## SUBAGENT EXECUTION IDENTITY\n' +
     'You are a specialized subagent running as: ' + (ident.name || ident.role || 'Subagent') + ' (ID: ' + (ident.id || '') + ').\n' +
     'You were created and delegated this objective by the main agent.\n' +
-    'Focus strictly and thoroughly on your assigned task. Once your objective is achieved, provide a comprehensive final response summarizing your findings and any modifications made.\n' +
-    'You do not have access to subagent tools and cannot spawn or control other subagents. You have direct access to reading, writing, editing, searching, and terminal tools to complete your work.';
+    'Follow the assigned scope, execution limits and requested output format. Report results and blockers without repeating completed work.\n' +
+    'You do not have access to subagent tools and cannot spawn or control other subagents. Use only tools available in your current mode and allowed by the assignment.';
 
   var userContent = '## ASSIGNED TASK\n' + (task || '');
   if (subContext) {

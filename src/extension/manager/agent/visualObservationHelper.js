@@ -53,7 +53,6 @@ export async function buildScreenshotObservationMessage(results) {
     source: 'tool_visual_observation',
     isSystemFeedback: true,
     images: capturedImages,
-    content: '[SCREENSHOT CAPTURED — VISUAL INSPECTION ATTACHED]\nCaptured image(s): ' + capturedNames.join(', ') +
-      '. Inspect the attached visual screenshot(s) carefully and describe what is rendered (layout, values, status messages, or visual issues).'
+    content: '[SCREENSHOT CAPTURED — VISUAL INSPECTION ATTACHED]\nCaptured image(s): ' + capturedNames.join(', ')
   };
 }

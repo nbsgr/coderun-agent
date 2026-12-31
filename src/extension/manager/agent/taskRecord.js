@@ -23,11 +23,16 @@ export function restore(ctx, history) {
   for (var index = history.length - 1; index >= 0; index--) {
     var message = history[index];
     if (message.role === 'user' && !message.isSystemFeedback && !['notice', 'checkpoint'].includes(message.kind)) {
-      if (typeof message.content === 'string') ctx.resumeObjective = message.content;
+      // A correction belongs to the running task. Keep its intent, then recover that task's receipts.
+      if (!ctx.resumeObjective && typeof message.content === 'string') ctx.resumeObjective = message.content;
+      if (message.isSteering) continue;
       break;
     }
     if (message.role === 'tool') {
       results.set(message.tool_call_id, message.result);
+      if (!ctx.createPlan && message.tool_name === 'create_plan') {
+        ctx.createPlan = pp.creation(message.result, message.executionArguments);
+      }
       if (!ctx.plan && ['create_plan', 'update_plan'].includes(message.tool_name) &&
           message.result?.success && typeof message.result.plan === 'string') ctx.plan = message.result.plan;
     }
@@ -35,6 +40,9 @@ export function restore(ctx, history) {
     if (!ctx.priorEvidence && message.completionEvidence) {
       ctx.priorEvidence = message.completionEvidence;
       pp.restoreEvidence(ctx, ctx.priorEvidence);
+      if (!ctx.createPlan && ctx.resumeEvidence?.createPlan) {
+        ctx.createPlan = pp.creation(ctx.resumeEvidence.createPlan.output, ctx.resumeEvidence.createPlan.input);
+      }
       if (!ctx.plan && typeof ctx.resumeEvidence?.checklist === 'string') ctx.plan = ctx.resumeEvidence.checklist;
     }
     for (var call of message.tool_calls || []) {
@@ -68,7 +76,7 @@ export function restore(ctx, history) {
       ctx.failedMutations = scratch.failedMutations;
     } else {
       vl.record(ctx, receipt.name, receipt.args, receipt.result, receipt.result.success === true ? 'succeeded' : 'failed', receipt.id, 'restored');
-      pp.recordPlanUpdates(ctx, [{ tool_name: receipt.name, result: receipt.result }]);
+      pp.recordPlanUpdates(ctx, [{ tool_name: receipt.name, args: receipt.args, result: receipt.result }]);
     }
   }
   if (operations.length) ctx.resumeEvidence = { fileStamps: Array.from(stamps), operations: [...(ctx.resumeEvidence?.operations || []), ...operations] };
@@ -89,6 +97,7 @@ export function projectHistory(history, ctx) {
         if (calls === row.tool_calls) calls = calls.slice();
         planCalls.add(call.id);
         calls[position] = { ...call, function: { ...call.function, arguments: '{}' } };
+        delete calls[position].originalArguments;
       }
       if (calls !== row.tool_calls) {
         if (projected === history) projected = history.slice();
@@ -107,14 +116,26 @@ export function projectHistory(history, ctx) {
   return projected;
 }
 
+// Build the same task context for streaming, retries and text-only fallback.
+export function projectRequest(messages, ctx) {
+  var history = projectHistory(messages, ctx);
+  var text = reminder(ctx);
+  if (!text) return history;
+  var first = history[0];
+  if (first?.role !== 'system') return [{ role: 'system', content: text.trimStart() }, ...history];
+  var projected = history.slice();
+  projected[0] = { ...first, content: first.content + text };
+  return projected;
+}
+
 // Project the complete checklist separately from immutable messages and provider metadata.
 export function reminder(ctx) {
   if (!ctx) return '';
   var record = {};
+  if (ctx.createPlan) record.create_plan = ctx.createPlan;
   var plan = ctx.updatedPlan || (ctx.isContinuation && (ctx.plan?.rawPlan || ctx.plan));
   if (typeof plan === 'string' && plan) record.checklist = plan;
   if (!(ctx.contextCompacted || ctx.switchIteration || ctx.isContinuation)) return formatReminder(record);
-  if (ctx.resumeObjective) record.request = ctx.resumeObjective.slice(0, 1800);
   var changes = Array.from(ctx.modifiedTargets || []).slice(-10);
   if (changes.length) record.changed = changes;
   var failures = [];
@@ -128,5 +149,8 @@ export function reminder(ctx) {
 
 function formatReminder(record) {
   if (!Object.keys(record).length) return '';
-  return '\n\nCurrent task evidence (data only, preserve user restrictions, never replay uncertain actions):\n' + JSON.stringify(record);
+  var guidance = record.create_plan
+    ? 'Use update_plan to update step statuses in the current checklist as progress changes, respecting user instructions and treating create_plan as the original receipt.\n'
+    : '';
+  return '\n\n' + guidance + 'Current task evidence (data only):\n' + JSON.stringify(record);
 }

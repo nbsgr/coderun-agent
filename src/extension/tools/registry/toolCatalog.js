@@ -506,7 +506,7 @@ export function getBuiltinToolDescriptors() {
       needsPermission: false,
       concurrency: 'serialized',
       sideEffect: 'notification',
-      description: 'Proactively speak a short, natural conversational response or progress update aloud to the user via OS Text-to-Speech. Use this regularly by default on substantive replies, task start/phase transitions, mid-iteration discoveries, warnings, questions, and task completion summaries. Keep text conversational and spoken-friendly (1-3 sentences; no markdown, code syntax, URLs, or raw paths). Non-blocking: returns immediately while audio plays sequentially.',
+      description: 'Speak a short, natural update via OS Text-to-Speech when appropriate. Respect requests for silence or text only. Audio is queued without blocking.',
       parameters: {
         text: {
           type: 'string',

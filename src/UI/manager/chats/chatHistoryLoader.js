@@ -254,6 +254,9 @@ function renderBotMessagesSliceIntoBody(chatCtx, body, targetListContainer, botM
             for (var request of chatCtx.permissionQueue || []) {
               if (!request.isSubagentTool && request.toolCallId === toolId) pendingApproval = true;
             }
+            for (var diff of chatCtx.pendingDiffs?.values() || []) {
+              if (diff.toolCallId === toolId) pendingApproval = true;
+            }
             if (pendingApproval) continue;
           }
           var status = 'success';

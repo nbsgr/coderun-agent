@@ -162,7 +162,8 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
   var effectivePrompt = userPrompt || '';
   if (!effectivePrompt && history && history.length) {
     for (var hi = history.length - 1; hi >= 0; hi--) {
-      if (history[hi].role === 'user' && history[hi].content) {
+      if (history[hi].role === 'user' && !history[hi].isSystemFeedback &&
+          !['notice', 'checkpoint'].includes(history[hi].kind) && history[hi].content) {
         effectivePrompt = history[hi].content;
         break;
       }
@@ -298,7 +299,7 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
     onV2Projection: function onV2ProjCapture(res) { latestV2Projection = res; }
   }).catch(startupFailed);
 
-  if (messages[0]?.role === 'system') messages[0].content += wm.prompt(sessionId) + modes.permissionPrompt(sessionId);
+  if (messages[0]?.role === 'system') messages[0].content += wm.prompt(sessionId, isContinuation) + modes.permissionPrompt(sessionId);
   var initialLength = messages.length;
   var initialOriginalGoal = effectivePrompt;
   for (var ogi = 0; ogi < history.length; ogi++) {
@@ -379,9 +380,10 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
     for (var entry of additions) {
       var correction = { role: 'user', kind: 'user', content: entry.text, msgId: entry.id };
       if (isManagedSubagent) correction.content = 'Parent correction. Apply only within your assigned task and permissions. ' + entry.text;
-      else sendEvent({ type: 'steering_received', correction });
+      else sendEvent({ type: 'steering_received', correction: { ...correction, isSteering: true } });
       messages.push(correction);
-      uh.ensureTurnUserPromptInMirror(sessionCtx, entry.text, correction);
+      var mirrored = uh.ensureTurnUserPromptInMirror(sessionCtx, entry.text, correction);
+      if (mirrored) mirrored.isSteering = true;
       userPrompt = (userPrompt || effectivePrompt) + '\nLatest correction: ' + entry.text;
       effectivePrompt = userPrompt;
       sessionCtx.currentUserPrompt = userPrompt;

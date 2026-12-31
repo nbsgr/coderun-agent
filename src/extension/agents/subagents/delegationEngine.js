@@ -7,7 +7,6 @@ import * as ci from './childResponseId.js';
 import * as subagentManager from './subagentManager.js';
 import * as shu from './subagentHistoryUpdater.js';
 import { EVENT_TYPES } from '../config/constants.js';
-import * as cb from '../../manager/agent/contextBudgetGuard.js';
 
 /**
  * Generate a human-readable delegation reason message from tool calls.
@@ -284,15 +283,6 @@ export async function waitForPendingSubagents(
         content: wsFormatted,
         result: settledResultObj
       });
-      var subDoneNotice = {
-        role: 'user',
-        kind: 'notice',
-        source: 'subagent_result',
-        isSystemFeedback: true,
-        content: '[SUBAGENT NOTIFICATION: TASK ' + wsStatus.toUpperCase() + ']\n' + wsFormatted + '\n\nPlease review the result above and provide a clear, comprehensive final response to the user confirming the outcome.'
-      };
-      messages.push(subDoneNotice);
-      cb.recordActiveRuntimeNotice(sessionCtx, subDoneNotice);
 
     } catch (wErr) {
       console.warn('[DELEGATION ENGINE] Error waiting for subagent:', wErr.message);
@@ -356,15 +346,6 @@ export async function waitForPendingSubagents(
         content: failFormatted,
         result: failedResultObj
       });
-      var subFailNotice = {
-        role: 'user',
-        kind: 'notice',
-        source: 'subagent_result',
-        isSystemFeedback: true,
-        content: '[SUBAGENT NOTIFICATION: TASK FAILED]\n' + failFormatted + '\n\nThe subagent failed to complete the task. Please inform the user about what happened and how to proceed.'
-      };
-      messages.push(subFailNotice);
-      cb.recordActiveRuntimeNotice(sessionCtx, subFailNotice);
     }
   }
 

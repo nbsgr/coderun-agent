@@ -10,7 +10,6 @@ import * as memoryManager from '../../context/session/memoryManager.js';
 import * as timelineManager from '../../execution/timelineManager.js';
 import * as executionTrace from '../../execution/executionTrace.js';
 import * as mcpManager from '../../mcp/mcpManager.js';
-import * as multiAgentRuntime from '../../execution/multiAgentRuntime.js';
 import * as gitIntelligence from '../../context/workspace/gitIntelligence.js';
 import * as runtime from '../state/runtime.js';
 import * as events from '../state/events.js';
@@ -79,63 +78,13 @@ function collectSessionChangedFiles(sessionCtx, sessionId) {
   return combined;
 }
 
-var RECENT_VERBATIM_FOLLOWUPS = 5;
-var OLDER_FOLLOWUP_CAP_CHARS = 400;
-var MAX_OLDER_FOLLOWUPS_SHOWN = 10;
-
-// Cap older follow-up instructions beyond the recent verbatim window while leaving latest items verbatim
-function formatFollowUpInstructionText(rawText, indexFromStart, totalCount) {
-  var text = String(rawText || '');
-  var isRecent = (totalCount - 1 - indexFromStart) < RECENT_VERBATIM_FOLLOWUPS;
-  if (isRecent || text.length <= OLDER_FOLLOWUP_CAP_CHARS) {
-    return text;
-  }
-  var omitted = text.length - OLDER_FOLLOWUP_CAP_CHARS;
-  return text.slice(0, OLDER_FOLLOWUP_CAP_CHARS) + '... [truncated, ' + omitted + ' chars omitted]';
-}
-
-// Build verbatim pinned goal + bounded follow-up instructions + changed files block
+// Only the current request can be an active instruction. History remains in the transcript.
 export function formatPinnedGoalBlock(sessionCtx, sessionId) {
-  var prompts = extractUserPromptsFromMessages(sessionCtx && sessionCtx.immutableUiMessages);
-  var origGoal = (prompts.length > 0 ? prompts[0] : '') ||
-    (sessionCtx && sessionCtx.originalGoal ? String(sessionCtx.originalGoal).trim() : '') ||
-    String(memoryManager.getCurrentGoal(sessionId) || '').trim();
-  var followUps = prompts.length > 1 ? prompts.slice(1) : [];
-  var curPrompt = sessionCtx && typeof sessionCtx.currentUserPrompt === 'string'
-    ? sessionCtx.currentUserPrompt.trim()
-    : '';
-  if (
-    curPrompt &&
-    curPrompt !== origGoal &&
-    curPrompt !== 'Continue' &&
-    curPrompt !== 'Continue from where you stopped without repeating completed work.' &&
-    followUps.indexOf(curPrompt) === -1
-  ) {
-    followUps.push(curPrompt);
-  }
-  var changedFiles = collectSessionChangedFiles(sessionCtx, sessionId);
-  if (!origGoal && followUps.length === 0 && changedFiles.length === 0) {
-    return '';
-  }
-  var lines = ['## PINNED GOAL & USER INSTRUCTIONS (VERBATIM)'];
-  if (origGoal) {
-    lines.push('ORIGINAL GOAL: ' + origGoal);
-  }
-  if (followUps.length > 0) {
-    lines.push('ACTIVE INSTRUCTION (LATEST TURN): ' + followUps[followUps.length - 1]);
-    var maxTotalShown = RECENT_VERBATIM_FOLLOWUPS + MAX_OLDER_FOLLOWUPS_SHOWN;
-    var startIdx = Math.max(0, followUps.length - maxTotalShown);
-    lines.push('USER INSTRUCTIONS:');
-    if (startIdx > 0) {
-      lines.push('- [... ' + startIdx + ' earlier follow-up instruction(s) omitted; preserved in full chat history]');
-    }
-    for (var fi = startIdx; fi < followUps.length; fi++) {
-      lines.push((fi + 1) + '. ' + formatFollowUpInstructionText(followUps[fi], fi, followUps.length));
-    }
-  }
-  if (changedFiles.length > 0) {
-    lines.push('FILES CHANGED SO FAR: ' + changedFiles.join(', '));
-  }
+  var current = sessionCtx?.resumeObjective || sessionCtx?.currentUserPrompt || '';
+  var changed = collectSessionChangedFiles(sessionCtx, sessionId);
+  var lines = [];
+  if (current) lines.push('ACTIVE INSTRUCTION (LATEST TURN): ' + current);
+  if (changed.length) lines.push('Previously changed files: ' + JSON.stringify(changed));
   return lines.join('\n');
 }
 
@@ -254,18 +203,13 @@ function stripStaleBrowserContextSection(basePrompt) {
 
 /**
  * Refresh the system prompt (messages[0].content) at the start of each iteration.
- * Injects current role, plan, goal status, git state, live browser state, memory, and ledger.
+ * Projects the active request, Git state, browser state, memory and ledger.
  *
  * Mutates messages[0].content in-place — same behaviour as the inline code it replaces.
  * All failures are swallowed individually so one bad module cannot break the iteration.
  */
 export async function refreshIterationContext(messages, targetState, sessionCtx, sessionId, workspace) {
   try {
-    var roleName = multiAgentRuntime.mapStateToRole(
-      targetState,
-      sessionCtx.plan ? sessionCtx.plan.activeTaskAction : ''
-    );
-    var rolePrompt = multiAgentRuntime.getRolePrompt(roleName);
     var gitPrompt = await gitIntelligence.getGitPromptFragment(workspace);
     var memPrompt = memoryManager.getPromptFragment(sessionId);
     var browserPrompt = bc.getBrowserContextSummary();
@@ -276,7 +220,6 @@ export async function refreshIterationContext(messages, targetState, sessionCtx,
       var basePrompt = stripStaleBrowserContextSection(messages[0].content.split('\n\n## ACTIVE EXECUTION CONTEXT')[0]);
       messages[0].content = basePrompt +
         '\n\n## ACTIVE EXECUTION CONTEXT\n' +
-        rolePrompt + '\n\n' +
         (pinnedGoalPrompt ? pinnedGoalPrompt + '\n\n' : '') +
         (browserPrompt ? browserPrompt + '\n\n' : '') +
         gitPrompt + '\n\n' +

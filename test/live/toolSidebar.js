@@ -174,6 +174,36 @@ export async function exerciseTools(engine, history, tx, paging) {
     await new Promise(pause);
     check(!list.querySelector('.cr-terminal-details'), 'Terminal retained after run');
     engine.setStreaming(chat, true);
+    start('editA', 'edit_file');
+    start('editB', 'edit_file');
+    var edit = state.toolCards.editA;
+    var editGroup = edit.closest('.cr-tool-group');
+    click(editGroup);
+    await new Promise(pause);
+    var snapshot = { id: 'reviewA', toolCallId: 'editA', tool: 'edit_file', file_path: 'editA.js', original_content: 'one', new_content: 'two' };
+    event('request_diff', snapshot);
+    event('request_diff', snapshot);
+    check(editGroup.open && edit.open && edit.querySelectorAll('.cr-diff-card').length === 1, 'Review did not open the correct tool');
+    check(!state.toolCards.editB.querySelector('.cr-diff-card'), 'Review attached to another edit');
+    click(editGroup);
+    await new Promise(pause);
+    click(editGroup);
+    await new Promise(pause);
+    for (var selector of ['.cr-diff-accept', '.cr-diff-reject', '.cr-diff-full-btn', '.cr-diff-select']) {
+      check(edit.querySelector(selector)?.getClientRects().length, 'Missing review action ' + selector);
+    }
+    event('tool_result', { tool: 'edit_file', toolCallId: 'editA', success: true, diffSnapshot: { ...snapshot, status: 'approved', partial: true } });
+    event('tool_result', { tool: 'edit_file', toolCallId: 'editB', success: false });
+    check(!chat.pendingDiffs.size, 'Review still pending');
+    engine.setStreaming(chat, false);
+    await new Promise(pause);
+    if (!editGroup.open) click(editGroup);
+    await new Promise(pause);
+    var reviewed = editGroup.querySelector('.cr-tool-card');
+    if (!reviewed.open) click(reviewed);
+    await new Promise(pause);
+    check(reviewed.querySelector('[data-diff-status="partial"]') && !reviewed.querySelector('.cr-diff-accept'), 'Incorrect saved review');
+    engine.setStreaming(chat, true);
     start('undo');
     event('tool_result', { tool: 'read_file', toolCallId: 'undo', success: true, checkpoint_id: 'test-undo', file_path: 'undo.js' });
     engine.setStreaming(chat, false);
@@ -189,6 +219,19 @@ export async function exerciseTools(engine, history, tx, paging) {
     check(undoGroup.querySelector('.cr-action-undo')?.disabled, 'Restored undo became actionable');
     click(undoGroup);
     await new Promise(pause);
+    var files = [{ ...snapshot, status: 'approved' }, { ...snapshot, id: 'reviewB', file_path: 'editB.js', status: 'rejected' }];
+    history.loadHistory(chat, list, [
+      { role: 'assistant', tool_calls: [{ id: 'rename', function: { name: 'rename_symbol', arguments: { file_path: 'editA.js' } } }] },
+      { role: 'tool', tool_name: 'rename_symbol', tool_call_id: 'rename', result: { success: false, diffSnapshot: { files } } }
+    ]);
+    var renameGroup = list.querySelector('.cr-tool-group');
+    click(renameGroup);
+    await new Promise(pause);
+    var renameCard = renameGroup.querySelector('.cr-tool-card');
+    click(renameCard);
+    await new Promise(pause);
+    check(renameCard.querySelectorAll('.cr-diff-card').length === 2 && !renameCard.querySelector('.cr-diff-accept'), 'Missing historical diffs');
+    check(renameCard.querySelector('[data-diff-status="approved"]') && renameCard.querySelector('[data-diff-status="rejected"]'), 'Lost historical decisions');
     var metrics = { width: window.innerWidth, gc: Boolean(window.gc) };
     var rows = [];
     var large = 'fixture-output-'.repeat(1000);

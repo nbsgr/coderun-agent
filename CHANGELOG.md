@@ -2,6 +2,16 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.1.4] - 2026-12-31
+
+### Agent requests and plan tracking
+- Keep the original create_plan input and output, current checklist and update_plan guidance available during the run and on explicit Continue.
+- Keep old drafts and requests out of active instructions. Remove duplicate subagent notices and prompts that encouraged extra tool calls.
+
+### File review
+- Open file changes and approval controls inside the matching Tool Calls entry, including child reviews.
+- Restore approval decisions, partial selections and multi-file diffs when reopening tool details.
+
 ## [2.1.3] - 2026-12-31
 
 ### Voice input and chat

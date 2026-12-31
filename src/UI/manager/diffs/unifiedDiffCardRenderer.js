@@ -145,7 +145,8 @@ export function renderUnifiedDiffCard(chatCtx, targetParent, diffState, handlers
   var isNew = Boolean(diffState.isNewFile || diffState.is_new_file);
   var originalText = diffState.original_content || '';
   var modifiedText = diffState.new_content || '';
-  var status = diffState.status || 'pending';
+  var status = diffState.partial ? 'partial' : diffState.status || 'pending';
+  if (!handlers && status === 'pending') status = 'interrupted';
   var diffLines = (diffState.patch && !originalText && !modifiedText)
     ? parseUnifiedPatchToDiffLines(diffState.patch)
     : computeUnifiedDiffLines(originalText, modifiedText);
@@ -210,8 +211,8 @@ export function renderUnifiedDiffCard(chatCtx, targetParent, diffState, handlers
       actions.querySelector('.cr-diff-full-btn').onclick = onFull;
     }
   } else {
-    var isOk = status === 'accepted' || status === 'approved' || status === 'applied';
-    var badgeText = isOk ? (status === 'applied' ? '✓ Applied' : '✓ Approved') : '✗ Rejected';
+    var isOk = status === 'partial' || status === 'accepted' || status === 'approved' || status === 'applied';
+    var badgeText = status === 'interrupted' ? 'Interrupted' : status === 'partial' ? '✓ Selected changes approved' : isOk ? (status === 'applied' ? '✓ Applied' : '✓ Approved') : '✗ Rejected';
     var badgeClass = isOk ? 'allowed cr-diff-status--approved' : 'denied cr-diff-status--rejected';
     actions.innerHTML = '<span class="cr-diff-status cr-permission-status ' + badgeClass + '">' + badgeText + '</span>';
   }

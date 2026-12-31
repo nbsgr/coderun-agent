@@ -40,7 +40,13 @@ export function setStreaming(chatCtx, on) {
     for (var row of chatCtx.conversation?.messages || []) {
       if (row?.seq > S.toolStartSequence) S.toolStartSequence = row.seq;
     }
-  } else if (!on && S.isStreaming) groups.finish(chatCtx);
+  } else if (!on && S.isStreaming) {
+    if (chatCtx.pendingDiffs?.size) {
+      for (var review of chatCtx.msgList.querySelectorAll('.cr-diff-card[data-diff-status="pending"]')) df.setDiffCardStatus(review, 'interrupted');
+      chatCtx.pendingDiffs.clear();
+    }
+    groups.finish(chatCtx);
+  }
   S.isStreaming = on;
   cpick.syncPermissionLock(chatCtx);
   if (!on) {
@@ -1436,6 +1442,16 @@ export function handleEvent(chatCtx, ev, S) {
         
         var updated = false;
         if (cardToUpdate) {
+          if (chatCtx.pendingDiffs?.size) {
+            for (var review of cardToUpdate.querySelectorAll('.cr-diff-card[data-diff-status="pending"]')) {
+              var decision = ev.diffSnapshot;
+              for (var file of decision?.files || []) {
+                if (file.diffId === review.dataset.diffId) decision = file;
+              }
+              df.setDiffCardStatus(review, decision?.partial ? 'partial' : decision?.status || (ev.rejected ? 'rejected' : 'interrupted'));
+            }
+            pm.updateAgentControlsPanel(chatCtx);
+          }
           tx.updateToolCard(chatCtx, cardToUpdate, resStatus, ev);
           cardToUpdate.dataset.status = resStatus;
           updated = true;
@@ -1543,15 +1559,6 @@ export function handleEvent(chatCtx, ev, S) {
             if (targetPathA && ev.checkpoint_id) {
               ck.setSubagentDiffCheckpoint(ev.sessionId || chatCtx.convId, targetPathA, ev.checkpoint_id);
             }
-          }
-        }
-        if ((ev.rejected || !resSuccess) && cardToUpdate) {
-          var pendingDiffEls = cardToUpdate.querySelectorAll('.cr-diff-card[data-diff-status="pending"]');
-          for (var pdi = 0; pdi < pendingDiffEls.length; pdi++) {
-            df.setDiffCardStatus(pendingDiffEls[pdi], 'rejected');
-          }
-          if (pendingDiffEls.length > 0) {
-            pm.updateAgentControlsPanel(chatCtx);
           }
         }
         cx.closeCurrentContentBlock(S);

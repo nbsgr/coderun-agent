@@ -156,9 +156,25 @@ async function checklistRequests() {
       { workspace: '', sessionId: 'checklist-wire', signal: new AbortController() });
     at.equal(requests.length, 4);
     for (var index of [1, 2, 3]) at.ok(requests[index].includes(index === 3 ? final : initial));
-    at.ok(!requests[3].includes(initial));
+    var creation;
+    for (var turn of [1, 2, 3]) {
+      var record = JSON.parse(requests[turn].split('\n').at(-1));
+      at.equal(record.checklist, turn === 3 ? final : initial);
+      var messages = JSON.parse(payloads[turn]).messages;
+      at.deepEqual(JSON.parse(messages[2].tool_calls[0].function.arguments), { plan: initial });
+      at.equal(messages[3].tool_call_id, 'step1');
+      at.equal(requests[turn].split('Use update_plan to update step statuses').length, 2);
+      creation ||= record.create_plan;
+      at.deepEqual(record.create_plan, creation);
+      at.deepEqual(creation.input, { plan: initial });
+      at.equal(creation.output.plan, initial);
+      at.ok(creation.output.success && creation.output.plan_id && creation.output.message && creation.output.status);
+    }
     var history = [
       { role: 'user', content: 'Inspect the clock' },
+      { role: 'assistant', tool_calls: [{ id: 'step1', type: 'function', function: {
+        name: 'create_plan', arguments: JSON.stringify(creation.input) } }] },
+      { role: 'tool', tool_call_id: 'step1', tool_name: 'create_plan', content: initial, result: creation.output },
       { role: 'assistant', tool_calls: [{ id: 'step3', type: 'function', function: {
         name: 'update_plan', arguments: JSON.stringify({ plan: final }) } }] },
       { role: 'tool', tool_call_id: 'step3', tool_name: 'update_plan', content: final, result: { success: true, plan: final } },
@@ -170,9 +186,19 @@ async function checklistRequests() {
     at.equal(requests.length, 5);
     at.ok(!payloads[4].includes(final));
     at.ok(!requests[4].includes('previousChecklist'));
-    at.equal(history[2].result.plan, final);
+    at.ok(!payloads[4].includes(initial));
+    at.equal(history[4].result.plan, final);
     await ar.runAgent(null, config, { ...options, isContinuation: true });
     at.ok(requests[5].includes(final));
+    at.deepEqual(JSON.parse(requests[5].split('\n').at(-1)).create_plan, creation);
+    var compacted = { isContinuation: true, contextCompacted: true, executionBudget: sb.create({}) };
+    tr.restore(compacted, [{ role: 'assistant', completionEvidence: { version: 1, createPlan: creation, checklist: final } }]);
+    at.deepEqual(JSON.parse(tr.reminder(compacted).split('\n').at(-1)).create_plan, creation);
+    var interrupted = { isContinuation: true, executionBudget: sb.create({}) };
+    tr.restore(interrupted, [...history, { role: 'user', isSteering: true, content: 'Report only' }]);
+    at.equal(interrupted.resumeObjective, 'Report only');
+    at.deepEqual(interrupted.createPlan, creation);
+    at.equal(interrupted.updatedPlan, final);
     history.push({ role: 'user', content: 'Another task' }, { role: 'assistant', content: 'Acknowledged.' });
     await ar.runAgent(null, config, { ...options, isContinuation: true });
     at.ok(!payloads[6].includes(final));

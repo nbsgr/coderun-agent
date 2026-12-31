@@ -152,13 +152,13 @@ export function dismiss(id, revision) {
   persist(id, { ...current, dismissed: true });
 }
 
-export function prompt(id) {
+export function prompt(id, continuation) {
   var current = state(id);
   if (planning(id)) {
     return '\n\n## PLAN MODE. Investigate only. Do not edit, execute commands or run hooks. Ask clarifying questions when needed. ' +
       'Delegate only read-only research. Finish with a detailed proposal including goals, affected paths, risks, numbered phases, tests and open decisions. ' +
       'Use create_plan or update_plan for the checklist. The user reviews the proposal before starting Act.\n' +
-      (current.draft ? 'Previous draft to revise:\n' + JSON.stringify(current.draft) : '');
+      (continuation && current.draft ? 'Prior draft for this continuation (reference only):\n' + JSON.stringify(current.draft) : '');
   }
   return '\n\n## ACT MODE. Inspect relevant files before editing. For project automation requested by the user, use list_hook_events and the hooks tools. Never edit hooks.json to bypass review.\n' +
     (current.approved && !current.completed ? 'Approved plan revision ' + current.approvedRevision + '. Recheck current files and ask before major deviations.\n' + JSON.stringify(current.approved) : '');

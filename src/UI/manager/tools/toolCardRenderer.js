@@ -417,6 +417,7 @@ var TOOL_CARD_STATUS_META = {
   succeeded: { norm: 'completed', label: 'Completed', active: false, iconState: 'completed' },
   success: { norm: 'completed', label: 'Completed', active: false, iconState: 'completed' },
   completed: { norm: 'completed', label: 'Completed', active: false, iconState: 'completed' },
+  approved: { norm: 'completed', label: 'Approved', active: false, iconState: 'completed' },
   denied: { norm: 'denied', label: '✗ Denied', active: false, iconState: 'failed' },
   rejected: { norm: 'denied', label: '✗ Denied', active: false, iconState: 'failed' },
   timeout: { norm: 'timeout', label: 'Timed Out', active: false, iconState: 'failed' },

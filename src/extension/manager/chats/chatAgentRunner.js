@@ -629,7 +629,7 @@ export async function startChatSession(message, webview, extensionContext) {
 }
 
 function isProviderMessage(message) {
-  return !message?.turnError && !(message?.isSystemFeedback && message.feedbackType === 'verification_review');
+  return !message?.turnError && !(message?.isSystemFeedback && (['verification_review', 'loop_hygiene'].includes(message.feedbackType) || message.source === 'subagent_result'));
 }
 
 export function stopChatSession(message) {

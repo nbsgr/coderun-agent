@@ -178,6 +178,8 @@ async function workflows(t) {
   wm.change(id, 'plan');
   wm.draft(id, 'first');
   wm.draft(id, 'second');
+  at.doesNotMatch(wm.prompt(id), /second/);
+  at.match(wm.prompt(id, true), /second/);
   wm.initialize(ctx.context);
   at.equal(wm.change(id, 'act', 1), false);
   for (var mode of ['askFirst', 'autoRead', 'autoEdit', 'fullAccess']) {
