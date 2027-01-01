@@ -38,19 +38,46 @@ export function creation(result, args) {
   return { input, output };
 }
 
+export function updateReceipt(result, args) {
+  if (!result?.success || typeof result.plan !== 'string' || !result.plan) return;
+  var input = { plan: args?.plan ?? result.args?.plan ?? result.plan };
+  var output = {
+    success: true, plan: result.plan, status: result.status, all_tasks_completed: result.all_tasks_completed,
+    completed_tasks: result.completed_tasks, total_tasks: result.total_tasks, message: result.message
+  };
+  return { input, output };
+}
+
+export function currentStatus(plan, update) {
+  if (update?.output?.plan === plan) {
+    var output = update.output;
+    if (typeof output.all_tasks_completed === 'boolean') return output.all_tasks_completed ? 'completed' : 'active';
+    if (output.status) return output.status;
+  }
+  var items = checklist(plan);
+  for (var item of items) if (item.status !== 'completed') return 'active';
+  return items.length ? 'completed' : 'active';
+}
+
 export function recordPlanUpdates(ctx, results) {
   if (!ctx) return;
   for (var entry of results) {
     if (!['update_plan', 'create_plan'].includes(entry.tool_name)) continue;
-    if (entry.tool_call_id) {
-      ctx.livePlanCalls ||= new Set();
-      ctx.livePlanCalls.add(entry.tool_call_id);
+    if (!entry.result?.success || !entry.result.plan) {
+      ctx.planError = {
+        tool: entry.tool_name, success: false,
+        message: entry.result?.message || entry.result?.error || entry.formattedResult || 'Checklist unchanged.'
+      };
+      continue;
     }
-    if (!entry.result?.success || !entry.result.plan) continue;
+    delete ctx.planError;
     ctx.updatedPlan = entry.result.plan;
     if (entry.tool_name === 'create_plan') {
       ctx.createPlan = creation(entry.result, entry.args);
+      ctx.updatePlan = undefined;
       ctx.restoredItems = [];
+    } else {
+      ctx.updatePlan = updateReceipt(entry.result, entry.args);
     }
     // Each accepted update contains the whole list, including newly added items.
     ctx.originalItems = checklist(ctx.updatedPlan);

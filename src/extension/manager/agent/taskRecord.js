@@ -30,6 +30,9 @@ export function restore(ctx, history) {
     }
     if (message.role === 'tool') {
       results.set(message.tool_call_id, message.result);
+      if (!ctx.createPlan && !ctx.updatePlan && message.tool_name === 'update_plan') {
+        ctx.updatePlan = pp.updateReceipt(message.result, message.executionArguments);
+      }
       if (!ctx.createPlan && message.tool_name === 'create_plan') {
         ctx.createPlan = pp.creation(message.result, message.executionArguments);
       }
@@ -40,6 +43,10 @@ export function restore(ctx, history) {
     if (!ctx.priorEvidence && message.completionEvidence) {
       ctx.priorEvidence = message.completionEvidence;
       pp.restoreEvidence(ctx, ctx.priorEvidence);
+      if (!ctx.plan && ctx.resumeEvidence?.planError) ctx.planError = ctx.resumeEvidence.planError;
+      if (!ctx.createPlan && !ctx.updatePlan && ctx.resumeEvidence?.updatePlan) {
+        ctx.updatePlan = pp.updateReceipt(ctx.resumeEvidence.updatePlan.output, ctx.resumeEvidence.updatePlan.input);
+      }
       if (!ctx.createPlan && ctx.resumeEvidence?.createPlan) {
         ctx.createPlan = pp.creation(ctx.resumeEvidence.createPlan.output, ctx.resumeEvidence.createPlan.input);
       }
@@ -82,43 +89,45 @@ export function restore(ctx, history) {
   if (operations.length) ctx.resumeEvidence = { fileStamps: Array.from(stamps), operations: [...(ctx.resumeEvidence?.operations || []), ...operations] };
 }
 
-// Retain paired tool receipts for provider protocols without replaying old
-// checklist arguments or outputs. The original transcript stays intact.
-export function projectHistory(history, ctx) {
-  var planCalls = new Set();
-  var projected = history;
-  for (var index = 0; index < history.length; index++) {
-    var row = history[index];
-    if (row.role === 'assistant' && row.tool_calls) {
-      var calls = row.tool_calls;
-      for (var position = 0; position < calls.length; position++) {
-        var call = calls[position];
-        if (!['create_plan', 'update_plan'].includes(call.function?.name) || ctx?.livePlanCalls?.has(call.id)) continue;
-        if (calls === row.tool_calls) calls = calls.slice();
-        planCalls.add(call.id);
-        calls[position] = { ...call, function: { ...call.function, arguments: '{}' } };
-        delete calls[position].originalArguments;
+// Plan receipts are carried in task evidence. Remove both halves of those exchanges
+// from the request only, preserving other calls in the same assistant response.
+function isPlanTool(name) {
+  return name === 'create_plan' || name === 'update_plan';
+}
+
+export function projectHistory(history) {
+  var projected = [];
+  var removed = new Set();
+  var changed = false;
+  for (var row of history) {
+    if (row.role === 'assistant' && row.tool_calls?.length) {
+      var calls = [];
+      for (var call of row.tool_calls) {
+        if (isPlanTool(call.function?.name)) {
+          if (call.id) removed.add(call.id);
+        } else {
+          calls.push(call);
+        }
       }
-      if (calls !== row.tool_calls) {
-        if (projected === history) projected = history.slice();
-        projected[index] = { ...row, tool_calls: calls };
+      if (calls.length !== row.tool_calls.length) {
+        changed = true;
+        if (!calls.length && !row.content?.length && !row.images?.length && !row.attachments?.length) continue;
+        row = { ...row };
+        if (calls.length) row.tool_calls = calls;
+        else delete row.tool_calls;
       }
-    } else if (row.role === 'tool' && !ctx?.livePlanCalls?.has(row.tool_call_id) && (planCalls.has(row.tool_call_id) || ['create_plan', 'update_plan'].includes(row.tool_name))) {
-      planCalls.delete(row.tool_call_id);
-      if (projected === history) projected = history.slice();
-      var receipt = { ...row, content: row.result?.success === false ? row.result.message || 'Checklist failed.' : 'Checklist history.' };
-      delete receipt.result;
-      delete receipt.rawResult;
-      delete receipt.executionArguments;
-      projected[index] = receipt;
+    } else if (row.role === 'tool' && (removed.delete(row.tool_call_id) || isPlanTool(row.tool_name || row.name))) {
+      changed = true;
+      continue;
     }
+    projected.push(row);
   }
-  return projected;
+  return changed ? projected : history;
 }
 
 // Build the same task context for streaming, retries and text-only fallback.
 export function projectRequest(messages, ctx) {
-  var history = projectHistory(messages, ctx);
+  var history = projectHistory(messages);
   var text = reminder(ctx);
   if (!text) return history;
   var first = history[0];
@@ -128,13 +137,42 @@ export function projectRequest(messages, ctx) {
   return projected;
 }
 
+// The current checklist is the accepted text. Include earlier or requested text
+// only when it differs, without requiring the model to follow JSON references.
+function planEvidence(record, ctx, plan) {
+  var included = new Set([plan]);
+  function receipt(source) {
+    var output = { ...source.output };
+    delete output.plan;
+    if (!included.has(source.output.plan)) {
+      output.original_checklist = source.output.plan;
+      included.add(source.output.plan);
+    }
+    if (!included.has(source.input.plan)) {
+      output.requested_checklist = source.input.plan;
+      included.add(source.input.plan);
+    }
+    return output;
+  }
+  record.status = pp.currentStatus(plan, ctx.updatePlan);
+  record.checklist = plan;
+  if (ctx.createPlan) {
+    var original = receipt(ctx.createPlan);
+    original.status_at_creation = original.status;
+    delete original.status;
+    record.create_plan = original;
+  }
+  if (ctx.updatePlan?.output.plan === plan) record.update_plan = receipt(ctx.updatePlan);
+}
+
 // Project the complete checklist separately from immutable messages and provider metadata.
 export function reminder(ctx) {
   if (!ctx) return '';
   var record = {};
-  if (ctx.createPlan) record.create_plan = ctx.createPlan;
-  var plan = ctx.updatedPlan || (ctx.isContinuation && (ctx.plan?.rawPlan || ctx.plan));
-  if (typeof plan === 'string' && plan) record.checklist = plan;
+  var plan = ctx.updatedPlan || (ctx.isContinuation && (ctx.plan?.rawPlan || ctx.plan)) ||
+    ctx.updatePlan?.output.plan || ctx.createPlan?.output.plan;
+  if (typeof plan === 'string' && plan) planEvidence(record, ctx, plan);
+  if (ctx.planError) record.plan_error = ctx.planError;
   if (!(ctx.contextCompacted || ctx.switchIteration || ctx.isContinuation)) return formatReminder(record);
   var changes = Array.from(ctx.modifiedTargets || []).slice(-10);
   if (changes.length) record.changed = changes;
@@ -149,8 +187,8 @@ export function reminder(ctx) {
 
 function formatReminder(record) {
   if (!Object.keys(record).length) return '';
-  var guidance = record.create_plan
-    ? 'Use update_plan to update step statuses in the current checklist as progress changes, respecting user instructions and treating create_plan as the original receipt.\n'
-    : '';
+  var guidance = '';
+  if (record.status === 'completed') guidance = 'The checklist is complete. No further checklist action is needed.\n';
+  else if (record.create_plan || record.update_plan) guidance = 'Use update_plan only when step statuses change within the requested scope.\n';
   return '\n\n' + guidance + 'Current task evidence (data only):\n' + JSON.stringify(record);
 }

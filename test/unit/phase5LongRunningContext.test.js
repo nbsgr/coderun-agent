@@ -159,7 +159,8 @@ export async function runPhase5LongRunningContextTests() {
     at.ok(marProj2.nextRecord.stepFoldSnapshot.upToSeq > sf1.upToSeq, 'Incremental Stage 5 fold advances stepFoldSnapshot past first boundary');
     at.strictEqual(marProj2.nextRecord.stepFoldSnapshot.minSeq, sf1.minSeq, 'Merged stepFoldSnapshot preserves earliest folded seq boundary');
     var anchorUserWire = marProj2.wire.find(function isUserWire(m) { return m && m.role === 'user'; });
-    var earlierMarkerCount = String(anchorUserWire.content).split('[Earlier steps in this task').length - 1;
+    at.strictEqual(anchorUserWire.content, marathon180[0].content);
+    var earlierMarkerCount = JSON.stringify(marProj2.wire).split('[Earlier steps in this task').length - 1;
     at.strictEqual(earlierMarkerCount, 1, 'Merged fold line replaces prior note cleanly without duplicating marker');
     console.log('Phase 5 Single-Turn Marathon stepFoldSnapshot Passed.');
 

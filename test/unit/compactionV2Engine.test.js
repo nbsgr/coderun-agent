@@ -184,7 +184,9 @@ async function verifyCoreProjectionAndHygieneInvariants() {
   var res32 = bw.buildWireMessages(fortyEx, null, local32k, { systemPromptText: 'SYS_PROMPT', fixedTaxTokens: 1500 }, null, capsStrict);
   assert.ok(res32.metrics.afterTokens <= local32k.targetTokens, '40-exchange single turn reaches <= targetTokens on 32K (' + res32.metrics.afterTokens + ' <= ' + local32k.targetTokens + ')');
   assert.ok(res32.nextRecord && res32.nextRecord.stepFoldUpToSeq > 0, 'Active-group step fold engaged cleanly');
-  assert.ok(res32.wire[1].content.indexOf('[Earlier steps in this task') !== -1, 'User prompt receives step-fold summary line (A1)');
+  assert.strictEqual(res32.wire[1].content, fortyEx[0].content);
+  assert.strictEqual(res32.wire[2].role, 'assistant');
+  assert.match(res32.wire[2].content, /Earlier steps in this task/);
   assertStrictOneToOnePairing(res32.wire, 'forty_exchange_32k');
   // Verify strict9 ID pattern enforced on wire (T3)
   var firstWireAsst = res32.wire.find(function isAsstTc(m) { return m.role === 'assistant' && m.tool_calls; });
@@ -214,7 +216,7 @@ async function verifyCoreProjectionAndHygieneInvariants() {
     { role: 'assistant', kind: 'assistant', seq: 201, content: 'Completed second user task.' }
   ]);
   var keptStepFold = bw.buildWireMessages(multiTurnSmall, res32.nextRecord, local32k, { systemPromptText: 'SYS', fixedTaxTokens: 1200 }, null, capsOpenAi);
-  assert.ok(keptStepFold.wire[1].content.indexOf('[Earlier steps in this task') !== -1, 'Completed group keeps stepFold applied while unfolded by Stage 4 (R11)');
+  assert.ok(keptStepFold.wire[2].role === 'assistant' && keptStepFold.wire[2].content.indexOf('[Earlier steps in this task') !== -1, 'Completed group keeps stepFold applied while unfolded by Stage 4 (R11)');
 
   var multiTurnLarge = fortyEx.concat([
     { role: 'user', kind: 'user', seq: 200, content: 'Second heavy prompt ' + 'detail_token_'.repeat(3000) },
@@ -240,6 +242,7 @@ async function verifySixteenListAcceptanceAndPromptBuilder() {
     assert.ok(!(res.wire[wi].role === 'user' && res.wire[wi - 1].role === 'user'), 'No consecutive user messages with requiresAlternation=true (T8)');
   }
   // Verify Turn 1 FIRST_PROMPT_CAP text preserved inside Stage 4 ledger & denied navigation preserved (never ✅)
+  assert.strictEqual(res.wire[1].role, 'assistant');
   var ledgerContent = res.wire[1].content;
   assert.ok(ledgerContent.indexOf('FIRST_SPEC:') !== -1 && ledgerContent.length <= Math.floor(cc.COMPACTION_CONSTANTS.LEDGER_MAX_PCT * local32k.effectiveInputLimit * 2.6) + 2500, 'Turn 1 first prompt retained cleanly within bounded ledger');
   var serializedWire = JSON.stringify(res.wire);
@@ -452,6 +455,7 @@ async function verifyEndToEndWiringAndFollowUps() {
     },
     toolOutcomeLedger: []
   });
+  assert.doesNotMatch(ledgerStr, /always cite|do not estimate|recompute counts/i);
   assert.ok(ledgerStr.indexOf('succeeded=6') !== -1 && ledgerStr.indexOf('failed_or_interrupted=1') !== -1 && ledgerStr.indexOf('mcp_calls=3') !== -1, 'Live ledger computes exact succeeded/failed/mcp subtotals in code');
 
   // 4. Verify browser context pre-description check & clarified tool descriptions

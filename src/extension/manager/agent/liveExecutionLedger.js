@@ -34,8 +34,7 @@ export function formatLiveExecutionLedger(sessionCtx) {
     '## LIVE EXECUTION LEDGER (AUTHORITATIVE SERVER COUNTS)',
     '- Total tool calls executed: ' + totalCalls + ' across ' + names.length + ' distinct tools.',
     '- Outcome breakdown: succeeded=' + totalSucceeded + ', failed_or_interrupted=' + totalFailed + ', mcp_calls=' + mcpCalls,
-    '- Per-tool invocation counts: ' + breakdown.join(', '),
-    '- ALWAYS cite these exact server-computed counts if reporting tool or outcome totals; do NOT estimate or recompute counts manually.'
+    '- Per-tool invocation counts: ' + breakdown.join(', ')
   ];
   if (sideEffects.persistedFiles.length > 0) {
     lines.push('- Persisted files created (not yet deleted): ' + sideEffects.persistedFiles.join(', '));

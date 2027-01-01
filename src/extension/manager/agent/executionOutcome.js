@@ -38,7 +38,7 @@ export function resolve(ctx, sessionId, review, modifiedCount, planning) {
   var verified = status === 'completed';
   return {
     version: 1, turnEnded: true, taskStatus: status, modelCompleted: true, verified,
-    createPlan: ctx.createPlan,
+    createPlan: ctx.createPlan, updatePlan: ctx.updatePlan, planError: ctx.planError,
     checklist: ctx.updatedPlan || (ctx.isContinuation ? ctx.plan?.rawPlan || ctx.plan : undefined),
     approvedRevision: ctx.approvedRevision, planComplete: !planning && verified,
     modifiedFilesCount: modifiedCount, failedMutationsCount: unresolved.length, unresolved,

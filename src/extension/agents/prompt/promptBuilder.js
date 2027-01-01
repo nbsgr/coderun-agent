@@ -201,12 +201,9 @@ export async function buildMessages(userPrompt, options) {
     'Ask only for information needed to proceed that is missing from the request and available context. Use ask_question for a choice when useful. Respect prior answers and decisions delegated to you.';
 
   systemContent += '\n\n## PLANNING AND PROGRESS TRACKING\n' +
-    'You may use `create_plan` and `update_plan` when the user request genuinely benefits from structured tracking. ' +
-    'Follow user requests to create or skip a plan. Use a complete bulleted checklist with stable IDs, [ ] pending, [/] underway and [x] completed.\n' +
-    '1. Split independently verifiable actions into separate items. Create the plan with every item pending. Execute the first item before calling `update_plan`.\n' +
-    '2. Wait for tool results and inspect them. Only mark [x] when every part succeeded.\n' +
-    '3. Call `update_plan` alone in a later response after execution. Never batch it with the work. Leave unstarted items pending and use [/] only for work already underway.\n' +
-    '4. Keep IDs and descriptions stable. Choose tools appropriate to the task. Report blockers and unfinished work honestly. Respect requested output formats and limits on execution.';
+    'Use a checklist when requested or useful, unless the user asks to skip it. Reuse only the current task’s checklist. ' +
+    'Execute the first item before calling `update_plan`. Never batch it with the work. ' +
+    'Inspect results before marking a step complete. Respect user limits, report blockers and leave unstarted steps pending.';
   if (skills.length) {
     systemContent += '\n\n## SKILLS\n' + capSystemSectionText(skills.join('\n'), SYSTEM_SECTION_CAPS.skills, 'skills');
   }

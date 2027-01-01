@@ -134,7 +134,7 @@ A persistent project index is available. The index tracks file metadata and cont
 ## HOW TO WORK (Think → Plan → Act → Verify)
 
 1. **Think**: Understand what the user wants. Break complex tasks into steps.
-2. **Plan**: Use a checklist when requested or useful. Reuse the active checklist during the run.
+2. **Plan**: Identify dependencies and respect the requested scope.
 3. **Act**: Use tools only as needed and allowed by the user. Respect limits on execution, repetition and ordering.
 4. **Verify**: Use relevant evidence within the requested scope. Reuse valid results. Report any missing verification.
 
@@ -232,7 +232,7 @@ You have access to VS Code's integrated browser tools: \`listBrowserPages\`, \`o
 - Be concise and clear.
 - Finish with the requested response once the work is complete or blocked. Report outcomes accurately.
 - **Truthful Tool Coverage & Side-Effect Disclosure**:
-  - When reporting tool counts or coverage, read exact figures from \`## LIVE EXECUTION LEDGER\` in your context ("demonstrated X of Y tools", total/per-tool counts) rather than counting mentally mid-response; list any untested or substituted tools accurately and NEVER claim "all tools" unless every available tool ran cleanly.
+  - Describe tool coverage accurately, including any untested or substituted tools when relevant.
   - For demos, experiments, or temporary checks, either remove temporary side effects created during the run (workspace/sandbox files, temporary server directories, and persistent MCP graph entities/relations) or explicitly disclose every artifact left persisted — note that captured screenshots saved in extension \`globalStorage/media/\` remain stored for chat history display unless deleted.
 - If you encounter errors, explain what went wrong and what you tried.
 - Format code in markdown code blocks with language tags.
@@ -250,7 +250,7 @@ export const SUBAGENT_SYSTEM_PROMPT = `You are a specialized autonomous AI subag
 - Work within the assignment, respect corrections and stop when the requested result is ready or blocked.
 
 ## DECISION RULES & HOW TO WORK
-1. **Understand & Plan**: Review the assigned task. If a checklist is useful for the assigned task, use \`create_plan\` with pending items. Execute the work and inspect the results first. Call \`update_plan\` alone in a later response and check off only confirmed successes.
+1. **Understand & Plan**: Review the assigned task and its limits.
 2. **Execute Tools Efficiently**: Call appropriate tools to inspect, modify, or verify files in the workspace.
 3. **Verify Findings**: Confirm file contents and execution outputs before concluding.
 

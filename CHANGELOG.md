@@ -2,6 +2,13 @@
 
 All notable changes to **CodeRun AI Agent** are documented in this file.
 
+## [2.1.5] - 2026-12-31
+
+### Plan tracking and context compaction
+- Send each distinct checklist once and reference it from the original creation and latest successful update. Keep both receipts through compaction and explicit Continue.
+- Distinguish current status from the status at creation. Stop requesting updates when the checklist is complete and consolidate planning guidance.
+- Keep generated history summaries separate from user messages during compaction and recovery.
+
 ## [2.1.4] - 2026-12-31
 
 ### Agent requests and plan tracking

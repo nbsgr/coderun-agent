@@ -75,6 +75,7 @@ function assembleProjectedMessages(fixedContext, liveState, ledgerMsg, groups, f
     if (!g.isActiveGroup && g.endSeq <= foldFrontierSeq) continue;
     for (var mi = 0; mi < g.messages.length; mi++) {
       out.push(g.messages[mi]);
+      if (g.foldSummary && g.messages[mi] === g.userMsg) out.push(g.foldSummary);
     }
   }
   return out;
@@ -275,6 +276,7 @@ export function buildWireMessages(history, prevRecord, budget, fixedContext, liv
         if (histGrp.endSeq <= frontiers.foldSeq) continue;
         frontiers.foldSeq = histGrp.endSeq;
         foldedCandidates.push(histGrp);
+        if (histGrp.foldSummary) counter.deltaTokens -= gh.estimateMessageRawTokens(histGrp.foldSummary);
         for (var hm = 0; hm < histGrp.messages.length; hm++) {
           counter.deltaTokens -= gh.estimateMessageRawTokens(histGrp.messages[hm]);
         }
@@ -413,6 +415,7 @@ function computeAssembledWireTokens(groups, foldFrontierSeq, ledgerMsg, fixedTax
   for (var gi = 0; gi < (groups || []).length; gi++) {
     var g = groups[gi];
     if (!g || (!g.isActiveGroup && g.endSeq <= foldFrontierSeq)) continue;
+    if (g.foldSummary) rawTotal += gh.estimateMessageRawTokens(g.foldSummary);
     for (var mi = 0; mi < g.messages.length; mi++) {
       rawTotal += gh.estimateMessageRawTokens(g.messages[mi]);
     }

@@ -94,11 +94,18 @@ export function buildStage4LedgerMessage(foldedGroups, maxLedgerChars, firstProm
     fullText = fh.formatHeadTailSnippet(fullText, capChars, 'ledger');
   }
   return {
-    role: 'user',
+    role: 'assistant',
     kind: 'checkpoint',
     content: fullText,
     seq: maxGroupEndSeq
   };
+}
+
+// A projection-only assistant note keeps runtime summaries out of the user's words.
+function setFoldSummary(group, line, counter) {
+  if (counter && group.foldSummary) counter.deltaTokens -= gh.estimateMessageRawTokens(group.foldSummary);
+  group.foldSummary = { role: 'assistant', kind: 'checkpoint', content: line };
+  if (counter) counter.deltaTokens += gh.estimateMessageRawTokens(group.foldSummary);
 }
 
 // Fold oldest eligible exchanges inside activeGroup strictly before protectedTailStartSeq (A1, R11)
@@ -138,10 +145,7 @@ export function applyActiveGroupStepFold(activeGroup, foldUpToSeq, protectedTail
 
   if (summaryItems.length === 0) {
     if (!activeMeta && baseSnap && baseSnap.upToSeq > 0 && baseSnap.foldLine && activeGroup.userMsg) {
-      var snapBeforeTok = gh.estimateMessageRawTokens(activeGroup.userMsg);
-      activeGroup.userMsg.content = String(activeGroup.userMsg.content || '') + '\n\n' + baseSnap.foldLine;
-      var snapAfterTok = gh.estimateMessageRawTokens(activeGroup.userMsg);
-      if (rawCounter) rawCounter.deltaTokens += (snapAfterTok - snapBeforeTok);
+      setFoldSummary(activeGroup, baseSnap.foldLine, rawCounter);
       activeGroup._stepFoldNote = baseSnap.note || '';
       activeGroup._stepFoldMeta = Object.assign({}, baseSnap);
       return { stepFoldUpToSeq: baseSnap.upToSeq, snapshot: activeGroup._stepFoldMeta };
@@ -178,16 +182,7 @@ export function applyActiveGroupStepFold(activeGroup, foldUpToSeq, protectedTail
   var foldLine = '[Earlier steps in this task (seq ' + combinedMinSeq + '-' + combinedMaxSeq + '): ' + shown + extra + '. Full details recallable via recall_tool_result.]';
   activeGroup._stepFoldNote = shown + extra;
 
-  if (activeGroup.userMsg) {
-    var beforePromptTok = gh.estimateMessageRawTokens(activeGroup.userMsg);
-    var curContent = String(activeGroup.userMsg.content || '');
-    if (activeMeta && activeMeta.foldLine && curContent.endsWith('\n\n' + activeMeta.foldLine)) {
-      curContent = curContent.slice(0, curContent.length - ('\n\n' + activeMeta.foldLine).length);
-    }
-    activeGroup.userMsg.content = curContent + '\n\n' + foldLine;
-    var afterPromptTok = gh.estimateMessageRawTokens(activeGroup.userMsg);
-    if (rawCounter) rawCounter.deltaTokens += (afterPromptTok - beforePromptTok);
-  }
+  if (activeGroup.userMsg) setFoldSummary(activeGroup, foldLine, rawCounter);
 
   var snapObj = {
     upToSeq: combinedMaxSeq,

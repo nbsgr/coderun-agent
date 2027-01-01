@@ -342,23 +342,8 @@ export function tryAutoCompactInLoop(messages, activeToolDefinitions, limitToken
     }
 
     var tailMessages = list.slice(splitEnd);
-    var rebuilt = [list[0]];
-    if (tailMessages.length > 0 && tailMessages[0] && tailMessages[0].role === 'user' && !String(tailMessages[0].content || '').startsWith('## COMPACTED CONTEXT CHECKPOINT')) {
-      var origTailUserContent = typeof tailMessages[0]._originalUserContent === 'string'
-        ? tailMessages[0]._originalUserContent
-        : String(tailMessages[0].content || '');
-      var mergedUser = Object.assign({}, tailMessages[0], {
-        kind: tailMessages[0].kind || 'user',
-        content: checkpoint.content + '\n\n' + origTailUserContent,
-        _hasCompactedCheckpointPrefix: true,
-        _originalUserContent: origTailUserContent
-      });
-      rebuilt.push(mergedUser);
-      rebuilt = rebuilt.concat(tailMessages.slice(1));
-    } else {
-      rebuilt.push({ role: 'user', kind: 'checkpoint', content: checkpoint.content, _isCompactedCheckpoint: true });
-      rebuilt = rebuilt.concat(tailMessages);
-    }
+    var rebuilt = [list[0], { role: 'assistant', kind: 'checkpoint', content: checkpoint.content, _isCompactedCheckpoint: true }];
+    rebuilt = rebuilt.concat(tailMessages);
     var cleanRebuilt = sanitizeMessageSequence(rebuilt);
     var postCompactEst = te.estimatePromptTokens(cleanRebuilt, activeToolDefinitions);
     if (prevCp && postCompactEst >= preEst && !overTurnThreshold) {

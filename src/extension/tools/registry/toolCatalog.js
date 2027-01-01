@@ -443,7 +443,7 @@ export function getBuiltinToolDescriptors() {
       name: 'create_plan',
       handler: createPlanTool,
       category: 'planning',
-      description: "Create a checklist before execution. Start each item with '- [ ]', a unique sequential number and one independently verifiable task. Leave every item pending.",
+      description: "Create a checklist of pending items using '- [ ]', a stable ID and one independently verifiable task per item.",
       parameters: { plan: { type: 'string', description: 'Checklist card contents description' } },
       required: ['plan']
     },
@@ -451,7 +451,7 @@ export function getBuiltinToolDescriptors() {
       name: 'update_plan',
       handler: updatePlanTool,
       category: 'planning',
-      description: "Call update_plan alone after execution. Wait for the results of every step and inspect them first. Submit the full checklist with stable IDs and descriptions. Use [x] only for confirmed success, [/] for work underway, [!] for failure and [ ] for unstarted work.",
+      description: "Submit the full checklist with stable IDs and descriptions. Use [x] only for confirmed success, [/] for work underway, [!] for failure and [ ] for unstarted work.",
       parameters: { plan: { type: 'string', description: 'Checklist card contents description' } },
       required: ['plan']
     },
