@@ -475,7 +475,10 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
       agentState.transitionWithTrace('thinking', sessionId, executionTrace);
       events.emit('state_changed', { state: 'thinking', sessionId: sessionId });
 
-      await steer();
+      if (await steer()) {
+        fullContent = '';
+        fullThinking = '';
+      }
       await contextEngine.refreshIterationContext(messages, 'thinking', sessionCtx, sessionId, workspace);
       if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
       sendEvent({
@@ -521,6 +524,10 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
         handleStopRequest: handleStopRequest
       });
 
+      if (turnOutcome.redirected) {
+        iteration--;
+        continue;
+      }
       if (turnOutcome.limitReason) {
         sessionCtx.limitReason = turnOutcome.limitReason;
         break;
@@ -574,7 +581,7 @@ async function runTurn(userPrompt, config, options, hookContext, history) {
         }
 
         if (signal?.stopped || signal?.aborted) return handleStopRequest(sessionId, sendEvent, fullContent, fullThinking);
-        if (inbox.pending(sessionCtx.instructionOwner, sessionCtx.childInstructions)) {
+        if (await inbox.pendingAfterWrites(sessionCtx.instructionOwner, sessionCtx.childInstructions)) {
           messages.push({ role: 'assistant', iteration, content: turnOutcome.iterationContent || '',
             thinking: turnOutcome.iterationThinking, thinkingKey: turnOutcome.iterationThinkingKey, signatures: sessionCtx.signatures });
           sendHistoryUpdate();

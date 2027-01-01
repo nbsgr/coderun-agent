@@ -112,7 +112,7 @@ export async function concludeTurnOrRequestRefinement(ctx) {
     else await hd.finish(context, false);
     if (signal?.stopped || signal?.aborted) return { result: { stopped: true } };
   }
-  if (inbox.pending(sessionCtx.instructionOwner || sessionId, sessionCtx.childInstructions)) return { continueLoop: true, redirected: true };
+  if (await inbox.pendingAfterWrites(sessionCtx.instructionOwner || sessionId, sessionCtx.childInstructions)) return { continueLoop: true, redirected: true };
   var finalStatus = done ? 'completed' : 'failed';
   sendEvent({ type: EVENT_TYPES.AGENT_STATUS, status: 'preparing_report', sessionId });
   var verifiedReportData = sg.buildVerifiedExecutionReport(sessionId, sessionCtx, activeTrace, activeToolDefinitions);

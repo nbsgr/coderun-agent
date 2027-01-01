@@ -92,9 +92,29 @@ async function steer(t) {
     if (count === 1) {
       var runId;
       for (var msg of fixture.events) if (msg.event?.type === 'run_started') runId = msg.event.runId;
-      await inbox.route({ ...fixture, message: { conversationId: id, runId, action: 'steer', text: 'Correction: answer blue' } });
+      var message = { conversationId: id, runId, action: 'queue', text: 'Correction: answer blue' };
+      await inbox.route({ ...fixture, message });
+      var entry = fixture.events.at(-1).rows[0];
+      assert.equal(inbox.pending(id), false);
+      await inbox.route({ ...fixture, message: { ...message, action: 'send', id: entry.id } });
+      assert.equal(inbox.pending(id), true);
       await inbox.route({ ...fixture, message: { conversationId: id, runId, action: 'queue', text: 'Second task' } });
-    } else assert.match(JSON.stringify(body.messages), /Correction: answer blue/);
+    } else {
+      var prompts = [];
+      for (var item of body.messages) if (item.role === 'user') prompts.push(item.content);
+      assert.match(JSON.stringify(prompts), /Answer red.*Correction: answer blue/);
+      assert.equal(JSON.stringify(prompts).split('Correction: answer blue').length, 2);
+      var rows;
+      var updates = [];
+      for (var event of fixture.events) {
+        if (event.type === 'inboxState') rows = event.rows;
+        if (event.event?.steering) updates.push(event.event);
+      }
+      assert.equal(updates.length, 1);
+      assert.equal(updates[0].messages[0].content, 'Correction: answer blue');
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].text, 'Second task');
+    }
     var delta = { content: count === 1 ? 'Original response' : 'blue' };
     return new Response('data: ' + JSON.stringify({ choices: [{ index: 0, delta }] }) + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
   }
@@ -116,6 +136,90 @@ async function steer(t) {
   } finally { globalThis.fetch = previous; }
 }
 
+async function preflight(t) {
+  var root = await workspace(t);
+  var fixture = host(root);
+  var previous = globalThis.fetch;
+  var id = 'preflight-steering';
+  var sent = [];
+  var submitted;
+  function postMessage(message) {
+    fixture.events.push(message);
+    if (!submitted && message.event?.status === 'calling_api') {
+      submitted = inbox.route({ ...fixture, message: { conversationId: id, runId: message.event.runId, action: 'steer', text: 'Include green' } });
+    }
+    return true;
+  }
+  async function provider(url, options) {
+    sent.push(JSON.parse(options.body).messages);
+    return new Response('data: {"choices":[{"index":0,"delta":{"content":"green"}}]}\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  }
+  fixture.webview.postMessage = postMessage;
+  globalThis.fetch = provider;
+  try {
+    await agent.startChatSession({ conversationId: id, promptId: 'initial', provider: 'ollama', model: 'fixture', contextWindow: 32768,
+      workspaceFolder: root, history: [], message: 'List colors' }, fixture.webview, fixture.context);
+    await submitted;
+    assert.equal(sent.length, 1);
+    var record = await chats.loadCanonicalConversationForRange(fixture.context, id);
+    assert.equal(record.messages.at(-1).content, 'green');
+    assert.match(JSON.stringify(sent[0]), /List colors.*Include green/);
+  } finally { globalThis.fetch = previous; }
+}
+
+async function interruptedQueue(t) {
+  var root = await workspace(t);
+  var fixture = host(root);
+  var id = 'interrupted-queue';
+  var previous = globalThis.fetch;
+  var state = fixture.context.workspaceState;
+  var key = 'coderun.inbox.' + id;
+  async function action(action, runId, row) {
+    await inbox.route({ ...fixture, message: { action, runId, conversationId: id, text: 'Same text', id: row?.id } }, chats.loadCanonicalConversationForRange);
+    return fixture.events.at(-1);
+  }
+  inbox.open(id, 'source', fixture.context, fixture.webview);
+  var first = (await action('queue', 'source')).rows[0];
+  var second = (await action('queue', 'source')).rows[1];
+  var third = (await action('queue', 'source')).rows[2];
+  await inbox.close(id, 'source', true);
+  assert.equal(fixture.events.at(-1).next.id, first.id);
+  var calls = 0;
+  async function provider() {
+    calls++;
+    if (calls === 1) {
+      assert.deepEqual(state.get(key), [second, third]);
+      var runId;
+      for (var msg of fixture.events) if (msg.event?.type === 'run_started') runId = msg.event.runId;
+      await action('send', runId, second);
+      return new Response('data: {"choices":[{"index":0,"delta":{"content":"Original"}}]}\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    }
+    assert.deepEqual(state.get(key), [third]);
+    return new Response('{"error":{"message":"Interrupted fixture"}}', { status: 422 });
+  }
+  globalThis.fetch = provider;
+  try {
+    await agent.startChatSession({ conversationId: id, promptId: first.id, queuedId: first.id, provider: 'ollama', model: 'fixture',
+      contextWindow: 32768, workspaceFolder: root, history: [], message: first.text }, fixture.webview, fixture.context);
+  } finally { globalThis.fetch = previous; }
+  assert.equal(calls, 2);
+  assert.equal(fixture.events.at(-1).next, null);
+  assert.deepEqual(state.get(key), [third]);
+  // Simulate a restart between journal recovery and queue persistence.
+  await state.update(key, [first, second, third]);
+  assert.deepEqual((await action('list')).rows, [third]);
+  assert.deepEqual(state.get(key), [third]);
+  inbox.open(id, 'reserved', fixture.context, fixture.webview, third.id, third.text);
+  await inbox.close(id, 'reserved', false);
+  assert.deepEqual((await action('list')).rows, [third]);
+  inbox.open(id, 'cancel', fixture.context, fixture.webview);
+  await action('send', 'cancel', third);
+  assert.equal((await inbox.take(id, new Set())).length, 1);
+  await inbox.close(id, 'cancel', false);
+  assert.equal((await action('list')).rows[0].id, third.id);
+  await inbox.clear(fixture.context, id);
+}
+
 async function queue(t) {
   var fixture = host(await workspace(t));
   var id = 'queue';
@@ -132,8 +236,28 @@ async function queue(t) {
   assert.equal(fixture.events.at(-1).next, null);
   assert.equal((await action('list')).rows.length, 2);
   assert.equal((await action('remove', '', second)).rows.length, 1);
-  await inbox.clear(fixture.context, id);
+  var active = (await action('list')).rows[0];
+  inbox.open(id, 'two', fixture.context, fixture.webview, active.id, active.text);
   assert.deepEqual((await action('list')).rows, []);
+  assert.ok((await action('send', active.text, active.id)).error);
+  var message = { conversationId: id, runId: 'two', action: 'queue', text: 'also test' };
+  await inbox.route({ ...fixture, message });
+  var row = fixture.events.at(-1).rows[0];
+  message = { ...message, id: row.id, action: 'send' };
+  var writing = inbox.route({ ...fixture, message });
+  assert.equal(await inbox.pendingAfterWrites(id), true);
+  await writing;
+  await inbox.route({ ...fixture, message });
+  assert.equal((await inbox.take(id)).length, 1);
+  assert.deepEqual(await inbox.take(id), []);
+  assert.deepEqual((await action('list')).rows, []);
+  var child = new Set();
+  assert.equal((await inbox.take(id, child)).length, 1);
+  assert.deepEqual(await inbox.take(id, child), []);
+  await inbox.accept(id, 'two');
+  await inbox.close(id, 'two', true);
+  assert.deepEqual((await action('list')).rows, []);
+  await inbox.clear(fixture.context, id);
 }
 
 function partial() {
@@ -222,6 +346,8 @@ async function browser() {
 
 test.test('nested instructions, skill discovery, command substitution and doctor', scoped);
 test.test('steering preserves both responses before dispatching a queued task', steer);
+test.test('send during request preparation reaches the first generation', preflight);
+test.test('failed turns retire automatic and steering messages, preserving identical unsent entries across recovery', interruptedQueue);
 test.test('queue edit, order, cancellation and persistence', queue);
 test.test('partial approval and native edits preserve intended ranges', partial);
 test.test('independent model observations, learning and editor roles', model);
@@ -244,7 +370,8 @@ async function recovered(t) {
   function stale() { inbox.open(id, 'next', fixture.context, fixture.webview, queued, 'different'); }
   assert.throws(stale, /changed/);
   inbox.open(id, 'next', fixture.context, fixture.webview, queued, 'safe');
-  await inbox.close(id, 'next', true, queued);
+  await inbox.accept(id, 'next');
+  await inbox.close(id, 'next', true);
   assert.equal(fixture.events.at(-1).next, null);
   assert.equal(fixture.events.at(-1).rows[0].text, 'wait for me');
   assert.throws(stale, /completed/);

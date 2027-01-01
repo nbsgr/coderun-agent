@@ -204,6 +204,16 @@ export async function exerciseTools(engine, history, tx, paging) {
     await new Promise(pause);
     check(reviewed.querySelector('[data-diff-status="partial"]') && !reviewed.querySelector('.cr-diff-accept'), 'Incorrect saved review');
     engine.setStreaming(chat, true);
+    var before = state.botBody;
+    event('content', { content: 'Before steering' });
+    var correction = { role: 'user', kind: 'user', msgId: 'steering-test', content: 'Additional instruction', isSteering: true };
+    var update = { conversationId: chat.convId, hostDelta: true, steering: true, messages: [correction] };
+    event('chat_history_update', update);
+    event('chat_history_update', update);
+    event('content', { content: 'After steering' });
+    check(list.textContent.split(correction.content).length === 2, 'Steering bubble missing or duplicated');
+    check(state.isStreaming && state.botBody !== before && before.textContent.includes('Before steering') && state.fullResponse === 'After steering', 'Steering lost the response boundary');
+    check(state.botBody.parentNode.previousElementSibling.textContent.includes(correction.content), 'Steering order incorrect');
     start('undo');
     event('tool_result', { tool: 'read_file', toolCallId: 'undo', success: true, checkpoint_id: 'test-undo', file_path: 'undo.js' });
     engine.setStreaming(chat, false);

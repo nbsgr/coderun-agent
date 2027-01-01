@@ -78,14 +78,7 @@ export function setStreaming(chatCtx, on) {
   chatCtx.syncActions?.(on);
 }
 
-function clearStreamTurn(chatCtx) {
-  chatCtx.isUserStopped = false;
-  var S = chatCtx.S;
-  if (cx.renderState._renderTimer) { clearTimeout(cx.renderState._renderTimer); cx.renderState._renderTimer = null; }
-  if (cx.scrollState._scrollRAF) { cancelAnimationFrame(cx.scrollState._scrollRAF); cx.scrollState._scrollRAF = null; cx.scrollState._scrollTargetEl = null; }
-  cx.clearTodosAutoHideTimer();
-  cb.removeCallingIndicator(S);
-  S.callingIndicator = null;
+function resetResponse(S) {
   S.media = null;
   S.fullResponse = '';
   S.thinkingKey = '';
@@ -94,6 +87,40 @@ function clearStreamTurn(chatCtx) {
   S.contentDiv = null; S.contentText = '';
   S.actionList = null; S.actionMap = {};
   S.sources = [];
+  S.timeline = null;
+}
+
+function appendSteering(chatCtx, ev) {
+  var S = chatCtx.S;
+  var change = ev.messages[0];
+  if (!S.isStreaming || !change?.isSteering || !change.msgId || S.steeringIds?.has(change.msgId)) return;
+  S.steeringIds ||= new Set();
+  S.steeringIds.add(change.msgId);
+  cb.removeCallingIndicator(S);
+  cb.removeTyping(S.botBody);
+  cb.closeThinkBlock(S);
+  cx.closeCurrentContentBlock(S);
+  cx.clearStatusLines(S);
+  if (S.fullResponse) cb.appendBotCopyButton(S.botBody, S.fullResponse, change.timestamp);
+  if (S.botBody && !S.botBody.childElementCount) S.botBody.closest('.cr-row--bot')?.remove();
+  cb.appendUserBubble(chatCtx.msgList, change.content, null, change.timestamp);
+  S.botBody = cb.appendBotWrapper(chatCtx.msgList);
+  hp.bindTurn(S.botBody, hp.lastPrompt(chatCtx.conversation), chatCtx.convId);
+  resetResponse(S);
+  cb.showCallingIndicator(S, cb.resolveCurrentModel(chatCtx, ev));
+  cx.scrollBottom(chatCtx.msgList, true);
+}
+
+function clearStreamTurn(chatCtx) {
+  chatCtx.isUserStopped = false;
+  var S = chatCtx.S;
+  if (cx.renderState._renderTimer) { clearTimeout(cx.renderState._renderTimer); cx.renderState._renderTimer = null; }
+  if (cx.scrollState._scrollRAF) { cancelAnimationFrame(cx.scrollState._scrollRAF); cx.scrollState._scrollRAF = null; cx.scrollState._scrollTargetEl = null; }
+  cx.clearTodosAutoHideTimer();
+  cb.removeCallingIndicator(S);
+  S.callingIndicator = null;
+  S.steeringIds = new Set();
+  resetResponse(S);
   S.toolCallBlocks = {};
   S.iterationCount = 0;
   cx.clearStatusLines(S);
@@ -113,7 +140,6 @@ function clearStreamTurn(chatCtx) {
   S._toolIdCounter = 0;
   S._seenToolIds = {};
   S._currentCheckpoints = [];
-  S.timeline = null;
   S._toolCalls = [];
   if (chatCtx.todosPanel) {
     if (chatCtx.conversation && chatCtx.conversation.plan) {
@@ -426,6 +452,7 @@ export function handleActiveChatStream(chatCtx, ev) {
   if (ev.type === 'run_started') {
     if (ev.sessionId === chatCtx.convId) {
       chatCtx.S.runId = ev.runId;
+      chatCtx.syncActions?.(true);
       chatCtx.S.lastEventSequence = 0;
       sc.showCommitState(chatCtx, 'Saving...');
     }
@@ -675,10 +702,19 @@ export function doSend(chatCtx, runRevision) {
     // If scrolled away from the live tail on a windowed chat, jump back to latest before appending a new prompt
     if (conversation && conversation.hasMoreNewer === true && typeof window !== 'undefined' && window.VSCODE_API) {
       var pendingImage = chatCtx.pendingImage;
+      var queuedId = chatCtx.queuedId;
+      var queuedRole = chatCtx.queuedRole;
       function resumeDoSendAfterJump() {
         if (window._activeChatCtx !== chatCtx || chatCtx.conversation !== conversation ||
             input.value !== text || chatCtx.pendingImage !== pendingImage || conversation.hasMoreNewer) return;
-        doSend(chatCtx, runRevision);
+        if (S.isStreaming) return;
+        chatCtx.queuedId = queuedId;
+        chatCtx.queuedRole = queuedRole;
+        try { doSend(chatCtx, runRevision); }
+        finally {
+          chatCtx.queuedId = null;
+          chatCtx.queuedRole = null;
+        }
       }
       sw.requestNewerWindowSlice(chatCtx, true, resumeDoSendAfterJump);
       return;
@@ -704,13 +740,15 @@ export function doSend(chatCtx, runRevision) {
 
     if (!conversation.messages) conversation.messages = [];
     if (window.saveConversationMessage) {
-      window.saveConversationMessage(chatCtx.convId, 'user', text, { 
+      window.saveConversationMessage(chatCtx.convId, 'user', text, {
+        queuedId: chatCtx.queuedId,
         images, imageNames, attachments,
         model: currentModel,
         provider: currentProvider
       });
     } else {
-      conversation.messages.push({ 
+      conversation.messages.push({
+        msgId: chatCtx.queuedId || undefined,
         role: 'user', 
         content: text, 
         images, imageNames, attachments,
@@ -1164,6 +1202,7 @@ export function handleEvent(chatCtx, ev, S) {
         lm.logHistoryUpdateMeta(ev.messages);
         if (ev.hostDelta) {
           ad.applyTurnDelta(chatCtx, ev);
+          if (ev.steering) appendSteering(chatCtx, ev);
           break;
         }
         if (ev.messages && ev.messages.length) {

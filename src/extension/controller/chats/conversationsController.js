@@ -3,6 +3,11 @@
 // Pure functions, traditional function declarations only.
 
 import * as cs from '../../manager/chats/conversationsService.js';
+import * as inbox from '../../manager/chats/inbox.js';
+
+export function handleInbox(ctx) {
+  return inbox.route(ctx, cs.loadCanonicalConversationForRange);
+}
 
 // ==========================================
 // CONVERSATION SYNC CONTROLLER

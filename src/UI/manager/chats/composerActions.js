@@ -8,6 +8,14 @@ function button(parent, label, action) {
   return node;
 }
 
+function icon(parent, title, path, action) {
+  var node = button(parent, '', action);
+  node.title = title;
+  node.setAttribute('aria-label', title);
+  node.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + path + '"/></svg>';
+  return node;
+}
+
 export function mount(chat, send) {
   var input = chat.input;
   var host = input.closest?.('.cr-composer');
@@ -163,7 +171,19 @@ export function mount(chat, send) {
     chat.sendBtn.title = active ? 'Queue follow-up' : 'Send';
     chat.sendBtn.setAttribute('aria-label', chat.sendBtn.title);
   }
+  var rows = [];
+  var activeEntry;
+  function renderRows() {
+    list.replaceChildren();
+    for (var row of rows) if (row.id !== activeEntry) render(row);
+  }
   function sync(active) {
+    if (active && chat.queuedId) {
+      activeEntry = chat.queuedId;
+      function waiting(row) { return row.id !== activeEntry; }
+      rows = rows.filter(waiting);
+    } else if (!active) activeEntry = null;
+    renderRows();
     if (!active && list.childNodes.length) post('inbox', { action: 'list' });
     controls();
     close();
@@ -191,7 +211,9 @@ export function mount(chat, send) {
     var line = document.createElement('div');
     line.className = 'cr-inbox-row';
     var label = document.createElement('span');
-    label.textContent = row.kind + ' · ' + row.text;
+    var active = chat.S.isStreaming;
+    var sending = active && row.kind === 'steer' && row.runId === chat.S.runId;
+    label.textContent = (sending ? 'Sending' : 'Queued') + ' · ' + row.text;
     label.title = row.text;
     line.appendChild(label);
     function change(action, text) { post('inbox', { action, text, id: row.id }); }
@@ -203,15 +225,23 @@ export function mount(chat, send) {
       line.replaceChildren(field);
       function save() { change('edit', field.value); }
       function cancel() { change('list'); }
-      button(line, 'Save', save);
-      button(line, 'Cancel', cancel);
+      icon(line, 'Save', 'M4 12l5 5L20 6', save);
+      icon(line, 'Cancel', 'M6 6l12 12M6 18L18 6', cancel);
       field.focus();
     }
-    function resume() { change('resume'); }
-    button(line, '↑', up);
-    button(line, 'Edit', edit);
-    button(line, '×', remove);
-    if (!chat.S.isStreaming) button(line, 'Run', resume);
+    function dispatch() {
+      if (!active && (input.value || chat.files?.length || chat.pendingImage)) {
+        feedback.textContent = 'Clear the current draft before running a queued message.';
+        return;
+      }
+      change(active ? 'send' : 'resume', row.text);
+    }
+    if (!sending) {
+      if (list.childElementCount) icon(line, 'Move up', 'M5 5h14M12 21V9m-5 5 5-5 5 5', up);
+      icon(line, active ? 'Send now' : 'Run', 'M12 20V4m-7 7 7-7 7 7', dispatch);
+      icon(line, 'Edit', 'M4 16 16 4l4 4L8 20l-5 1zM13 7l4 4', edit);
+    }
+    icon(line, 'Remove', 'M6 6l12 12M6 18L18 6', remove);
     list.appendChild(line);
   }
   function receive(event) {
@@ -272,9 +302,18 @@ export function mount(chat, send) {
     if (data.error) return;
     if (draft && draft.original === input.value) { input.value = ''; clear(); refresh(); }
     if (!data.rows) return;
-    list.replaceChildren();
-    for (var row of data.rows) render(row);
-    if (data.next && !chat.S.isStreaming && !input.value && !chat.files?.length && !chat.pendingImage && window._activeChatCtx === chat) {
+    rows = [];
+    // A recovered journal can precede the final workspace queue write.
+    var delivered = new Set();
+    if (data.rows.length) {
+      for (var item of chat.conversation?.messages || []) {
+        if (item.role === 'user' && item.msgId) delivered.add(item.msgId);
+      }
+    }
+    for (var row of data.rows) {
+      if (!delivered.has(row.id)) rows.push(row);
+    }
+    if (data.next && !delivered.has(data.next.id) && !chat.S.isStreaming && !input.value && !chat.files?.length && !chat.pendingImage && window._activeChatCtx === chat) {
       input.value = data.next.text;
       chat.queuedId = data.next.id;
       chat.queuedRole = data.next.modelRole;
@@ -282,6 +321,7 @@ export function mount(chat, send) {
       chat.queuedId = null;
       chat.queuedRole = null;
     }
+    renderRows();
   }
   function clear() { drafts.clear(); for (var piece of pieces.splice(0)) piece.remove(); }
   chat.clearContext = clear;

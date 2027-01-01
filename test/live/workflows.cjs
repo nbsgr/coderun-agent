@@ -28,6 +28,17 @@ function serve(request, response) {
   function append(data) { body += data; }
   function answer() {
     var payload = JSON.parse(body);
+    if (body.includes('fixture-steering-start')) {
+      var follow = body.includes('fixture-automatic-next');
+      var redirected = body.includes('fixture-steering-add');
+      var interrupted = body.includes('fixture-interrupt-steer');
+      var reply = interrupted ? 'Ready to stop' : follow ? 'Automatic reply' : redirected ? 'Steered reply' : 'Original reply';
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      response.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: reply } }] }) + '\n\n');
+      function completeReply() { response.end('data: [DONE]\n\n'); }
+      if (!interrupted) setTimeout(completeReply, follow ? 1800 : redirected ? 900 : 1800);
+      return;
+    }
     if (body.includes('fixture-retry-controls')) {
       if (retryAttempts++ === 0 || body.includes('fixture-quit-controls')) {
         response.writeHead(422, { 'Content-Type': 'application/json' });
@@ -366,6 +377,37 @@ async function exercisePanel(bubbles) {
     create.click();
     await waitFor('.cr-work-mode:enabled');
     chat = window._activeChatCtx;
+    send('fixture-steering-start');
+    for (var step = 0; step < 70 && !chat.msgList.textContent.includes('Original reply'); step++) await new Promise(pause);
+    var firstRun = chat.S.runId;
+    if (!firstRun || !chat.S.isStreaming) throw new Error('Missing original streaming response');
+    send('fixture-steering-add');
+    var sendNow = await waitFor('.cr-inbox-list button[title="Send now"]');
+    sendNow.click();
+    for (var step = 0; step < 70 && !chat.msgList.textContent.includes('Steered reply'); step++) await new Promise(pause);
+    if (chat.S.runId !== firstRun || !chat.S.isStreaming || chat.container.querySelector('.cr-inbox-list .cr-inbox-row') ||
+        chat.msgList.textContent.split('fixture-steering-add').length !== 2 || !chat.msgList.textContent.includes('Steered reply')) throw new Error('Steering failed ' + chat.msgList.innerText);
+    send('fixture-automatic-next');
+    for (var step = 0; step < 70 && !chat.msgList.textContent.includes('Automatic reply'); step++) await new Promise(pause);
+    if (chat.container.querySelector('.cr-inbox-list .cr-inbox-row') || chat.msgList.textContent.split('fixture-automatic-next').length !== 2 ||
+        !chat.msgList.textContent.includes('Automatic reply') || chat.S.runId === firstRun) throw new Error('Automatic queue dispatch failed ' + chat.msgList.innerText);
+    send('fixture-interrupt-steer');
+    (await waitFor('.cr-inbox-list button[title="Send now"]')).click();
+    for (var step = 0; step < 70 && !chat.msgList.textContent.includes('Ready to stop'); step++) await new Promise(pause);
+    if (!chat.S.isStreaming || !chat.msgList.textContent.includes('Ready to stop')) throw new Error('Missing second steering response');
+    send('fixture-unsent');
+    await waitFor('.cr-inbox-list span[title="fixture-unsent"]');
+    chat.stopBtn.click();
+    await waitFor('.cr-work-mode:enabled');
+    await waitFor('.cr-inbox-list button[title="Run"]');
+    var remaining = chat.container.querySelectorAll('.cr-inbox-list .cr-inbox-row');
+    if (remaining.length !== 1 || !remaining[0].textContent.includes('fixture-unsent') ||
+        chat.msgList.textContent.includes('fixture-unsent') || chat.msgList.textContent.split('fixture-interrupt-steer').length !== 2) throw new Error('Stop restored a delivered entry or lost the unsent one');
+    remaining[0].querySelector('button[title="Remove"]').click();
+    window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'PASS same-run steering, automatic dispatch and Stop with one unsent entry' });
+    create.click();
+    await waitFor('.cr-work-mode:enabled');
+    chat = window._activeChatCtx;
     picker = await waitFor('.cr-mode');
     picker.querySelector('summary').click();
     picker.querySelector('[data-mode="askFirst"]').click();
@@ -454,7 +496,11 @@ async function exercisePanel(bubbles) {
         chat.sendBtn.click();
         await waitFor('.cr-inbox-list .cr-inbox-row');
         if (chat.input.value || chat.stopBtn.style.display === 'none' || !chat.S.isStreaming) throw new Error('Queue acknowledgement did not restore Stop');
-        chat.container.querySelector('.cr-inbox-list .cr-inbox-row button:last-child').click();
+        for (var title of ['Send now', 'Edit', 'Remove']) {
+          var control = await waitFor('.cr-inbox-list button[title="' + title + '"]');
+          if (control.textContent || !control.querySelector('svg') || !parseFloat(getComputedStyle(control).borderTopWidth)) throw new Error('Queue button missing icon or border ' + title);
+        }
+        chat.container.querySelector('.cr-inbox-list button[title="Remove"]').click();
         window.VSCODE_API.postMessage({ type: 'workflowStage', status: 'Slash popup, keyboard navigation and live queue verified' });
         var planningId = chat.convId;
         create.click();

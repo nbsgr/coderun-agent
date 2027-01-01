@@ -1,6 +1,7 @@
 import * as attachments from '../../providers/attachmentPolicy.js';
 import * as crypto from 'node:crypto';
 import * as tr from './taskRecord.js';
+import * as inbox from '../chats/inbox.js';
 import * as rb from './requestBreakdown.js';
 import * as recall from '../../tools/history/attachmentRecall.js';
 import * as capabilities from '../../providers/inputCapabilities.js';
@@ -190,6 +191,7 @@ export async function executeStreamingModelTurn(turnCtx) {
     var projected;
     var rejectedHistory;
     var receivedOutput = false;
+    var redirected = false;
     function projectHistory() {
       var history = attachments.projectHistory(messages, config, sessionCtx, rejectedHistory);
       history = tr.projectRequest(history, sessionCtx);
@@ -241,6 +243,11 @@ export async function executeStreamingModelTurn(turnCtx) {
         if (response.status === 429) sessionCtx?.executionBudget?.throttle?.(config, pf.retryDelay(response.headers));
         if (!response.ok) transport = { status: response.status, delay: pf.retryDelay(response.headers) };
         return response;
+      }
+      // Context refresh, uploads and token counting can outlive a queue send.
+      if (!receivedOutput && await inbox.pendingAfterWrites(sessionCtx?.instructionOwner, sessionCtx?.childInstructions)) {
+        redirected = true;
+        return;
       }
       await beginAttempt(false);
       try {
@@ -383,6 +390,7 @@ export async function executeStreamingModelTurn(turnCtx) {
       }
     }
 
+    if (redirected) return { redirected: true };
     var pendingInlineText = tp.finishInlineToolMarkup(inlineToolMarkupState);
     if (pendingInlineText) {
       iterationContent += pendingInlineText;
@@ -448,7 +456,7 @@ export async function executeStreamingModelTurn(turnCtx) {
   } finally {
     release?.(undefined, false);
     // Clear active runtime notices once this turn exits (after any internal overflow/vision retry completes or fails)
-    if (!switchProvider && sessionCtx && Array.isArray(sessionCtx.activeRuntimeNotices) && sessionCtx.activeRuntimeNotices.length > 0) {
+    if (!redirected && !switchProvider && sessionCtx && Array.isArray(sessionCtx.activeRuntimeNotices) && sessionCtx.activeRuntimeNotices.length > 0) {
       sessionCtx.activeRuntimeNotices = [];
     }
   }

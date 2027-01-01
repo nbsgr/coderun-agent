@@ -841,7 +841,10 @@ export function saveConversationMessage(convId, role, content, extra) {
     model: extra.model || ds.state.selectedModel || '',
     provider: extra.provider || ds.state.selectedProvider || ''
   };
-  if (role === 'user') message.kind = 'user';
+  if (role === 'user') {
+    message.kind = 'user';
+    if (extra.queuedId) message.msgId = extra.queuedId;
+  }
   if (extra.thinking) message.thinking = extra.thinking;
   if (extra.thinkingKey) message.thinkingKey = extra.thinkingKey;
   if (extra.signatures) message.signatures = extra.signatures;

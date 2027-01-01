@@ -1408,6 +1408,18 @@
 .cr-inbox-row button:hover { background:var(--vscode-toolbar-hoverBackground); }
 .cr-inbox-row span { flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .cr-inbox-row textarea { flex:1; color:var(--vscode-input-foreground); background:var(--vscode-input-background); }
+.cr-inbox-list .cr-inbox-row { flex-wrap:nowrap; }
+.cr-inbox-list :is(span, textarea) { min-width:0; }
+.cr-inbox-list .cr-inbox-row button {
+  display:grid;
+  place-items:center;
+  flex:0 0 26px;
+  height:26px;
+  padding:0;
+  border:1px solid var(--vscode-contrastBorder, currentColor);
+  border-radius:5px;
+}
+.cr-inbox-list button:focus-visible { outline:1px solid var(--vscode-focusBorder); outline-offset:1px; }
 .cr-inbox-list { max-height:25vh; overflow:auto; }
 .cr-composer .cr-textarea--generating:enabled { cursor:text; }
 .cr-inbox-row:has(> span:empty):not(:has(button, span:not(:empty))), .cr-inbox-list:empty, .cr-command-menu[hidden] { display:none; }

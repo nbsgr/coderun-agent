@@ -360,7 +360,7 @@ function routeClearMcpMemory(ctx) {
 
 var IPC_ROUTE_TABLE = {
   branchConversation: branching.branch,
-  inbox: inbox.route,
+  inbox: cc.handleInbox,
   composerAction: routeComposerAction,
   webviewReady: routeWebviewReady,
   getSettings: routeGetSettings,
@@ -449,7 +449,6 @@ var IPC_ROUTE_TABLE = {
 };
 
 import * as branching from '../../manager/chats/branching.js';
-import * as inbox from '../../manager/chats/inbox.js';
 import * as composer from '../../manager/chats/composerContext.js';
 import * as composerRunner from '../../manager/chats/chatAgentRunner.js';
 

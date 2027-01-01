@@ -215,7 +215,18 @@ export async function startChatSession(message, webview, extensionContext) {
       throw new Error('The approved plan changed. Review the current revision before starting Act.');
     }
     modes.publishMode(convSessionId, webview);
-    inbox.open(convSessionId, runId, extensionContext, webview, message.queuedId, userPrompt);
+    async function recordSteering(entries) {
+      if (!journal) return;
+      var changes = [];
+      for (var entry of entries) {
+        var change = { role: 'user', kind: 'user', content: entry.text, msgId: entry.id, isSteering: true, runId, timestamp: Date.now() };
+        changes.push(change);
+        capture.messages.set(change.msgId, change);
+      }
+      journal.record('history', changes);
+      await journal.flush();
+    }
+    inbox.open(convSessionId, runId, extensionContext, webview, message.queuedId, userPrompt, recordSteering);
 
     wr.postWebviewMessage(webview, { type: 'agentEvent', event: {
       type: 'run_started', runId, sessionId: convSessionId, sequence: 0
@@ -312,6 +323,8 @@ export async function startChatSession(message, webview, extensionContext) {
       await journal.flush();
     }
 
+    if (message.queuedId) await inbox.accept(convSessionId, runId);
+
     var postTerminal = terminalSender(webview);
     function onSendTerminalEvent(ev) {
       delivery.deliver(webview, Object.assign({ sessionId: convSessionId, runId }, ev), postTerminal);
@@ -319,11 +332,9 @@ export async function startChatSession(message, webview, extensionContext) {
     tm.setSendEventCallback(onSendTerminalEvent, convSessionId);
 
     function onAgentEvent(ev) {
-      if (ev.type === 'steering_received' && journal && (!ev.sessionId || ev.sessionId === convSessionId)) {
-        var change = { ...ev.correction, runId, timestamp: Date.now() };
-        capture.messages.set(change.msgId, change);
-        journal.record('history', [change]);
-        ev = { type: 'chat_history_update', messages: [change], hostDelta: true, sessionId: convSessionId };
+      if (ev.type === 'steering_received' && (!ev.sessionId || ev.sessionId === convSessionId)) {
+        var change = capture.messages.get(ev.correction.msgId) || { ...ev.correction, runId, timestamp: Date.now() };
+        ev = { type: 'chat_history_update', messages: [change], steering: true, hostDelta: true, sessionId: convSessionId };
       }
       ev.runId = runId;
       ev.sequence = ++sequence;
@@ -620,7 +631,7 @@ export async function startChatSession(message, webview, extensionContext) {
       delete activeRunPromises[convSessionId];
     }
     releaseMode?.();
-    try { await inbox.close(convSessionId, runId, committed && !terminalError && !abortCtrl?.stopped && completedNormally, message.queuedId); }
+    try { await inbox.close(convSessionId, runId, committed && !terminalError && !abortCtrl?.stopped && completedNormally); }
     catch (error) { console.warn('[CHAT] Queue persistence failed', error.message); }
     if (typeof resolveRunDone === 'function') {
       resolveRunDone();
